@@ -33,7 +33,7 @@ async function slowLoad(page: Page, browser: Browser, baseURL: string | undefine
 
 test("text typed into a form field before the page has loaded is kept", async ({ page, browser, baseURL }) => {
   const org = await signUp(page, "Hydration");
-  const { slow, release, close } = await slowLoad(page, browser, baseURL, `/${org}/checks/new?kind=http`);
+  const { slow, release, close } = await slowLoad(page, browser, baseURL, `/${org}/default/checks/new?kind=http`);
   await slow.getByLabel("Name").fill("Sign-in page");
   await slow.getByLabel("URL").fill(`${apiUrl}/healthz`);
   await release();

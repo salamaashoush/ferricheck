@@ -8,7 +8,7 @@ import { PolicyForm, draftOf } from "#/components/app/trust-policies";
 export const Route = createFileRoute("/_app/$org/settings/projects/$projectId/trust-policies/$policyId")({
   loader: async ({ context, params }) => {
     const [, data] = await Promise.all([
-      context.queryClient.ensureQueryData(environmentsQuery(params.org)),
+      context.queryClient.ensureQueryData(environmentsQuery(params.org, params.projectId)),
       context.queryClient.ensureQueryData(trustPoliciesQuery(params.org, params.projectId)),
     ]);
     const policy = data.policies.find((p) => p.id === params.policyId);
@@ -22,7 +22,7 @@ export const Route = createFileRoute("/_app/$org/settings/projects/$projectId/tr
 
 function EditPolicy() {
   const { org, projectId, policyId } = Route.useParams();
-  const { data: environments } = useSuspenseQuery(environmentsQuery(org));
+  const { data: environments } = useSuspenseQuery(environmentsQuery(org, projectId));
   const { data } = useSuspenseQuery(trustPoliciesQuery(org, projectId));
   const policy = data.policies.find((p) => p.id === policyId);
   if (!policy) return null;

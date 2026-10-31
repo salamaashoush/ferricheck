@@ -19,25 +19,34 @@ import { MuteDialog } from "#/components/app/mute-dialog";
 import type { Mute } from "#/components/app/mute-dialog";
 
 export function useCheckActions(org: string, check: Check) {
-  const params = { path: { org, id: check.id } };
+  const params = { path: { org, project: check.projectSlug, id: check.id } };
   const invalidates = [keys.checks(org)];
-  const runNow = useAction(() => unwrap(api.POST("/api/v1/orgs/{org}/checks/{id}/run", { params, body: {} })), {
-    success: (queued) => `Queued ${queued.jobs.length} run${queued.jobs.length === 1 ? "" : "s"}`,
-  });
+  const runNow = useAction(
+    () => unwrap(api.POST("/api/v1/orgs/{org}/projects/{project}/checks/{id}/run", { params, body: {} })),
+    {
+      success: (queued) => `Queued ${queued.jobs.length} run${queued.jobs.length === 1 ? "" : "s"}`,
+    },
+  );
   const toggle = useAction(
-    () => unwrap(api.PATCH("/api/v1/orgs/{org}/checks/{id}", { params, body: { enabled: !check.enabled } })),
+    () =>
+      unwrap(
+        api.PATCH("/api/v1/orgs/{org}/projects/{project}/checks/{id}", { params, body: { enabled: !check.enabled } }),
+      ),
     { success: check.enabled ? "Paused" : "Resumed", invalidates },
   );
-  const duplicate = useAction(() => unwrap(api.POST("/api/v1/orgs/{org}/checks/{id}/duplicate", { params })), {
-    success: (copy) => `Created ${copy.name}, paused`,
-    invalidates,
-  });
+  const duplicate = useAction(
+    () => unwrap(api.POST("/api/v1/orgs/{org}/projects/{project}/checks/{id}/duplicate", { params })),
+    {
+      success: (copy) => `Created ${copy.name}, paused`,
+      invalidates,
+    },
+  );
   const muteRequest = (body: Mute | { until: null }) =>
-    unwrap(api.POST("/api/v1/orgs/{org}/checks/{id}/mute", { params, body }));
+    unwrap(api.POST("/api/v1/orgs/{org}/projects/{project}/checks/{id}/mute", { params, body }));
   const mute = useAction(muteRequest, { success: "Alert settings saved", invalidates });
   // The dialog's own save, so its failure shows in the dialog.
   const muteFromDialog = useAction(muteRequest, { success: "Alert settings saved", invalidates, inline: true });
-  const remove = useAction(() => unwrap(api.DELETE("/api/v1/orgs/{org}/checks/{id}", { params })), {
+  const remove = useAction(() => unwrap(api.DELETE("/api/v1/orgs/{org}/projects/{project}/checks/{id}", { params })), {
     success: "Check deleted",
     invalidates,
     inline: true,
@@ -115,18 +124,22 @@ function CheckEditItems({
   onDelete: () => void;
 }) {
   const navigate = useNavigate();
+  const project = check.projectSlug;
   const { toggle, mute, duplicate } = useCheckActions(org, check);
   return (
     <>
       <DropdownMenuItem
-        onSelect={() => navigate({ to: "/$org/checks/$checkId/edit", params: { org, checkId: check.id } })}
+        onSelect={() =>
+          navigate({ to: "/$org/$project/checks/$checkId/edit", params: { org, project, checkId: check.id } })
+        }
       >
         <Pencil /> Edit
       </DropdownMenuItem>
       <DropdownMenuItem
         onSelect={() =>
           duplicate.mutate(undefined, {
-            onSuccess: (copy) => void navigate({ to: "/$org/checks/$checkId/edit", params: { org, checkId: copy.id } }),
+            onSuccess: (copy) =>
+              void navigate({ to: "/$org/$project/checks/$checkId/edit", params: { org, project, checkId: copy.id } }),
           })
         }
       >

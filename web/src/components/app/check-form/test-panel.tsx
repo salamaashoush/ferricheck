@@ -24,7 +24,6 @@ function fingerprint(values: CheckValues): string {
   return JSON.stringify([
     configOf(values),
     values.timeoutMs,
-    values.projectId,
     values.environmentId,
     tunnelOf(values),
     variablesOf(values.variables),
@@ -42,6 +41,7 @@ export type TestStatus = { running: boolean };
  */
 export function TestPanel({
   org,
+  project,
   values,
   runRef,
   onStatus,
@@ -49,6 +49,7 @@ export function TestPanel({
   onAddAssertion,
 }: {
   org: string;
+  project: string;
   values: CheckValues;
   runRef: RefObject<(() => void) | null>;
   onStatus: (status: TestStatus) => void;
@@ -56,7 +57,7 @@ export function TestPanel({
   onAddAssertion: (assertion: Assertion) => void;
 }) {
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
-  const environment = useQuery(environmentsQuery(org)).data?.find((e) => e.id === values.environmentId);
+  const environment = useQuery(environmentsQuery(org, project)).data?.find((e) => e.id === values.environmentId);
   const fallback = locations.find((l) => l.status === "online")?.id ?? locations[0]?.id;
   const [chosen, setChosen] = useState<string[]>(() =>
     values.locations.length > 0 ? values.locations : fallback ? [fallback] : [],
@@ -68,7 +69,7 @@ export function TestPanel({
 
   const statuses = useQueries({
     queries: trials.map((trial) => ({
-      ...watchedJobQuery(org, trial.id ?? ""),
+      ...watchedJobQuery(org, project, trial.id ?? ""),
       enabled: Boolean(trial.id),
       select: (job: { status: string; result?: { status: string } | null }) => ({
         job: job.status,
@@ -90,7 +91,6 @@ export function TestPanel({
     const body = {
       ...configOf(values),
       timeoutMs: values.timeoutMs,
-      projectId: values.projectId,
       environmentId: values.environmentId || null,
       tunnelId: tunnelOf(values),
       variables: variablesOf(values.variables),
@@ -100,8 +100,8 @@ export function TestPanel({
       targets.map(async (location): Promise<Trial> => {
         try {
           const created = await unwrap(
-            api.POST("/api/v1/orgs/{org}/checks/test", {
-              params: { path: { org } },
+            api.POST("/api/v1/orgs/{org}/projects/{project}/checks/test", {
+              params: { path: { org, project } },
               body: { ...body, locationId: location },
             }),
           );
@@ -118,7 +118,9 @@ export function TestPanel({
   const cancel = () =>
     Promise.all(
       queued.map((id) =>
-        api.POST("/api/v1/orgs/{org}/jobs/{id}/cancel", { params: { path: { org, id } } }).catch(() => undefined),
+        api
+          .POST("/api/v1/orgs/{org}/projects/{project}/jobs/{id}/cancel", { params: { path: { org, project, id } } })
+          .catch(() => undefined),
       ),
     );
 
@@ -242,6 +244,7 @@ export function TestPanel({
           {trial && (
             <TrialView
               org={org}
+              project={project}
               trial={trial}
               location={name(trial.location)}
               values={values}
@@ -257,6 +260,7 @@ export function TestPanel({
 
 function TrialView({
   org,
+  project,
   trial,
   location,
   values,
@@ -264,13 +268,14 @@ function TrialView({
   onAddAssertion,
 }: {
   org: string;
+  project: string;
   trial: Trial;
   location: string;
   values: CheckValues;
   tabbed: boolean;
   onAddAssertion: (assertion: Assertion) => void;
 }) {
-  const { data: job } = useQuery({ ...watchedJobQuery(org, trial.id ?? ""), enabled: Boolean(trial.id) });
+  const { data: job } = useQuery({ ...watchedJobQuery(org, project, trial.id ?? ""), enabled: Boolean(trial.id) });
   const report = job?.result ?? undefined;
   return (
     <div role={tabbed ? "tabpanel" : undefined} className="flex flex-col gap-3">
@@ -291,6 +296,7 @@ function TrialView({
       {report && trial.id && (
         <TrialResult
           org={org}
+          project={project}
           job={trial.id}
           report={report}
           kind={values.kind}

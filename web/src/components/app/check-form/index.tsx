@@ -10,7 +10,6 @@ import type { Schemas } from "#/api/client";
 import {
   environmentsQuery,
   locationsQuery,
-  projectsQuery,
   secretsQuery,
   tunnelsQuery,
   usageQuery,
@@ -80,27 +79,27 @@ function variableName(text: string) {
 }
 
 /**
- * The names a check in `projectId` and `environmentId` reads, as the
- * control plane resolves them: the organization's, its project's, and its
+ * The names a check in `environmentId` reads, as the control plane resolves
+ * them: the organization's shared values, its project's, and its
  * environment's.
  */
 function readableNames(
-  values: readonly { name: string; projectId?: string | null; environmentId?: string | null }[],
-  projectId: string,
+  shared: readonly { name: string }[],
+  project: readonly { name: string; environmentId?: string | null }[],
   environmentId: string,
 ): string[] {
-  const names = values
-    .filter(
-      (value) =>
-        !value.projectId ||
-        (value.projectId === projectId && (!value.environmentId || value.environmentId === environmentId)),
-    )
-    .map((value) => value.name);
+  const names = [
+    ...shared.map((value) => value.name),
+    ...project
+      .filter((value) => !value.environmentId || value.environmentId === environmentId)
+      .map((value) => value.name),
+  ];
   return [...new Set(names)].sort();
 }
 
 export function CheckForm({
   org,
+  project,
   initial,
   submitLabel,
   onSubmit,
@@ -111,6 +110,7 @@ export function CheckForm({
   recordAction,
 }: {
   org: string;
+  project: string;
   initial: CheckValues;
   submitLabel: string;
   onSubmit: (input: Schemas["CheckInput"]) => Promise<void>;
@@ -124,12 +124,12 @@ export function CheckForm({
   /** Offered beside a browser check's script: record one instead of writing it. */
   recordAction?: ReactNode;
 }) {
-  // Only the projects the caller may make checks in.
-  const projects = useSuspenseQuery(projectsQuery(org)).data.filter((p) => p.can.includes("checks.edit"));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
-  const secrets = useQuery(secretsQuery(org)).data;
-  const variables = useQuery(variablesQuery(org)).data;
-  const environments = useQuery(environmentsQuery(org)).data;
+  const sharedSecrets = useQuery(secretsQuery(org, null)).data;
+  const projectSecrets = useQuery(secretsQuery(org, project)).data;
+  const sharedVariables = useQuery(variablesQuery(org, null)).data;
+  const projectVariables = useQuery(variablesQuery(org, project)).data;
+  const environments = useQuery(environmentsQuery(org, project)).data;
   const limits = useQuery(usageQuery(org)).data?.limits;
   const minInterval = (kind: CheckKind) =>
     kind === "browser" || kind === "performance" || kind === "accessibility"
@@ -193,7 +193,6 @@ export function CheckForm({
     if (floor > 0 && form.getFieldValue("intervalSeconds") < floor) form.setFieldValue("intervalSeconds", floor);
   }, [floor, form]);
 
-  const projectId = useStore(form.store, (state) => state.values.projectId);
   const environmentId = useStore(form.store, (state) => state.values.environmentId);
   const ownNames = useStore(form.store, (state) =>
     state.values.variables
@@ -203,27 +202,22 @@ export function CheckForm({
   );
   const dirty = useStore(form.store, (state) => state.isDirty);
   const runnerLabels = useStore(form.store, (state) => labelsOf(state.values).join(","));
-  const projectTunnels = useQuery({ ...tunnelsQuery(org, projectId), enabled: Boolean(projectId) }).data?.filter(
-    (tunnel) => !tunnel.ephemeral,
-  );
-  const projectEnvironments = useMemo(
-    () => (environments ?? []).filter((e) => e.projectId === projectId),
-    [environments, projectId],
-  );
+  const projectTunnels = useQuery(tunnelsQuery(org, project)).data?.filter((tunnel) => !tunnel.ephemeral);
+  const projectEnvironments = environments ?? [];
   const secretNames = useMemo(
-    () => readableNames(secrets ?? [], projectId, environmentId),
-    [secrets, projectId, environmentId],
+    () => readableNames(sharedSecrets ?? [], projectSecrets ?? [], environmentId),
+    [sharedSecrets, projectSecrets, environmentId],
   );
   const names = useMemo(
     () =>
       [
         ...new Set([
           ...secretNames,
-          ...readableNames(variables ?? [], projectId, environmentId),
+          ...readableNames(sharedVariables ?? [], projectVariables ?? [], environmentId),
           ...(ownNames ? ownNames.split("\n") : []),
         ]),
       ].sort(),
-    [secretNames, variables, projectId, environmentId, ownNames],
+    [secretNames, sharedVariables, projectVariables, environmentId, ownNames],
   );
 
   const sections = [
@@ -292,39 +286,6 @@ export function CheckForm({
               {(field) => <field.TextField label="Name" placeholder="Checkout API" />}
             </form.AppField>
             <div className="grid gap-4 @xl:grid-cols-2">
-              {projects.length > 1 && (
-                <form.Field
-                  name="projectId"
-                  listeners={{
-                    onChange: () => {
-                      form.setFieldValue("environmentId", "");
-                      form.setFieldValue("tunnelId", "");
-                    },
-                  }}
-                >
-                  {(field) => (
-                    <Field>
-                      <FieldLabel>Project</FieldLabel>
-                      <Select value={field.state.value} onValueChange={field.handleChange}>
-                        <SelectTrigger aria-label="Project">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {projects.map((project) => (
-                            <SelectItem key={project.id} value={project.id}>
-                              {project.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <FieldDescription>
-                        Holds the variables and secrets, environments, browser files, CI access and alert routes its
-                        checks use.
-                      </FieldDescription>
-                    </Field>
-                  )}
-                </form.Field>
-              )}
               <form.Field name="environmentId">
                 {(field) => (
                   <Field>
@@ -382,6 +343,7 @@ export function CheckForm({
             <BrowserFields
               form={form}
               org={org}
+              project={project}
               variables={names}
               secretNames={secretNames}
               scriptExtensions={SCRIPT_INTELLIGENCE}
@@ -643,7 +605,7 @@ export function CheckForm({
                             <Link
                               to="/$org/settings/tunnels"
                               params={{ org }}
-                              search={{ project: projectId }}
+                              search={{ project }}
                               className="text-link hover:underline"
                             >
                               Tunnels
@@ -799,6 +761,7 @@ export function CheckForm({
             {(values) => (
               <TestPanel
                 org={org}
+                project={project}
                 values={values}
                 runRef={runTest}
                 onStatus={onTestStatus}

@@ -134,7 +134,6 @@ function visualOf(values: VisualValues): Schemas["VisualOptions"] | undefined {
 export type CheckValues = {
   kind: CheckKind;
   name: string;
-  projectId: string;
   /** Blank runs the check with its project's values alone. */
   environmentId: string;
   /** Blank connects straight from the locations. */
@@ -275,11 +274,10 @@ function emptyContext(): ContextValues {
 const CAPTURE: CapturePolicy = { trace: "on_failure", video: "never", screenshot: "on_failure", har: "never" };
 const TRACE_ONLY: CapturePolicy = { trace: "on_failure", video: "never", screenshot: "never", har: "never" };
 
-export function defaults(projectId: string, locations: string[]): CheckValues {
+export function defaults(locations: string[]): CheckValues {
   return {
     kind: "http",
     name: "",
-    projectId,
     environmentId: "",
     tunnelId: "",
     variables: [],
@@ -403,7 +401,7 @@ function contextValues(context: Schemas["BrowserContext"] | undefined): ContextV
 
 /** Seeds the form from a saved check. */
 export function fromCheck(check: Schemas["Check"]): CheckValues {
-  const base = defaults(check.projectId, check.locations);
+  const base = defaults(check.locations);
   const values: CheckValues = {
     ...base,
     kind: check.kind,
@@ -708,7 +706,6 @@ export function configOf(values: CheckValues): Schemas["CheckConfig"] {
 export function inputFrom(values: CheckValues, version?: number): Schemas["CheckInput"] {
   return {
     ...configOf(values),
-    projectId: values.projectId,
     environmentId: values.environmentId || null,
     tunnelId: tunnelOf(values),
     variables: variablesOf(values.variables),

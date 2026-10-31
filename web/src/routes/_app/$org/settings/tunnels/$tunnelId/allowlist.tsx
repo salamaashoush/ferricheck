@@ -4,7 +4,7 @@ import { projectsQuery, tunnelQuery } from "#/api/queries";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
 import { SettingsCard } from "#/components/app/settings";
-import { Allowlist } from "./-parts";
+import { Allowlist, useTunnelProject } from "./-parts";
 
 export const Route = createFileRoute("/_app/$org/settings/tunnels/$tunnelId/allowlist")({
   head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Tunnel", "Allowlist") }] }),
@@ -14,7 +14,8 @@ export const Route = createFileRoute("/_app/$org/settings/tunnels/$tunnelId/allo
 
 function AllowlistTab() {
   const { org, tunnelId } = Route.useParams();
-  const { data: tunnel } = useSuspenseQuery(tunnelQuery(org, tunnelId));
+  const project = useTunnelProject(org, tunnelId);
+  const { data: tunnel } = useSuspenseQuery(tunnelQuery(org, project, tunnelId));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const admin = projects.find((p) => p.id === tunnel.projectId)?.can.includes("tunnels.edit") ?? false;
   if (admin && !tunnel.closedAt) return <Allowlist org={org} tunnel={tunnel} />;

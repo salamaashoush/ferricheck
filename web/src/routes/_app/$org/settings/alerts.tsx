@@ -8,7 +8,7 @@ import type { Schemas } from "#/api/client";
 import {
   channelQuery,
   channelsQuery,
-  checksQuery,
+  reachableChecksQuery,
   deliveriesQuery,
   escalationPoliciesQuery,
   keys,
@@ -46,7 +46,7 @@ export const Route = createFileRoute("/_app/$org/settings/alerts")({
       context.queryClient.ensureQueryData(channelsQuery(params.org)),
       context.queryClient.ensureQueryData(routesQuery(params.org)),
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
-      context.queryClient.ensureQueryData(checksQuery(params.org)),
+      context.queryClient.ensureQueryData(reachableChecksQuery(params.org)),
       context.queryClient.ensureQueryData(escalationPoliciesQuery(params.org)),
     ]),
   staticData: { crumb: "Alerts" },
@@ -745,7 +745,7 @@ function RouteDialog({
 }) {
   const queryClient = useQueryClient();
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const { data: checks } = useSuspenseQuery(checksQuery(org));
+  const { data: checks } = useSuspenseQuery(reachableChecksQuery(org));
   const firstTarget = channels[0] ? `channel:${channels[0].id}` : policies[0] ? `policy:${policies[0].id}` : "";
   const form = useAppForm({
     defaultValues: {
@@ -928,7 +928,7 @@ function Alerts() {
   const { data: channels } = useSuspenseQuery(channelsQuery(org));
   const { data: routes } = useSuspenseQuery(routesQuery(org));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const { data: checks } = useSuspenseQuery(checksQuery(org));
+  const { data: checks } = useSuspenseQuery(reachableChecksQuery(org));
   const { data: policies } = useSuspenseQuery(escalationPoliciesQuery(org));
   const [deliveryChannel, setDeliveryChannel] = useState<string>();
   const deliveries = useInfiniteQuery(deliveriesQuery(org, deliveryChannel));

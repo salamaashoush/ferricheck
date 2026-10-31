@@ -51,7 +51,11 @@ function ChecksTab() {
             grow: true,
             cell: (check) => (
               <span className="flex min-w-0 items-center gap-2">
-                <Link to="/$org/checks/$checkId" params={{ org, checkId: check.id }} className={`truncate ${rowLink}`}>
+                <Link
+                  to="/$org/$project/checks/$checkId"
+                  params={{ org, project: check.projectSlug, checkId: check.id }}
+                  className={`truncate ${rowLink}`}
+                >
                   {check.name}
                 </Link>
                 {!check.enabled && <StatusBadge status="paused" className="shrink-0" />}

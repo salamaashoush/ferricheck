@@ -32,9 +32,9 @@ export const Route = createFileRoute("/_app/$org/settings/projects/$projectId/")
   loader: ({ context, params }) =>
     Promise.all([
       context.queryClient.ensureQueryData(projectAccessQuery(params.org, params.projectId)),
-      context.queryClient.ensureQueryData(variablesQuery(params.org)),
-      context.queryClient.ensureQueryData(secretsQuery(params.org)),
-      context.queryClient.ensureQueryData(environmentsQuery(params.org)),
+      context.queryClient.ensureQueryData(variablesQuery(params.org, params.projectId)),
+      context.queryClient.ensureQueryData(secretsQuery(params.org, params.projectId)),
+      context.queryClient.ensureQueryData(environmentsQuery(params.org, params.projectId)),
       context.queryClient.ensureQueryData(trustPoliciesQuery(params.org, params.projectId)),
       context.queryClient.ensureQueryData(visualSettingsQuery(params.org, params.projectId)),
     ]),
@@ -90,7 +90,13 @@ function AddEnvironmentDialog({
 }) {
   const [name, setName] = useState("");
   const create = useAction(
-    () => unwrap(api.POST("/api/v1/orgs/{org}/environments", { params: { path: { org } }, body: { projectId, name } })),
+    () =>
+      unwrap(
+        api.POST("/api/v1/orgs/{org}/projects/{project}/environments", {
+          params: { path: { org, project: projectId } },
+          body: { name },
+        }),
+      ),
     {
       success: (environment) => `Environment ${environment.name} created`,
       invalidates: [[...keys.org(org), "environments"]],
@@ -132,8 +138,8 @@ function RenameEnvironmentDialog({
   const rename = useAction(
     () =>
       unwrap(
-        api.PATCH("/api/v1/orgs/{org}/environments/{id}", {
-          params: { path: { org, id: environment.id } },
+        api.PATCH("/api/v1/orgs/{org}/projects/{project}/environments/{id}", {
+          params: { path: { org, project: environment.projectId, id: environment.id } },
           body: { name },
         }),
       ),
@@ -177,8 +183,8 @@ function EnvironmentCard({
   const remove = useAction(
     () =>
       unwrap(
-        api.DELETE("/api/v1/orgs/{org}/environments/{id}", {
-          params: { path: { org, id: environment.id } },
+        api.DELETE("/api/v1/orgs/{org}/projects/{project}/environments/{id}", {
+          params: { path: { org, project: environment.projectId, id: environment.id } },
         }),
       ),
     {
@@ -240,9 +246,9 @@ function EnvironmentCard({
 function ProjectSettings() {
   const { org, projectId } = Route.useParams();
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const { data: variables } = useSuspenseQuery(variablesQuery(org));
-  const { data: secrets } = useSuspenseQuery(secretsQuery(org));
-  const { data: environments } = useSuspenseQuery(environmentsQuery(org));
+  const { data: variables } = useSuspenseQuery(variablesQuery(org, projectId));
+  const { data: secrets } = useSuspenseQuery(secretsQuery(org, projectId));
+  const { data: environments } = useSuspenseQuery(environmentsQuery(org, projectId));
   const [adding, setAdding] = useState(false);
   const project = projects.find((p) => p.id === projectId);
   const admin = project?.can.includes("values.edit") ?? false;
@@ -254,10 +260,10 @@ function ProjectSettings() {
     <>
       <PageHeader
         title={project.name}
-        meta={[`${project.checks} ${project.checks === 1 ? "check" : "checks"}`, project.slug]}
+        meta={[`${project.counts.checks} ${project.counts.checks === 1 ? "check" : "checks"}`, project.slug]}
         actions={
           <Button variant="outline" asChild>
-            <Link to="/$org/settings/tunnels" params={{ org }} search={{ project: projectId }}>
+            <Link to="/$org/settings/tunnels" params={{ org }} search={{ project: project.slug }}>
               <Cable /> Tunnels
             </Link>
           </Button>

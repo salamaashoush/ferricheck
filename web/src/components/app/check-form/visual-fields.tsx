@@ -37,7 +37,7 @@ const POLICIES = [
  * screenshot gets unless its call sets its own.
  */
 export const VisualFields = withForm({
-  defaultValues: defaults("", []),
+  defaultValues: defaults([]),
   render: function VisualFields({ form }) {
     return (
       <FieldGroup>

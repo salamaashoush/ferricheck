@@ -1,5 +1,5 @@
 import { useStore } from "@tanstack/react-form";
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check as CheckIcon, ChevronsUpDown } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -263,8 +263,8 @@ const WhenFields = withForm({
 
 const ScopeFields = withForm({
   defaultValues: newWindow("UTC", 0),
-  props: { checks: [] as { id: string; name: string; tags: string[] }[] },
-  render: function ScopeFields({ form, checks }) {
+  props: { checks: [] as { id: string; name: string; tags: string[] }[], inProject: true },
+  render: function ScopeFields({ form, checks, inProject }) {
     const [search, setSearch] = useState("");
     const inUse = useMemo(() => [...new Set(checks.flatMap((check) => check.tags))].sort(), [checks]);
     const shown = checks.filter((check) => check.name.toLowerCase().includes(search.trim().toLowerCase()));
@@ -280,7 +280,7 @@ const ScopeFields = withForm({
                 onChange={field.handleChange}
                 items={[
                   { value: "all", label: "Every check" },
-                  { value: "some", label: "Some checks" },
+                  { value: "some", label: inProject ? "Some checks" : "Tagged checks" },
                 ]}
               />
             </Field>
@@ -291,7 +291,9 @@ const ScopeFields = withForm({
             if (scope === "all")
               return (
                 <p className="text-muted-foreground">
-                  Every check in the organization, including checks created during the window.
+                  {inProject
+                    ? "Every check in the project, including checks created during the window."
+                    : "Every check in every project, including checks created during the window."}
                 </p>
               );
             const wanted = new Set(tagList(tags));
@@ -314,55 +316,57 @@ const ScopeFields = withForm({
                     />
                   )}
                 </form.AppField>
-                <form.Field name="checkIds">
-                  {(field) => (
-                    <FieldSet>
-                      <FieldLegend variant="label">Checks</FieldLegend>
-                      <SearchField
-                        value={search}
-                        onChange={setSearch}
-                        placeholder="Find a check"
-                        label="Find a check"
-                      />
-                      <ScrollArea className="h-48 rounded-md border">
-                        <div className="flex flex-col p-1">
-                          {shown.length === 0 && (
-                            <p className="px-2 py-1.5 text-muted-foreground">No checks match “{search}”.</p>
-                          )}
-                          {shown.map((check) => (
-                            <label
-                              key={check.id}
-                              className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 hover:bg-accent"
-                            >
-                              <Checkbox
-                                checked={field.state.value.includes(check.id)}
-                                onCheckedChange={(on) =>
-                                  field.handleChange(
-                                    on
-                                      ? [...field.state.value, check.id]
-                                      : field.state.value.filter((id) => id !== check.id),
-                                  )
-                                }
-                              />
-                              <span className="min-w-0 flex-1 truncate">{check.name}</span>
-                              {check.tags.length > 0 && (
-                                <span className="truncate type-meta text-faint">{check.tags.join(", ")}</span>
-                              )}
-                            </label>
-                          ))}
-                        </div>
-                      </ScrollArea>
-                      {field.state.meta.errors.length > 0 ? (
-                        <Errors meta={field.state.meta} />
-                      ) : (
-                        <FieldDescription>
-                          {covered === 1 ? "Covers 1 check now" : `Covers ${covered} checks now`}: the ones ticked here
-                          and the ones carrying a tag above.
-                        </FieldDescription>
-                      )}
-                    </FieldSet>
-                  )}
-                </form.Field>
+                {inProject && (
+                  <form.Field name="checkIds">
+                    {(field) => (
+                      <FieldSet>
+                        <FieldLegend variant="label">Checks</FieldLegend>
+                        <SearchField
+                          value={search}
+                          onChange={setSearch}
+                          placeholder="Find a check"
+                          label="Find a check"
+                        />
+                        <ScrollArea className="h-48 rounded-md border">
+                          <div className="flex flex-col p-1">
+                            {shown.length === 0 && (
+                              <p className="px-2 py-1.5 text-muted-foreground">No checks match “{search}”.</p>
+                            )}
+                            {shown.map((check) => (
+                              <label
+                                key={check.id}
+                                className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 hover:bg-accent"
+                              >
+                                <Checkbox
+                                  checked={field.state.value.includes(check.id)}
+                                  onCheckedChange={(on) =>
+                                    field.handleChange(
+                                      on
+                                        ? [...field.state.value, check.id]
+                                        : field.state.value.filter((id) => id !== check.id),
+                                    )
+                                  }
+                                />
+                                <span className="min-w-0 flex-1 truncate">{check.name}</span>
+                                {check.tags.length > 0 && (
+                                  <span className="truncate type-meta text-faint">{check.tags.join(", ")}</span>
+                                )}
+                              </label>
+                            ))}
+                          </div>
+                        </ScrollArea>
+                        {field.state.meta.errors.length > 0 ? (
+                          <Errors meta={field.state.meta} />
+                        ) : (
+                          <FieldDescription>
+                            {covered === 1 ? "Covers 1 check now" : `Covers ${covered} checks now`}: the ones ticked
+                            here and the ones carrying a tag above.
+                          </FieldDescription>
+                        )}
+                      </FieldSet>
+                    )}
+                  </form.Field>
+                )}
               </>
             );
           }}
@@ -378,19 +382,22 @@ const ScopeFields = withForm({
  */
 export function MaintenanceForm({
   org,
+  project,
   initial,
   window,
   onSaved,
   onCancel,
 }: {
   org: string;
+  /** The project whose window this is; null for an organization-wide one, which picks checks by tag. */
+  project: string | null;
   initial: WindowValues;
   window?: Schemas["Window"];
   onSaved: (saved: Schemas["Window"]) => void;
   onCancel?: () => void;
 }) {
   const queryClient = useQueryClient();
-  const { data: checks } = useSuspenseQuery(checksQuery(org));
+  const checks = useQuery({ ...checksQuery(org, project ?? ""), enabled: Boolean(project) });
   const [error, setError] = useState<string>();
   const saved = useRef(false);
   const [start] = useState(initial);
@@ -405,7 +412,11 @@ export function MaintenanceForm({
       if (!value.endsAt) local.push(["endsAt", "Pick when it ends."]);
       else if (value.startsAt && value.endsAt <= value.startsAt) local.push(["endsAt", "End after the start."]);
       if (value.scope === "some" && value.checkIds.length === 0 && tagList(value.tags).length === 0)
-        local.push(["checkIds", "Tick checks or enter tags, or cover every check."]);
+        local.push(
+          project
+            ? ["checkIds", "Tick checks or enter tags, or cover every check."]
+            : ["tags", "Enter tags, or cover every check."],
+        );
       if (local.length > 0) {
         for (const [name, message] of local) showServerError(form, name, message);
         return;
@@ -414,9 +425,19 @@ export function MaintenanceForm({
         saved.current = true;
         const body = inputFrom(value);
         const result = await unwrap(
-          window
-            ? api.PUT("/api/v1/orgs/{org}/maintenance/{id}", { params: { path: { org, id: window.id } }, body })
-            : api.POST("/api/v1/orgs/{org}/maintenance", { params: { path: { org } }, body }),
+          project
+            ? window
+              ? api.PUT("/api/v1/orgs/{org}/projects/{project}/maintenance/{id}", {
+                  params: { path: { org, project, id: window.id } },
+                  body,
+                })
+              : api.POST("/api/v1/orgs/{org}/projects/{project}/maintenance", {
+                  params: { path: { org, project } },
+                  body,
+                })
+            : window
+              ? api.PUT("/api/v1/orgs/{org}/maintenance/{id}", { params: { path: { org, id: window.id } }, body })
+              : api.POST("/api/v1/orgs/{org}/maintenance", { params: { path: { org } }, body }),
         );
         await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "maintenance"] });
         onSaved(result);
@@ -456,7 +477,7 @@ export function MaintenanceForm({
         <WhenFields form={form} />
       </FormSection>
       <FormSection title="Checks" description="Which checks keep running without alerting anyone.">
-        <ScopeFields form={form} checks={checks} />
+        <ScopeFields form={form} checks={checks.data ?? []} inProject={project !== null} />
       </FormSection>
       {alert && <div className="mt-6">{alert}</div>}
       <ActionBar dirty={dirty}>

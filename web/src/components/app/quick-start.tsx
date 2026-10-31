@@ -4,7 +4,7 @@ import { useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage, unwrap } from "#/api/client";
-import { keys, locationsQuery, projectsQuery } from "#/api/queries";
+import { keys, locationsQuery } from "#/api/queries";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { Checkbox } from "#/components/ui/checkbox";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "#/components/ui/input-group";
@@ -14,11 +14,9 @@ import { Spinner } from "#/components/ui/spinner";
  * One field from nothing to monitored: an uptime check on the URL every
  * five minutes, and (optionally) a Web Vitals check every hour.
  */
-export function QuickStart({ org }: { org: string }) {
+export function QuickStart({ org, project }: { org: string; project: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  // Only the projects the caller may make checks in.
-  const projects = useSuspenseQuery(projectsQuery(org)).data.filter((p) => p.can.includes("checks.edit"));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
   const [url, setUrl] = useState("");
   const [vitals, setVitals] = useState(true);
@@ -41,17 +39,17 @@ export function QuickStart({ org }: { org: string }) {
     }
     setBusy(true);
     try {
-      const common = { projectId: projects[0]!.id, locations: [location.id], enabled: true };
+      const common = { locations: [location.id], enabled: true };
       const uptime = await unwrap(
-        api.POST("/api/v1/orgs/{org}/checks", {
-          params: { path: { org } },
+        api.POST("/api/v1/orgs/{org}/projects/{project}/checks", {
+          params: { path: { org, project } },
           body: { ...common, name: target.host, kind: "http", config: { url: target.href }, intervalSeconds: 300 },
         }),
       );
       if (vitals) {
         await unwrap(
-          api.POST("/api/v1/orgs/{org}/checks", {
-            params: { path: { org } },
+          api.POST("/api/v1/orgs/{org}/projects/{project}/checks", {
+            params: { path: { org, project } },
             body: {
               ...common,
               name: `${target.host} speed`,
@@ -66,7 +64,7 @@ export function QuickStart({ org }: { org: string }) {
         );
       }
       await queryClient.invalidateQueries({ queryKey: keys.org(org) });
-      await navigate({ to: "/$org/checks/$checkId", params: { org, checkId: uptime.id } });
+      await navigate({ to: "/$org/$project/checks/$checkId", params: { org, project, checkId: uptime.id } });
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {

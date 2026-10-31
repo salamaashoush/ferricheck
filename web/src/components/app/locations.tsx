@@ -288,8 +288,8 @@ export function LocationMenu({ org, location }: { org: string; location: Locatio
                 <li key={check.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
                   <span className="truncate font-medium">{check.name}</span>
                   <Link
-                    to="/$org/checks/$checkId/edit"
-                    params={{ org, checkId: check.id }}
+                    to="/$org/$project/checks/$checkId/edit"
+                    params={{ org, project: check.projectSlug, checkId: check.id }}
                     className="shrink-0 text-link hover:underline"
                   >
                     Edit locations

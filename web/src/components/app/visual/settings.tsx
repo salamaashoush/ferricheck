@@ -48,8 +48,8 @@ export function VisualSettingsSection({ org, projectId, admin }: { org: string; 
   const save = useAction(
     () =>
       unwrap(
-        api.PUT("/api/v1/orgs/{org}/projects/{id}/visual", {
-          params: { path: { org, id: projectId } },
+        api.PUT("/api/v1/orgs/{org}/projects/{project}/visual/settings", {
+          params: { path: { org, project: projectId } },
           body: { ...settings, branch: settings.branch.trim() },
         }),
       ),

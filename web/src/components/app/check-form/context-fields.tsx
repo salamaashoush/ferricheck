@@ -166,11 +166,10 @@ const GROUPS = {
  * page may do without asking, and how its traffic travels.
  */
 export const ContextFields = withForm({
-  defaultValues: defaults("", []),
-  props: { org: "" },
-  render: function ContextFields({ form, org }) {
+  defaultValues: defaults([]),
+  props: { org: "", project: "" },
+  render: function ContextFields({ form, org, project }) {
     const zones = useMemo(timeZones, []);
-    const projectId = useStore(form.store, (state) => state.values.projectId);
     const browsers = useStore(form.store, (state) => state.values.browser.browsers);
     const context = useStore(form.store, (state) => state.values.browser.context);
     const traceHosts = useStore(form.store, (state) => state.values.browser.traceHosts.length);
@@ -184,7 +183,7 @@ export const ContextFields = withForm({
         network: group(GROUPS.network) || failing("browser.traceHosts"),
       };
     });
-    const { data: files = [] } = useQuery({ ...browserFilesQuery(org, projectId), enabled: Boolean(org && projectId) });
+    const { data: files = [] } = useQuery({ ...browserFilesQuery(org, project), enabled: Boolean(org && project) });
     const states = files.filter((file) => file.kind === "storage_state");
     const archives = files.filter((file) => file.kind === "har");
     const on = (browser: BrowserName) => browsers.includes(browser);

@@ -5,11 +5,11 @@ import { requireApiTarget } from "./api-target";
 // WebSocket, so a session's sockets are relayed here instead, one
 // connection to the control plane per client:
 //
-// - /sockets/recordings/{org}/{id} and /sockets/sessions/{org}/{id}: the
-//   live view, carrying the browser's session cookie and origin, which the
-//   control plane checks;
-// - /sockets/sessions/{org}/{id}/cdp: a session's DevTools endpoint, for a
-//   CDP client with a connect URL's token or an API key.
+// - /sockets/recordings/{org}/{project}/{id} and
+//   /sockets/sessions/{org}/{project}/{id}: the live view, carrying the
+//   browser's session cookie and origin, which the control plane checks;
+// - /sockets/sessions/{org}/{project}/{id}/cdp: a session's DevTools
+//   endpoint, for a CDP client with a connect URL's token or an API key.
 /** Past this much unsent to a slow browser, live view frames are dropped rather than queued. */
 const MAX_BUFFERED = 1024 * 1024;
 /** A CDP client this far behind is let go: its messages may not be dropped, and nothing queues without bound. */
@@ -27,14 +27,15 @@ const reserved = (code: number) => code === 1005 || code === 1006 || code === 10
 
 /** The control plane's socket for a path this server relays. */
 function target(url: URL): { path: string; cdp: boolean } | undefined {
-  const [kind = "", org = "", id = "", endpoint] = url.pathname.split("/").slice(2);
+  const [kind = "", org = "", project = "", id = "", endpoint] = url.pathname.split("/").slice(2);
   const segment = (value: string) => encodeURIComponent(value);
+  const base = `/api/v1/orgs/${segment(org)}/projects/${segment(project)}`;
   if (kind === "recordings" && endpoint === undefined)
-    return { path: `/api/v1/orgs/${segment(org)}/recordings/${segment(id)}/socket`, cdp: false };
+    return { path: `${base}/recordings/${segment(id)}/socket`, cdp: false };
   if (kind === "sessions" && endpoint === undefined)
-    return { path: `/api/v1/orgs/${segment(org)}/sessions/${segment(id)}/socket`, cdp: false };
+    return { path: `${base}/sessions/${segment(id)}/socket`, cdp: false };
   if (kind === "sessions" && endpoint === "cdp")
-    return { path: `/api/v1/orgs/${segment(org)}/sessions/${segment(id)}/cdp${url.search}`, cdp: true };
+    return { path: `${base}/sessions/${segment(id)}/cdp${url.search}`, cdp: true };
   return undefined;
 }
 

@@ -771,46 +771,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/batches": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Queues one run per selected check and location; poll the batch for the
-         *     outcome.
-         */
-        post: operations["runs_create_batch"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/batches/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * The batch's verdict so far. With `waitSeconds` the answer waits until
-         *     every run has settled.
-         */
-        get: operations["runs_get_batch"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/orgs/{org}/billing/checkout": {
         parameters: {
             query?: never;
@@ -882,46 +842,6 @@ export interface paths {
          */
         post: operations["suites_missing_blobs"];
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/browser-files": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["browser_files_list"];
-        put?: never;
-        post: operations["browser_files_create"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/browser-files/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Replaces a file's content: a storage state signed in again, an archive
-         *     recorded afresh. Checks naming it read the new one from their next run.
-         */
-        put: operations["browser_files_update"];
-        post?: never;
-        /**
-         * Refused while a check names the file, as an environment a check targets
-         *     is: the check's next run would otherwise start without it.
-         */
-        delete: operations["browser_files_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1000,233 +920,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/checks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["checks_list"];
-        put?: never;
-        post: operations["checks_create"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/checks/bulk": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * One action over many checks, in one transaction: all of them or none.
-         *     With an API key, `delete` and a `pause` of more than ten checks first
-         *     answer 428 with the checks they would change and a confirmation token.
-         */
-        post: operations["checks_bulk"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/checks/test": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Runs a definition once without saving it; poll the job for its result. */
-        post: operations["checks_test_config"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/checks/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["checks_get_check"];
-        put: operations["checks_update"];
-        post?: never;
-        delete: operations["checks_delete"];
-        options?: never;
-        head?: never;
-        /** Changes some of a check's fields, validated as a full update would be. */
-        patch: operations["checks_patch"];
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/checks/{id}/duplicate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** A paused copy of the check, to change without touching the original. */
-        post: operations["checks_duplicate"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/checks/{id}/metrics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * What a browser check's script recorded with `check.metric`, every
-         *     location together, from the hourly rollup.
-         */
-        get: operations["checks_check_metrics"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/checks/{id}/mute": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Silences notifications; the check keeps running and recording. */
-        post: operations["checks_mute"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/checks/{id}/run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["checks_run_now"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/checks/{id}/runs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["runs_check_runs"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/checks/{id}/stats": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["checks_check_stats"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/checks/{id}/tests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * The tests of a browser check's script, each with its flake rate and
-         *     duration over the check's latest 50 runs.
-         */
-        get: operations["checks_check_tests"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/checks/{id}/versions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The check's saved definitions, newest first. */
-        get: operations["checks_versions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/checks/{id}/vitals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Web Vitals from each performance run in the window, oldest first. */
-        get: operations["checks_vitals"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/orgs/{org}/data-controls": {
         parameters: {
             query?: never;
@@ -1265,27 +958,6 @@ export interface paths {
         get: operations["organizations_export"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/deploy": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Syncs the project to the declaration. With an API key, a deploy that
-         *     would delete checks first answers 428 with the plan and a confirmation
-         *     token, and changes nothing.
-         */
-        post: operations["checks_deploy"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1345,98 +1017,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/drafts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["drafts_list"];
-        put?: never;
-        post: operations["drafts_create"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/drafts/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["drafts_get_draft"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/drafts/{id}/retry": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Starts a failed draft again from its page, with a fresh set of attempts,
-         *     at the location and in the browser it first ran in.
-         */
-        post: operations["drafts_retry"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/environments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["environments_list"];
-        put?: never;
-        post: operations["environments_create"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/environments/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Deletes the environment with its variables and secrets. One that checks
-         *     still run in is refused: they would quietly lose its values.
-         */
-        delete: operations["environments_delete"];
-        options?: never;
-        head?: never;
-        /**
-         * Renames the environment. A declaration that deploys to it by its old
-         *     name creates a new one, so rename it there too.
-         */
-        patch: operations["environments_update"];
-        trace?: never;
-    };
     "/api/v1/orgs/{org}/escalation-policies": {
         parameters: {
             query?: never;
@@ -1468,29 +1048,6 @@ export interface paths {
         put: operations["alerting_update_policy"];
         post?: never;
         delete: operations["alerting_delete_policy"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * A project's checks in one environment exactly as `deploy` takes them,
-         *     with the project's variables and every environment's, so what was built
-         *     in the web app can move into a repository. Exporting hands those checks
-         *     to code: a check without a key gets one derived from its name, and from
-         *     then on a deploy that leaves it out deletes it.
-         */
-        post: operations["checks_export"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1539,86 +1096,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["incidents_list"];
-        put?: never;
         /**
-         * Opens an incident by hand, for a problem no check caught or one a check
-         *     is about to. It alerts like any other and stays open until resolved.
+         * The incidents of every project the caller reaches, for whoever is on
+         *     call across them.
          */
-        post: operations["incidents_create"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/incidents/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["incidents_get_incident"];
+        get: operations["incidents_inbox"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Changes the title, severity or assignee; each change lands on the timeline. */
-        patch: operations["incidents_update"];
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/incidents/{id}/acknowledge": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Tells everyone (and `PagerDuty`) that someone is on it, and stops the
-         *     escalation and reminders.
-         */
-        post: operations["incidents_acknowledge"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/incidents/{id}/comments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["incidents_comment"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/incidents/{id}/resolve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Closes the incident by hand. If the check is still failing, its next
-         *     failure opens a new one.
-         */
-        post: operations["incidents_resolve"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1652,97 +1136,6 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["organizations_revoke_invitation"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/jobs/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * A job's state. With `waitSeconds` the answer waits until the job is done
-         *     or cancelled, so a client waiting on a test need not poll.
-         */
-        get: operations["jobs_get_job"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/jobs/{id}/artifacts/{name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** An artifact a test recorded. Answers byte ranges, so a video seeks. */
-        get: operations["jobs_artifact"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/jobs/{id}/artifacts/{name}/entries/{entry}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One file inside a test's trace: a film-strip frame or a response body. */
-        get: operations["jobs_artifact_entry"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/jobs/{id}/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Withdraws a test no runner has picked up yet. One already running
-         *     finishes; its result is still recorded.
-         */
-        post: operations["jobs_cancel"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/jobs/{id}/network": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A test's requests, console and film strip. */
-        get: operations["jobs_network"];
-        put?: never;
-        post?: never;
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1929,6 +1322,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** The organization's own windows, covering every project. */
         get: operations["maintenance_list"];
         put?: never;
         post: operations["maintenance_create"];
@@ -2092,6 +1486,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /**
+         * Checks, runs and incidents across the projects the caller reaches, or
+         *     in one of them.
+         */
         get: operations["checks_overview"];
         put?: never;
         post?: never;
@@ -2119,7 +1517,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/projects/{id}": {
+    "/api/v1/orgs/{org}/projects/{project}": {
         parameters: {
             query?: never;
             header?: never;
@@ -2136,7 +1534,7 @@ export interface paths {
         patch: operations["projects_update"];
         trace?: never;
     };
-    "/api/v1/orgs/{org}/projects/{id}/api-keys": {
+    "/api/v1/orgs/{org}/projects/{project}/api-keys": {
         parameters: {
             query?: never;
             header?: never;
@@ -2156,7 +1554,687 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/projects/{id}/members": {
+    "/api/v1/orgs/{org}/projects/{project}/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's log, the entries about this project only. */
+        get: operations["audit_list_project"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queues one run per selected check and location; poll the batch for the
+         *     outcome.
+         */
+        post: operations["runs_create_batch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/batches/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The batch's verdict so far. With `waitSeconds` the answer waits until
+         *     every run has settled.
+         */
+        get: operations["runs_get_batch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/browser-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["browser_files_list"];
+        put?: never;
+        post: operations["browser_files_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/browser-files/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replaces a file's content: a storage state signed in again, an archive
+         *     recorded afresh. Checks naming it read the new one from their next run.
+         */
+        put: operations["browser_files_update"];
+        post?: never;
+        /**
+         * Refused while a check names the file, as an environment a check targets
+         *     is: the check's next run would otherwise start without it.
+         */
+        delete: operations["browser_files_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["checks_list"];
+        put?: never;
+        post: operations["checks_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/checks/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * One action over many checks, in one transaction: all of them or none.
+         *     With an API key, `delete` and a `pause` of more than ten checks first
+         *     answer 428 with the checks they would change and a confirmation token.
+         */
+        post: operations["checks_bulk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/checks/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Runs a definition once without saving it; poll the job for its result. */
+        post: operations["checks_test_config"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["checks_get_check"];
+        put: operations["checks_update"];
+        post?: never;
+        delete: operations["checks_delete"];
+        options?: never;
+        head?: never;
+        /** Changes some of a check's fields, validated as a full update would be. */
+        patch: operations["checks_patch"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A paused copy of the check, to change without touching the original. */
+        post: operations["checks_duplicate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a browser check's script recorded with `check.metric`, every
+         *     location together, from the hourly rollup.
+         */
+        get: operations["checks_check_metrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/mute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Silences notifications; the check keeps running and recording. */
+        post: operations["checks_mute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["checks_run_now"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["runs_check_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["checks_check_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tests of a browser check's script, each with its flake rate and
+         *     duration over the check's latest 50 runs.
+         */
+        get: operations["checks_check_tests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The check's saved definitions, newest first. */
+        get: operations["checks_versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/vitals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Web Vitals from each performance run in the window, oldest first. */
+        get: operations["checks_vitals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/deploy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Syncs the project to the declaration. With an API key, a deploy that
+         *     would delete checks first answers 428 with the plan and a confirmation
+         *     token, and changes nothing.
+         */
+        post: operations["checks_deploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["drafts_list"];
+        put?: never;
+        post: operations["drafts_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/drafts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["drafts_get_draft"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/drafts/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Starts a failed draft again from its page, with a fresh set of attempts,
+         *     at the location and in the browser it first ran in.
+         */
+        post: operations["drafts_retry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/environments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["environments_list"];
+        put?: never;
+        post: operations["environments_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/environments/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Deletes the environment with its variables and secrets. One that checks
+         *     still run in is refused: they would quietly lose its values.
+         */
+        delete: operations["environments_delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Renames the environment. A declaration that deploys to it by its old
+         *     name creates a new one, so rename it there too.
+         */
+        patch: operations["environments_update"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A project's checks in one environment exactly as `deploy` takes them,
+         *     with the project's variables and every environment's, so what was built
+         *     in the web app can move into a repository. Exporting hands those checks
+         *     to code: a check without a key gets one derived from its name, and from
+         *     then on a deploy that leaves it out deletes it.
+         */
+        post: operations["checks_export"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/incidents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project's incidents, newest first. */
+        get: operations["incidents_list"];
+        put?: never;
+        /**
+         * Opens an incident by hand, for a problem no check caught or one a check
+         *     is about to. It alerts like any other and stays open until resolved.
+         */
+        post: operations["incidents_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["incidents_get_incident"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Changes the title, severity or assignee; each change lands on the timeline. */
+        patch: operations["incidents_update"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Tells everyone (and `PagerDuty`) that someone is on it, and stops the
+         *     escalation and reminders.
+         */
+        post: operations["incidents_acknowledge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["incidents_comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Closes the incident by hand. If the check is still failing, its next
+         *     failure opens a new one.
+         */
+        post: operations["incidents_resolve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/jobs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A job's state. With `waitSeconds` the answer waits until the job is done
+         *     or cancelled, so a client waiting on a test need not poll.
+         */
+        get: operations["jobs_get_job"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/jobs/{id}/artifacts/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An artifact a test recorded. Answers byte ranges, so a video seeks. */
+        get: operations["jobs_artifact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/jobs/{id}/artifacts/{name}/entries/{entry}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One file inside a test's trace: a film-strip frame or a response body. */
+        get: operations["jobs_artifact_entry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/jobs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraws a test no runner has picked up yet. One already running
+         *     finishes; its result is still recorded.
+         */
+        post: operations["jobs_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/jobs/{id}/network": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A test's requests, console and film strip. */
+        get: operations["jobs_network"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project's windows, then the organization's, which cover it too. */
+        get: operations["maintenance_list_project"];
+        put?: never;
+        /** A window of the project, covering the project's checks it names. */
+        post: operations["maintenance_create_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/maintenance/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One of the project's windows. */
+        get: operations["maintenance_get_project_window"];
+        put: operations["maintenance_update_project"];
+        post?: never;
+        delete: operations["maintenance_delete_project"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/members": {
         parameters: {
             query?: never;
             header?: never;
@@ -2177,7 +2255,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/projects/{id}/members/{member}": {
+    "/api/v1/orgs/{org}/projects/{project}/members/{member}": {
         parameters: {
             query?: never;
             header?: never;
@@ -2193,68 +2271,14 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/projects/{id}/trust-policies": {
+    "/api/v1/orgs/{org}/projects/{project}/recordings": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get: operations["projects_list_trust_policies"];
-        put?: never;
-        post: operations["projects_create_trust_policy"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/projects/{id}/trust-policies/{policy}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["projects_update_trust_policy"];
-        post?: never;
-        /** Deletes the policy and revokes every token exchanged under it. */
-        delete: operations["projects_delete_trust_policy"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/projects/{id}/visual": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["projects_get_settings"];
-        /**
-         * Where a project keeps its baselines, its default branch, and what a
-         *     screenshot with no baseline does. Switching to managed baselines starts
-         *     with none: each screenshot is new until approved.
-         */
-        put: operations["projects_put_settings"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/recordings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Recent recordings, newest first. */
+        /** The project's recent recordings, newest first. */
         get: operations["recordings_list"];
         put?: never;
         /**
@@ -2270,7 +2294,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/recordings/{id}": {
+    "/api/v1/orgs/{org}/projects/{project}/recordings/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -2286,7 +2310,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/recordings/{id}/cancel": {
+    "/api/v1/orgs/{org}/projects/{project}/recordings/{id}/cancel": {
         parameters: {
             query?: never;
             header?: never;
@@ -2303,7 +2327,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/recordings/{id}/socket": {
+    "/api/v1/orgs/{org}/projects/{project}/recordings/{id}/socket": {
         parameters: {
             query?: never;
             header?: never;
@@ -2325,7 +2349,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/recordings/{id}/stop": {
+    "/api/v1/orgs/{org}/projects/{project}/recordings/{id}/stop": {
         parameters: {
             query?: never;
             header?: never;
@@ -2340,6 +2364,856 @@ export interface paths {
          *     runner has started yet is cancelled instead.
          */
         post: operations["recordings_stop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project's recent runs, newest first. */
+        get: operations["runs_list_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["runs_get_run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/runs/{id}/artifacts/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Streams an artifact (trace, video, screenshot, network log) recorded with
+         *     a run. Answers byte ranges, so a video seeks.
+         */
+        get: operations["runs_artifact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/runs/{id}/artifacts/{name}/entries/{entry}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One file inside a run's trace: a film-strip frame or a response body. */
+        get: operations["runs_artifact_entry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/runs/{id}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["runs_run_context"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/runs/{id}/diagnose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Asks the model what went wrong with a failed run. Cached on the run. */
+        post: operations["runs_diagnose"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/runs/{id}/network": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The run's requests, console and film strip, kept beside the run. */
+        get: operations["runs_network"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/runs/{id}/tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A browser check run's tests, each with its attempts across the run's
+         *     retry chain and the files kept for each. Empty for other kinds and for
+         *     runs recorded before tests were.
+         */
+        get: operations["runs_run_tests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project's secrets and its environments', names only. */
+        get: operations["secrets_list_project"];
+        put?: never;
+        post: operations["secrets_create_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/secrets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["secrets_update_project"];
+        post?: never;
+        delete: operations["secrets_delete_project"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project's recent sessions, newest first, recordings among them. */
+        get: operations["sessions_list"];
+        put?: never;
+        /**
+         * Opens a session: a runner at the location starts the browser, and the
+         *     session's endpoint drives it. Refused with 429 when the plan's quota of
+         *     open sessions is reached or no runner there can start it within a few
+         *     seconds; a `cdp` or `mcp` session comes with a connect URL.
+         */
+        post: operations["sessions_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A session; with `waitSeconds`, held until it has started or ended. */
+        get: operations["sessions_get_session"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/cdp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A `cdp` session's `DevTools` endpoint: a WebSocket a CDP client
+         *     (`connectOverCDP`, `ferridriver test --connect`) dials, relayed message
+         *     for message to the browser. Takes the token of a connect URL as
+         *     `?token=`, an API key or an MCP client's access token with
+         *     `sessions:run`. A session not started yet is waited for.
+         */
+        get: operations["sessions_cdp"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A fresh connect URL for a `cdp` or `mcp` session: its endpoint's address
+         *     with a token for that endpoint alone, for clients that cannot send an
+         *     `Authorization` header.
+         */
+        post: operations["sessions_connect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ends a session: the runner closes the browser (a recording reports its
+         *     spec first). One no runner has started yet is cancelled instead.
+         */
+        post: operations["sessions_end"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/keepalive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keeps a session from ending idle while nothing is connected to it, for
+         *     a client between connections (`ferricheck session open` does it while it
+         *     runs).
+         */
+        post: operations["sessions_keepalive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The MCP endpoint's event stream for messages the server starts. */
+        get: operations["sessions_mcp_get"];
+        put?: never;
+        /**
+         * An `mcp` session's MCP endpoint (streamable HTTP): each request is
+         *     relayed to ferridriver's MCP server for the session's browser, its
+         *     answer streamed back. Takes the token of a connect URL as `?token=`, an
+         *     API key or an MCP client's access token with `sessions:run`.
+         */
+        post: operations["sessions_mcp_post"];
+        /** Ends the client's MCP session on the server; the browser session stays. */
+        delete: operations["sessions_mcp_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/socket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A session's live view: binary messages are screencast frames (an 8-byte
+         *     header holding the viewport's width and height as big-endian `u32`s,
+         *     then a JPEG), text messages are `RecorderUpdate`s. Whoever started the
+         *     session, or a project admin, takes control by sending
+         *     `RecorderCommand`s as text; anyone else in the project watches.
+         */
+        get: operations["sessions_socket"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project's recent suite runs, newest first. */
+        get: operations["suites_list_suite_runs"];
+        put?: never;
+        /**
+         * Starts a suite run: its tests are grouped into units that the pool's
+         *     workers take as they free up. A CI build and attempt that already has a
+         *     run gets it back (`200`), so a retried step does not run the suite twice.
+         */
+        post: operations["suites_create_suite_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A suite run with its units. With `waitSeconds` the answer waits until
+         *     the run has a verdict.
+         */
+        get: operations["suites_get_suite_run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stops a run: no more units are handed out, and the workers running its
+         *     units are told to stop at once.
+         */
+        post: operations["suites_cancel_suite_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Results as they are recorded, oldest first, for following a run live. */
+        get: operations["suites_suite_run_results"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/results/{result}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One attempt with its steps. */
+        get: operations["suites_suite_result"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/results/{result}/artifacts/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A trace, video, screenshot or error context of one attempt. Answers byte
+         *     ranges, so a video seeks.
+         */
+        get: operations["suites_result_artifact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every test of a run with its attempts, folded into how it ended. */
+        get: operations["suites_suite_run_tests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/units/{unit}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A unit's ferridriver events as JSON Lines in the blob schema, step
+         *     events left out: `ferridriver merge-reports` reads them to build the
+         *     run's `JUnit`, JSON or blob report.
+         */
+        get: operations["suites_unit_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/tests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A test's history across runs: how each ended, how long it took, and how
+         *     often it was flaky. A browser check's tests read the same way, each of
+         *     its retry chains one run.
+         */
+        get: operations["suites_get_test"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/trust-policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["projects_list_trust_policies"];
+        put?: never;
+        post: operations["projects_create_trust_policy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/trust-policies/{policy}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["projects_update_trust_policy"];
+        post?: never;
+        /** Deletes the policy and revokes every token exchanged under it. */
+        delete: operations["projects_delete_trust_policy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/tunnels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project's tunnels, with the agents connected to each. */
+        get: operations["tunnels_list"];
+        put?: never;
+        /** Creates a tunnel and its token, which is shown once. */
+        post: operations["tunnels_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/tunnels/ephemeral": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Opens an ephemeral tunnel for one run, as `ferricheck run --tunnel`
+         *     does: scoped to what the run's tests reach, its token shown once, and
+         *     closed when the run ends. Refused with 429 when the plan's tunnels are
+         *     all connected.
+         */
+        post: operations["tunnels_create_ephemeral"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/tunnels/ephemeral/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Closes an ephemeral tunnel, as `ferricheck run --tunnel` does when its
+         *     run ends: its agents are dropped and its token is gone, and its streams
+         *     stay readable. Whoever opened it, or a project admin, may close it.
+         */
+        delete: operations["tunnels_close_ephemeral"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tunnels_get_tunnel"];
+        put?: never;
+        post?: never;
+        /**
+         * Deletes a tunnel; one a check still sends its traffic through is
+         *     refused. An ephemeral tunnel is closed instead, keeping its run's
+         *     streams; whoever opened it may close it.
+         */
+        delete: operations["tunnels_delete"];
+        options?: never;
+        head?: never;
+        patch: operations["tunnels_update"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/streams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tunnel's recent streams, newest first, one per job, target and
+         *     outcome.
+         */
+        get: operations["tunnels_streams"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A new token for the tunnel, shown once. Agents holding the old one are
+         *     disconnected and refused.
+         */
+        post: operations["tunnels_rotate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/variables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project's variables and its environments'. */
+        get: operations["variables_list_project"];
+        put?: never;
+        post: operations["variables_create_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/variables/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["variables_update_project"];
+        post?: never;
+        delete: operations["variables_delete_project"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/visual/baselines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A project's baselines on one branch. */
+        get: operations["visual_list_baselines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/visual/comparisons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The screenshot comparisons of one suite run, one browser check (newest
+         *     first) or one monitor run, with counts of all of them.
+         */
+        get: operations["visual_list_comparisons"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/visual/comparisons/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["visual_get_comparison"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/visual/comparisons/{id}/images/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One of a comparison's images: `actual` (the screenshot taken),
+         *     `expected` (the baseline) or `diff`. Named by content, so it never
+         *     changes and a browser keeps it.
+         */
+        get: operations["visual_comparison_image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/visual/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Moves a branch's baselines onto the project's default branch, replacing
+         *     those of the same screenshots, and leaves the branch with none. CI calls
+         *     it once the branch is merged; an agent confirms first.
+         */
+        post: operations["visual_merge_baselines"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/visual/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approves or rejects screenshot comparisons. Approving makes each one's
+         *     screenshot the baseline for its branch (the newest, when two name one
+         *     baseline); rejecting keeps the baseline and marks the change as wrong.
+         *     Other unreviewed comparisons of the same screenshot showing the very
+         *     same image take the decision too. An agent always confirms first, an API
+         *     key when it decides more than ten at once: the first answer is `428`
+         *     with the plan and a token.
+         */
+        post: operations["visual_review"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/visual/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["visual_get_settings"];
+        /**
+         * Where a project keeps its baselines, its default branch, and what a
+         *     screenshot with no baseline does. Switching to managed baselines starts
+         *     with none: each screenshot is new until approved.
+         */
+        put: operations["visual_put_settings"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2378,6 +3252,27 @@ export interface paths {
          *     overall figures.
          */
         get: operations["reports_sla_csv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The project an object of the organization is in now, for a link that
+         *     named another (sent before the object moved) or none. One in a project
+         *     the caller does not reach is not found.
+         */
+        get: operations["projects_resolve"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2445,40 +3340,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/runs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Recent runs across the organization, newest first. */
-        get: operations["runs_list_runs"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/runs/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["runs_get_run"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/runs/{id}/artifacts/{name}": {
+    "/api/v1/orgs/{org}/runners/{id}/runs": {
         parameters: {
             query?: never;
             header?: never;
@@ -2486,98 +3348,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Streams an artifact (trace, video, screenshot, network log) recorded with
-         *     a run. Answers byte ranges, so a video seeks.
+         * The runner's recent runs in the projects the caller reaches, newest
+         *     first. A runner serves the whole organization, so this is the one list
+         *     of runs that crosses projects.
          */
-        get: operations["runs_artifact"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/runs/{id}/artifacts/{name}/entries/{entry}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One file inside a run's trace: a film-strip frame or a response body. */
-        get: operations["runs_artifact_entry"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/runs/{id}/context": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["runs_run_context"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/runs/{id}/diagnose": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Asks the model what went wrong with a failed run. Cached on the run. */
-        post: operations["runs_diagnose"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/runs/{id}/network": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The run's requests, console and film strip, kept beside the run. */
-        get: operations["runs_network"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/runs/{id}/tests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * A browser check run's tests, each with its attempts across the run's
-         *     retry chain and the files kept for each. Empty for other kinds and for
-         *     runs recorded before tests were.
-         */
-        get: operations["runs_run_tests"];
+        get: operations["locations_runner_runs"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2625,6 +3400,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** The organization's shared secrets, names only. */
         get: operations["secrets_list"];
         put?: never;
         post: operations["secrets_create"];
@@ -2645,178 +3421,6 @@ export interface paths {
         put: operations["secrets_update"];
         post?: never;
         delete: operations["secrets_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/sessions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Recent sessions, newest first, recordings among them. */
-        get: operations["sessions_list"];
-        put?: never;
-        /**
-         * Opens a session: a runner at the location starts the browser, and the
-         *     session's endpoint drives it. Refused with 429 when the plan's quota of
-         *     open sessions is reached or no runner there can start it within a few
-         *     seconds; a `cdp` or `mcp` session comes with a connect URL.
-         */
-        post: operations["sessions_create"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/sessions/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A session; with `waitSeconds`, held until it has started or ended. */
-        get: operations["sessions_get_session"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/sessions/{id}/cdp": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * A `cdp` session's `DevTools` endpoint: a WebSocket a CDP client
-         *     (`connectOverCDP`, `ferridriver test --connect`) dials, relayed message
-         *     for message to the browser. Takes the token of a connect URL as
-         *     `?token=`, an API key or an MCP client's access token with
-         *     `sessions:run`. A session not started yet is waited for.
-         */
-        get: operations["sessions_cdp"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/sessions/{id}/connect": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * A fresh connect URL for a `cdp` or `mcp` session: its endpoint's address
-         *     with a token for that endpoint alone, for clients that cannot send an
-         *     `Authorization` header.
-         */
-        post: operations["sessions_connect"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/sessions/{id}/end": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Ends a session: the runner closes the browser (a recording reports its
-         *     spec first). One no runner has started yet is cancelled instead.
-         */
-        post: operations["sessions_end"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/sessions/{id}/keepalive": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Keeps a session from ending idle while nothing is connected to it, for
-         *     a client between connections (`ferricheck session open` does it while it
-         *     runs).
-         */
-        post: operations["sessions_keepalive"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/sessions/{id}/mcp": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The MCP endpoint's event stream for messages the server starts. */
-        get: operations["sessions_mcp_get"];
-        put?: never;
-        /**
-         * An `mcp` session's MCP endpoint (streamable HTTP): each request is
-         *     relayed to ferridriver's MCP server for the session's browser, its
-         *     answer streamed back. Takes the token of a connect URL as `?token=`, an
-         *     API key or an MCP client's access token with `sessions:run`.
-         */
-        post: operations["sessions_mcp_post"];
-        /** Ends the client's MCP session on the server; the browser session stays. */
-        delete: operations["sessions_mcp_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/sessions/{id}/socket": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * A session's live view: binary messages are screencast frames (an 8-byte
-         *     header holding the viewport's width and height as big-endian `u32`s,
-         *     then a JPEG), text messages are `RecorderUpdate`s. Whoever started the
-         *     session, or a project admin, takes control by sending
-         *     `RecorderCommand`s as text; anyone else in the project watches.
-         */
-        get: operations["sessions_socket"];
-        put?: never;
-        post?: never;
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2911,303 +3515,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/suite-runs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Recent suite runs, newest first. */
-        get: operations["suites_list_suite_runs"];
-        put?: never;
-        /**
-         * Starts a suite run: its tests are grouped into units that the pool's
-         *     workers take as they free up. A CI build and attempt that already has a
-         *     run gets it back (`200`), so a retried step does not run the suite twice.
-         */
-        post: operations["suites_create_suite_run"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/suite-runs/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * A suite run with its units. With `waitSeconds` the answer waits until
-         *     the run has a verdict.
-         */
-        get: operations["suites_get_suite_run"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/suite-runs/{id}/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Stops a run: no more units are handed out, and the workers running its
-         *     units are told to stop at once.
-         */
-        post: operations["suites_cancel_suite_run"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/suite-runs/{id}/results": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Results as they are recorded, oldest first, for following a run live. */
-        get: operations["suites_suite_run_results"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/suite-runs/{id}/results/{result}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One attempt with its steps. */
-        get: operations["suites_suite_result"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/suite-runs/{id}/results/{result}/artifacts/{name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * A trace, video, screenshot or error context of one attempt. Answers byte
-         *     ranges, so a video seeks.
-         */
-        get: operations["suites_result_artifact"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/suite-runs/{id}/tests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Every test of a run with its attempts, folded into how it ended. */
-        get: operations["suites_suite_run_tests"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/suite-runs/{id}/units/{unit}/events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * A unit's ferridriver events as JSON Lines in the blob schema, step
-         *     events left out: `ferridriver merge-reports` reads them to build the
-         *     run's `JUnit`, JSON or blob report.
-         */
-        get: operations["suites_unit_events"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/tests/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * A test's history across runs: how each ended, how long it took, and how
-         *     often it was flaky. A browser check's tests read the same way, each of
-         *     its retry chains one run.
-         */
-        get: operations["suites_get_test"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/tunnels": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The project's tunnels, with the agents connected to each. */
-        get: operations["tunnels_list"];
-        put?: never;
-        /** Creates a tunnel and its token, which is shown once. */
-        post: operations["tunnels_create"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/tunnels/ephemeral": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Opens an ephemeral tunnel for one run, as `ferricheck run --tunnel`
-         *     does: scoped to what the run's tests reach, its token shown once, and
-         *     closed when the run ends. Refused with 429 when the plan's tunnels are
-         *     all connected.
-         */
-        post: operations["tunnels_create_ephemeral"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/tunnels/ephemeral/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Closes an ephemeral tunnel, as `ferricheck run --tunnel` does when its
-         *     run ends: its agents are dropped and its token is gone, and its streams
-         *     stay readable. Whoever opened it, or a project admin, may close it.
-         */
-        delete: operations["tunnels_close_ephemeral"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/tunnels/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["tunnels_get_tunnel"];
-        put?: never;
-        post?: never;
-        /**
-         * Deletes a tunnel; one a check still sends its traffic through is
-         *     refused. An ephemeral tunnel is closed instead, keeping its run's
-         *     streams; whoever opened it may close it.
-         */
-        delete: operations["tunnels_delete"];
-        options?: never;
-        head?: never;
-        patch: operations["tunnels_update"];
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/tunnels/{id}/streams": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * The tunnel's recent streams, newest first, one per job, target and
-         *     outcome.
-         */
-        get: operations["tunnels_streams"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/tunnels/{id}/token": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * A new token for the tunnel, shown once. Agents holding the old one are
-         *     disconnected and refused.
-         */
-        post: operations["tunnels_rotate"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/orgs/{org}/usage": {
         parameters: {
             query?: never;
@@ -3251,6 +3558,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** The organization's shared variables, which every project's checks read. */
         get: operations["variables_list"];
         put?: never;
         post: operations["variables_create"];
@@ -3271,126 +3579,6 @@ export interface paths {
         put: operations["variables_update"];
         post?: never;
         delete: operations["variables_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/visual/baselines": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A project's baselines on one branch. */
-        get: operations["visual_list_baselines"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/visual/baselines/merge": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Moves a branch's baselines onto the project's default branch, replacing
-         *     those of the same screenshots, and leaves the branch with none. CI calls
-         *     it once the branch is merged; an agent confirms first.
-         */
-        post: operations["visual_merge_baselines"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/visual/comparisons": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * The screenshot comparisons of one suite run, one browser check (newest
-         *     first) or one monitor run, with counts of all of them.
-         */
-        get: operations["visual_list_comparisons"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/visual/comparisons/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["visual_get_comparison"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/visual/comparisons/{id}/images/{kind}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * One of a comparison's images: `actual` (the screenshot taken),
-         *     `expected` (the baseline) or `diff`. Named by content, so it never
-         *     changes and a browser keeps it.
-         */
-        get: operations["visual_comparison_image"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/visual/review": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Approves or rejects screenshot comparisons. Approving makes each one's
-         *     screenshot the baseline for its branch (the newest, when two name one
-         *     baseline); rejecting keeps the baseline and marks the change as wrong.
-         *     Other unreviewed comparisons of the same screenshot showing the very
-         *     same image take the decision too. An agent always confirms first, an API
-         *     key when it decides more than ten at once: the first answer is `428`
-         *     with the plan and a token.
-         */
-        post: operations["visual_review"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3701,6 +3889,12 @@ export interface components {
             mcpClient?: string | null;
             ip?: string | null;
             userAgent?: string | null;
+            /**
+             * Format: uuid
+             * @description The project the entry is about, if any.
+             */
+            projectId?: string | null;
+            projectSlug?: string | null;
             /** Format: date-time */
             createdAt: string;
         };
@@ -3763,16 +3957,17 @@ export interface components {
             runs: components["schemas"]["BatchRun"][];
         };
         /**
-         * @description Which checks to run. Tags and ids add up: a check runs when it carries
-         *     every listed tag or is listed by id. `project` and `locations` narrow
-         *     that down. Checks picked by tag or project skip paused ones; a check
-         *     listed by id runs even when paused.
+         * @description Which of the project's checks to run. Tags and ids add up: a check runs
+         *     when it carries every listed tag or is listed by id; `all` runs every
+         *     check of the project. `locations` narrows that down. Checks picked by
+         *     tag or with `all` skip paused ones; a check listed by id runs even when
+         *     paused.
          */
         BatchRequest: {
             tags?: string[];
             checks?: string[];
-            /** @description A project's slug. */
-            project?: string | null;
+            /** @description Every check of the project, beside any tags and ids. */
+            all?: boolean;
             /**
              * @description Location slugs; each check runs from those of its locations that are
              *     listed. Defaults to all of them.
@@ -3923,8 +4118,6 @@ export interface components {
             content: string;
         };
         BrowserFileInput: {
-            /** Format: uuid */
-            projectId: string;
             kind: components["schemas"]["BrowserFileKind"];
             /** @description Letters, digits, `-`, `_` and `.`. */
             name: string;
@@ -3969,6 +4162,7 @@ export interface components {
             id: string;
             /** Format: uuid */
             projectId: string;
+            projectSlug: string;
             /** Format: uuid */
             locationId: string;
             /**
@@ -4335,6 +4529,7 @@ export interface components {
             id: string;
             /** Format: uuid */
             projectId: string;
+            projectSlug: string;
             /**
              * Format: uuid
              * @description The environment of the project it runs in, whose variables and
@@ -4446,8 +4641,6 @@ export interface components {
             kind: "accessibility";
         };
         CheckInput: components["schemas"]["CheckConfig"] & components["schemas"]["RunPolicy"] & {
-            /** Format: uuid */
-            projectId: string;
             /**
              * Format: uuid
              * @description An environment of the project to run in; `null` runs with the
@@ -4504,20 +4697,14 @@ export interface components {
         CheckKind: "http" | "tcp" | "browser" | "performance" | "heartbeat" | "dns" | "ssl" | "multistep" | "accessibility";
         /** @description The fields to change; everything absent keeps its value. */
         CheckPatch: {
-            /** Format: uuid */
-            projectId?: string | null;
             /**
              * Format: uuid
-             * @description `null` runs the check with its project's values alone. Moving the
-             *     check to another project leaves its environment behind unless this
-             *     names one there.
+             * @description `null` runs the check with its project's values alone.
              */
             environmentId?: string | null;
             /**
              * Format: uuid
              * @description `null` sends the check's connections straight from its locations.
-             *     Moving the check to another project leaves its tunnel behind unless
-             *     this names one there.
              */
             tunnelId?: string | null;
             name?: string | null;
@@ -4569,6 +4756,7 @@ export interface components {
             /** Format: uuid */
             projectId: string;
             project: string;
+            projectSlug: string;
             tags: string[];
         };
         CheckState: {
@@ -4825,7 +5013,10 @@ export interface components {
         };
         /** @enum {string} */
         Decision: "approve" | "reject";
-        /** @description What `deploy` takes, without its options. */
+        /**
+         * @description What `deploy` takes, without its options, and the project's slug, as a
+         *     declaration file names it.
+         */
         Declaration: {
             project: string;
             environment?: string | null;
@@ -4915,8 +5106,6 @@ export interface components {
             tunnel?: string | null;
         };
         DeployRequest: {
-            /** @description The project's slug. */
-            project: string;
             /**
              * @description The environment the declared checks run in, by name. The deploy
              *     creates, updates and prunes only the project's checks in it.
@@ -5038,6 +5227,7 @@ export interface components {
             id: string;
             /** Format: uuid */
             projectId: string;
+            projectSlug: string;
             goal: string;
             url: string;
             /** @description `exploring`, `writing`, `trying`, `ready`, `failed`. */
@@ -5054,8 +5244,6 @@ export interface components {
             updatedAt: string;
         };
         DraftInput: {
-            /** Format: uuid */
-            projectId: string;
             /** @description What a user should be able to do, in plain words. */
             goal: string;
             url: string;
@@ -5105,8 +5293,6 @@ export interface components {
             createdAt: string;
         };
         EnvironmentInput: {
-            /** Format: uuid */
-            projectId: string;
             name: string;
         };
         /** @description An environment's values in a declaration, over the project's. */
@@ -5119,8 +5305,6 @@ export interface components {
             name: string;
         };
         EphemeralInput: {
-            /** Format: uuid */
-            projectId: string;
             /**
              * @description What the run's tests reach on the machine opening it, such as
              *     `localhost:3000`.
@@ -5207,8 +5391,6 @@ export interface components {
             createdAt: string;
         };
         ExportRequest: {
-            /** @description The project's slug. */
-            project: string;
             /**
              * @description The checks of this environment, by name; without it, the checks that
              *     run in none.
@@ -5492,7 +5674,8 @@ export interface components {
             checkName?: string | null;
             checkKind?: string | null;
             /** Format: uuid */
-            projectId?: string | null;
+            projectId: string;
+            projectSlug: string;
             status: string;
             severity: components["schemas"]["Severity"];
             title: string;
@@ -5523,6 +5706,7 @@ export interface components {
             id: string;
             /** Format: uuid */
             checkId?: string | null;
+            projectSlug: string;
             title: string;
             status: string;
             /** Format: date-time */
@@ -5553,7 +5737,8 @@ export interface components {
             title: string;
             /**
              * Format: uuid
-             * @description The check it concerns; failures of that check join this incident.
+             * @description The project's check it concerns; failures of that check join this
+             *     incident.
              */
             checkId?: string | null;
             severity?: components["schemas"]["Severity"] | null;
@@ -5953,6 +6138,7 @@ export interface components {
             name: string;
             /** Format: uuid */
             projectId: string;
+            projectSlug: string;
             enabled: boolean;
             /** @description It runs nowhere else. */
             exclusive: boolean;
@@ -6133,8 +6319,6 @@ export interface components {
             baselines: components["schemas"]["MergedBaseline"][];
         };
         MergeRequest: {
-            /** @description A project's id or slug. */
-            project: string;
             /** @description The branch whose baselines move onto the project's default branch. */
             branch: string;
             /** @description Answer with what would move and change nothing. */
@@ -6386,6 +6570,11 @@ export interface components {
             impact: string;
             body?: string;
         };
+        /**
+         * @description The kinds of object [`resolve`] finds.
+         * @enum {string}
+         */
+        ObjectKind: "check" | "run" | "incident" | "suite_run" | "test" | "session" | "recording" | "draft" | "tunnel";
         ObservabilityInput: {
             tracePropagation: boolean;
             traceState?: string | null;
@@ -6418,7 +6607,7 @@ export interface components {
          * @description Something a caller may do across the organization.
          * @enum {string}
          */
-        OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "sso.manage" | "billing.manage" | "locations.manage" | "values.edit" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "notices.post" | "incidents.open" | "audit.read";
+        OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "sso.manage" | "billing.manage" | "locations.manage" | "values.edit" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "notices.post" | "audit.read";
         OrgRow: {
             /** Format: uuid */
             id: string;
@@ -6487,7 +6676,7 @@ export interface components {
             last24h: components["schemas"]["Aggregate"];
             last7d: components["schemas"]["Aggregate"];
             recentIncidents: components["schemas"]["IncidentBrief"][];
-            /** @description Runs per hour over the last day, organization-wide. */
+            /** @description Runs per hour over the last day. */
             series: components["schemas"]["Point"][];
         };
         /**
@@ -6583,6 +6772,12 @@ export interface components {
                 mcpClient?: string | null;
                 ip?: string | null;
                 userAgent?: string | null;
+                /**
+                 * Format: uuid
+                 * @description The project the entry is about, if any.
+                 */
+                projectId?: string | null;
+                projectSlug?: string | null;
                 /** Format: date-time */
                 createdAt: string;
             }[];
@@ -6595,6 +6790,7 @@ export interface components {
                 id: string;
                 /** Format: uuid */
                 projectId: string;
+                projectSlug: string;
                 /** Format: uuid */
                 locationId: string;
                 /**
@@ -6705,6 +6901,7 @@ export interface components {
                 id: string;
                 /** Format: uuid */
                 projectId: string;
+                projectSlug: string;
                 goal: string;
                 url: string;
                 /** @description `exploring`, `writing`, `trying`, `ready`, `failed`. */
@@ -6735,7 +6932,8 @@ export interface components {
                 checkName?: string | null;
                 checkKind?: string | null;
                 /** Format: uuid */
-                projectId?: string | null;
+                projectId: string;
+                projectSlug: string;
                 status: string;
                 severity: components["schemas"]["Severity"];
                 title: string;
@@ -6770,6 +6968,7 @@ export interface components {
                 id: string;
                 /** Format: uuid */
                 projectId: string;
+                projectSlug: string;
                 /** Format: uuid */
                 locationId: string;
                 url: string;
@@ -6818,6 +7017,9 @@ export interface components {
                 checkId: string;
                 checkName: string;
                 /** Format: uuid */
+                projectId: string;
+                projectSlug: string;
+                /** Format: uuid */
                 locationId?: string | null;
                 trigger: string;
                 status: string;
@@ -6847,7 +7049,7 @@ export interface components {
                 id: string;
                 /** Format: uuid */
                 projectId: string;
-                project: string;
+                projectSlug: string;
                 environment?: string | null;
                 /** @description The pool's location slug. */
                 location: string;
@@ -6991,41 +7193,45 @@ export interface components {
             id: string;
             slug: string;
             name: string;
+            description: string;
             defaultAccess: components["schemas"]["DefaultAccess"];
             /** @description The caller's role here. */
             role: components["schemas"]["ProjectRole"];
             /** @description What the caller may do here. */
             can: components["schemas"]["ProjectAction"][];
-            /** Format: int64 */
-            checks: number;
+            counts: components["schemas"]["ProjectCounts"];
+            /** @description Its page in the web app. */
+            url: string;
             /**
-             * Format: int64
-             * @description Open incidents on the project's checks.
+             * Format: uuid
+             * @description Who created it, when that person is still a user.
              */
-            failing: number;
+            createdBy?: string | null;
             /** Format: date-time */
             createdAt: string;
-        };
-        /**
-         * @description Who reaches a project, in what role, and why. Its admins also see the
-         *     people of the organization it does not reach, to add them, every API
-         *     key, and group names the identity provider has reported.
-         */
-        ProjectAccess: {
-            /** Format: uuid */
-            projectId: string;
-            defaultAccess: components["schemas"]["DefaultAccess"];
-            people: components["schemas"]["PersonAccess"][];
-            groups: components["schemas"]["GroupAccess"][];
-            keys: components["schemas"]["KeyAccess"][];
-            /** @description Groups with no membership here yet, as suggestions. */
-            knownGroups: string[];
+            /** Format: date-time */
+            updatedAt: string;
         };
         /**
          * @description Something a caller may do inside one project.
          * @enum {string}
          */
-        ProjectAction: "checks.edit" | "checks.run" | "incidents.respond" | "suites.run" | "sessions.run" | "visual.review" | "values.edit" | "tunnels.edit" | "project.edit" | "access.edit" | "project.delete";
+        ProjectAction: "checks.edit" | "checks.run" | "incidents.respond" | "suites.run" | "sessions.run" | "visual.review" | "values.edit" | "tunnels.edit" | "alerts.edit" | "project.edit" | "access.edit" | "project.delete" | "audit.read";
+        ProjectCounts: {
+            /** Format: int64 */
+            checks: number;
+            /**
+             * Format: int64
+             * @description Enabled checks whose latest run failed somewhere.
+             */
+            failingChecks: number;
+            /** Format: int64 */
+            openIncidents: number;
+            /** Format: int64 */
+            environments: number;
+            /** Format: int64 */
+            tunnels: number;
+        };
         /** @description A role in one project. */
         ProjectGrant: {
             /** Format: uuid */
@@ -7035,6 +7241,7 @@ export interface components {
         ProjectInput: {
             name: string;
             slug?: string | null;
+            description?: string;
             /** @description What everyone in the organization gets here; members by default. */
             defaultAccess?: components["schemas"]["DefaultAccess"];
         };
@@ -7045,9 +7252,25 @@ export interface components {
             /** Format: date-time */
             expiresAt?: string | null;
         };
+        /**
+         * @description Who reaches a project, in what role, and why. Its admins also see the
+         *     people of the organization it does not reach, to add them, every API
+         *     key, and group names the identity provider has reported.
+         */
+        ProjectMembers: {
+            /** Format: uuid */
+            projectId: string;
+            defaultAccess: components["schemas"]["DefaultAccess"];
+            people: components["schemas"]["PersonAccess"][];
+            groups: components["schemas"]["GroupAccess"][];
+            keys: components["schemas"]["KeyAccess"][];
+            /** @description Groups with no membership here yet, as suggestions. */
+            knownGroups: string[];
+        };
         ProjectPatch: {
             name?: string | null;
             slug?: string | null;
+            description?: string | null;
             defaultAccess?: components["schemas"]["DefaultAccess"] | null;
         };
         /**
@@ -7269,6 +7492,7 @@ export interface components {
             id: string;
             /** Format: uuid */
             projectId: string;
+            projectSlug: string;
             /** Format: uuid */
             locationId: string;
             url: string;
@@ -7307,11 +7531,6 @@ export interface components {
             drivable: boolean;
         };
         RecordingInput: {
-            /**
-             * Format: uuid
-             * @description Where the check will live; the recording belongs to it.
-             */
-            projectId: string;
             /**
              * Format: uuid
              * @description Where the browser runs: a location with a runner online.
@@ -7423,6 +7642,11 @@ export interface components {
         ResolveRequest: {
             /** @description What fixed it, recorded on the timeline. */
             note?: string | null;
+        };
+        Resolved: {
+            /** Format: uuid */
+            projectId: string;
+            projectSlug: string;
         };
         /**
          * @description The slot a job holds on its runner while it runs. Every job holds a
@@ -7740,6 +7964,9 @@ export interface components {
             checkId: string;
             checkName: string;
             /** Format: uuid */
+            projectId: string;
+            projectSlug: string;
+            /** Format: uuid */
             locationId?: string | null;
             trigger: string;
             status: string;
@@ -7968,11 +8195,10 @@ export interface components {
             /** @description `UPPER_SNAKE_CASE`. */
             name: string;
             value: string;
-            /** Format: uuid */
-            projectId?: string | null;
             /**
              * Format: uuid
-             * @description An environment of the project; the project may then be left out.
+             * @description In a project: one of its environments, whose checks read it over the
+             *     project's value.
              */
             environmentId?: string | null;
         };
@@ -7991,8 +8217,6 @@ export interface components {
             current: boolean;
         };
         SessionInput: {
-            /** Format: uuid */
-            projectId: string;
             /**
              * Format: uuid
              * @description Where the browser runs: a location with a runner online.
@@ -8387,8 +8611,6 @@ export interface components {
             visualUrl: string;
         };
         SuiteRunRequest: {
-            /** @description The project's id or slug. */
-            project: string;
             /**
              * @description One of the project's environments, by name; its secrets and variables
              *     come before the project's.
@@ -8470,7 +8692,7 @@ export interface components {
             id: string;
             /** Format: uuid */
             projectId: string;
-            project: string;
+            projectSlug: string;
             environment?: string | null;
             /** @description The pool's location slug. */
             location: string;
@@ -8652,13 +8874,8 @@ export interface components {
             timeoutMs?: number | null;
             /**
              * Format: uuid
-             * @description Resolves secrets and variables as this project's checks would, and
-             *     belongs to it like they do.
-             */
-            projectId: string;
-            /**
-             * Format: uuid
-             * @description And as those running in this environment of the project would.
+             * @description Resolves secrets and variables as those of the project's checks
+             *     running in this environment would.
              */
             environmentId?: string | null;
             /**
@@ -8864,6 +9081,7 @@ export interface components {
             id: string;
             /** Format: uuid */
             projectId: string;
+            projectSlug: string;
             name: string;
             /**
              * @description What it may reach: `host:ports` entries, such as `localhost:3000`,
@@ -8914,8 +9132,6 @@ export interface components {
             token: string;
         };
         TunnelInput: {
-            /** Format: uuid */
-            projectId: string;
             name: string;
             allowlist?: string[];
         };
@@ -9078,11 +9294,10 @@ export interface components {
             /** @description `UPPER_SNAKE_CASE`. */
             name: string;
             value: string;
-            /** Format: uuid */
-            projectId?: string | null;
             /**
              * Format: uuid
-             * @description An environment of the project; the project may then be left out.
+             * @description In a project: one of its environments, whose checks read it over the
+             *     project's value.
              */
             environmentId?: string | null;
         };
@@ -9357,6 +9572,12 @@ export interface components {
         Window: {
             /** Format: uuid */
             id: string;
+            /**
+             * Format: uuid
+             * @description The project whose checks it covers; `null` for the organization's,
+             *     which cover every project's.
+             */
+            projectId?: string | null;
             name: string;
             /**
              * Format: date-time
@@ -9365,7 +9586,8 @@ export interface components {
             startsAt: string;
             /** Format: date-time */
             endsAt: string;
-            /** @description With `tags` empty too: every check. */
+            /** @description Covers every check it reaches, ignoring `checkIds` and `tags`. */
+            everyCheck: boolean;
             checkIds: string[];
             /** @description Covers every check carrying any of these. */
             tags: string[];
@@ -9380,6 +9602,10 @@ export interface components {
             startsAt: string;
             /** Format: date-time */
             endsAt: string;
+            /**
+             * @description With `tags` empty too, the window covers every check it reaches: the
+             *     project's, or for the organization's every project's.
+             */
             checkIds?: string[];
             tags?: string[];
             recurrence?: components["schemas"]["Recurrence"];
@@ -10593,62 +10819,6 @@ export interface operations {
             };
         };
     };
-    runs_create_batch: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BatchRequest"];
-            };
-        };
-        responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Batch"];
-                };
-            };
-        };
-    };
-    runs_get_batch: {
-        parameters: {
-            query?: {
-                /**
-                 * @description Hold the request until it has settled, for up to this many seconds
-                 *     (at most 25), instead of answering at once.
-                 */
-                waitSeconds?: number;
-            };
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Batch"];
-                };
-            };
-        };
-    };
     organizations_checkout: {
         parameters: {
             query?: never;
@@ -10739,107 +10909,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MissingBlobs"];
                 };
-            };
-        };
-    };
-    browser_files_list: {
-        parameters: {
-            query?: {
-                /** @description Only this project's files. */
-                projectId?: string | null;
-            };
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BrowserFile"][];
-                };
-            };
-        };
-    };
-    browser_files_create: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BrowserFileInput"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BrowserFile"];
-                };
-            };
-        };
-    };
-    browser_files_update: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BrowserFileContent"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BrowserFile"];
-                };
-            };
-        };
-    };
-    browser_files_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
         };
     };
@@ -11010,446 +11079,6 @@ export interface operations {
             };
         };
     };
-    checks_list: {
-        parameters: {
-            query?: {
-                project?: string;
-                environment?: string;
-                kind?: components["schemas"]["CheckKind"];
-                /** @description `passing`, `degraded`, `failing`, `pending`, `paused`. */
-                status?: string;
-                tag?: string;
-                /** @description Matches the name, case-insensitively. */
-                q?: string;
-            };
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Check"][];
-                };
-            };
-        };
-    };
-    checks_create: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CheckInput"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Check"];
-                };
-            };
-        };
-    };
-    checks_bulk: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BulkRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BulkResult"];
-                };
-            };
-            /** @description The action needs confirming; resend it with `confirmation` */
-            428: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    checks_test_config: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TestRequest"];
-            };
-        };
-        responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Created"];
-                };
-            };
-        };
-    };
-    checks_get_check: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Check"];
-                };
-            };
-        };
-    };
-    checks_update: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CheckInput"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Check"];
-                };
-            };
-        };
-    };
-    checks_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    checks_patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CheckPatch"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Check"];
-                };
-            };
-        };
-    };
-    checks_duplicate: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Check"];
-                };
-            };
-        };
-    };
-    checks_check_metrics: {
-        parameters: {
-            query?: {
-                /** @description `24h`, `7d`, `30d` or `90d`. */
-                window?: string;
-            };
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MetricHistory"][];
-                };
-            };
-        };
-    };
-    checks_mute: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Mute"];
-            };
-        };
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    checks_run_now: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RunNow"];
-            };
-        };
-        responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Queued"];
-                };
-            };
-        };
-    };
-    runs_check_runs: {
-        parameters: {
-            query?: {
-                before?: string;
-                limit?: number;
-                /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
-                status?: string;
-                location?: string;
-                /** @description Only runs this runner ran. */
-                runner?: string;
-                /** @description Only runs that passed on a retry after a failed attempt. */
-                flaky?: boolean;
-            };
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Page_RunSummary"];
-                };
-            };
-        };
-    };
-    checks_check_stats: {
-        parameters: {
-            query?: {
-                /** @description `24h`, `7d`, `30d` or `90d`. */
-                window?: string;
-            };
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CheckStats"];
-                };
-            };
-        };
-    };
-    checks_check_tests: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CheckTest"][];
-                };
-            };
-        };
-    };
-    checks_versions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CheckVersion"][];
-                };
-            };
-        };
-    };
-    checks_vitals: {
-        parameters: {
-            query?: {
-                /** @description `24h`, `7d`, `30d` or `90d`. */
-                window?: string;
-            };
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VitalsPoint"][];
-                };
-            };
-        };
-    };
     organizations_get_controls: {
         parameters: {
             query?: never;
@@ -11513,43 +11142,6 @@ export interface operations {
                 };
                 content: {
                     "application/x-ndjson": string;
-                };
-            };
-        };
-    };
-    checks_deploy: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DeployRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeployResult"];
-                };
-            };
-            /** @description The deploy deletes checks; resend it with `confirmation` */
-            428: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -11646,208 +11238,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-        };
-    };
-    drafts_list: {
-        parameters: {
-            query?: {
-                before?: string;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Page_Draft"];
-                };
-            };
-        };
-    };
-    drafts_create: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DraftInput"];
-            };
-        };
-        responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Draft"];
-                };
-            };
-        };
-    };
-    drafts_get_draft: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Draft"];
-                };
-            };
-        };
-    };
-    drafts_retry: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Draft"];
-                };
-            };
-            /** @description The draft has not failed */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    environments_list: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Environment"][];
-                };
-            };
-        };
-    };
-    environments_create: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EnvironmentInput"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Environment"];
-                };
-            };
-        };
-    };
-    environments_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Checks still run in it */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    environments_update: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EnvironmentRename"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Environment"];
-                };
             };
         };
     };
@@ -11965,31 +11355,6 @@ export interface operations {
             };
         };
     };
-    checks_export: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ExportRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Declaration"];
-                };
-            };
-        };
-    };
     sso_list_group_roles: {
         parameters: {
             query?: never;
@@ -12056,7 +11421,7 @@ export interface operations {
             };
         };
     };
-    incidents_list: {
+    incidents_inbox: {
         parameters: {
             query?: {
                 before?: string;
@@ -12067,6 +11432,8 @@ export interface operations {
                 severity?: components["schemas"]["Severity"];
                 /** @description The assignee's user id. */
                 assignee?: string;
+                /** @description One project's, by slug or id. */
+                project?: string;
             };
             header?: never;
             path: {
@@ -12082,156 +11449,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_Incident"];
-                };
-            };
-        };
-    };
-    incidents_create: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IncidentInput"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IncidentDetail"];
-                };
-            };
-        };
-    };
-    incidents_get_incident: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IncidentDetail"];
-                };
-            };
-        };
-    };
-    incidents_update: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IncidentUpdate"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IncidentDetail"];
-                };
-            };
-        };
-    };
-    incidents_acknowledge: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IncidentDetail"];
-                };
-            };
-        };
-    };
-    incidents_comment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommentRequest"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IncidentEvent"];
-                };
-            };
-        };
-    };
-    incidents_resolve: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ResolveRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IncidentDetail"];
                 };
             };
         };
@@ -12299,137 +11516,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-        };
-    };
-    jobs_get_job: {
-        parameters: {
-            query?: {
-                /**
-                 * @description Hold the request until it has settled, for up to this many seconds
-                 *     (at most 25), instead of answering at once.
-                 */
-                waitSeconds?: number;
-            };
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JobView"];
-                };
-            };
-        };
-    };
-    jobs_artifact: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/octet-stream": unknown;
-                };
-            };
-            206: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/octet-stream": unknown;
-                };
-            };
-        };
-    };
-    jobs_artifact_entry: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-                name: string;
-                entry: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/octet-stream": unknown;
-                };
-            };
-        };
-    };
-    jobs_cancel: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    jobs_network: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NetworkLog"];
-                };
             };
         };
     };
@@ -13140,7 +12226,13 @@ export interface operations {
     };
     checks_overview: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description One project's, by slug or id; without it, every project the caller
+                 *     reaches.
+                 */
+                project?: string;
+            };
             header?: never;
             path: {
                 org: string;
@@ -13211,7 +12303,8 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
-                id: string;
+                /** @description The project's slug or id */
+                project: string;
             };
             cookie?: never;
         };
@@ -13233,7 +12326,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
-                id: string;
+                project: string;
             };
             cookie?: never;
         };
@@ -13253,7 +12346,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
-                id: string;
+                project: string;
             };
             cookie?: never;
         };
@@ -13279,7 +12372,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
-                id: string;
+                project: string;
             };
             cookie?: never;
         };
@@ -13299,12 +12392,83 @@ export interface operations {
             };
         };
     };
-    projects_list_members: {
+    audit_list_project: {
         parameters: {
-            query?: never;
+            query?: {
+                before?: string;
+                limit?: number;
+                /** @description A user's or key's id, or `system`. */
+                actor?: string;
+                /** @description An action (`check.updated`), or every action under a prefix (`check.*`). */
+                action?: string;
+                /** @description What was acted on: the entry's `target`. */
+                target?: string;
+                /** @description Entries at or after this time. */
+                from?: string;
+                /** @description Entries before this time. */
+                to?: string;
+            };
             header?: never;
             path: {
                 org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AuditEntry"];
+                };
+            };
+        };
+    };
+    runs_create_batch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Batch"];
+                };
+            };
+        };
+    };
+    runs_get_batch: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Hold the request until it has settled, for up to this many seconds
+                 *     (at most 25), instead of answering at once.
+                 */
+                waitSeconds?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
                 id: string;
             };
             cookie?: never;
@@ -13316,7 +12480,1303 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProjectAccess"];
+                    "application/json": components["schemas"]["Batch"];
+                };
+            };
+        };
+    };
+    browser_files_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserFile"][];
+                };
+            };
+        };
+    };
+    browser_files_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserFileInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserFile"];
+                };
+            };
+        };
+    };
+    browser_files_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserFileContent"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserFile"];
+                };
+            };
+        };
+    };
+    browser_files_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    checks_list: {
+        parameters: {
+            query?: {
+                environment?: string;
+                kind?: components["schemas"]["CheckKind"];
+                /** @description `passing`, `degraded`, `failing`, `pending`, `paused`. */
+                status?: string;
+                tag?: string;
+                /** @description Matches the name, case-insensitively. */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Check"][];
+                };
+            };
+        };
+    };
+    checks_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Check"];
+                };
+            };
+        };
+    };
+    checks_bulk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkResult"];
+                };
+            };
+            /** @description The action needs confirming; resend it with `confirmation` */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    checks_test_config: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Created"];
+                };
+            };
+        };
+    };
+    checks_get_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Check"];
+                };
+            };
+        };
+    };
+    checks_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Check"];
+                };
+            };
+        };
+    };
+    checks_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    checks_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckPatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Check"];
+                };
+            };
+        };
+    };
+    checks_duplicate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Check"];
+                };
+            };
+        };
+    };
+    checks_check_metrics: {
+        parameters: {
+            query?: {
+                /** @description `24h`, `7d`, `30d` or `90d`. */
+                window?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricHistory"][];
+                };
+            };
+        };
+    };
+    checks_mute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Mute"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    checks_run_now: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunNow"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Queued"];
+                };
+            };
+        };
+    };
+    runs_check_runs: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
+                status?: string;
+                location?: string;
+                /** @description Only runs this runner ran. */
+                runner?: string;
+                /** @description Only runs that passed on a retry after a failed attempt. */
+                flaky?: boolean;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_RunSummary"];
+                };
+            };
+        };
+    };
+    checks_check_stats: {
+        parameters: {
+            query?: {
+                /** @description `24h`, `7d`, `30d` or `90d`. */
+                window?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckStats"];
+                };
+            };
+        };
+    };
+    checks_check_tests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckTest"][];
+                };
+            };
+        };
+    };
+    checks_versions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckVersion"][];
+                };
+            };
+        };
+    };
+    checks_vitals: {
+        parameters: {
+            query?: {
+                /** @description `24h`, `7d`, `30d` or `90d`. */
+                window?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VitalsPoint"][];
+                };
+            };
+        };
+    };
+    checks_deploy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeployRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployResult"];
+                };
+            };
+            /** @description The deploy deletes checks; resend it with `confirmation` */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    drafts_list: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Draft"];
+                };
+            };
+        };
+    };
+    drafts_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftInput"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Draft"];
+                };
+            };
+        };
+    };
+    drafts_get_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Draft"];
+                };
+            };
+        };
+    };
+    drafts_retry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Draft"];
+                };
+            };
+            /** @description The draft has not failed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    environments_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Environment"][];
+                };
+            };
+        };
+    };
+    environments_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnvironmentInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Environment"];
+                };
+            };
+        };
+    };
+    environments_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Checks still run in it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    environments_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnvironmentRename"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Environment"];
+                };
+            };
+        };
+    };
+    checks_export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Declaration"];
+                };
+            };
+        };
+    };
+    incidents_list: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /** @description `open` (open or acknowledged), `resolved`, or omitted for all. */
+                status?: string;
+                check?: string;
+                severity?: components["schemas"]["Severity"];
+                /** @description The assignee's user id. */
+                assignee?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Incident"];
+                };
+            };
+        };
+    };
+    incidents_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IncidentInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDetail"];
+                };
+            };
+        };
+    };
+    incidents_get_incident: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDetail"];
+                };
+            };
+        };
+    };
+    incidents_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IncidentUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDetail"];
+                };
+            };
+        };
+    };
+    incidents_acknowledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDetail"];
+                };
+            };
+        };
+    };
+    incidents_comment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentEvent"];
+                };
+            };
+        };
+    };
+    incidents_resolve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDetail"];
+                };
+            };
+        };
+    };
+    jobs_get_job: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Hold the request until it has settled, for up to this many seconds
+                 *     (at most 25), instead of answering at once.
+                 */
+                waitSeconds?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+        };
+    };
+    jobs_artifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+        };
+    };
+    jobs_artifact_entry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                name: string;
+                entry: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+        };
+    };
+    jobs_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    jobs_network: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkLog"];
+                };
+            };
+        };
+    };
+    maintenance_list_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Window"][];
+                };
+            };
+        };
+    };
+    maintenance_create_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WindowInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Window"];
+                };
+            };
+        };
+    };
+    maintenance_get_project_window: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Window"];
+                };
+            };
+        };
+    };
+    maintenance_update_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WindowInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Window"];
+                };
+            };
+        };
+    };
+    maintenance_delete_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    projects_list_members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectMembers"];
                 };
             };
         };
@@ -13327,7 +13787,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
-                id: string;
+                project: string;
             };
             cookie?: never;
         };
@@ -13351,7 +13811,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
-                id: string;
+                project: string;
                 /** @description The membership's id */
                 member: string;
             };
@@ -13367,150 +13827,6 @@ export interface operations {
             };
         };
     };
-    projects_list_trust_policies: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TrustPolicies"];
-                };
-            };
-        };
-    };
-    projects_create_trust_policy: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TrustPolicyInput"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TrustPolicy"];
-                };
-            };
-        };
-    };
-    projects_update_trust_policy: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-                policy: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TrustPolicyInput"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TrustPolicy"];
-                };
-            };
-        };
-    };
-    projects_delete_trust_policy: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-                policy: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    projects_get_settings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VisualSettings"];
-                };
-            };
-        };
-    };
-    projects_put_settings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VisualSettings"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VisualSettings"];
-                };
-            };
-        };
-    };
     recordings_list: {
         parameters: {
             query?: {
@@ -13520,6 +13836,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
+                project: string;
             };
             cookie?: never;
         };
@@ -13541,6 +13858,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
+                project: string;
             };
             cookie?: never;
         };
@@ -13573,6 +13891,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
+                project: string;
                 id: string;
             };
             cookie?: never;
@@ -13595,6 +13914,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
+                project: string;
                 id: string;
             };
             cookie?: never;
@@ -13623,6 +13943,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
+                project: string;
                 id: string;
             };
             cookie?: never;
@@ -13644,6 +13965,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
+                project: string;
                 id: string;
             };
             cookie?: never;
@@ -13666,6 +13988,1517 @@ export interface operations {
             };
         };
     };
+    runs_list_runs: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
+                status?: string;
+                location?: string;
+                /** @description Only runs this runner ran. */
+                runner?: string;
+                /** @description Only runs that passed on a retry after a failed attempt. */
+                flaky?: boolean;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_RunSummary"];
+                };
+            };
+        };
+    };
+    runs_get_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+        };
+    };
+    runs_artifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+        };
+    };
+    runs_artifact_entry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                name: string;
+                entry: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+        };
+    };
+    runs_run_context: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunContext"];
+                };
+            };
+        };
+    };
+    runs_diagnose: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Diagnosis"];
+                };
+            };
+        };
+    };
+    runs_network: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkLog"];
+                };
+            };
+        };
+    };
+    runs_run_tests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteTest"][];
+                };
+            };
+        };
+    };
+    secrets_list_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Secret"][];
+                };
+            };
+        };
+    };
+    secrets_create_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Secret"];
+                };
+            };
+        };
+    };
+    secrets_update_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretValue"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    secrets_delete_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_list: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /** @description Only sessions still open: queued, starting or active. */
+                open?: boolean;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_BrowserSession"];
+                };
+            };
+        };
+    };
+    sessions_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+            /** @description Over the quota, or no runner has room */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_get_session: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Hold the request until it has settled, for up to this many seconds
+                 *     (at most 25), instead of answering at once.
+                 */
+                waitSeconds?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+        };
+    };
+    sessions_cdp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switches to a WebSocket */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_connect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectUrl"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_end: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_keepalive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_mcp_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description An event stream */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_mcp_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The MCP server's answer, JSON or an event stream */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_mcp_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The MCP server's answer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_socket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switches to a WebSocket */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    suites_list_suite_runs: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                branch?: string;
+                /** @description `running`, `passed`, `failed`, `not_judged` or `cancelled`. */
+                status?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SuiteRunSummary"];
+                };
+            };
+        };
+    };
+    suites_create_suite_run: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuiteRunRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteRun"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteRun"];
+                };
+            };
+        };
+    };
+    suites_get_suite_run: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Hold the request until it has settled, for up to this many seconds
+                 *     (at most 25), instead of answering at once.
+                 */
+                waitSeconds?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteRun"];
+                };
+            };
+        };
+    };
+    suites_cancel_suite_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteRun"];
+                };
+            };
+        };
+    };
+    suites_suite_run_results: {
+        parameters: {
+            query?: {
+                /** @description Results after this `seq`; the last answer's `seq` to page on. */
+                after?: number;
+                limit?: number;
+                /**
+                 * @description Hold the request until a result arrives or the run ends, for up to
+                 *     this many seconds (at most 25).
+                 */
+                waitSeconds?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteResults"];
+                };
+            };
+        };
+    };
+    suites_suite_result: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                result: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteResultDetail"];
+                };
+            };
+        };
+    };
+    suites_result_artifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                result: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+        };
+    };
+    suites_suite_run_tests: {
+        parameters: {
+            query?: {
+                /** @description Only these outcomes, comma-separated (`failed,flaky`). */
+                outcome?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteTest"][];
+                };
+            };
+        };
+    };
+    suites_unit_events: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                unit: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": unknown;
+                };
+            };
+        };
+    };
+    suites_get_test: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestDetail"];
+                };
+            };
+        };
+    };
+    projects_list_trust_policies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustPolicies"];
+                };
+            };
+        };
+    };
+    projects_create_trust_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrustPolicyInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustPolicy"];
+                };
+            };
+        };
+    };
+    projects_update_trust_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                policy: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrustPolicyInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustPolicy"];
+                };
+            };
+        };
+    };
+    projects_delete_trust_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                policy: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tunnels_list: {
+        parameters: {
+            query?: {
+                /** @description Include ephemeral tunnels whose run ended. */
+                closed?: boolean;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tunnel"][];
+                };
+            };
+        };
+    };
+    tunnels_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TunnelInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TunnelCreated"];
+                };
+            };
+        };
+    };
+    tunnels_create_ephemeral: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EphemeralInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TunnelCreated"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tunnels_close_ephemeral: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tunnels_get_tunnel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tunnel"];
+                };
+            };
+        };
+    };
+    tunnels_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tunnels_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TunnelPatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tunnel"];
+                };
+            };
+        };
+    };
+    tunnels_streams: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TunnelStream"][];
+                };
+            };
+        };
+    };
+    tunnels_rotate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TunnelToken"];
+                };
+            };
+        };
+    };
+    variables_list_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Variable"][];
+                };
+            };
+        };
+    };
+    variables_create_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VariableInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Variable"];
+                };
+            };
+        };
+    };
+    variables_update_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VariableValue"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Variable"];
+                };
+            };
+        };
+    };
+    variables_delete_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    visual_list_baselines: {
+        parameters: {
+            query?: {
+                /** @description Defaults to the project's default branch. */
+                branch?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Baseline"][];
+                };
+            };
+        };
+    };
+    visual_list_comparisons: {
+        parameters: {
+            query?: {
+                suiteRun?: string;
+                /** @description A browser check's comparisons, newest first. */
+                check?: string;
+                /** @description One monitor run's. */
+                run?: string;
+                /**
+                 * @description Comma-separated: `passed`, `changed`, `new`, `missing`. Defaults to
+                 *     everything but `passed`.
+                 */
+                status?: string;
+                /** @description `unreviewed`, `approved` or `rejected`. */
+                review?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisualComparisons"];
+                };
+            };
+        };
+    };
+    visual_get_comparison: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisualComparison"];
+                };
+            };
+        };
+    };
+    visual_comparison_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                };
+            };
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    visual_merge_baselines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeOutcome"];
+                };
+            };
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    visual_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewOutcome"];
+                };
+            };
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    visual_get_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisualSettings"];
+                };
+            };
+        };
+    };
+    visual_put_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VisualSettings"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisualSettings"];
+                };
+            };
+        };
+    };
     reports_sla: {
         parameters: {
             query?: {
@@ -13681,6 +15514,7 @@ export interface operations {
                 timezone?: string;
                 /** @description The availability target in percent; 99.9 when omitted. */
                 target?: number;
+                /** @description One project's checks, by slug or id. */
                 project?: string;
                 /** @description Only checks carrying this tag. */
                 tag?: string;
@@ -13718,6 +15552,7 @@ export interface operations {
                 timezone?: string;
                 /** @description The availability target in percent; 99.9 when omitted. */
                 target?: number;
+                /** @description One project's checks, by slug or id. */
                 project?: string;
                 /** @description Only checks carrying this tag. */
                 tag?: string;
@@ -13736,6 +15571,30 @@ export interface operations {
                 };
                 content: {
                     "text/csv": string;
+                };
+            };
+        };
+    };
+    projects_resolve: {
+        parameters: {
+            query: {
+                kind: components["schemas"]["ObjectKind"];
+                id: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resolved"];
                 };
             };
         };
@@ -13858,22 +15717,16 @@ export interface operations {
             };
         };
     };
-    runs_list_runs: {
+    locations_runner_runs: {
         parameters: {
             query?: {
                 before?: string;
                 limit?: number;
-                /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
-                status?: string;
-                location?: string;
-                /** @description Only runs this runner ran. */
-                runner?: string;
-                /** @description Only runs that passed on a retry after a failed attempt. */
-                flaky?: boolean;
             };
             header?: never;
             path: {
                 org: string;
+                id: string;
             };
             cookie?: never;
         };
@@ -13885,171 +15738,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_RunSummary"];
-                };
-            };
-        };
-    };
-    runs_get_run: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Run"];
-                };
-            };
-        };
-    };
-    runs_artifact: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/octet-stream": unknown;
-                };
-            };
-            206: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/octet-stream": unknown;
-                };
-            };
-        };
-    };
-    runs_artifact_entry: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-                name: string;
-                entry: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/octet-stream": unknown;
-                };
-            };
-        };
-    };
-    runs_run_context: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RunContext"];
-                };
-            };
-        };
-    };
-    runs_diagnose: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Diagnosis"];
-                };
-            };
-        };
-    };
-    runs_network: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NetworkLog"];
-                };
-            };
-        };
-    };
-    runs_run_tests: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SuiteTest"][];
                 };
             };
         };
@@ -14203,285 +15891,6 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    sessions_list: {
-        parameters: {
-            query?: {
-                before?: string;
-                limit?: number;
-                /** @description Only sessions still open: queued, starting or active. */
-                open?: boolean;
-            };
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Page_BrowserSession"];
-                };
-            };
-        };
-    };
-    sessions_create: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SessionInput"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BrowserSession"];
-                };
-            };
-            /** @description Over the quota, or no runner has room */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    sessions_get_session: {
-        parameters: {
-            query?: {
-                /**
-                 * @description Hold the request until it has settled, for up to this many seconds
-                 *     (at most 25), instead of answering at once.
-                 */
-                waitSeconds?: number;
-            };
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BrowserSession"];
-                };
-            };
-        };
-    };
-    sessions_cdp: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Switches to a WebSocket */
-            101: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    sessions_connect: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConnectInput"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConnectUrl"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    sessions_end: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BrowserSession"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    sessions_keepalive: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BrowserSession"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    sessions_mcp_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description An event stream */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    sessions_mcp_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The MCP server's answer, JSON or an event stream */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    sessions_mcp_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The MCP server's answer */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    sessions_socket: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Switches to a WebSocket */
-            101: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14740,496 +16149,6 @@ export interface operations {
             };
         };
     };
-    suites_list_suite_runs: {
-        parameters: {
-            query?: {
-                before?: string;
-                limit?: number;
-                /** @description A project's id. */
-                project?: string;
-                branch?: string;
-                /** @description `running`, `passed`, `failed`, `not_judged` or `cancelled`. */
-                status?: string;
-            };
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Page_SuiteRunSummary"];
-                };
-            };
-        };
-    };
-    suites_create_suite_run: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SuiteRunRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SuiteRun"];
-                };
-            };
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SuiteRun"];
-                };
-            };
-        };
-    };
-    suites_get_suite_run: {
-        parameters: {
-            query?: {
-                /**
-                 * @description Hold the request until it has settled, for up to this many seconds
-                 *     (at most 25), instead of answering at once.
-                 */
-                waitSeconds?: number;
-            };
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SuiteRun"];
-                };
-            };
-        };
-    };
-    suites_cancel_suite_run: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SuiteRun"];
-                };
-            };
-        };
-    };
-    suites_suite_run_results: {
-        parameters: {
-            query?: {
-                /** @description Results after this `seq`; the last answer's `seq` to page on. */
-                after?: number;
-                limit?: number;
-                /**
-                 * @description Hold the request until a result arrives or the run ends, for up to
-                 *     this many seconds (at most 25).
-                 */
-                waitSeconds?: number;
-            };
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SuiteResults"];
-                };
-            };
-        };
-    };
-    suites_suite_result: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-                result: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SuiteResultDetail"];
-                };
-            };
-        };
-    };
-    suites_result_artifact: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-                result: string;
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/octet-stream": unknown;
-                };
-            };
-            206: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/octet-stream": unknown;
-                };
-            };
-        };
-    };
-    suites_suite_run_tests: {
-        parameters: {
-            query?: {
-                /** @description Only these outcomes, comma-separated (`failed,flaky`). */
-                outcome?: string;
-            };
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SuiteTest"][];
-                };
-            };
-        };
-    };
-    suites_unit_events: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-                unit: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/x-ndjson": unknown;
-                };
-            };
-        };
-    };
-    suites_get_test: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TestDetail"];
-                };
-            };
-        };
-    };
-    tunnels_list: {
-        parameters: {
-            query?: {
-                project?: string;
-                /** @description Include ephemeral tunnels whose run ended. */
-                closed?: boolean;
-            };
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Tunnel"][];
-                };
-            };
-        };
-    };
-    tunnels_create: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TunnelInput"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TunnelCreated"];
-                };
-            };
-        };
-    };
-    tunnels_create_ephemeral: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EphemeralInput"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TunnelCreated"];
-                };
-            };
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    tunnels_close_ephemeral: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    tunnels_get_tunnel: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Tunnel"];
-                };
-            };
-        };
-    };
-    tunnels_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    tunnels_update: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TunnelPatch"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Tunnel"];
-                };
-            };
-        };
-    };
-    tunnels_streams: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TunnelStream"][];
-                };
-            };
-        };
-    };
-    tunnels_rotate: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TunnelToken"];
-                };
-            };
-        };
-    };
     organizations_usage: {
         parameters: {
             query?: never;
@@ -15362,179 +16281,6 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    visual_list_baselines: {
-        parameters: {
-            query: {
-                /** @description A project's id or slug. */
-                project: string;
-                /** @description Defaults to the project's default branch. */
-                branch?: string;
-            };
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Baseline"][];
-                };
-            };
-        };
-    };
-    visual_merge_baselines: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MergeRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MergeOutcome"];
-                };
-            };
-            428: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    visual_list_comparisons: {
-        parameters: {
-            query?: {
-                suiteRun?: string;
-                /** @description A browser check's comparisons, newest first. */
-                check?: string;
-                /** @description One monitor run's. */
-                run?: string;
-                /**
-                 * @description Comma-separated: `passed`, `changed`, `new`, `missing`. Defaults to
-                 *     everything but `passed`.
-                 */
-                status?: string;
-                /** @description `unreviewed`, `approved` or `rejected`. */
-                review?: string;
-            };
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VisualComparisons"];
-                };
-            };
-        };
-    };
-    visual_get_comparison: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VisualComparison"];
-                };
-            };
-        };
-    };
-    visual_comparison_image: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-                kind: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "image/png": unknown;
-                };
-            };
-            304: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    visual_review: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReviewRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReviewOutcome"];
-                };
-            };
-            428: {
                 headers: {
                     [name: string]: unknown;
                 };

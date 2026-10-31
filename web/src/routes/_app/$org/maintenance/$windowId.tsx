@@ -3,7 +3,7 @@ import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
-import { checksQuery, keys, maintenanceWindowQuery } from "#/api/queries";
+import { keys, maintenanceWindowQuery } from "#/api/queries";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { MaintenanceForm, WindowStatus, describeWhen, fromWindow } from "#/components/app/maintenance-form";
 import { Page, PageHeader } from "#/components/app/page";
@@ -13,10 +13,7 @@ import { Button } from "#/components/ui/button";
 
 export const Route = createFileRoute("/_app/$org/maintenance/$windowId")({
   loader: async ({ context, params }) => {
-    const [window] = await Promise.all([
-      context.queryClient.ensureQueryData(maintenanceWindowQuery(params.org, params.windowId)),
-      context.queryClient.ensureQueryData(checksQuery(params.org)),
-    ]);
+    const window = await context.queryClient.ensureQueryData(maintenanceWindowQuery(params.org, null, params.windowId));
     return { crumb: window.name };
   },
   head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "Maintenance window"} · ferricheck` }] }),
@@ -28,7 +25,7 @@ function WindowEditor() {
   const { org, windowId } = Route.useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { data: window } = useSuspenseQuery(maintenanceWindowQuery(org, windowId));
+  const { data: window } = useSuspenseQuery(maintenanceWindowQuery(org, null, windowId));
   const back = () => void navigate({ to: "/$org/maintenance", params: { org } });
   const remove = useAction(
     () => unwrap(api.DELETE("/api/v1/orgs/{org}/maintenance/{id}", { params: { path: { org, id: windowId } } })),
@@ -36,7 +33,7 @@ function WindowEditor() {
       success: `Removed ${window.name}`,
       onSuccess: async () => {
         await navigate({ to: "/$org/maintenance", params: { org } });
-        queryClient.removeQueries({ queryKey: maintenanceWindowQuery(org, windowId).queryKey });
+        queryClient.removeQueries({ queryKey: maintenanceWindowQuery(org, null, windowId).queryKey });
         await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "maintenance"] });
       },
     },
@@ -61,6 +58,7 @@ function WindowEditor() {
       />
       <MaintenanceForm
         org={org}
+        project={null}
         window={window}
         initial={fromWindow(window)}
         onCancel={back}

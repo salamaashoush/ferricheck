@@ -3,7 +3,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { KeyRound, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
-import { keys, orgQuery, projectsQuery, tunnelQuery } from "#/api/queries";
+import { keys, orgQuery, projectsQuery, resolveQuery, tunnelQuery } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { PageHeader } from "#/components/app/page";
@@ -12,16 +12,20 @@ import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusDot } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { TokenReveal, TunnelStatus } from "#/components/app/tunnels";
+import { useTunnelProject } from "./-parts";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 
 export const Route = createFileRoute("/_app/$org/settings/tunnels/$tunnelId")({
   loader: async ({ context, params }) => {
-    const [tunnel] = await Promise.all([
-      context.queryClient.ensureQueryData(tunnelQuery(params.org, params.tunnelId)),
+    const [where] = await Promise.all([
+      context.queryClient.ensureQueryData(resolveQuery(params.org, "tunnel", params.tunnelId)),
       context.queryClient.ensureQueryData(orgQuery(params.org)),
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
     ]);
+    const tunnel = await context.queryClient.ensureQueryData(
+      tunnelQuery(params.org, where.projectSlug, params.tunnelId),
+    );
     return { crumb: tunnel.name };
   },
   pendingComponent: () => <PageSkeleton template="settings" />,
@@ -31,15 +35,21 @@ export const Route = createFileRoute("/_app/$org/settings/tunnels/$tunnelId")({
 function TunnelPage() {
   const { org, tunnelId } = Route.useParams();
   const navigate = useNavigate();
-  const { data: tunnel } = useSuspenseQuery(tunnelQuery(org, tunnelId));
+  const project = useTunnelProject(org, tunnelId);
+  const { data: tunnel } = useSuspenseQuery(tunnelQuery(org, project, tunnelId));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const params = { org, tunnelId };
   const [token, setToken] = useState<string>();
   const open = !tunnel.closedAt;
-  const project = projects.find((p) => p.id === tunnel.projectId);
-  const admin = project?.can.includes("tunnels.edit") ?? false;
+  const owner = projects.find((p) => p.id === tunnel.projectId);
+  const admin = owner?.can.includes("tunnels.edit") ?? false;
   const rotate = useAction(
-    () => unwrap(api.POST("/api/v1/orgs/{org}/tunnels/{id}/token", { params: { path: { org, id: tunnelId } } })),
+    () =>
+      unwrap(
+        api.POST("/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/token", {
+          params: { path: { org, project, id: tunnelId } },
+        }),
+      ),
     {
       success: "Token rotated",
       invalidates: [keys.tunnels(org)],
@@ -48,13 +58,17 @@ function TunnelPage() {
     },
   );
   const remove = useAction(
-    () => unwrap(api.DELETE("/api/v1/orgs/{org}/tunnels/{id}", { params: { path: { org, id: tunnelId } } })),
+    () =>
+      unwrap(
+        api.DELETE("/api/v1/orgs/{org}/projects/{project}/tunnels/{id}", {
+          params: { path: { org, project, id: tunnelId } },
+        }),
+      ),
     {
       success: tunnel.ephemeral ? `${tunnel.name} closed` : `${tunnel.name} deleted`,
       invalidates: [keys.tunnels(org)],
       onSuccess: () => {
-        if (!tunnel.ephemeral)
-          void navigate({ to: "/$org/settings/tunnels", params: { org }, search: { project: tunnel.projectId } });
+        if (!tunnel.ephemeral) void navigate({ to: "/$org/settings/tunnels", params: { org }, search: { project } });
       },
       inline: true,
     },
@@ -67,7 +81,7 @@ function TunnelPage() {
         meta={[
           <TunnelStatus key="status" tunnel={tunnel} />,
           tunnel.ephemeral && "Opened for one run",
-          project?.name,
+          owner?.name,
           !tunnel.ephemeral && `${tunnel.checks} ${tunnel.checks === 1 ? "check" : "checks"}`,
           tunnel.closedAt ? (
             <span key="closed">

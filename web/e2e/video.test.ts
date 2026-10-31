@@ -32,14 +32,12 @@ test("a test of a browser check shows its recording in the player", async ({ pag
   const org = await signUp(page, "Video");
   const headers = { origin: new URL(page.url()).origin };
   const base = `/api/v1/orgs/${org}`;
-  const [project] = (await (await page.request.get(`${base}/projects`)).json()) as { id: string }[];
   const [location] = (await (await page.request.get(`${base}/locations`)).json()) as { id: string }[];
   // Saved without video, which the free plan keeps none of; a test from the
   // form records what the form asks for.
-  const created = await page.request.post(`${base}/checks`, {
+  const created = await page.request.post(`${base}/projects/default/checks`, {
     headers,
     data: {
-      projectId: project!.id,
       name: "Banner",
       kind: "browser",
       enabled: false,
@@ -50,7 +48,7 @@ test("a test of a browser check shows its recording in the player", async ({ pag
   });
   expect(created.status()).toBe(201);
   const check = (await created.json()) as { id: string };
-  await open(page, `/${org}/checks/${check.id}/edit`);
+  await open(page, `/${org}/default/checks/${check.id}/edit`);
   await page.getByRole("combobox", { name: "Keep a video" }).click();
   await page.getByRole("option", { name: "Every run" }).click();
   await page.getByRole("button", { name: "Run test" }).click();
@@ -100,21 +98,22 @@ test("a suite test's recording plays in its attempt", async ({ page }) => {
     data: manifest,
   });
   expect(named.ok()).toBe(true);
-  const started = await page.request.post(`${base}/suite-runs`, {
+  const started = await page.request.post(`${base}/projects/default/suite-runs`, {
     headers,
-    data: { project: "default", manifest: sha("sha256", manifest), listing: sha("sha256", listing), mode: "test" },
+    data: { manifest: sha("sha256", manifest), listing: sha("sha256", listing), mode: "test" },
   });
   expect(started.status()).toBe(201);
   const run = (await started.json()) as { id: string };
   await expect
     .poll(
       async () =>
-        ((await (await page.request.get(`${base}/suite-runs/${run.id}`)).json()) as { status: string }).status,
+        ((await (await page.request.get(`${base}/projects/default/suite-runs/${run.id}`)).json()) as { status: string })
+          .status,
       { timeout: 80000 },
     )
     .toBe("passed");
 
-  await open(page, `/${org}/suites/${run.id}`);
+  await open(page, `/${org}/default/suites/${run.id}`);
   await page.getByRole("link", { name: "banner" }).click();
   await scrubs(page);
 });

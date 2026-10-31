@@ -152,8 +152,8 @@ function PolicyCard({
   const remove = useAction(
     () =>
       unwrap(
-        api.DELETE("/api/v1/orgs/{org}/projects/{id}/trust-policies/{policy}", {
-          params: { path: { org, id: projectId, policy: policy.id } },
+        api.DELETE("/api/v1/orgs/{org}/projects/{project}/trust-policies/{policy}", {
+          params: { path: { org, project: projectId, policy: policy.id } },
         }),
       ),
     {
@@ -280,14 +280,14 @@ export function PolicyForm({
     () =>
       policy
         ? unwrap(
-            api.PUT("/api/v1/orgs/{org}/projects/{id}/trust-policies/{policy}", {
-              params: { path: { org, id: projectId, policy: policy.id } },
+            api.PUT("/api/v1/orgs/{org}/projects/{project}/trust-policies/{policy}", {
+              params: { path: { org, project: projectId, policy: policy.id } },
               body,
             }),
           )
         : unwrap(
-            api.POST("/api/v1/orgs/{org}/projects/{id}/trust-policies", {
-              params: { path: { org, id: projectId } },
+            api.POST("/api/v1/orgs/{org}/projects/{project}/trust-policies", {
+              params: { path: { org, project: projectId } },
               body,
             }),
           ),

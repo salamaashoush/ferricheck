@@ -59,14 +59,14 @@ const pretty = (definition: unknown) => JSON.stringify(definition, null, 2);
 
 /** Every saved definition of the check, to compare with the current one and restore. */
 export function CheckHistory({ org, check }: { org: string; check: Check }) {
-  const { data: versions, isPending, error } = useQuery(checkVersionsQuery(org, check.id));
+  const { data: versions, isPending, error } = useQuery(checkVersionsQuery(org, check.projectSlug, check.id));
   const [comparing, setComparing] = useState<Version>();
   const [restoring, setRestoring] = useState<Version>();
   const restore = useAction(
     (version: Version) =>
       unwrap(
-        api.PUT("/api/v1/orgs/{org}/checks/{id}", {
-          params: { path: { org, id: check.id } },
+        api.PUT("/api/v1/orgs/{org}/projects/{project}/checks/{id}", {
+          params: { path: { org, project: check.projectSlug, id: check.id } },
           body: { ...(version.definition as Schemas["CheckInput"]), version: check.version },
         }),
       ),

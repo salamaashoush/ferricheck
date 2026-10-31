@@ -22,7 +22,7 @@ import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
 type Project = Schemas["Project"];
-type Access = Schemas["ProjectAccess"];
+type Access = Schemas["ProjectMembers"];
 type DefaultAccess = Schemas["DefaultAccess"];
 
 const ORG_ROLES: Record<Schemas["Role"], string> = {
@@ -75,14 +75,19 @@ function useMembership(org: string, project: Project) {
   ];
   const change = useAction(
     (body: Schemas["MemberInput"]) =>
-      unwrap(api.PUT("/api/v1/orgs/{org}/projects/{id}/members", { params: { path: { org, id: project.id } }, body })),
+      unwrap(
+        api.PUT("/api/v1/orgs/{org}/projects/{project}/members", {
+          params: { path: { org, project: project.id } },
+          body,
+        }),
+      ),
     { success: "Access changed", invalidates },
   );
   const remove = useAction(
     (member: string) =>
       unwrap(
-        api.DELETE("/api/v1/orgs/{org}/projects/{id}/members/{member}", {
-          params: { path: { org, id: project.id, member } },
+        api.DELETE("/api/v1/orgs/{org}/projects/{project}/members/{member}", {
+          params: { path: { org, project: project.id, member } },
         }),
       ),
     { success: "Membership removed", invalidates },
@@ -97,8 +102,8 @@ function DefaultAccessCard({ org, project, access }: { org: string; project: Pro
   const save = useAction(
     () =>
       unwrap(
-        api.PATCH("/api/v1/orgs/{org}/projects/{id}", {
-          params: { path: { org, id: project.id } },
+        api.PATCH("/api/v1/orgs/{org}/projects/{project}", {
+          params: { path: { org, project: project.id } },
           body: { defaultAccess: draft },
         }),
       ),
@@ -323,8 +328,8 @@ function AddPeopleDialog({
   const add = useAction(
     () =>
       unwrap(
-        api.PUT("/api/v1/orgs/{org}/projects/{id}/members", {
-          params: { path: { org, id: project.id } },
+        api.PUT("/api/v1/orgs/{org}/projects/{project}/members", {
+          params: { path: { org, project: project.id } },
           body: kind === "person" ? { userId: person, role } : { groupName: group.trim(), role },
         }),
       ),
@@ -601,8 +606,8 @@ function NewKeyDialog({
       submitDisabled={!name.trim()}
       onSubmit={async () => {
         const created = await unwrap(
-          api.POST("/api/v1/orgs/{org}/projects/{id}/api-keys", {
-            params: { path: { org, id: project.id } },
+          api.POST("/api/v1/orgs/{org}/projects/{project}/api-keys", {
+            params: { path: { org, project: project.id } },
             body: { name: name.trim(), role, expiresAt: null },
           }),
         );

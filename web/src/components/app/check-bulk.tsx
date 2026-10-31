@@ -26,12 +26,27 @@ function plural(n: number, noun: string) {
 }
 
 /** Actions on the selected checks, shown while any are selected. */
-export function CheckBulkBar({ org, ids, onClear }: { org: string; ids: string[]; onClear: () => void }) {
+export function CheckBulkBar({
+  org,
+  project,
+  ids,
+  onClear,
+}: {
+  org: string;
+  project: string;
+  ids: string[];
+  onClear: () => void;
+}) {
   const [confirm, setConfirm] = useState(false);
   const [muting, setMuting] = useState(false);
   const [tag, setTag] = useState("");
   const request = (body: Request) =>
-    unwrap(api.POST("/api/v1/orgs/{org}/checks/bulk", { params: { path: { org } }, body: { ids, tags: [], ...body } }));
+    unwrap(
+      api.POST("/api/v1/orgs/{org}/projects/{project}/checks/bulk", {
+        params: { path: { org, project } },
+        body: { ids, tags: [], ...body },
+      }),
+    );
   const success = (result: Result) =>
     result.jobs.length > 0
       ? `Queued ${plural(result.jobs.length, "run")}`

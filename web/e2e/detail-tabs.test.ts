@@ -21,12 +21,10 @@ test("a check's tabs are routes: links, deep links, history and per-tab filters"
   const org = await signUp(page, "Tabs");
   // Paused, so no run lands mid-test and live updates refetch nothing on their own.
   const headers = { origin: new URL(page.url()).origin };
-  const [project] = (await (await page.request.get(`/api/v1/orgs/${org}/projects`)).json()) as { id: string }[];
   const [location] = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
-  const created = await page.request.post(`/api/v1/orgs/${org}/checks`, {
+  const created = await page.request.post(`/api/v1/orgs/${org}/projects/default/checks`, {
     headers,
     data: {
-      projectId: project!.id,
       name: "Checkout API",
       kind: "http",
       config: { url: `${apiUrl}/healthz` },
@@ -37,7 +35,7 @@ test("a check's tabs are routes: links, deep links, history and per-tab filters"
   });
   expect(created.status()).toBe(201);
   const id = ((await created.json()) as { id: string }).id;
-  const base = `/${org}/checks/${id}`;
+  const base = `/${org}/default/checks/${id}`;
   await open(page, base);
   await expect(page.getByRole("heading", { level: 1, name: "Checkout API" })).toBeVisible();
   const tabs = page.getByRole("navigation", { name: "Check" });
@@ -53,7 +51,10 @@ test("a check's tabs are routes: links, deep links, history and per-tab filters"
 
   // Switching tabs leaves the header and summary mounted and refetches nothing they show.
   await markHeader(page);
-  const headerData = await countRequests(page, new RegExp(`/api/v1/orgs/${org}/checks/${id}(/stats.*)?$`));
+  const headerData = await countRequests(
+    page,
+    new RegExp(`/api/v1/orgs/${org}/projects/default/checks/${id}(/stats.*)?$`),
+  );
 
   await page.getByRole("radio", { name: "Failures" }).click();
   await expect(page).toHaveURL(new RegExp(`${base}\\?runs=failures$`));

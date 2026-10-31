@@ -191,7 +191,11 @@ export function SuiteRunsTable({
       grow: true,
       cell: (run) => (
         <div className="flex min-w-0 items-baseline gap-3">
-          <Link to="/$org/suites/$runId" params={{ org, runId: run.id }} className={`min-w-0 truncate ${rowLink}`}>
+          <Link
+            to="/$org/$project/suites/$runId"
+            params={{ org, project: run.projectSlug, runId: run.id }}
+            className={`min-w-0 truncate ${rowLink}`}
+          >
             {suiteRunName(run)}
           </Link>
           {run.ci.commit && (
@@ -200,12 +204,6 @@ export function SuiteRunsTable({
           {run.reason && <span className="hidden truncate text-muted-foreground lg:inline">{run.reason}</span>}
         </div>
       ),
-    },
-    {
-      id: "project",
-      header: "Project",
-      hideBelow: "md",
-      cell: (run) => <span className="text-muted-foreground">{run.project}</span>,
     },
     { id: "passed", header: "Passed", align: "end", cell: (run) => <Tally value={run.counts.passed} /> },
     {

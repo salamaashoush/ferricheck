@@ -8,7 +8,7 @@ import { PolicyForm, starting } from "#/components/app/trust-policies";
 export const Route = createFileRoute("/_app/$org/settings/projects/$projectId/trust-policies/new")({
   loader: ({ context, params }) =>
     Promise.all([
-      context.queryClient.ensureQueryData(environmentsQuery(params.org)),
+      context.queryClient.ensureQueryData(environmentsQuery(params.org, params.projectId)),
       context.queryClient.ensureQueryData(trustPoliciesQuery(params.org, params.projectId)),
     ]),
   staticData: { crumb: "New trust policy" },
@@ -19,7 +19,7 @@ export const Route = createFileRoute("/_app/$org/settings/projects/$projectId/tr
 
 function NewPolicy() {
   const { org, projectId } = Route.useParams();
-  const { data: environments } = useSuspenseQuery(environmentsQuery(org));
+  const { data: environments } = useSuspenseQuery(environmentsQuery(org, projectId));
   const { data } = useSuspenseQuery(trustPoliciesQuery(org, projectId));
   return (
     <>

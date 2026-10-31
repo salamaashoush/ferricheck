@@ -41,7 +41,7 @@ test("a check reads its environment's variables over its project's", async ({ pa
   await expect(staging.getByText("Secret, never shown")).toBeVisible();
   await expect(page.getByText("s3cr3t-staging")).toHaveCount(0);
 
-  await open(page, `/${org}/checks/new?kind=http`);
+  await open(page, `/${org}/default/checks/new?kind=http`);
   await page.getByLabel("Name").fill("Sign-in page (staging)");
   await page.getByRole("combobox", { name: "Environment" }).click();
   await page.getByRole("option", { name: "staging" }).click();

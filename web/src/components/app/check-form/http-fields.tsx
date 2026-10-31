@@ -212,7 +212,7 @@ function count(n: number) {
 }
 
 export const HttpFields = withForm({
-  defaultValues: defaults("", []),
+  defaultValues: defaults([]),
   props: { variables: [] as readonly string[], secretNames: [] as readonly string[] },
   render: function HttpFields({ form, variables, secretNames }) {
     return (

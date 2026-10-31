@@ -19,7 +19,6 @@ test("a suite run shows its verdict, a flaky test and a failure's attempts", asy
   const org = await signUp(page, "Suites");
   const headers = { origin: new URL(page.url()).origin };
   const base = `/api/v1/orgs/${org}`;
-  const [project] = (await (await page.request.get(`${base}/projects`)).json()) as { id: string }[];
 
   // What `ferricheck run` ships: the files, ferridriver's listing of them,
   // and the manifest naming the files.
@@ -60,10 +59,9 @@ test("a suite run shows its verdict, a flaky test and a failure's attempts", asy
     data: manifest,
   });
   expect(named.status()).toBe(201);
-  const started = await page.request.post(`${base}/suite-runs`, {
+  const started = await page.request.post(`${base}/projects/default/suite-runs`, {
     headers,
     data: {
-      project: project!.id,
       manifest: sha("sha256", manifest),
       listing: sha("sha256", listing),
       mode: "test",
@@ -77,12 +75,13 @@ test("a suite run shows its verdict, a flaky test and a failure's attempts", asy
   await expect
     .poll(
       async () =>
-        ((await (await page.request.get(`${base}/suite-runs/${run.id}`)).json()) as { status: string }).status,
+        ((await (await page.request.get(`${base}/projects/default/suite-runs/${run.id}`)).json()) as { status: string })
+          .status,
       { timeout: 90000 },
     )
     .toBe("failed");
 
-  await open(page, `/${org}/suites`);
+  await open(page, `/${org}/default/suites`);
   await expect(page.getByRole("link", { name: "feature/basket" })).toBeVisible();
   await page.getByRole("link", { name: "feature/basket" }).click();
 

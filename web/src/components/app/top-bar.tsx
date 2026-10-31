@@ -48,11 +48,11 @@ function useCrumbs() {
  * for short ones. It offers only what the caller may make, and shows not at
  * all when that is nothing.
  */
-function CreateMenu({ org }: { org: string }) {
+function CreateMenu({ org, project }: { org: string; project?: string }) {
   const navigate = useNavigate();
   const can = useRights(org);
-  const checks = can.projectsWhere("checks.edit").length > 0;
-  const incidents = can.org("incidents.open") || can.projectsWhere("incidents.respond").length > 0;
+  const checks = project !== undefined && can.project(project, "checks.edit");
+  const incidents = project !== undefined && can.project(project, "incidents.respond");
   const monitoring = checks || incidents;
   const communicate = can.org("status_pages.edit") || can.org("alerts.edit");
   const organization = can.org("members.manage") || can.org("keys.manage");
@@ -72,14 +72,18 @@ function CreateMenu({ org }: { org: string }) {
           <>
             <DropdownMenuLabel className="type-label text-faint">Monitoring</DropdownMenuLabel>
             {checks && (
-              <DropdownMenuItem onSelect={() => navigate({ to: "/$org/checks/new", params: { org } })}>
+              <DropdownMenuItem
+                onSelect={() => navigate({ to: "/$org/$project/checks/new", params: { org, project } })}
+              >
                 <ListChecks />
                 Check
               </DropdownMenuItem>
             )}
             {incidents && (
               <DropdownMenuItem
-                onSelect={() => navigate({ to: "/$org/incidents", params: { org }, search: { create: true } })}
+                onSelect={() =>
+                  navigate({ to: "/$org/$project/incidents", params: { org, project }, search: { create: true } })
+                }
               >
                 <CircleAlert />
                 Incident…
@@ -88,13 +92,17 @@ function CreateMenu({ org }: { org: string }) {
             {checks && (
               <>
                 <DropdownMenuItem
-                  onSelect={() => navigate({ to: "/$org/drafts", params: { org }, search: { create: true } })}
+                  onSelect={() =>
+                    navigate({ to: "/$org/$project/drafts", params: { org, project }, search: { create: true } })
+                  }
                 >
                   <Sparkles />
                   AI draft…
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  onSelect={() => navigate({ to: "/$org/recordings", params: { org }, search: { create: true } })}
+                  onSelect={() =>
+                    navigate({ to: "/$org/$project/recordings", params: { org, project }, search: { create: true } })
+                  }
                 >
                   <Video />
                   Recording…
@@ -204,7 +212,7 @@ export function Breadcrumbs({ items }: { items?: { label: string; to: string }[]
  * bottom lines meet: the sidebar toggle and the breadcrumb from the start,
  * what is global (the live indicator, Create) at the end.
  */
-export function TopBar({ org, live }: { org: string; live: boolean }) {
+export function TopBar({ org, project, live }: { org: string; project?: string; live: boolean }) {
   return (
     <header className="sticky top-0 z-(--z-header) flex h-14 shrink-0 items-center gap-3 border-b bg-background/90 px-3 backdrop-blur md:px-4">
       <SidebarTrigger className="-ml-1 shrink-0" />
@@ -222,7 +230,7 @@ export function TopBar({ org, live }: { org: string; live: boolean }) {
             {live ? "Results update as they arrive." : "Waiting for the event stream; data refreshes on navigation."}
           </TooltipContent>
         </Tooltip>
-        <CreateMenu org={org} />
+        <CreateMenu org={org} project={project} />
       </div>
     </header>
   );

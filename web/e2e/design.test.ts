@@ -3,14 +3,14 @@ import { apiUrl, open, ready, signUp, unique } from "./support";
 
 test("settings replace the main navigation, and its Settings title leads back", async ({ page }) => {
   const org = await signUp(page, "Navigation");
-  await open(page, `/${org}/checks`);
+  await open(page, `/${org}/default/checks`);
   const sidebar = page.locator("[data-sidebar=sidebar]").first();
-  await expect(sidebar.getByRole("link", { name: "Incidents" })).toBeVisible();
+  await expect(sidebar.getByRole("link", { name: "Incidents", exact: true })).toBeVisible();
   await expect(sidebar.getByRole("link", { name: "Members" })).toHaveCount(0);
 
   await sidebar.getByRole("link", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "General" })).toBeVisible();
-  await expect(sidebar.getByRole("link", { name: "Incidents" })).toHaveCount(0);
+  await expect(sidebar.getByRole("link", { name: "Incidents", exact: true })).toHaveCount(0);
   await expect(sidebar.getByRole("link", { name: "Back from settings" })).toBeVisible();
   // One menu: the settings pages are listed once, in the sidebar, and nowhere beside it.
   await expect(page.getByRole("link", { name: "API keys" })).toHaveCount(1);
@@ -20,8 +20,8 @@ test("settings replace the main navigation, and its Settings title leads back", 
   await expect(sidebar.getByRole("link", { name: "Members" })).toHaveAttribute("aria-current", "page");
 
   await sidebar.getByRole("link", { name: "Back from settings" }).click();
-  await expect(page).toHaveURL(new RegExp(`/${org}/checks(\\?|$)`));
-  await expect(sidebar.getByRole("link", { name: "Incidents" })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/${org}/default/checks(\\?|$)`));
+  await expect(sidebar.getByRole("link", { name: "Incidents", exact: true })).toBeVisible();
   await expect(sidebar.getByRole("link", { name: "Members" })).toHaveCount(0);
 });
 
@@ -148,7 +148,7 @@ test("a settings card saves only once changed, and shows a refused save inside i
 
 test("the breadcrumb starts at the sidebar toggle and ends on the page the heading names", async ({ page }) => {
   const org = await signUp(page, "Trail");
-  await open(page, `/${org}/checks/new?kind=http`);
+  await open(page, `/${org}/default/checks/new?kind=http`);
   await page.getByLabel("Name").fill("Trail check");
   await page.getByLabel("URL").fill("https://example.com/");
   await page.getByRole("button", { name: "Create check" }).click();
@@ -172,16 +172,14 @@ test("the breadcrumb starts at the sidebar toggle and ends on the page the headi
 test("list filters live in the URL and survive a reload", async ({ page }) => {
   const org = await signUp(page, "Filters");
   const headers = { origin: new URL(page.url()).origin };
-  const [project] = (await (await page.request.get(`/api/v1/orgs/${org}/projects`)).json()) as { id: string }[];
   const [location] = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
   for (const [name, kind, config] of [
     ["Filtered site", "http", { url: "https://example.com/" }],
     ["Filtered port", "tcp", { host: "example.com", port: 443 }],
   ] as const) {
-    const created = await page.request.post(`/api/v1/orgs/${org}/checks`, {
+    const created = await page.request.post(`/api/v1/orgs/${org}/projects/default/checks`, {
       headers,
       data: {
-        projectId: project!.id,
         name,
         kind,
         config,
@@ -192,7 +190,7 @@ test("list filters live in the URL and survive a reload", async ({ page }) => {
     });
     expect(created.status()).toBe(201);
   }
-  await open(page, `/${org}/checks`);
+  await open(page, `/${org}/default/checks`);
   const table = page.getByRole("table", { name: "Checks" });
   await expect(table.getByRole("link", { name: "Filtered port" })).toBeVisible();
 
@@ -232,7 +230,7 @@ test("an audit entry opens in full in a sheet that a link can reach", async ({ p
 
 test("a check's test results open beside the form only once a test runs", async ({ page }) => {
   const org = await signUp(page, "Results");
-  await open(page, `/${org}/checks/new`);
+  await open(page, `/${org}/default/checks/new`);
   await page.getByRole("link", { name: /^HTTP/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "New check" })).toBeVisible();
   const results = page.getByRole("region", { name: "Test results" });
@@ -249,23 +247,66 @@ test("a check's test results open beside the form only once a test runs", async 
   await expect(results.getByText("Passed").first()).toBeVisible();
 });
 
-test("the check form asks for a project only when there is a choice, and says what it scopes", async ({ page }) => {
+test("the check form asks for no project: the page's project is where the check goes", async ({ page }) => {
   const org = await signUp(page, "Projects");
-  await open(page, `/${org}/checks/new?kind=http`);
-  await expect(page.getByLabel("Name")).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Project" })).toHaveCount(0);
-  await expect(page.getByRole("combobox", { name: "Environment" })).toBeVisible();
-
   const created = await page.request.post(`/api/v1/orgs/${org}/projects`, {
     headers: { origin: new URL(page.url()).origin },
     data: { name: "Storefront" },
   });
   expect(created.status()).toBe(201);
-  await open(page, `/${org}/checks/new?kind=http`);
-  await expect(page.getByRole("combobox", { name: "Project" })).toBeVisible();
-  await expect(
-    page.getByText(
-      "Holds the variables and secrets, environments, browser files, CI access and alert routes its checks use.",
-    ),
-  ).toBeVisible();
+  const { slug } = (await created.json()) as { slug: string };
+  await open(page, `/${org}/${slug}/checks/new?kind=http`);
+  await expect(page.getByLabel("Name")).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Project" })).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Environment" })).toBeVisible();
+
+  await page.getByLabel("Name").fill("Storefront home");
+  await page.getByLabel("URL").fill("https://example.com");
+  await page.getByRole("button", { name: "Create check" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Storefront home" })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/${org}/${slug}/checks/[0-9a-f-]{36}$`));
+  await open(page, `/${org}/default/checks`);
+  await expect(page.getByRole("link", { name: "Storefront home" })).toHaveCount(0);
+});
+
+test("switching project in the sidebar keeps the section, and a detail page lands on its list", async ({ page }) => {
+  const org = await signUp(page, "Switcher");
+  const headers = { origin: new URL(page.url()).origin };
+  const created = await page.request.post(`/api/v1/orgs/${org}/projects`, { headers, data: { name: "Storefront" } });
+  expect(created.status()).toBe(201);
+  const { slug } = (await created.json()) as { slug: string };
+  const check = await page.request.post(`/api/v1/orgs/${org}/projects/default/checks`, {
+    headers,
+    data: { name: "Default heartbeat", kind: "heartbeat", config: { periodSeconds: 3600 }, intervalSeconds: 60 },
+  });
+  expect(check.status()).toBe(201);
+  const { id } = (await check.json()) as { id: string };
+  const sidebar = page.locator("[data-sidebar=sidebar]").first();
+  const switchTo = async (from: string, to: string) => {
+    await sidebar.getByRole("button", { name: `${from}, switch project` }).click();
+    await page.getByRole("menuitem", { name: to }).click();
+  };
+
+  await open(page, `/${org}/default/checks`);
+  await expect(page.getByRole("link", { name: "Default heartbeat" })).toBeVisible();
+  await switchTo("Default", "Storefront");
+  await expect(page).toHaveURL(new RegExp(`/${org}/${slug}/checks(\\?|$)`));
+  await expect(page.getByRole("heading", { level: 1, name: "Checks" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Default heartbeat" })).toHaveCount(0);
+  await expect(sidebar.getByRole("link", { name: "Checks", exact: true })).toHaveAttribute(
+    "href",
+    `/${org}/${slug}/checks`,
+  );
+
+  await switchTo("Storefront", "Default");
+  await expect(page).toHaveURL(new RegExp(`/${org}/default/checks(\\?|$)`));
+  await page.getByRole("link", { name: "Default heartbeat" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Default heartbeat" })).toBeVisible();
+  await switchTo("Default", "Storefront");
+  await expect(page).toHaveURL(new RegExp(`/${org}/${slug}/checks(\\?|$)`));
+
+  await open(page, `/${org}/${slug}/runs`);
+  await switchTo("Storefront", "Default");
+  await expect(page).toHaveURL(new RegExp(`/${org}/default/runs(\\?|$)`));
+  expect(id).toBeTruthy();
 });

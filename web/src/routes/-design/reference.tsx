@@ -915,7 +915,7 @@ export function DesignReference() {
           title="New check: kind first"
           note="Three families of three, each a link; the form after it is one 720px column with a section index."
         >
-          <KindPicker org="acme" />
+          <KindPicker org="acme" project="storefront" />
         </Block>
 
         <Block title="Form section and action bar">

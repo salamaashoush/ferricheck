@@ -50,14 +50,19 @@ function AddValueDialog({
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
   const [secret, setSecret] = useState(false);
-  const where = { projectId: scope.projectId, environmentId: scope.environmentId };
   const create = useAction(
-    () =>
-      secret
-        ? unwrap(api.POST("/api/v1/orgs/{org}/secrets", { params: { path: { org } }, body: { name, value, ...where } }))
-        : unwrap(
-            api.POST("/api/v1/orgs/{org}/variables", { params: { path: { org } }, body: { name, value, ...where } }),
-          ),
+    () => {
+      const project = scope.projectId;
+      if (!project)
+        return secret
+          ? unwrap(api.POST("/api/v1/orgs/{org}/secrets", { params: { path: { org } }, body: { name, value } }))
+          : unwrap(api.POST("/api/v1/orgs/{org}/variables", { params: { path: { org } }, body: { name, value } }));
+      const body = { name, value, environmentId: scope.environmentId };
+      const params = { path: { org, project } };
+      return secret
+        ? unwrap(api.POST("/api/v1/orgs/{org}/projects/{project}/secrets", { params, body }))
+        : unwrap(api.POST("/api/v1/orgs/{org}/projects/{project}/variables", { params, body }));
+    },
     {
       success: secret ? `Secret ${name} saved` : `Variable ${name} saved`,
       invalidates: [
@@ -135,29 +140,30 @@ function AddValueDialog({
 
 function EditValueDialog({
   org,
+  scope,
   row,
   onOpenChange,
 }: {
   org: string;
+  scope: ValueScope;
   row: Row | undefined;
   onOpenChange: (open: boolean) => void;
 }) {
   const [draft, setDraft] = useState(row?.kind === "variable" ? row.value : "");
   const update = useAction(
-    () =>
-      row?.kind === "secret"
-        ? unwrap(
-            api.PUT("/api/v1/orgs/{org}/secrets/{id}", {
-              params: { path: { org, id: row.id } },
-              body: { value: draft },
-            }),
-          )
-        : unwrap(
-            api.PUT("/api/v1/orgs/{org}/variables/{id}", {
-              params: { path: { org, id: row?.id ?? "" } },
-              body: { value: draft },
-            }),
-          ),
+    () => {
+      const id = row?.id ?? "";
+      const body = { value: draft };
+      const project = scope.projectId;
+      if (!project)
+        return row?.kind === "secret"
+          ? unwrap(api.PUT("/api/v1/orgs/{org}/secrets/{id}", { params: { path: { org, id } }, body }))
+          : unwrap(api.PUT("/api/v1/orgs/{org}/variables/{id}", { params: { path: { org, id } }, body }));
+      const params = { path: { org, project, id } };
+      return row?.kind === "secret"
+        ? unwrap(api.PUT("/api/v1/orgs/{org}/projects/{project}/secrets/{id}", { params, body }))
+        : unwrap(api.PUT("/api/v1/orgs/{org}/projects/{project}/variables/{id}", { params, body }));
+    },
     {
       success: "Saved",
       invalidates: [
@@ -246,10 +252,17 @@ export function ValuesCard({
     ...(secrets ?? []).map((s): Row => ({ kind: "secret", id: s.id, name: s.name, updatedAt: s.updatedAt })),
   ].sort((a, b) => a.name.localeCompare(b.name));
   const remove = useAction(
-    (row: Row) =>
-      row.kind === "secret"
-        ? unwrap(api.DELETE("/api/v1/orgs/{org}/secrets/{id}", { params: { path: { org, id: row.id } } }))
-        : unwrap(api.DELETE("/api/v1/orgs/{org}/variables/{id}", { params: { path: { org, id: row.id } } })),
+    (row: Row) => {
+      const project = scope.projectId;
+      if (!project)
+        return row.kind === "secret"
+          ? unwrap(api.DELETE("/api/v1/orgs/{org}/secrets/{id}", { params: { path: { org, id: row.id } } }))
+          : unwrap(api.DELETE("/api/v1/orgs/{org}/variables/{id}", { params: { path: { org, id: row.id } } }));
+      const params = { path: { org, project, id: row.id } };
+      return row.kind === "secret"
+        ? unwrap(api.DELETE("/api/v1/orgs/{org}/projects/{project}/secrets/{id}", { params }))
+        : unwrap(api.DELETE("/api/v1/orgs/{org}/projects/{project}/variables/{id}", { params }));
+    },
     {
       success: "Deleted",
       invalidates: [
@@ -366,6 +379,7 @@ export function ValuesCard({
       <EditValueDialog
         key={editing ? `${editing.kind}-${editing.id}` : "none"}
         org={org}
+        scope={scope}
         row={editing}
         onOpenChange={(open) => !open && setEditing(undefined)}
       />

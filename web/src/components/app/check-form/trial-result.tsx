@@ -125,15 +125,27 @@ function HttpResult({
   );
 }
 
-function BrowserResult({ org, job, report, script }: { org: string; job: string; report: Full; script: string }) {
+function BrowserResult({
+  org,
+  project,
+  job,
+  report,
+  script,
+}: {
+  org: string;
+  project: string;
+  job: string;
+  report: Full;
+  script: string;
+}) {
   const hasLog = report.artifacts.some((a) => a.name === "detail.json.gz");
-  const { data: network } = useQuery({ ...jobNetworkQuery(org, job), enabled: hasLog });
+  const { data: network } = useQuery({ ...jobNetworkQuery(org, project, job), enabled: hasLog });
   const steps = report.detail.steps ?? [];
   const frames = network?.frames ?? [];
   const failing = steps.find((s) => s.status !== "passed");
   const [open, setOpen] = useState<string | undefined>(failing?.id);
   const [at, setAt] = useState(failing ? failing.startMs + failing.durationMs : 0);
-  const artifactUrl = (name: string) => `/api/v1/orgs/${org}/jobs/${job}/artifacts/${name}`;
+  const artifactUrl = (name: string) => `/api/v1/orgs/${org}/projects/${project}/jobs/${job}/artifacts/${name}`;
   const frameUrl = (frame: Frame) => `${artifactUrl(frame.trace)}/entries/${encodeURIComponent(frame.entry)}`;
   const trace = report.artifacts.find((a) => artifactKind(a) === "trace");
   const video = report.artifacts.find((a) => artifactKind(a) === "video");
@@ -226,6 +238,7 @@ function BrowserResult({ org, job, report, script }: { org: string; job: string;
 /** Everything a test of an unsaved definition recorded, in the shape its run page will show. */
 export function TrialResult({
   org,
+  project,
   job,
   report: given,
   kind,
@@ -235,6 +248,7 @@ export function TrialResult({
   onAddAssertion,
 }: {
   org: string;
+  project: string;
   job: string;
   report: Report;
   /** Multistep: how many requests the definition has, to say how many never ran. */
@@ -249,7 +263,7 @@ export function TrialResult({
   const insights = report.detail.insights ?? [];
   switch (kind) {
     case "browser":
-      return <BrowserResult org={org} job={job} report={report} script={script} />;
+      return <BrowserResult org={org} project={project} job={job} report={report} script={script} />;
     case "http":
       return <HttpResult report={report} assertions={assertions} onAddAssertion={onAddAssertion} />;
     case "multistep":
@@ -262,7 +276,7 @@ export function TrialResult({
         </div>
       );
     case "accessibility": {
-      const artifactUrl = (name: string) => `/api/v1/orgs/${org}/jobs/${job}/artifacts/${name}`;
+      const artifactUrl = (name: string) => `/api/v1/orgs/${org}/projects/${project}/jobs/${job}/artifacts/${name}`;
       const screenshot = report.artifacts.find((a) => artifactKind(a) === "screenshot");
       const trace = report.artifacts.find((a) => artifactKind(a) === "trace");
       return (

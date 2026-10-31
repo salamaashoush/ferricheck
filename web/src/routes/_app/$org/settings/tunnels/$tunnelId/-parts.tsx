@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
+import { useSuspenseQuery } from "@tanstack/react-query";
 import { api, unwrap } from "#/api/client";
-import { keys } from "#/api/queries";
+import { keys, resolveQuery } from "#/api/queries";
 import type { Tunnel, TunnelStream } from "#/api/queries";
 import { DataTable } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
@@ -27,6 +28,11 @@ function Outcome({ outcome }: { outcome: string }) {
   return <StatusBadge status={known?.status ?? outcome} label={known?.label} />;
 }
 
+/** The project the tunnel is in, which its URL leaves out. */
+export function useTunnelProject(org: string, tunnelId: string): string {
+  return useSuspenseQuery(resolveQuery(org, "tunnel", tunnelId)).data.projectSlug;
+}
+
 const JOB_KINDS: Record<string, string> = {
   run: "Check run",
   trial: "Check test",
@@ -34,31 +40,39 @@ const JOB_KINDS: Record<string, string> = {
   session: "Session",
 };
 
-function StreamJob({ org, stream }: { org: string; stream: TunnelStream }) {
+function StreamJob({ org, project, stream }: { org: string; project: string; stream: TunnelStream }) {
   const label = JOB_KINDS[stream.jobKind] ?? stream.jobKind;
   const className = "text-link hover:underline";
   if (stream.checkId)
     return (
-      <Link to="/$org/checks/$checkId" params={{ org, checkId: stream.checkId }} className={className}>
+      <Link
+        to="/$org/$project/checks/$checkId"
+        params={{ org, project, checkId: stream.checkId }}
+        className={className}
+      >
         {label}
       </Link>
     );
   if (stream.suiteRunId)
     return (
-      <Link to="/$org/suites/$runId" params={{ org, runId: stream.suiteRunId }} className={className}>
+      <Link to="/$org/$project/suites/$runId" params={{ org, project, runId: stream.suiteRunId }} className={className}>
         {label}
       </Link>
     );
   if (stream.sessionId)
     return (
-      <Link to="/$org/sessions/$sessionId" params={{ org, sessionId: stream.sessionId }} className={className}>
+      <Link
+        to="/$org/$project/sessions/$sessionId"
+        params={{ org, project, sessionId: stream.sessionId }}
+        className={className}
+      >
         {label}
       </Link>
     );
   return <span className="text-muted-foreground">{label}</span>;
 }
 
-export function streamColumns(org: string): Column<TunnelStream>[] {
+export function streamColumns(org: string, project: string): Column<TunnelStream>[] {
   return [
     {
       id: "target",
@@ -76,7 +90,12 @@ export function streamColumns(org: string): Column<TunnelStream>[] {
       ),
     },
     { id: "outcome", header: "Outcome", width: "w-32", cell: (stream) => <Outcome outcome={stream.outcome} /> },
-    { id: "job", header: "From", hideBelow: "md", cell: (stream) => <StreamJob org={org} stream={stream} /> },
+    {
+      id: "job",
+      header: "From",
+      hideBelow: "md",
+      cell: (stream) => <StreamJob org={org} project={project} stream={stream} />,
+    },
     {
       id: "streams",
       header: "Connections",
@@ -196,8 +215,8 @@ export function Allowlist({ org, tunnel }: { org: string; tunnel: Tunnel }) {
   const save = useAction(
     () =>
       unwrap(
-        api.PATCH("/api/v1/orgs/{org}/tunnels/{id}", {
-          params: { path: { org, id: tunnel.id } },
+        api.PATCH("/api/v1/orgs/{org}/projects/{project}/tunnels/{id}", {
+          params: { path: { org, project: tunnel.projectSlug, id: tunnel.id } },
           body: { allowlist: allowlistOf(draft) },
         }),
       ),

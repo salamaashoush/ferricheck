@@ -16,7 +16,7 @@ import { Input } from "#/components/ui/input";
 import { Switch } from "#/components/ui/switch";
 
 export const Route = createFileRoute("/_app/$org/settings/locations/$locationId/_detail/settings")({
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(secretsQuery(params.org)),
+  loader: ({ context, params }) => context.queryClient.ensureQueryData(secretsQuery(params.org, null)),
   head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Location", "Settings") }] }),
   pendingComponent: () => <PanelSkeleton shape="panel" />,
   component: LocationSettings,
@@ -246,8 +246,8 @@ function tlsOf(location: Location): TlsValues {
 }
 
 function Tls({ org, location, readOnly }: { org: string; location: Location; readOnly: boolean }) {
-  const secrets = useQuery(secretsQuery(org));
-  const secretNames = (secrets.data ?? []).filter((s) => !s.projectId).map((s) => s.name);
+  const secrets = useQuery(secretsQuery(org, null));
+  const secretNames = (secrets.data ?? []).map((s) => s.name);
   const { draft, setDraft, dirty, commit } = useDraft(tlsOf(location));
   const save = useLocationPatch(org, location, "TLS defaults saved");
   return (

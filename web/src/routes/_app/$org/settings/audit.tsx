@@ -74,6 +74,7 @@ function Target({ org, target }: { org: string; target: ResolvedTarget }) {
     <Link
       to={target.route.to}
       params={{ org, ...target.route.params }}
+      search={target.route.search}
       className={`block truncate text-link hover:underline ${aboveRowLink}`}
     >
       {target.label}
@@ -316,6 +317,7 @@ function EntrySheet({
                   <Link
                     to={target.route.to}
                     params={{ org, ...target.route.params }}
+                    search={target.route.search}
                     className="text-link hover:underline"
                   >
                     {target.label}

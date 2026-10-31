@@ -32,7 +32,7 @@ test("an alert channel is edited without its secret leaving the server", async (
 
 test("a maintenance window is changed to cover a tag every day", async ({ page }) => {
   const org = await signUp(page, "Maintenance");
-  await open(page, `/${org}/maintenance`);
+  await open(page, `/${org}/default/maintenance`);
   // The header and the empty list both offer it.
   await page.getByRole("link", { name: "Schedule window" }).first().click();
   await page.getByLabel("Name").fill("Database upgrade");

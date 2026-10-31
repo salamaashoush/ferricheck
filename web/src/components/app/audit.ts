@@ -3,11 +3,11 @@ import { isNotFound } from "@tanstack/react-router";
 import type { Schemas } from "#/api/client";
 import {
   browserSessionQuery,
-  checksQuery,
+  checkQuery,
   draftQuery,
   incidentQuery,
   locationNamesQuery,
-  maintenanceQuery,
+  maintenanceWindowQuery,
   recordingQuery,
   runQuery,
   statusPagesQuery,
@@ -226,33 +226,50 @@ function targetKind(entry: AuditEntry): string {
 const NOT_THE_RECORD = new Set(["check.tested"]);
 
 /** Where the target has a page of its own, while it still exists. */
-function targetRoute(entry: AuditEntry): { to: string; params: Record<string, string> } | undefined {
+type TargetRoute = { to: string; params: Record<string, string>; search?: Record<string, string> };
+
+function targetRoute(entry: AuditEntry): TargetRoute | undefined {
   if (!isId(entry.target) || entry.action.endsWith(".deleted") || NOT_THE_RECORD.has(entry.action)) return undefined;
   const [prefix] = entry.action.split(".", 1);
   const id = entry.target;
+  const project = entry.projectSlug;
+  if (project) {
+    if (prefix === "tunnel")
+      return { to: "/$org/settings/tunnels/$tunnelId", params: { tunnelId: id }, search: { project } };
+    const route = projectRoute(prefix, id);
+    return route && { to: route.to, params: { ...route.params, project } };
+  }
   switch (prefix) {
-    case "check":
-      return { to: "/$org/checks/$checkId", params: { checkId: id } };
-    case "incident":
-      return { to: "/$org/incidents/$incidentId", params: { incidentId: id } };
     case "status_page":
       return { to: "/$org/status-pages/$pageId", params: { pageId: id } };
     case "maintenance":
       return { to: "/$org/maintenance/$windowId", params: { windowId: id } };
-    case "draft":
-      return { to: "/$org/drafts/$draftId", params: { draftId: id } };
-    case "run":
-      return { to: "/$org/runs/$runId", params: { runId: id } };
-    case "suites":
-      return { to: "/$org/suites/$runId", params: { runId: id } };
-    case "session":
-      return { to: "/$org/sessions/$sessionId", params: { sessionId: id } };
-    case "recording":
-      return { to: "/$org/recordings/$recordingId", params: { recordingId: id } };
     case "location":
       return { to: "/$org/settings/locations/$locationId", params: { locationId: id } };
-    case "tunnel":
-      return { to: "/$org/settings/tunnels/$tunnelId", params: { tunnelId: id } };
+    default:
+      return undefined;
+  }
+}
+
+/** Where an object in a project opens, with the project added by the caller. */
+function projectRoute(prefix: string, id: string): { to: string; params: Record<string, string> } | undefined {
+  switch (prefix) {
+    case "check":
+      return { to: "/$org/$project/checks/$checkId", params: { checkId: id } };
+    case "incident":
+      return { to: "/$org/$project/incidents/$incidentId", params: { incidentId: id } };
+    case "maintenance":
+      return { to: "/$org/$project/maintenance/$windowId", params: { windowId: id } };
+    case "draft":
+      return { to: "/$org/$project/drafts/$draftId", params: { draftId: id } };
+    case "run":
+      return { to: "/$org/$project/runs/$runId", params: { runId: id } };
+    case "suites":
+      return { to: "/$org/$project/suites/$runId", params: { runId: id } };
+    case "session":
+      return { to: "/$org/$project/sessions/$sessionId", params: { sessionId: id } };
+    case "recording":
+      return { to: "/$org/$project/recordings/$recordingId", params: { recordingId: id } };
     default:
       return undefined;
   }
@@ -284,23 +301,27 @@ function host(url: string): string {
 }
 
 /** The kinds read one record at a time; the rest come from a list the app already loads. */
-function singleQuery(org: string, prefix: string, id: string) {
+function singleQuery(org: string, project: string | null | undefined, prefix: string, id: string) {
   const options = (() => {
+    if (prefix === "maintenance") return maintenanceWindowQuery(org, project ?? null, id);
+    if (!project) return undefined;
     switch (prefix) {
+      case "check":
+        return checkQuery(org, project, id);
       case "incident":
-        return incidentQuery(org, id);
+        return incidentQuery(org, project, id);
       case "draft":
-        return draftQuery(org, id);
+        return draftQuery(org, project, id);
       case "session":
-        return browserSessionQuery(org, id);
+        return browserSessionQuery(org, project, id);
       case "recording":
-        return recordingQuery(org, id);
+        return recordingQuery(org, project, id);
       case "tunnel":
-        return tunnelQuery(org, id);
+        return tunnelQuery(org, project, id);
       case "run":
-        return runQuery(org, id);
+        return runQuery(org, project, id);
       case "suites":
-        return suiteRunQuery(org, id);
+        return suiteRunQuery(org, project, id);
       default:
         return undefined;
     }
@@ -308,7 +329,7 @@ function singleQuery(org: string, prefix: string, id: string) {
   return options && { queryKey: options.queryKey, queryFn: options.queryFn as () => Promise<unknown> };
 }
 
-const LISTED = new Set(["check", "maintenance", "status_page", "location"]);
+const LISTED = new Set(["status_page", "location"]);
 
 function nameOf(prefix: string, record: unknown): string | undefined {
   const r = record as Record<string, unknown>;
@@ -335,27 +356,25 @@ export type ResolvedTarget = {
   label?: string;
   /** The resource no longer exists. */
   gone: boolean;
-  route?: { to: string; params: Record<string, string> };
+  route?: TargetRoute;
 };
 
 /**
  * Names the resources entries point at by id, with their current names, by
- * reading the lists the app keeps (checks, maintenance, status pages,
- * locations) and each remaining record once. A record that answers 404 is
+ * reading the lists the app keeps (status pages, locations) and each
+ * remaining record once. A record that answers 404 is
  * gone, and reads "Deleted check" when the entry recorded no name of its own.
  */
 export function useTargetNames(org: string, entries: AuditEntry[]): (entry: AuditEntry) => ResolvedTarget {
   const ids = entries.filter((entry) => isId(entry.target) && !NOT_THE_RECORD.has(entry.action));
   const prefixes = new Set(ids.map((entry) => entry.action.split(".", 1)[0]));
-  const checks = useQuery({ ...checksQuery(org), enabled: prefixes.has("check") });
-  const windows = useQuery({ ...maintenanceQuery(org), enabled: prefixes.has("maintenance") });
   const pages = useQuery({ ...statusPagesQuery(org), enabled: prefixes.has("status_page") });
   const locations = useQuery({ ...locationNamesQuery(org), enabled: prefixes.has("location") });
   const singles = [
     ...new Map(
       ids.flatMap((entry) => {
         const prefix = entry.action.split(".", 1)[0];
-        const query = singleQuery(org, prefix, entry.target);
+        const query = singleQuery(org, entry.projectSlug, prefix, entry.target);
         return query ? [[`${prefix}:${entry.target}`, query] as const] : [];
       }),
     ),
@@ -366,10 +385,6 @@ export function useTargetNames(org: string, entries: AuditEntry[]): (entry: Audi
   const single = new Map(singles.map(([key], i) => [key, records[i]]));
   const listed = (prefix: string): { id: string; name: string; gone?: boolean }[] | undefined => {
     switch (prefix) {
-      case "check":
-        return checks.data?.map((c) => ({ id: c.id, name: c.name }));
-      case "maintenance":
-        return windows.data?.map((w) => ({ id: w.id, name: w.name }));
       case "status_page":
         return pages.data?.map((p) => ({ id: p.id, name: p.title }));
       case "location":

@@ -16,10 +16,10 @@ async function project(page: Page, org: string, name: string, defaultAccess = "m
   return (await created.json()) as Project;
 }
 
-async function check(page: Page, org: string, projectId: string, name: string): Promise<string> {
-  const created = await page.request.post(`/api/v1/orgs/${org}/checks`, {
+async function check(page: Page, org: string, project: Project, name: string): Promise<string> {
+  const created = await page.request.post(`/api/v1/orgs/${org}/projects/${project.slug}/checks`, {
     headers: origin(page),
-    data: { projectId, name, kind: "heartbeat", config: { periodSeconds: 3600 }, intervalSeconds: 60 },
+    data: { name, kind: "heartbeat", config: { periodSeconds: 3600 }, intervalSeconds: 60 },
   });
   expect(created.status()).toBe(201);
   return ((await created.json()) as { id: string }).id;
@@ -68,13 +68,13 @@ test("a guest made admin of one project edits it and finds nothing of another", 
   const org = await signUp(page, "Guests");
   const storefront = await project(page, org, "Storefront");
   const payments = await project(page, org, "Payments");
-  const mine = await check(page, org, storefront.id, "Checkout");
-  const theirs = await check(page, org, payments.id, "Refunds");
+  const mine = await check(page, org, storefront, "Checkout");
+  const theirs = await check(page, org, payments, "Refunds");
   const email = `cy-${unique()}@example.com`;
   const token = await inviteGuest(page, org, email, storefront.id, "admin");
   const guest = await join(browser, baseURL, token, email, "Cy Example");
 
-  await open(guest.page, `/${org}/checks/${mine}`);
+  await open(guest.page, `/${org}/${storefront.slug}/checks/${mine}`);
   await expect(guest.page.getByRole("heading", { level: 1, name: "Checkout" })).toBeVisible();
   await guest.page.getByRole("link", { name: "Edit" }).click();
   await guest.page.getByLabel("Name").fill("Checkout API");
@@ -84,12 +84,12 @@ test("a guest made admin of one project edits it and finds nothing of another", 
   await open(guest.page, `/${org}/settings/projects/${storefront.id}`);
   await expect(guest.page.getByRole("button", { name: "Add people" })).toBeVisible();
 
-  for (const path of [`/${org}/checks/${theirs}`, `/${org}/settings/projects/${payments.id}`]) {
+  for (const path of [`/${org}/${payments.slug}/checks/${theirs}`, `/${org}/settings/projects/${payments.id}`]) {
     const response = await guest.page.goto(path);
     expect(response?.status()).toBe(404);
     await expect(guest.page.getByText("Nothing here")).toBeVisible();
   }
-  await open(guest.page, `/${org}/checks`);
+  await open(guest.page, `/${org}/${storefront.slug}/checks`);
   await expect(guest.page.getByRole("link", { name: "Checkout API" })).toBeVisible();
   await expect(guest.page.getByText("Refunds")).toHaveCount(0);
   await guest.context.close();
@@ -99,10 +99,9 @@ test("a project viewer sees no Run now and no Edit; its admin does", async ({ pa
   const org = await signUp(page, "Viewers");
   const storefront = await project(page, org, "Storefront", "none");
   const locations = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
-  const created = await page.request.post(`/api/v1/orgs/${org}/checks`, {
+  const created = await page.request.post(`/api/v1/orgs/${org}/projects/${storefront.slug}/checks`, {
     headers: origin(page),
     data: {
-      projectId: storefront.id,
       name: "Home page",
       kind: "http",
       config: { url: "https://example.com" },
@@ -117,14 +116,14 @@ test("a project viewer sees no Run now and no Edit; its admin does", async ({ pa
   const token = await inviteGuest(page, org, email, storefront.id, "viewer");
   const viewer = await join(browser, baseURL, token, email, "Vi Example");
 
-  await open(viewer.page, `/${org}/checks/${home}`);
+  await open(viewer.page, `/${org}/${storefront.slug}/checks/${home}`);
   await expect(viewer.page.getByRole("heading", { level: 1, name: "Home page" })).toBeVisible();
   await expect(viewer.page.getByRole("button", { name: "Run now" })).toHaveCount(0);
   await expect(viewer.page.getByRole("link", { name: "Edit" })).toHaveCount(0);
   await expect(viewer.page.getByRole("button", { name: "Actions" })).toHaveCount(0);
   await expect(viewer.page.getByRole("button", { name: "Create" })).toHaveCount(0);
 
-  await open(page, `/${org}/checks/${home}`);
+  await open(page, `/${org}/${storefront.slug}/checks/${home}`);
   await expect(page.getByRole("button", { name: "Run now" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Edit" })).toBeVisible();
   await viewer.context.close();
@@ -181,8 +180,8 @@ test("an invitation carrying a project membership lands the invitee in it", asyn
   const org = await signUp(page, "Invited");
   const storefront = await project(page, org, "Storefront");
   const payments = await project(page, org, "Payments");
-  await check(page, org, storefront.id, "Checkout");
-  await check(page, org, payments.id, "Refunds");
+  await check(page, org, storefront, "Checkout");
+  await check(page, org, payments, "Refunds");
 
   await open(page, `/${org}/settings/members`);
   await page.getByRole("button", { name: "Invite member" }).click();
@@ -198,7 +197,7 @@ test("an invitation carrying a project membership lands the invitee in it", asyn
   await expect(pending.getByRole("row", { name: new RegExp(email) }).getByText("Storefront (Member)")).toBeVisible();
 
   const guest = await join(browser, baseURL, await invitationLink(page, email), email, "Gus Example");
-  await open(guest.page, `/${org}/checks`);
+  await open(guest.page, `/${org}/${storefront.slug}/checks`);
   await expect(guest.page.getByRole("link", { name: "Checkout" })).toBeVisible();
   await expect(guest.page.getByText("Refunds")).toHaveCount(0);
 
@@ -207,4 +206,34 @@ test("an invitation carrying a project membership lands the invitee in it", asyn
   await expect(row.getByText("Guest")).toBeVisible();
   await expect(row.getByText("1 project")).toBeVisible();
   await guest.context.close();
+});
+
+test("a check URL under a project the person does not reach is not found", async ({ page, browser, baseURL }) => {
+  const org = await signUp(page, "Unreached");
+  const storefront = await project(page, org, "Storefront");
+  const payments = await project(page, org, "Payments", "none");
+  const mine = await check(page, org, storefront, "Checkout");
+  const theirs = await check(page, org, payments, "Refunds");
+  const email = `dee-${unique()}@example.com`;
+  const invited = await page.request.post(`/api/v1/orgs/${org}/invitations`, {
+    headers: origin(page),
+    data: { email, role: "member" },
+  });
+  expect(invited.status()).toBe(201);
+  const member = await join(browser, baseURL, await invitationLink(page, email), email, "Dee Example");
+
+  await open(member.page, `/${org}/${storefront.slug}/checks/${mine}`);
+  await expect(member.page.getByRole("heading", { level: 1, name: "Checkout" })).toBeVisible();
+  // A check the member can open is not found either when named under a project they do not reach.
+  for (const path of [
+    `/${org}/${payments.slug}/checks/${theirs}`,
+    `/${org}/${payments.slug}/checks/${mine}`,
+    `/${org}/${payments.slug}/checks`,
+  ]) {
+    const response = await member.page.goto(path);
+    expect(response?.status()).toBe(404);
+    await expect(member.page.getByText("Nothing here")).toBeVisible();
+    await expect(member.page.getByText("Refunds")).toHaveCount(0);
+  }
+  await member.context.close();
 });

@@ -144,10 +144,12 @@ export function Differences({ items }: { items: Difference[] }) {
 /** The last runs at this location, oldest first, this one outlined; each opens its run. */
 export function RecentRuns({
   org,
+  project,
   runs,
   current,
 }: {
   org: string;
+  project: string;
   runs: { id: string; status: string; errorCause?: string | null; startedAt: string }[];
   current: string;
 }) {
@@ -163,8 +165,8 @@ export function RecentRuns({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Link
-                    to="/$org/runs/$runId"
-                    params={{ org, runId: run.id }}
+                    to="/$org/$project/runs/$runId"
+                    params={{ org, project, runId: run.id }}
                     aria-label={label}
                     aria-current={run.id === current ? "page" : undefined}
                     className={cn(

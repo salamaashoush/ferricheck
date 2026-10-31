@@ -20,7 +20,7 @@ const RECORD_TYPES: { value: CheckValues["dns"]["recordType"]; hint: string }[] 
 ];
 
 export const DnsFields = withForm({
-  defaultValues: defaults("", []),
+  defaultValues: defaults([]),
   render: function DnsFields({ form }) {
     return (
       <FieldGroup>
@@ -80,7 +80,7 @@ export const DnsFields = withForm({
 });
 
 export const TcpFields = withForm({
-  defaultValues: defaults("", []),
+  defaultValues: defaults([]),
   render: function TcpFields({ form }) {
     return (
       <FieldGroup>
@@ -127,7 +127,7 @@ export const TcpFields = withForm({
 });
 
 export const SslFields = withForm({
-  defaultValues: defaults("", []),
+  defaultValues: defaults([]),
   props: { secretNames: [] as readonly string[] },
   render: function SslFields({ form, secretNames }) {
     return (

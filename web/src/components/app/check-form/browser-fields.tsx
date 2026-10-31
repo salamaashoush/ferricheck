@@ -109,16 +109,17 @@ const BROWSERS: { value: BrowserName; label: string }[] = [
 ];
 
 export const BrowserFields = withForm({
-  defaultValues: defaults("", []),
+  defaultValues: defaults([]),
   props: {
     org: "",
+    project: "",
     variables: [] as readonly string[],
     secretNames: [] as readonly string[],
     scriptExtensions: { test: [], script: [] } as Record<ScriptStyle, Extension>,
     onRun: undefined as (() => void) | undefined,
     record: undefined as ReactNode,
   },
-  render: function BrowserFields({ form, org, variables, secretNames, scriptExtensions, onRun, record }) {
+  render: function BrowserFields({ form, org, project, variables, secretNames, scriptExtensions, onRun, record }) {
     return (
       <FieldGroup data-wide className="[&>*:not([data-wide])]:max-w-[42rem]">
         <div className="grid gap-4 @xl:grid-cols-[auto_1fr]">
@@ -295,7 +296,7 @@ export const BrowserFields = withForm({
           )}
         </form.Field>
 
-        <ContextFields form={form} org={org} />
+        <ContextFields form={form} org={org} project={project} />
       </FieldGroup>
     );
   },
@@ -337,7 +338,7 @@ function ModeSelect({
 
 /** When a run keeps its trace and video, for browser, performance and accessibility checks. */
 export const CaptureFields = withForm({
-  defaultValues: defaults("", []),
+  defaultValues: defaults([]),
   props: { kind: "browser" as "browser" | "performance" | "accessibility" },
   render: function CaptureFields({ form, kind }) {
     return (

@@ -6,7 +6,7 @@ import { ArrowDown, ArrowUp, ExternalLink, MoreHorizontal, Plus, Trash2 } from "
 import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { checksQuery, keys, noticesQuery, statusPageQuery } from "#/api/queries";
+import { keys, noticesQuery, reachableChecksQuery, statusPageQuery } from "#/api/queries";
 import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
@@ -190,7 +190,7 @@ export function StatusPageActions({ org, page }: { org: string; page: Schemas["S
 }
 
 export function Components({ org, page }: { org: string; page: Schemas["StatusPageDetail"] }) {
-  const { data: checks } = useSuspenseQuery(checksQuery(org));
+  const { data: checks } = useSuspenseQuery(reachableChecksQuery(org));
   const [components, setComponents] = useState(page.components);
   const [adding, setAdding] = useState("");
   const save = useAction(

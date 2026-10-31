@@ -19,6 +19,7 @@ const MAX_RETRY_MS = 5_000;
  */
 export function useRecorderSocket({
   org,
+  project,
   id,
   kind = "recordings",
   active,
@@ -26,6 +27,7 @@ export function useRecorderSocket({
   onEnded,
 }: {
   org: string;
+  project: string;
   id: string;
   /** Which of the API's routes the socket is: a recording's or any session's. */
   kind?: "recordings" | "sessions";
@@ -72,8 +74,8 @@ export function useRecorderSocket({
     };
     const connect = () => {
       const scheme = window.location.protocol === "https:" ? "wss" : "ws";
-      // This app's own path for the API's /api/v1/orgs/{org}/{kind}/{id}/socket.
-      const next = new WebSocket(`${scheme}://${window.location.host}/sockets/${kind}/${org}/${id}`);
+      // This app's own path for the API's /api/v1/orgs/{org}/projects/{project}/{kind}/{id}/socket.
+      const next = new WebSocket(`${scheme}://${window.location.host}/sockets/${kind}/${org}/${project}/${id}`);
       next.binaryType = "arraybuffer";
       socket.current = next;
       next.addEventListener("open", () => {
@@ -108,7 +110,7 @@ export function useRecorderSocket({
       socket.current?.close();
       socket.current = null;
     };
-  }, [org, id, kind, active]);
+  }, [org, project, id, kind, active]);
 
   const send = useCallback((command: Command) => {
     const open = socket.current;

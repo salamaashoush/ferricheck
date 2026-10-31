@@ -55,7 +55,7 @@ function RuleList({ id, rules, onChange }: { id: string; rules: string[]; onChan
 }
 
 export const AccessibilityFields = withForm({
-  defaultValues: defaults("", []),
+  defaultValues: defaults([]),
   render: function AccessibilityFields({ form }) {
     return (
       <FieldGroup>

@@ -240,7 +240,7 @@ function StepEditor({
 }
 
 export const MultistepFields = withForm({
-  defaultValues: defaults("", []),
+  defaultValues: defaults([]),
   props: { variables: [] as readonly string[], secretNames: [] as readonly string[] },
   render: function MultistepFields({ form, variables, secretNames }) {
     return (

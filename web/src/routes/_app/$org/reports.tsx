@@ -156,7 +156,11 @@ function Reports() {
       cell: (check) => (
         <div className="flex min-w-0 items-center gap-2">
           <KindIcon kind={check.kind as CheckKind} className="shrink-0" />
-          <Link to="/$org/checks/$checkId" params={{ org, checkId: check.checkId }} className={`truncate ${rowLink}`}>
+          <Link
+            to="/$org/$project/checks/$checkId"
+            params={{ org, project: check.projectSlug, checkId: check.checkId }}
+            className={`truncate ${rowLink}`}
+          >
             {check.name}
           </Link>
         </div>

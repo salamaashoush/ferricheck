@@ -16,6 +16,7 @@ import { count, ms } from "#/lib/format";
  */
 export function RunTests({
   org,
+  project,
   runId,
   tests,
   selected,
@@ -23,6 +24,7 @@ export function RunTests({
   locationName,
 }: {
   org: string;
+  project: string;
   runId: string;
   tests: SuiteTest[];
   selected: string | undefined;
@@ -32,7 +34,7 @@ export function RunTests({
   const open = tests.find((test) => test.testId === selected);
   const retried = tests.some((test) => test.attempts.length > 1);
   const artifactUrl = (attempt: SuiteAttempt, name: string) =>
-    `/api/v1/orgs/${org}/runs/${attempt.runId ?? runId}/artifacts/${name}`;
+    `/api/v1/orgs/${org}/projects/${project}/runs/${attempt.runId ?? runId}/artifacts/${name}`;
   const describe = (attempt: SuiteAttempt) => (
     <>
       {locationName(attempt.locationId)}
@@ -41,7 +43,11 @@ export function RunTests({
         : attempt.runId && (
             <>
               {", "}
-              <Link to="/$org/runs/$runId" params={{ org, runId: attempt.runId }} className="text-link hover:underline">
+              <Link
+                to="/$org/$project/runs/$runId"
+                params={{ org, project, runId: attempt.runId }}
+                className="text-link hover:underline"
+              >
                 view run
               </Link>
             </>
@@ -109,7 +115,7 @@ export function RunTests({
               <div className="flex flex-col gap-4 px-4 pb-6">
                 <Attempts attempts={open.attempts} artifactUrl={artifactUrl} describe={describe} />
                 <Button variant="outline" size="sm" className="self-start" asChild>
-                  <Link to="/$org/suites/tests/$testId" params={{ org, testId: open.testId }}>
+                  <Link to="/$org/$project/suites/tests/$testId" params={{ org, project, testId: open.testId }}>
                     History across runs
                   </Link>
                 </Button>

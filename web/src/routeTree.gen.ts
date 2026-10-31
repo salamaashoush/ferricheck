@@ -27,36 +27,28 @@ import { Route as DesignDefinitionRouteImport } from './routes/[_]design/definit
 import { Route as DesignLocationsRouteImport } from './routes/[_]design/locations'
 import { Route as StatusSlugRouteImport } from './routes/status.$slug'
 import { Route as AppOrgIndexRouteImport } from './routes/_app/$org/index'
+import { Route as AppOrgProjectRouteRouteImport } from './routes/_app/$org/$project/route'
 import { Route as AppOrgAccountRouteImport } from './routes/_app/$org/account'
 import { Route as AppOrgAdminRouteImport } from './routes/_app/$org/admin'
-import { Route as AppOrgChecksRouteRouteImport } from './routes/_app/$org/checks/route'
-import { Route as AppOrgDraftsRouteRouteImport } from './routes/_app/$org/drafts/route'
 import { Route as AppOrgIncidentsRouteRouteImport } from './routes/_app/$org/incidents/route'
 import { Route as AppOrgMaintenanceRouteRouteImport } from './routes/_app/$org/maintenance/route'
-import { Route as AppOrgRecordingsRouteRouteImport } from './routes/_app/$org/recordings/route'
 import { Route as AppOrgReportsRouteImport } from './routes/_app/$org/reports'
-import { Route as AppOrgRunsRouteRouteImport } from './routes/_app/$org/runs/route'
-import { Route as AppOrgSessionsRouteRouteImport } from './routes/_app/$org/sessions/route'
 import { Route as AppOrgSettingsRouteRouteImport } from './routes/_app/$org/settings/route'
 import { Route as AppOrgStatusPagesRouteRouteImport } from './routes/_app/$org/status-pages/route'
-import { Route as AppOrgSuitesRouteRouteImport } from './routes/_app/$org/suites/route'
 import { Route as AuthLoginMfaRouteImport } from './routes/_auth/login_.mfa'
-import { Route as AppOrgChecksIndexRouteImport } from './routes/_app/$org/checks/index'
-import { Route as AppOrgChecksCheckIdRouteRouteImport } from './routes/_app/$org/checks/$checkId/route'
-import { Route as AppOrgChecksNewRouteImport } from './routes/_app/$org/checks/new'
-import { Route as AppOrgDraftsIndexRouteImport } from './routes/_app/$org/drafts/index'
-import { Route as AppOrgDraftsDraftIdRouteImport } from './routes/_app/$org/drafts/$draftId'
+import { Route as AppOrgProjectIndexRouteImport } from './routes/_app/$org/$project/index'
+import { Route as AppOrgProjectChecksRouteRouteImport } from './routes/_app/$org/$project/checks/route'
+import { Route as AppOrgProjectDraftsRouteRouteImport } from './routes/_app/$org/$project/drafts/route'
+import { Route as AppOrgProjectIncidentsRouteRouteImport } from './routes/_app/$org/$project/incidents/route'
+import { Route as AppOrgProjectMaintenanceRouteRouteImport } from './routes/_app/$org/$project/maintenance/route'
+import { Route as AppOrgProjectRecordingsRouteRouteImport } from './routes/_app/$org/$project/recordings/route'
+import { Route as AppOrgProjectRunsRouteRouteImport } from './routes/_app/$org/$project/runs/route'
+import { Route as AppOrgProjectSessionsRouteRouteImport } from './routes/_app/$org/$project/sessions/route'
+import { Route as AppOrgProjectSuitesRouteRouteImport } from './routes/_app/$org/$project/suites/route'
 import { Route as AppOrgIncidentsIndexRouteImport } from './routes/_app/$org/incidents/index'
-import { Route as AppOrgIncidentsIncidentIdRouteImport } from './routes/_app/$org/incidents/$incidentId'
 import { Route as AppOrgMaintenanceIndexRouteImport } from './routes/_app/$org/maintenance/index'
 import { Route as AppOrgMaintenanceWindowIdRouteImport } from './routes/_app/$org/maintenance/$windowId'
 import { Route as AppOrgMaintenanceNewRouteImport } from './routes/_app/$org/maintenance/new'
-import { Route as AppOrgRecordingsIndexRouteImport } from './routes/_app/$org/recordings/index'
-import { Route as AppOrgRecordingsRecordingIdRouteImport } from './routes/_app/$org/recordings/$recordingId'
-import { Route as AppOrgRunsIndexRouteImport } from './routes/_app/$org/runs/index'
-import { Route as AppOrgRunsRunIdRouteRouteImport } from './routes/_app/$org/runs/$runId/route'
-import { Route as AppOrgSessionsIndexRouteImport } from './routes/_app/$org/sessions/index'
-import { Route as AppOrgSessionsSessionIdRouteImport } from './routes/_app/$org/sessions/$sessionId'
 import { Route as AppOrgSettingsIndexRouteImport } from './routes/_app/$org/settings/index'
 import { Route as AppOrgSettingsAgentsRouteImport } from './routes/_app/$org/settings/agents'
 import { Route as AppOrgSettingsAlertsRouteImport } from './routes/_app/$org/settings/alerts'
@@ -74,21 +66,24 @@ import { Route as AppOrgSettingsUsageRouteImport } from './routes/_app/$org/sett
 import { Route as AppOrgSettingsVariablesRouteImport } from './routes/_app/$org/settings/variables'
 import { Route as AppOrgStatusPagesIndexRouteImport } from './routes/_app/$org/status-pages/index'
 import { Route as AppOrgStatusPagesPageIdRouteRouteImport } from './routes/_app/$org/status-pages/$pageId/route'
-import { Route as AppOrgSuitesIndexRouteImport } from './routes/_app/$org/suites/index'
-import { Route as AppOrgSuitesRunIdRouteRouteImport } from './routes/_app/$org/suites/$runId/route'
-import { Route as AppOrgChecksCheckIdDetailRouteRouteImport } from './routes/_app/$org/checks/$checkId/_detail/route'
-import { Route as AppOrgChecksCheckIdEditRouteImport } from './routes/_app/$org/checks/$checkId/edit'
-import { Route as AppOrgChecksCheckIdVisualRouteImport } from './routes/_app/$org/checks/$checkId/visual'
-import { Route as AppOrgRunsRunIdIndexRouteImport } from './routes/_app/$org/runs/$runId/index'
-import { Route as AppOrgRunsRunIdSplatRouteImport } from './routes/_app/$org/runs/$runId/$'
-import { Route as AppOrgRunsRunIdPartRouteImport } from './routes/_app/$org/runs/$runId/$part'
-import { Route as AppOrgRunsRunIdChangesRouteImport } from './routes/_app/$org/runs/$runId/changes'
-import { Route as AppOrgRunsRunIdConsoleRouteImport } from './routes/_app/$org/runs/$runId/console'
-import { Route as AppOrgRunsRunIdNetworkRouteImport } from './routes/_app/$org/runs/$runId/network'
-import { Route as AppOrgRunsRunIdOutputRouteImport } from './routes/_app/$org/runs/$runId/output'
-import { Route as AppOrgRunsRunIdRecordingRouteImport } from './routes/_app/$org/runs/$runId/recording'
-import { Route as AppOrgRunsRunIdTestsRouteImport } from './routes/_app/$org/runs/$runId/tests'
-import { Route as AppOrgRunsRunIdTraceRouteImport } from './routes/_app/$org/runs/$runId/trace'
+import { Route as AppOrgProjectChecksIndexRouteImport } from './routes/_app/$org/$project/checks/index'
+import { Route as AppOrgProjectChecksCheckIdRouteRouteImport } from './routes/_app/$org/$project/checks/$checkId/route'
+import { Route as AppOrgProjectChecksNewRouteImport } from './routes/_app/$org/$project/checks/new'
+import { Route as AppOrgProjectDraftsIndexRouteImport } from './routes/_app/$org/$project/drafts/index'
+import { Route as AppOrgProjectDraftsDraftIdRouteImport } from './routes/_app/$org/$project/drafts/$draftId'
+import { Route as AppOrgProjectIncidentsIndexRouteImport } from './routes/_app/$org/$project/incidents/index'
+import { Route as AppOrgProjectIncidentsIncidentIdRouteImport } from './routes/_app/$org/$project/incidents/$incidentId'
+import { Route as AppOrgProjectMaintenanceIndexRouteImport } from './routes/_app/$org/$project/maintenance/index'
+import { Route as AppOrgProjectMaintenanceWindowIdRouteImport } from './routes/_app/$org/$project/maintenance/$windowId'
+import { Route as AppOrgProjectMaintenanceNewRouteImport } from './routes/_app/$org/$project/maintenance/new'
+import { Route as AppOrgProjectRecordingsIndexRouteImport } from './routes/_app/$org/$project/recordings/index'
+import { Route as AppOrgProjectRecordingsRecordingIdRouteImport } from './routes/_app/$org/$project/recordings/$recordingId'
+import { Route as AppOrgProjectRunsIndexRouteImport } from './routes/_app/$org/$project/runs/index'
+import { Route as AppOrgProjectRunsRunIdRouteRouteImport } from './routes/_app/$org/$project/runs/$runId/route'
+import { Route as AppOrgProjectSessionsIndexRouteImport } from './routes/_app/$org/$project/sessions/index'
+import { Route as AppOrgProjectSessionsSessionIdRouteImport } from './routes/_app/$org/$project/sessions/$sessionId'
+import { Route as AppOrgProjectSuitesIndexRouteImport } from './routes/_app/$org/$project/suites/index'
+import { Route as AppOrgProjectSuitesRunIdRouteRouteImport } from './routes/_app/$org/$project/suites/$runId/route'
 import { Route as AppOrgSettingsLocationsIndexRouteImport } from './routes/_app/$org/settings/locations/index'
 import { Route as AppOrgSettingsLocationsLocationIdRouteRouteImport } from './routes/_app/$org/settings/locations/$locationId/route'
 import { Route as AppOrgSettingsProjectsProjectIdRouteRouteImport } from './routes/_app/$org/settings/projects/$projectId/route'
@@ -100,24 +95,37 @@ import { Route as AppOrgStatusPagesPageIdIndexRouteImport } from './routes/_app/
 import { Route as AppOrgStatusPagesPageIdSplatRouteImport } from './routes/_app/$org/status-pages/$pageId/$'
 import { Route as AppOrgStatusPagesPageIdNoticesRouteImport } from './routes/_app/$org/status-pages/$pageId/notices'
 import { Route as AppOrgStatusPagesPageIdSettingsRouteImport } from './routes/_app/$org/status-pages/$pageId/settings'
-import { Route as AppOrgSuitesRunIdDetailRouteRouteImport } from './routes/_app/$org/suites/$runId/_detail/route'
-import { Route as AppOrgSuitesRunIdVisualRouteImport } from './routes/_app/$org/suites/$runId/visual'
-import { Route as AppOrgSuitesTestsTestIdRouteImport } from './routes/_app/$org/suites/tests/$testId'
-import { Route as AppOrgChecksCheckIdDetailIndexRouteImport } from './routes/_app/$org/checks/$checkId/_detail/index'
-import { Route as AppOrgChecksCheckIdDetailSplatRouteImport } from './routes/_app/$org/checks/$checkId/_detail/$'
-import { Route as AppOrgChecksCheckIdDetailDefinitionRouteImport } from './routes/_app/$org/checks/$checkId/_detail/definition'
-import { Route as AppOrgChecksCheckIdDetailHistoryRouteImport } from './routes/_app/$org/checks/$checkId/_detail/history'
-import { Route as AppOrgChecksCheckIdDetailLocationsRouteImport } from './routes/_app/$org/checks/$checkId/_detail/locations'
-import { Route as AppOrgChecksCheckIdDetailTestsRouteImport } from './routes/_app/$org/checks/$checkId/_detail/tests'
+import { Route as AppOrgProjectChecksCheckIdDetailRouteRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/route'
+import { Route as AppOrgProjectChecksCheckIdEditRouteImport } from './routes/_app/$org/$project/checks/$checkId/edit'
+import { Route as AppOrgProjectChecksCheckIdVisualRouteImport } from './routes/_app/$org/$project/checks/$checkId/visual'
+import { Route as AppOrgProjectRunsRunIdIndexRouteImport } from './routes/_app/$org/$project/runs/$runId/index'
+import { Route as AppOrgProjectRunsRunIdSplatRouteImport } from './routes/_app/$org/$project/runs/$runId/$'
+import { Route as AppOrgProjectRunsRunIdPartRouteImport } from './routes/_app/$org/$project/runs/$runId/$part'
+import { Route as AppOrgProjectRunsRunIdChangesRouteImport } from './routes/_app/$org/$project/runs/$runId/changes'
+import { Route as AppOrgProjectRunsRunIdConsoleRouteImport } from './routes/_app/$org/$project/runs/$runId/console'
+import { Route as AppOrgProjectRunsRunIdNetworkRouteImport } from './routes/_app/$org/$project/runs/$runId/network'
+import { Route as AppOrgProjectRunsRunIdOutputRouteImport } from './routes/_app/$org/$project/runs/$runId/output'
+import { Route as AppOrgProjectRunsRunIdRecordingRouteImport } from './routes/_app/$org/$project/runs/$runId/recording'
+import { Route as AppOrgProjectRunsRunIdTestsRouteImport } from './routes/_app/$org/$project/runs/$runId/tests'
+import { Route as AppOrgProjectRunsRunIdTraceRouteImport } from './routes/_app/$org/$project/runs/$runId/trace'
+import { Route as AppOrgProjectSuitesRunIdDetailRouteRouteImport } from './routes/_app/$org/$project/suites/$runId/_detail/route'
+import { Route as AppOrgProjectSuitesRunIdVisualRouteImport } from './routes/_app/$org/$project/suites/$runId/visual'
+import { Route as AppOrgProjectSuitesTestsTestIdRouteImport } from './routes/_app/$org/$project/suites/tests/$testId'
 import { Route as AppOrgSettingsLocationsLocationIdDetailRouteRouteImport } from './routes/_app/$org/settings/locations/$locationId/_detail/route'
 import { Route as AppOrgSettingsProjectsProjectIdIndexRouteImport } from './routes/_app/$org/settings/projects/$projectId/index'
 import { Route as AppOrgSettingsTunnelsTunnelIdIndexRouteImport } from './routes/_app/$org/settings/tunnels/$tunnelId/index'
 import { Route as AppOrgSettingsTunnelsTunnelIdSplatRouteImport } from './routes/_app/$org/settings/tunnels/$tunnelId/$'
 import { Route as AppOrgSettingsTunnelsTunnelIdAllowlistRouteImport } from './routes/_app/$org/settings/tunnels/$tunnelId/allowlist'
 import { Route as AppOrgSettingsTunnelsTunnelIdTrafficRouteImport } from './routes/_app/$org/settings/tunnels/$tunnelId/traffic'
-import { Route as AppOrgSuitesRunIdDetailIndexRouteImport } from './routes/_app/$org/suites/$runId/_detail/index'
-import { Route as AppOrgSuitesRunIdDetailSplatRouteImport } from './routes/_app/$org/suites/$runId/_detail/$'
-import { Route as AppOrgSuitesRunIdDetailUnitsRouteImport } from './routes/_app/$org/suites/$runId/_detail/units'
+import { Route as AppOrgProjectChecksCheckIdDetailIndexRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/index'
+import { Route as AppOrgProjectChecksCheckIdDetailSplatRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/$'
+import { Route as AppOrgProjectChecksCheckIdDetailDefinitionRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/definition'
+import { Route as AppOrgProjectChecksCheckIdDetailHistoryRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/history'
+import { Route as AppOrgProjectChecksCheckIdDetailLocationsRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/locations'
+import { Route as AppOrgProjectChecksCheckIdDetailTestsRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/tests'
+import { Route as AppOrgProjectSuitesRunIdDetailIndexRouteImport } from './routes/_app/$org/$project/suites/$runId/_detail/index'
+import { Route as AppOrgProjectSuitesRunIdDetailSplatRouteImport } from './routes/_app/$org/$project/suites/$runId/_detail/$'
+import { Route as AppOrgProjectSuitesRunIdDetailUnitsRouteImport } from './routes/_app/$org/$project/suites/$runId/_detail/units'
 import { Route as AppOrgSettingsLocationsLocationIdDetailIndexRouteImport } from './routes/_app/$org/settings/locations/$locationId/_detail/index'
 import { Route as AppOrgSettingsLocationsLocationIdDetailSplatRouteImport } from './routes/_app/$org/settings/locations/$locationId/_detail/$'
 import { Route as AppOrgSettingsLocationsLocationIdDetailKeysRouteImport } from './routes/_app/$org/settings/locations/$locationId/_detail/keys'
@@ -222,6 +230,11 @@ const AppOrgIndexRoute = AppOrgIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppOrgRoute,
 } as any)
+const AppOrgProjectRouteRoute = AppOrgProjectRouteRouteImport.update({
+  id: '/$project',
+  path: '/$project',
+  getParentRoute: () => AppOrgRoute,
+} as any)
 const AppOrgAccountRoute = AppOrgAccountRouteImport.update({
   id: '/account',
   path: '/account',
@@ -230,16 +243,6 @@ const AppOrgAccountRoute = AppOrgAccountRouteImport.update({
 const AppOrgAdminRoute = AppOrgAdminRouteImport.update({
   id: '/admin',
   path: '/admin',
-  getParentRoute: () => AppOrgRoute,
-} as any)
-const AppOrgChecksRouteRoute = AppOrgChecksRouteRouteImport.update({
-  id: '/checks',
-  path: '/checks',
-  getParentRoute: () => AppOrgRoute,
-} as any)
-const AppOrgDraftsRouteRoute = AppOrgDraftsRouteRouteImport.update({
-  id: '/drafts',
-  path: '/drafts',
   getParentRoute: () => AppOrgRoute,
 } as any)
 const AppOrgIncidentsRouteRoute = AppOrgIncidentsRouteRouteImport.update({
@@ -252,24 +255,9 @@ const AppOrgMaintenanceRouteRoute = AppOrgMaintenanceRouteRouteImport.update({
   path: '/maintenance',
   getParentRoute: () => AppOrgRoute,
 } as any)
-const AppOrgRecordingsRouteRoute = AppOrgRecordingsRouteRouteImport.update({
-  id: '/recordings',
-  path: '/recordings',
-  getParentRoute: () => AppOrgRoute,
-} as any)
 const AppOrgReportsRoute = AppOrgReportsRouteImport.update({
   id: '/reports',
   path: '/reports',
-  getParentRoute: () => AppOrgRoute,
-} as any)
-const AppOrgRunsRouteRoute = AppOrgRunsRouteRouteImport.update({
-  id: '/runs',
-  path: '/runs',
-  getParentRoute: () => AppOrgRoute,
-} as any)
-const AppOrgSessionsRouteRoute = AppOrgSessionsRouteRouteImport.update({
-  id: '/sessions',
-  path: '/sessions',
   getParentRoute: () => AppOrgRoute,
 } as any)
 const AppOrgSettingsRouteRoute = AppOrgSettingsRouteRouteImport.update({
@@ -282,53 +270,68 @@ const AppOrgStatusPagesRouteRoute = AppOrgStatusPagesRouteRouteImport.update({
   path: '/status-pages',
   getParentRoute: () => AppOrgRoute,
 } as any)
-const AppOrgSuitesRouteRoute = AppOrgSuitesRouteRouteImport.update({
-  id: '/suites',
-  path: '/suites',
-  getParentRoute: () => AppOrgRoute,
-} as any)
 const AuthLoginMfaRoute = AuthLoginMfaRouteImport.update({
   id: '/login_/mfa',
   path: '/login/mfa',
   getParentRoute: () => AuthRoute,
 } as any)
-const AppOrgChecksIndexRoute = AppOrgChecksIndexRouteImport.update({
+const AppOrgProjectIndexRoute = AppOrgProjectIndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => AppOrgChecksRouteRoute,
+  getParentRoute: () => AppOrgProjectRouteRoute,
 } as any)
-const AppOrgChecksCheckIdRouteRoute =
-  AppOrgChecksCheckIdRouteRouteImport.update({
-    id: '/$checkId',
-    path: '/$checkId',
-    getParentRoute: () => AppOrgChecksRouteRoute,
+const AppOrgProjectChecksRouteRoute =
+  AppOrgProjectChecksRouteRouteImport.update({
+    id: '/checks',
+    path: '/checks',
+    getParentRoute: () => AppOrgProjectRouteRoute,
   } as any)
-const AppOrgChecksNewRoute = AppOrgChecksNewRouteImport.update({
-  id: '/new',
-  path: '/new',
-  getParentRoute: () => AppOrgChecksRouteRoute,
+const AppOrgProjectDraftsRouteRoute =
+  AppOrgProjectDraftsRouteRouteImport.update({
+    id: '/drafts',
+    path: '/drafts',
+    getParentRoute: () => AppOrgProjectRouteRoute,
+  } as any)
+const AppOrgProjectIncidentsRouteRoute =
+  AppOrgProjectIncidentsRouteRouteImport.update({
+    id: '/incidents',
+    path: '/incidents',
+    getParentRoute: () => AppOrgProjectRouteRoute,
+  } as any)
+const AppOrgProjectMaintenanceRouteRoute =
+  AppOrgProjectMaintenanceRouteRouteImport.update({
+    id: '/maintenance',
+    path: '/maintenance',
+    getParentRoute: () => AppOrgProjectRouteRoute,
+  } as any)
+const AppOrgProjectRecordingsRouteRoute =
+  AppOrgProjectRecordingsRouteRouteImport.update({
+    id: '/recordings',
+    path: '/recordings',
+    getParentRoute: () => AppOrgProjectRouteRoute,
+  } as any)
+const AppOrgProjectRunsRouteRoute = AppOrgProjectRunsRouteRouteImport.update({
+  id: '/runs',
+  path: '/runs',
+  getParentRoute: () => AppOrgProjectRouteRoute,
 } as any)
-const AppOrgDraftsIndexRoute = AppOrgDraftsIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => AppOrgDraftsRouteRoute,
-} as any)
-const AppOrgDraftsDraftIdRoute = AppOrgDraftsDraftIdRouteImport.update({
-  id: '/$draftId',
-  path: '/$draftId',
-  getParentRoute: () => AppOrgDraftsRouteRoute,
-} as any)
+const AppOrgProjectSessionsRouteRoute =
+  AppOrgProjectSessionsRouteRouteImport.update({
+    id: '/sessions',
+    path: '/sessions',
+    getParentRoute: () => AppOrgProjectRouteRoute,
+  } as any)
+const AppOrgProjectSuitesRouteRoute =
+  AppOrgProjectSuitesRouteRouteImport.update({
+    id: '/suites',
+    path: '/suites',
+    getParentRoute: () => AppOrgProjectRouteRoute,
+  } as any)
 const AppOrgIncidentsIndexRoute = AppOrgIncidentsIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => AppOrgIncidentsRouteRoute,
 } as any)
-const AppOrgIncidentsIncidentIdRoute =
-  AppOrgIncidentsIncidentIdRouteImport.update({
-    id: '/$incidentId',
-    path: '/$incidentId',
-    getParentRoute: () => AppOrgIncidentsRouteRoute,
-  } as any)
 const AppOrgMaintenanceIndexRoute = AppOrgMaintenanceIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -344,37 +347,6 @@ const AppOrgMaintenanceNewRoute = AppOrgMaintenanceNewRouteImport.update({
   id: '/new',
   path: '/new',
   getParentRoute: () => AppOrgMaintenanceRouteRoute,
-} as any)
-const AppOrgRecordingsIndexRoute = AppOrgRecordingsIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => AppOrgRecordingsRouteRoute,
-} as any)
-const AppOrgRecordingsRecordingIdRoute =
-  AppOrgRecordingsRecordingIdRouteImport.update({
-    id: '/$recordingId',
-    path: '/$recordingId',
-    getParentRoute: () => AppOrgRecordingsRouteRoute,
-  } as any)
-const AppOrgRunsIndexRoute = AppOrgRunsIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => AppOrgRunsRouteRoute,
-} as any)
-const AppOrgRunsRunIdRouteRoute = AppOrgRunsRunIdRouteRouteImport.update({
-  id: '/$runId',
-  path: '/$runId',
-  getParentRoute: () => AppOrgRunsRouteRoute,
-} as any)
-const AppOrgSessionsIndexRoute = AppOrgSessionsIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => AppOrgSessionsRouteRoute,
-} as any)
-const AppOrgSessionsSessionIdRoute = AppOrgSessionsSessionIdRouteImport.update({
-  id: '/$sessionId',
-  path: '/$sessionId',
-  getParentRoute: () => AppOrgSessionsRouteRoute,
 } as any)
 const AppOrgSettingsIndexRoute = AppOrgSettingsIndexRouteImport.update({
   id: '/',
@@ -466,83 +438,112 @@ const AppOrgStatusPagesPageIdRouteRoute =
     path: '/$pageId',
     getParentRoute: () => AppOrgStatusPagesRouteRoute,
   } as any)
-const AppOrgSuitesIndexRoute = AppOrgSuitesIndexRouteImport.update({
+const AppOrgProjectChecksIndexRoute =
+  AppOrgProjectChecksIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgProjectChecksRouteRoute,
+  } as any)
+const AppOrgProjectChecksCheckIdRouteRoute =
+  AppOrgProjectChecksCheckIdRouteRouteImport.update({
+    id: '/$checkId',
+    path: '/$checkId',
+    getParentRoute: () => AppOrgProjectChecksRouteRoute,
+  } as any)
+const AppOrgProjectChecksNewRoute = AppOrgProjectChecksNewRouteImport.update({
+  id: '/new',
+  path: '/new',
+  getParentRoute: () => AppOrgProjectChecksRouteRoute,
+} as any)
+const AppOrgProjectDraftsIndexRoute =
+  AppOrgProjectDraftsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgProjectDraftsRouteRoute,
+  } as any)
+const AppOrgProjectDraftsDraftIdRoute =
+  AppOrgProjectDraftsDraftIdRouteImport.update({
+    id: '/$draftId',
+    path: '/$draftId',
+    getParentRoute: () => AppOrgProjectDraftsRouteRoute,
+  } as any)
+const AppOrgProjectIncidentsIndexRoute =
+  AppOrgProjectIncidentsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgProjectIncidentsRouteRoute,
+  } as any)
+const AppOrgProjectIncidentsIncidentIdRoute =
+  AppOrgProjectIncidentsIncidentIdRouteImport.update({
+    id: '/$incidentId',
+    path: '/$incidentId',
+    getParentRoute: () => AppOrgProjectIncidentsRouteRoute,
+  } as any)
+const AppOrgProjectMaintenanceIndexRoute =
+  AppOrgProjectMaintenanceIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgProjectMaintenanceRouteRoute,
+  } as any)
+const AppOrgProjectMaintenanceWindowIdRoute =
+  AppOrgProjectMaintenanceWindowIdRouteImport.update({
+    id: '/$windowId',
+    path: '/$windowId',
+    getParentRoute: () => AppOrgProjectMaintenanceRouteRoute,
+  } as any)
+const AppOrgProjectMaintenanceNewRoute =
+  AppOrgProjectMaintenanceNewRouteImport.update({
+    id: '/new',
+    path: '/new',
+    getParentRoute: () => AppOrgProjectMaintenanceRouteRoute,
+  } as any)
+const AppOrgProjectRecordingsIndexRoute =
+  AppOrgProjectRecordingsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgProjectRecordingsRouteRoute,
+  } as any)
+const AppOrgProjectRecordingsRecordingIdRoute =
+  AppOrgProjectRecordingsRecordingIdRouteImport.update({
+    id: '/$recordingId',
+    path: '/$recordingId',
+    getParentRoute: () => AppOrgProjectRecordingsRouteRoute,
+  } as any)
+const AppOrgProjectRunsIndexRoute = AppOrgProjectRunsIndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => AppOrgSuitesRouteRoute,
+  getParentRoute: () => AppOrgProjectRunsRouteRoute,
 } as any)
-const AppOrgSuitesRunIdRouteRoute = AppOrgSuitesRunIdRouteRouteImport.update({
-  id: '/$runId',
-  path: '/$runId',
-  getParentRoute: () => AppOrgSuitesRouteRoute,
-} as any)
-const AppOrgChecksCheckIdDetailRouteRoute =
-  AppOrgChecksCheckIdDetailRouteRouteImport.update({
-    id: '/_detail',
-    getParentRoute: () => AppOrgChecksCheckIdRouteRoute,
+const AppOrgProjectRunsRunIdRouteRoute =
+  AppOrgProjectRunsRunIdRouteRouteImport.update({
+    id: '/$runId',
+    path: '/$runId',
+    getParentRoute: () => AppOrgProjectRunsRouteRoute,
   } as any)
-const AppOrgChecksCheckIdEditRoute = AppOrgChecksCheckIdEditRouteImport.update({
-  id: '/edit',
-  path: '/edit',
-  getParentRoute: () => AppOrgChecksCheckIdRouteRoute,
-} as any)
-const AppOrgChecksCheckIdVisualRoute =
-  AppOrgChecksCheckIdVisualRouteImport.update({
-    id: '/visual',
-    path: '/visual',
-    getParentRoute: () => AppOrgChecksCheckIdRouteRoute,
+const AppOrgProjectSessionsIndexRoute =
+  AppOrgProjectSessionsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgProjectSessionsRouteRoute,
   } as any)
-const AppOrgRunsRunIdIndexRoute = AppOrgRunsRunIdIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => AppOrgRunsRunIdRouteRoute,
-} as any)
-const AppOrgRunsRunIdSplatRoute = AppOrgRunsRunIdSplatRouteImport.update({
-  id: '/$',
-  path: '/$',
-  getParentRoute: () => AppOrgRunsRunIdRouteRoute,
-} as any)
-const AppOrgRunsRunIdPartRoute = AppOrgRunsRunIdPartRouteImport.update({
-  id: '/$part',
-  path: '/$part',
-  getParentRoute: () => AppOrgRunsRunIdRouteRoute,
-} as any)
-const AppOrgRunsRunIdChangesRoute = AppOrgRunsRunIdChangesRouteImport.update({
-  id: '/changes',
-  path: '/changes',
-  getParentRoute: () => AppOrgRunsRunIdRouteRoute,
-} as any)
-const AppOrgRunsRunIdConsoleRoute = AppOrgRunsRunIdConsoleRouteImport.update({
-  id: '/console',
-  path: '/console',
-  getParentRoute: () => AppOrgRunsRunIdRouteRoute,
-} as any)
-const AppOrgRunsRunIdNetworkRoute = AppOrgRunsRunIdNetworkRouteImport.update({
-  id: '/network',
-  path: '/network',
-  getParentRoute: () => AppOrgRunsRunIdRouteRoute,
-} as any)
-const AppOrgRunsRunIdOutputRoute = AppOrgRunsRunIdOutputRouteImport.update({
-  id: '/output',
-  path: '/output',
-  getParentRoute: () => AppOrgRunsRunIdRouteRoute,
-} as any)
-const AppOrgRunsRunIdRecordingRoute =
-  AppOrgRunsRunIdRecordingRouteImport.update({
-    id: '/recording',
-    path: '/recording',
-    getParentRoute: () => AppOrgRunsRunIdRouteRoute,
+const AppOrgProjectSessionsSessionIdRoute =
+  AppOrgProjectSessionsSessionIdRouteImport.update({
+    id: '/$sessionId',
+    path: '/$sessionId',
+    getParentRoute: () => AppOrgProjectSessionsRouteRoute,
   } as any)
-const AppOrgRunsRunIdTestsRoute = AppOrgRunsRunIdTestsRouteImport.update({
-  id: '/tests',
-  path: '/tests',
-  getParentRoute: () => AppOrgRunsRunIdRouteRoute,
-} as any)
-const AppOrgRunsRunIdTraceRoute = AppOrgRunsRunIdTraceRouteImport.update({
-  id: '/trace',
-  path: '/trace',
-  getParentRoute: () => AppOrgRunsRunIdRouteRoute,
-} as any)
+const AppOrgProjectSuitesIndexRoute =
+  AppOrgProjectSuitesIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgProjectSuitesRouteRoute,
+  } as any)
+const AppOrgProjectSuitesRunIdRouteRoute =
+  AppOrgProjectSuitesRunIdRouteRouteImport.update({
+    id: '/$runId',
+    path: '/$runId',
+    getParentRoute: () => AppOrgProjectSuitesRouteRoute,
+  } as any)
 const AppOrgSettingsLocationsIndexRoute =
   AppOrgSettingsLocationsIndexRouteImport.update({
     id: '/',
@@ -608,56 +609,99 @@ const AppOrgStatusPagesPageIdSettingsRoute =
     path: '/settings',
     getParentRoute: () => AppOrgStatusPagesPageIdRouteRoute,
   } as any)
-const AppOrgSuitesRunIdDetailRouteRoute =
-  AppOrgSuitesRunIdDetailRouteRouteImport.update({
+const AppOrgProjectChecksCheckIdDetailRouteRoute =
+  AppOrgProjectChecksCheckIdDetailRouteRouteImport.update({
     id: '/_detail',
-    getParentRoute: () => AppOrgSuitesRunIdRouteRoute,
+    getParentRoute: () => AppOrgProjectChecksCheckIdRouteRoute,
   } as any)
-const AppOrgSuitesRunIdVisualRoute = AppOrgSuitesRunIdVisualRouteImport.update({
-  id: '/visual',
-  path: '/visual',
-  getParentRoute: () => AppOrgSuitesRunIdRouteRoute,
-} as any)
-const AppOrgSuitesTestsTestIdRoute = AppOrgSuitesTestsTestIdRouteImport.update({
-  id: '/tests/$testId',
-  path: '/tests/$testId',
-  getParentRoute: () => AppOrgSuitesRouteRoute,
-} as any)
-const AppOrgChecksCheckIdDetailIndexRoute =
-  AppOrgChecksCheckIdDetailIndexRouteImport.update({
+const AppOrgProjectChecksCheckIdEditRoute =
+  AppOrgProjectChecksCheckIdEditRouteImport.update({
+    id: '/edit',
+    path: '/edit',
+    getParentRoute: () => AppOrgProjectChecksCheckIdRouteRoute,
+  } as any)
+const AppOrgProjectChecksCheckIdVisualRoute =
+  AppOrgProjectChecksCheckIdVisualRouteImport.update({
+    id: '/visual',
+    path: '/visual',
+    getParentRoute: () => AppOrgProjectChecksCheckIdRouteRoute,
+  } as any)
+const AppOrgProjectRunsRunIdIndexRoute =
+  AppOrgProjectRunsRunIdIndexRouteImport.update({
     id: '/',
     path: '/',
-    getParentRoute: () => AppOrgChecksCheckIdDetailRouteRoute,
+    getParentRoute: () => AppOrgProjectRunsRunIdRouteRoute,
   } as any)
-const AppOrgChecksCheckIdDetailSplatRoute =
-  AppOrgChecksCheckIdDetailSplatRouteImport.update({
+const AppOrgProjectRunsRunIdSplatRoute =
+  AppOrgProjectRunsRunIdSplatRouteImport.update({
     id: '/$',
     path: '/$',
-    getParentRoute: () => AppOrgChecksCheckIdDetailRouteRoute,
+    getParentRoute: () => AppOrgProjectRunsRunIdRouteRoute,
   } as any)
-const AppOrgChecksCheckIdDetailDefinitionRoute =
-  AppOrgChecksCheckIdDetailDefinitionRouteImport.update({
-    id: '/definition',
-    path: '/definition',
-    getParentRoute: () => AppOrgChecksCheckIdDetailRouteRoute,
+const AppOrgProjectRunsRunIdPartRoute =
+  AppOrgProjectRunsRunIdPartRouteImport.update({
+    id: '/$part',
+    path: '/$part',
+    getParentRoute: () => AppOrgProjectRunsRunIdRouteRoute,
   } as any)
-const AppOrgChecksCheckIdDetailHistoryRoute =
-  AppOrgChecksCheckIdDetailHistoryRouteImport.update({
-    id: '/history',
-    path: '/history',
-    getParentRoute: () => AppOrgChecksCheckIdDetailRouteRoute,
+const AppOrgProjectRunsRunIdChangesRoute =
+  AppOrgProjectRunsRunIdChangesRouteImport.update({
+    id: '/changes',
+    path: '/changes',
+    getParentRoute: () => AppOrgProjectRunsRunIdRouteRoute,
   } as any)
-const AppOrgChecksCheckIdDetailLocationsRoute =
-  AppOrgChecksCheckIdDetailLocationsRouteImport.update({
-    id: '/locations',
-    path: '/locations',
-    getParentRoute: () => AppOrgChecksCheckIdDetailRouteRoute,
+const AppOrgProjectRunsRunIdConsoleRoute =
+  AppOrgProjectRunsRunIdConsoleRouteImport.update({
+    id: '/console',
+    path: '/console',
+    getParentRoute: () => AppOrgProjectRunsRunIdRouteRoute,
   } as any)
-const AppOrgChecksCheckIdDetailTestsRoute =
-  AppOrgChecksCheckIdDetailTestsRouteImport.update({
+const AppOrgProjectRunsRunIdNetworkRoute =
+  AppOrgProjectRunsRunIdNetworkRouteImport.update({
+    id: '/network',
+    path: '/network',
+    getParentRoute: () => AppOrgProjectRunsRunIdRouteRoute,
+  } as any)
+const AppOrgProjectRunsRunIdOutputRoute =
+  AppOrgProjectRunsRunIdOutputRouteImport.update({
+    id: '/output',
+    path: '/output',
+    getParentRoute: () => AppOrgProjectRunsRunIdRouteRoute,
+  } as any)
+const AppOrgProjectRunsRunIdRecordingRoute =
+  AppOrgProjectRunsRunIdRecordingRouteImport.update({
+    id: '/recording',
+    path: '/recording',
+    getParentRoute: () => AppOrgProjectRunsRunIdRouteRoute,
+  } as any)
+const AppOrgProjectRunsRunIdTestsRoute =
+  AppOrgProjectRunsRunIdTestsRouteImport.update({
     id: '/tests',
     path: '/tests',
-    getParentRoute: () => AppOrgChecksCheckIdDetailRouteRoute,
+    getParentRoute: () => AppOrgProjectRunsRunIdRouteRoute,
+  } as any)
+const AppOrgProjectRunsRunIdTraceRoute =
+  AppOrgProjectRunsRunIdTraceRouteImport.update({
+    id: '/trace',
+    path: '/trace',
+    getParentRoute: () => AppOrgProjectRunsRunIdRouteRoute,
+  } as any)
+const AppOrgProjectSuitesRunIdDetailRouteRoute =
+  AppOrgProjectSuitesRunIdDetailRouteRouteImport.update({
+    id: '/_detail',
+    getParentRoute: () => AppOrgProjectSuitesRunIdRouteRoute,
+  } as any)
+const AppOrgProjectSuitesRunIdVisualRoute =
+  AppOrgProjectSuitesRunIdVisualRouteImport.update({
+    id: '/visual',
+    path: '/visual',
+    getParentRoute: () => AppOrgProjectSuitesRunIdRouteRoute,
+  } as any)
+const AppOrgProjectSuitesTestsTestIdRoute =
+  AppOrgProjectSuitesTestsTestIdRouteImport.update({
+    id: '/tests/$testId',
+    path: '/tests/$testId',
+    getParentRoute: () => AppOrgProjectSuitesRouteRoute,
   } as any)
 const AppOrgSettingsLocationsLocationIdDetailRouteRoute =
   AppOrgSettingsLocationsLocationIdDetailRouteRouteImport.update({
@@ -694,23 +738,59 @@ const AppOrgSettingsTunnelsTunnelIdTrafficRoute =
     path: '/traffic',
     getParentRoute: () => AppOrgSettingsTunnelsTunnelIdRouteRoute,
   } as any)
-const AppOrgSuitesRunIdDetailIndexRoute =
-  AppOrgSuitesRunIdDetailIndexRouteImport.update({
+const AppOrgProjectChecksCheckIdDetailIndexRoute =
+  AppOrgProjectChecksCheckIdDetailIndexRouteImport.update({
     id: '/',
     path: '/',
-    getParentRoute: () => AppOrgSuitesRunIdDetailRouteRoute,
+    getParentRoute: () => AppOrgProjectChecksCheckIdDetailRouteRoute,
   } as any)
-const AppOrgSuitesRunIdDetailSplatRoute =
-  AppOrgSuitesRunIdDetailSplatRouteImport.update({
+const AppOrgProjectChecksCheckIdDetailSplatRoute =
+  AppOrgProjectChecksCheckIdDetailSplatRouteImport.update({
     id: '/$',
     path: '/$',
-    getParentRoute: () => AppOrgSuitesRunIdDetailRouteRoute,
+    getParentRoute: () => AppOrgProjectChecksCheckIdDetailRouteRoute,
   } as any)
-const AppOrgSuitesRunIdDetailUnitsRoute =
-  AppOrgSuitesRunIdDetailUnitsRouteImport.update({
+const AppOrgProjectChecksCheckIdDetailDefinitionRoute =
+  AppOrgProjectChecksCheckIdDetailDefinitionRouteImport.update({
+    id: '/definition',
+    path: '/definition',
+    getParentRoute: () => AppOrgProjectChecksCheckIdDetailRouteRoute,
+  } as any)
+const AppOrgProjectChecksCheckIdDetailHistoryRoute =
+  AppOrgProjectChecksCheckIdDetailHistoryRouteImport.update({
+    id: '/history',
+    path: '/history',
+    getParentRoute: () => AppOrgProjectChecksCheckIdDetailRouteRoute,
+  } as any)
+const AppOrgProjectChecksCheckIdDetailLocationsRoute =
+  AppOrgProjectChecksCheckIdDetailLocationsRouteImport.update({
+    id: '/locations',
+    path: '/locations',
+    getParentRoute: () => AppOrgProjectChecksCheckIdDetailRouteRoute,
+  } as any)
+const AppOrgProjectChecksCheckIdDetailTestsRoute =
+  AppOrgProjectChecksCheckIdDetailTestsRouteImport.update({
+    id: '/tests',
+    path: '/tests',
+    getParentRoute: () => AppOrgProjectChecksCheckIdDetailRouteRoute,
+  } as any)
+const AppOrgProjectSuitesRunIdDetailIndexRoute =
+  AppOrgProjectSuitesRunIdDetailIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgProjectSuitesRunIdDetailRouteRoute,
+  } as any)
+const AppOrgProjectSuitesRunIdDetailSplatRoute =
+  AppOrgProjectSuitesRunIdDetailSplatRouteImport.update({
+    id: '/$',
+    path: '/$',
+    getParentRoute: () => AppOrgProjectSuitesRunIdDetailRouteRoute,
+  } as any)
+const AppOrgProjectSuitesRunIdDetailUnitsRoute =
+  AppOrgProjectSuitesRunIdDetailUnitsRouteImport.update({
     id: '/units',
     path: '/units',
-    getParentRoute: () => AppOrgSuitesRunIdDetailRouteRoute,
+    getParentRoute: () => AppOrgProjectSuitesRunIdDetailRouteRoute,
   } as any)
 const AppOrgSettingsLocationsLocationIdDetailIndexRoute =
   AppOrgSettingsLocationsLocationIdDetailIndexRouteImport.update({
@@ -827,35 +907,30 @@ export interface FileRoutesByFullPath {
   '/_design/locations': typeof DesignLocationsRoute
   '/status/$slug': typeof StatusSlugRoute
   '/_design/': typeof DesignIndexRoute
-  '/$org/checks': typeof AppOrgChecksRouteRouteWithChildren
-  '/$org/drafts': typeof AppOrgDraftsRouteRouteWithChildren
+  '/$org/$project': typeof AppOrgProjectRouteRouteWithChildren
   '/$org/incidents': typeof AppOrgIncidentsRouteRouteWithChildren
   '/$org/maintenance': typeof AppOrgMaintenanceRouteRouteWithChildren
-  '/$org/recordings': typeof AppOrgRecordingsRouteRouteWithChildren
-  '/$org/runs': typeof AppOrgRunsRouteRouteWithChildren
-  '/$org/sessions': typeof AppOrgSessionsRouteRouteWithChildren
   '/$org/settings': typeof AppOrgSettingsRouteRouteWithChildren
   '/$org/status-pages': typeof AppOrgStatusPagesRouteRouteWithChildren
-  '/$org/suites': typeof AppOrgSuitesRouteRouteWithChildren
   '/$org/account': typeof AppOrgAccountRoute
   '/$org/admin': typeof AppOrgAdminRoute
   '/$org/reports': typeof AppOrgReportsRoute
   '/login/mfa': typeof AuthLoginMfaRoute
   '/$org/': typeof AppOrgIndexRoute
-  '/$org/checks/$checkId': typeof AppOrgChecksCheckIdRouteRouteWithChildren
-  '/$org/runs/$runId': typeof AppOrgRunsRunIdRouteRouteWithChildren
+  '/$org/$project/checks': typeof AppOrgProjectChecksRouteRouteWithChildren
+  '/$org/$project/drafts': typeof AppOrgProjectDraftsRouteRouteWithChildren
+  '/$org/$project/incidents': typeof AppOrgProjectIncidentsRouteRouteWithChildren
+  '/$org/$project/maintenance': typeof AppOrgProjectMaintenanceRouteRouteWithChildren
+  '/$org/$project/recordings': typeof AppOrgProjectRecordingsRouteRouteWithChildren
+  '/$org/$project/runs': typeof AppOrgProjectRunsRouteRouteWithChildren
+  '/$org/$project/sessions': typeof AppOrgProjectSessionsRouteRouteWithChildren
+  '/$org/$project/suites': typeof AppOrgProjectSuitesRouteRouteWithChildren
   '/$org/settings/locations': typeof AppOrgSettingsLocationsRouteRouteWithChildren
   '/$org/settings/sso': typeof AppOrgSettingsSsoRouteRouteWithChildren
   '/$org/settings/tunnels': typeof AppOrgSettingsTunnelsRouteRouteWithChildren
   '/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRouteRouteWithChildren
-  '/$org/suites/$runId': typeof AppOrgSuitesRunIdRouteRouteWithChildren
-  '/$org/checks/new': typeof AppOrgChecksNewRoute
-  '/$org/drafts/$draftId': typeof AppOrgDraftsDraftIdRoute
-  '/$org/incidents/$incidentId': typeof AppOrgIncidentsIncidentIdRoute
   '/$org/maintenance/$windowId': typeof AppOrgMaintenanceWindowIdRoute
   '/$org/maintenance/new': typeof AppOrgMaintenanceNewRoute
-  '/$org/recordings/$recordingId': typeof AppOrgRecordingsRecordingIdRoute
-  '/$org/sessions/$sessionId': typeof AppOrgSessionsSessionIdRoute
   '/$org/settings/agents': typeof AppOrgSettingsAgentsRoute
   '/$org/settings/alerts': typeof AppOrgSettingsAlertsRoute
   '/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
@@ -867,56 +942,67 @@ export interface FileRoutesByFullPath {
   '/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
   '/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/$org/settings/variables': typeof AppOrgSettingsVariablesRoute
-  '/$org/checks/': typeof AppOrgChecksIndexRoute
-  '/$org/drafts/': typeof AppOrgDraftsIndexRoute
+  '/$org/$project/': typeof AppOrgProjectIndexRoute
   '/$org/incidents/': typeof AppOrgIncidentsIndexRoute
   '/$org/maintenance/': typeof AppOrgMaintenanceIndexRoute
-  '/$org/recordings/': typeof AppOrgRecordingsIndexRoute
-  '/$org/runs/': typeof AppOrgRunsIndexRoute
-  '/$org/sessions/': typeof AppOrgSessionsIndexRoute
   '/$org/settings/': typeof AppOrgSettingsIndexRoute
   '/$org/status-pages/': typeof AppOrgStatusPagesIndexRoute
-  '/$org/suites/': typeof AppOrgSuitesIndexRoute
+  '/$org/$project/checks/$checkId': typeof AppOrgProjectChecksCheckIdRouteRouteWithChildren
+  '/$org/$project/runs/$runId': typeof AppOrgProjectRunsRunIdRouteRouteWithChildren
+  '/$org/$project/suites/$runId': typeof AppOrgProjectSuitesRunIdRouteRouteWithChildren
   '/$org/settings/locations/$locationId': typeof AppOrgSettingsLocationsLocationIdRouteRouteWithChildren
   '/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRouteRouteWithChildren
   '/$org/settings/tunnels/$tunnelId': typeof AppOrgSettingsTunnelsTunnelIdRouteRouteWithChildren
-  '/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
-  '/$org/checks/$checkId/visual': typeof AppOrgChecksCheckIdVisualRoute
-  '/$org/runs/$runId/$': typeof AppOrgRunsRunIdSplatRoute
-  '/$org/runs/$runId/$part': typeof AppOrgRunsRunIdPartRoute
-  '/$org/runs/$runId/changes': typeof AppOrgRunsRunIdChangesRoute
-  '/$org/runs/$runId/console': typeof AppOrgRunsRunIdConsoleRoute
-  '/$org/runs/$runId/network': typeof AppOrgRunsRunIdNetworkRoute
-  '/$org/runs/$runId/output': typeof AppOrgRunsRunIdOutputRoute
-  '/$org/runs/$runId/recording': typeof AppOrgRunsRunIdRecordingRoute
-  '/$org/runs/$runId/tests': typeof AppOrgRunsRunIdTestsRoute
-  '/$org/runs/$runId/trace': typeof AppOrgRunsRunIdTraceRoute
+  '/$org/$project/checks/new': typeof AppOrgProjectChecksNewRoute
+  '/$org/$project/drafts/$draftId': typeof AppOrgProjectDraftsDraftIdRoute
+  '/$org/$project/incidents/$incidentId': typeof AppOrgProjectIncidentsIncidentIdRoute
+  '/$org/$project/maintenance/$windowId': typeof AppOrgProjectMaintenanceWindowIdRoute
+  '/$org/$project/maintenance/new': typeof AppOrgProjectMaintenanceNewRoute
+  '/$org/$project/recordings/$recordingId': typeof AppOrgProjectRecordingsRecordingIdRoute
+  '/$org/$project/sessions/$sessionId': typeof AppOrgProjectSessionsSessionIdRoute
   '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
   '/$org/status-pages/$pageId/notices': typeof AppOrgStatusPagesPageIdNoticesRoute
   '/$org/status-pages/$pageId/settings': typeof AppOrgStatusPagesPageIdSettingsRoute
-  '/$org/suites/$runId/visual': typeof AppOrgSuitesRunIdVisualRoute
-  '/$org/suites/tests/$testId': typeof AppOrgSuitesTestsTestIdRoute
-  '/$org/runs/$runId/': typeof AppOrgRunsRunIdIndexRoute
+  '/$org/$project/checks/': typeof AppOrgProjectChecksIndexRoute
+  '/$org/$project/drafts/': typeof AppOrgProjectDraftsIndexRoute
+  '/$org/$project/incidents/': typeof AppOrgProjectIncidentsIndexRoute
+  '/$org/$project/maintenance/': typeof AppOrgProjectMaintenanceIndexRoute
+  '/$org/$project/recordings/': typeof AppOrgProjectRecordingsIndexRoute
+  '/$org/$project/runs/': typeof AppOrgProjectRunsIndexRoute
+  '/$org/$project/sessions/': typeof AppOrgProjectSessionsIndexRoute
+  '/$org/$project/suites/': typeof AppOrgProjectSuitesIndexRoute
   '/$org/settings/locations/': typeof AppOrgSettingsLocationsIndexRoute
   '/$org/settings/sso/': typeof AppOrgSettingsSsoIndexRoute
   '/$org/settings/tunnels/': typeof AppOrgSettingsTunnelsIndexRoute
   '/$org/status-pages/$pageId/': typeof AppOrgStatusPagesPageIdIndexRoute
-  '/$org/checks/$checkId/$': typeof AppOrgChecksCheckIdDetailSplatRoute
-  '/$org/checks/$checkId/definition': typeof AppOrgChecksCheckIdDetailDefinitionRoute
-  '/$org/checks/$checkId/history': typeof AppOrgChecksCheckIdDetailHistoryRoute
-  '/$org/checks/$checkId/locations': typeof AppOrgChecksCheckIdDetailLocationsRoute
-  '/$org/checks/$checkId/tests': typeof AppOrgChecksCheckIdDetailTestsRoute
+  '/$org/$project/checks/$checkId/edit': typeof AppOrgProjectChecksCheckIdEditRoute
+  '/$org/$project/checks/$checkId/visual': typeof AppOrgProjectChecksCheckIdVisualRoute
+  '/$org/$project/runs/$runId/$': typeof AppOrgProjectRunsRunIdSplatRoute
+  '/$org/$project/runs/$runId/$part': typeof AppOrgProjectRunsRunIdPartRoute
+  '/$org/$project/runs/$runId/changes': typeof AppOrgProjectRunsRunIdChangesRoute
+  '/$org/$project/runs/$runId/console': typeof AppOrgProjectRunsRunIdConsoleRoute
+  '/$org/$project/runs/$runId/network': typeof AppOrgProjectRunsRunIdNetworkRoute
+  '/$org/$project/runs/$runId/output': typeof AppOrgProjectRunsRunIdOutputRoute
+  '/$org/$project/runs/$runId/recording': typeof AppOrgProjectRunsRunIdRecordingRoute
+  '/$org/$project/runs/$runId/tests': typeof AppOrgProjectRunsRunIdTestsRoute
+  '/$org/$project/runs/$runId/trace': typeof AppOrgProjectRunsRunIdTraceRoute
+  '/$org/$project/suites/$runId/visual': typeof AppOrgProjectSuitesRunIdVisualRoute
+  '/$org/$project/suites/tests/$testId': typeof AppOrgProjectSuitesTestsTestIdRoute
   '/$org/settings/tunnels/$tunnelId/$': typeof AppOrgSettingsTunnelsTunnelIdSplatRoute
   '/$org/settings/tunnels/$tunnelId/allowlist': typeof AppOrgSettingsTunnelsTunnelIdAllowlistRoute
   '/$org/settings/tunnels/$tunnelId/traffic': typeof AppOrgSettingsTunnelsTunnelIdTrafficRoute
-  '/$org/suites/$runId/$': typeof AppOrgSuitesRunIdDetailSplatRoute
-  '/$org/suites/$runId/units': typeof AppOrgSuitesRunIdDetailUnitsRoute
-  '/$org/checks/$checkId/': typeof AppOrgChecksCheckIdDetailIndexRoute
+  '/$org/$project/runs/$runId/': typeof AppOrgProjectRunsRunIdIndexRoute
   '/$org/settings/projects/$projectId/': typeof AppOrgSettingsProjectsProjectIdIndexRoute
   '/$org/settings/tunnels/$tunnelId/': typeof AppOrgSettingsTunnelsTunnelIdIndexRoute
-  '/$org/suites/$runId/': typeof AppOrgSuitesRunIdDetailIndexRoute
   '/$org/settings/locations/$locationId/runners/$runnerId': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRouteWithChildren
+  '/$org/$project/checks/$checkId/$': typeof AppOrgProjectChecksCheckIdDetailSplatRoute
+  '/$org/$project/checks/$checkId/definition': typeof AppOrgProjectChecksCheckIdDetailDefinitionRoute
+  '/$org/$project/checks/$checkId/history': typeof AppOrgProjectChecksCheckIdDetailHistoryRoute
+  '/$org/$project/checks/$checkId/locations': typeof AppOrgProjectChecksCheckIdDetailLocationsRoute
+  '/$org/$project/checks/$checkId/tests': typeof AppOrgProjectChecksCheckIdDetailTestsRoute
+  '/$org/$project/suites/$runId/$': typeof AppOrgProjectSuitesRunIdDetailSplatRoute
+  '/$org/$project/suites/$runId/units': typeof AppOrgProjectSuitesRunIdDetailUnitsRoute
   '/$org/settings/locations/$locationId/$': typeof AppOrgSettingsLocationsLocationIdDetailSplatRoute
   '/$org/settings/locations/$locationId/keys': typeof AppOrgSettingsLocationsLocationIdDetailKeysRoute
   '/$org/settings/locations/$locationId/queue': typeof AppOrgSettingsLocationsLocationIdDetailQueueRoute
@@ -926,6 +1012,8 @@ export interface FileRoutesByFullPath {
   '/$org/settings/locations/$locationId/runners/new': typeof AppOrgSettingsLocationsLocationIdRunnersNewRoute
   '/$org/settings/projects/$projectId/trust-policies/$policyId': typeof AppOrgSettingsProjectsProjectIdTrustPoliciesPolicyIdRoute
   '/$org/settings/projects/$projectId/trust-policies/new': typeof AppOrgSettingsProjectsProjectIdTrustPoliciesNewRoute
+  '/$org/$project/checks/$checkId/': typeof AppOrgProjectChecksCheckIdDetailIndexRoute
+  '/$org/$project/suites/$runId/': typeof AppOrgProjectSuitesRunIdDetailIndexRoute
   '/$org/settings/locations/$locationId/': typeof AppOrgSettingsLocationsLocationIdDetailIndexRoute
   '/$org/settings/locations/$locationId/runners/$runnerId/$': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdSplatRoute
   '/$org/settings/locations/$locationId/runners/$runnerId/capabilities': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdCapabilitiesRoute
@@ -951,15 +1039,8 @@ export interface FileRoutesByTo {
   '/$org/reports': typeof AppOrgReportsRoute
   '/login/mfa': typeof AuthLoginMfaRoute
   '/$org': typeof AppOrgIndexRoute
-  '/$org/checks/$checkId': typeof AppOrgChecksCheckIdDetailIndexRoute
-  '/$org/suites/$runId': typeof AppOrgSuitesRunIdDetailIndexRoute
-  '/$org/checks/new': typeof AppOrgChecksNewRoute
-  '/$org/drafts/$draftId': typeof AppOrgDraftsDraftIdRoute
-  '/$org/incidents/$incidentId': typeof AppOrgIncidentsIncidentIdRoute
   '/$org/maintenance/$windowId': typeof AppOrgMaintenanceWindowIdRoute
   '/$org/maintenance/new': typeof AppOrgMaintenanceNewRoute
-  '/$org/recordings/$recordingId': typeof AppOrgRecordingsRecordingIdRoute
-  '/$org/sessions/$sessionId': typeof AppOrgSessionsSessionIdRoute
   '/$org/settings/agents': typeof AppOrgSettingsAgentsRoute
   '/$org/settings/alerts': typeof AppOrgSettingsAlertsRoute
   '/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
@@ -971,51 +1052,63 @@ export interface FileRoutesByTo {
   '/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
   '/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/$org/settings/variables': typeof AppOrgSettingsVariablesRoute
-  '/$org/checks': typeof AppOrgChecksIndexRoute
-  '/$org/drafts': typeof AppOrgDraftsIndexRoute
+  '/$org/$project': typeof AppOrgProjectIndexRoute
   '/$org/incidents': typeof AppOrgIncidentsIndexRoute
   '/$org/maintenance': typeof AppOrgMaintenanceIndexRoute
-  '/$org/recordings': typeof AppOrgRecordingsIndexRoute
-  '/$org/runs': typeof AppOrgRunsIndexRoute
-  '/$org/sessions': typeof AppOrgSessionsIndexRoute
   '/$org/settings': typeof AppOrgSettingsIndexRoute
   '/$org/status-pages': typeof AppOrgStatusPagesIndexRoute
-  '/$org/suites': typeof AppOrgSuitesIndexRoute
+  '/$org/$project/checks/$checkId': typeof AppOrgProjectChecksCheckIdDetailIndexRoute
+  '/$org/$project/suites/$runId': typeof AppOrgProjectSuitesRunIdDetailIndexRoute
   '/$org/settings/locations/$locationId': typeof AppOrgSettingsLocationsLocationIdDetailIndexRoute
-  '/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
-  '/$org/checks/$checkId/visual': typeof AppOrgChecksCheckIdVisualRoute
-  '/$org/runs/$runId/$': typeof AppOrgRunsRunIdSplatRoute
-  '/$org/runs/$runId/$part': typeof AppOrgRunsRunIdPartRoute
-  '/$org/runs/$runId/changes': typeof AppOrgRunsRunIdChangesRoute
-  '/$org/runs/$runId/console': typeof AppOrgRunsRunIdConsoleRoute
-  '/$org/runs/$runId/network': typeof AppOrgRunsRunIdNetworkRoute
-  '/$org/runs/$runId/output': typeof AppOrgRunsRunIdOutputRoute
-  '/$org/runs/$runId/recording': typeof AppOrgRunsRunIdRecordingRoute
-  '/$org/runs/$runId/tests': typeof AppOrgRunsRunIdTestsRoute
-  '/$org/runs/$runId/trace': typeof AppOrgRunsRunIdTraceRoute
+  '/$org/$project/checks/new': typeof AppOrgProjectChecksNewRoute
+  '/$org/$project/drafts/$draftId': typeof AppOrgProjectDraftsDraftIdRoute
+  '/$org/$project/incidents/$incidentId': typeof AppOrgProjectIncidentsIncidentIdRoute
+  '/$org/$project/maintenance/$windowId': typeof AppOrgProjectMaintenanceWindowIdRoute
+  '/$org/$project/maintenance/new': typeof AppOrgProjectMaintenanceNewRoute
+  '/$org/$project/recordings/$recordingId': typeof AppOrgProjectRecordingsRecordingIdRoute
+  '/$org/$project/sessions/$sessionId': typeof AppOrgProjectSessionsSessionIdRoute
   '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
   '/$org/status-pages/$pageId/notices': typeof AppOrgStatusPagesPageIdNoticesRoute
   '/$org/status-pages/$pageId/settings': typeof AppOrgStatusPagesPageIdSettingsRoute
-  '/$org/suites/$runId/visual': typeof AppOrgSuitesRunIdVisualRoute
-  '/$org/suites/tests/$testId': typeof AppOrgSuitesTestsTestIdRoute
-  '/$org/runs/$runId': typeof AppOrgRunsRunIdIndexRoute
+  '/$org/$project/checks': typeof AppOrgProjectChecksIndexRoute
+  '/$org/$project/drafts': typeof AppOrgProjectDraftsIndexRoute
+  '/$org/$project/incidents': typeof AppOrgProjectIncidentsIndexRoute
+  '/$org/$project/maintenance': typeof AppOrgProjectMaintenanceIndexRoute
+  '/$org/$project/recordings': typeof AppOrgProjectRecordingsIndexRoute
+  '/$org/$project/runs': typeof AppOrgProjectRunsIndexRoute
+  '/$org/$project/sessions': typeof AppOrgProjectSessionsIndexRoute
+  '/$org/$project/suites': typeof AppOrgProjectSuitesIndexRoute
   '/$org/settings/locations': typeof AppOrgSettingsLocationsIndexRoute
   '/$org/settings/sso': typeof AppOrgSettingsSsoIndexRoute
   '/$org/settings/tunnels': typeof AppOrgSettingsTunnelsIndexRoute
   '/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdIndexRoute
-  '/$org/checks/$checkId/$': typeof AppOrgChecksCheckIdDetailSplatRoute
-  '/$org/checks/$checkId/definition': typeof AppOrgChecksCheckIdDetailDefinitionRoute
-  '/$org/checks/$checkId/history': typeof AppOrgChecksCheckIdDetailHistoryRoute
-  '/$org/checks/$checkId/locations': typeof AppOrgChecksCheckIdDetailLocationsRoute
-  '/$org/checks/$checkId/tests': typeof AppOrgChecksCheckIdDetailTestsRoute
+  '/$org/$project/checks/$checkId/edit': typeof AppOrgProjectChecksCheckIdEditRoute
+  '/$org/$project/checks/$checkId/visual': typeof AppOrgProjectChecksCheckIdVisualRoute
+  '/$org/$project/runs/$runId/$': typeof AppOrgProjectRunsRunIdSplatRoute
+  '/$org/$project/runs/$runId/$part': typeof AppOrgProjectRunsRunIdPartRoute
+  '/$org/$project/runs/$runId/changes': typeof AppOrgProjectRunsRunIdChangesRoute
+  '/$org/$project/runs/$runId/console': typeof AppOrgProjectRunsRunIdConsoleRoute
+  '/$org/$project/runs/$runId/network': typeof AppOrgProjectRunsRunIdNetworkRoute
+  '/$org/$project/runs/$runId/output': typeof AppOrgProjectRunsRunIdOutputRoute
+  '/$org/$project/runs/$runId/recording': typeof AppOrgProjectRunsRunIdRecordingRoute
+  '/$org/$project/runs/$runId/tests': typeof AppOrgProjectRunsRunIdTestsRoute
+  '/$org/$project/runs/$runId/trace': typeof AppOrgProjectRunsRunIdTraceRoute
+  '/$org/$project/suites/$runId/visual': typeof AppOrgProjectSuitesRunIdVisualRoute
+  '/$org/$project/suites/tests/$testId': typeof AppOrgProjectSuitesTestsTestIdRoute
   '/$org/settings/tunnels/$tunnelId/$': typeof AppOrgSettingsTunnelsTunnelIdSplatRoute
   '/$org/settings/tunnels/$tunnelId/allowlist': typeof AppOrgSettingsTunnelsTunnelIdAllowlistRoute
   '/$org/settings/tunnels/$tunnelId/traffic': typeof AppOrgSettingsTunnelsTunnelIdTrafficRoute
-  '/$org/suites/$runId/$': typeof AppOrgSuitesRunIdDetailSplatRoute
-  '/$org/suites/$runId/units': typeof AppOrgSuitesRunIdDetailUnitsRoute
+  '/$org/$project/runs/$runId': typeof AppOrgProjectRunsRunIdIndexRoute
   '/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdIndexRoute
   '/$org/settings/tunnels/$tunnelId': typeof AppOrgSettingsTunnelsTunnelIdIndexRoute
+  '/$org/$project/checks/$checkId/$': typeof AppOrgProjectChecksCheckIdDetailSplatRoute
+  '/$org/$project/checks/$checkId/definition': typeof AppOrgProjectChecksCheckIdDetailDefinitionRoute
+  '/$org/$project/checks/$checkId/history': typeof AppOrgProjectChecksCheckIdDetailHistoryRoute
+  '/$org/$project/checks/$checkId/locations': typeof AppOrgProjectChecksCheckIdDetailLocationsRoute
+  '/$org/$project/checks/$checkId/tests': typeof AppOrgProjectChecksCheckIdDetailTestsRoute
+  '/$org/$project/suites/$runId/$': typeof AppOrgProjectSuitesRunIdDetailSplatRoute
+  '/$org/$project/suites/$runId/units': typeof AppOrgProjectSuitesRunIdDetailUnitsRoute
   '/$org/settings/locations/$locationId/$': typeof AppOrgSettingsLocationsLocationIdDetailSplatRoute
   '/$org/settings/locations/$locationId/keys': typeof AppOrgSettingsLocationsLocationIdDetailKeysRoute
   '/$org/settings/locations/$locationId/queue': typeof AppOrgSettingsLocationsLocationIdDetailQueueRoute
@@ -1049,35 +1142,30 @@ export interface FileRoutesById {
   '/_design/locations': typeof DesignLocationsRoute
   '/status/$slug': typeof StatusSlugRoute
   '/_design/': typeof DesignIndexRoute
-  '/_app/$org/checks': typeof AppOrgChecksRouteRouteWithChildren
-  '/_app/$org/drafts': typeof AppOrgDraftsRouteRouteWithChildren
+  '/_app/$org/$project': typeof AppOrgProjectRouteRouteWithChildren
   '/_app/$org/incidents': typeof AppOrgIncidentsRouteRouteWithChildren
   '/_app/$org/maintenance': typeof AppOrgMaintenanceRouteRouteWithChildren
-  '/_app/$org/recordings': typeof AppOrgRecordingsRouteRouteWithChildren
-  '/_app/$org/runs': typeof AppOrgRunsRouteRouteWithChildren
-  '/_app/$org/sessions': typeof AppOrgSessionsRouteRouteWithChildren
   '/_app/$org/settings': typeof AppOrgSettingsRouteRouteWithChildren
   '/_app/$org/status-pages': typeof AppOrgStatusPagesRouteRouteWithChildren
-  '/_app/$org/suites': typeof AppOrgSuitesRouteRouteWithChildren
   '/_app/$org/account': typeof AppOrgAccountRoute
   '/_app/$org/admin': typeof AppOrgAdminRoute
   '/_app/$org/reports': typeof AppOrgReportsRoute
   '/_auth/login_/mfa': typeof AuthLoginMfaRoute
   '/_app/$org/': typeof AppOrgIndexRoute
-  '/_app/$org/checks/$checkId': typeof AppOrgChecksCheckIdRouteRouteWithChildren
-  '/_app/$org/runs/$runId': typeof AppOrgRunsRunIdRouteRouteWithChildren
+  '/_app/$org/$project/checks': typeof AppOrgProjectChecksRouteRouteWithChildren
+  '/_app/$org/$project/drafts': typeof AppOrgProjectDraftsRouteRouteWithChildren
+  '/_app/$org/$project/incidents': typeof AppOrgProjectIncidentsRouteRouteWithChildren
+  '/_app/$org/$project/maintenance': typeof AppOrgProjectMaintenanceRouteRouteWithChildren
+  '/_app/$org/$project/recordings': typeof AppOrgProjectRecordingsRouteRouteWithChildren
+  '/_app/$org/$project/runs': typeof AppOrgProjectRunsRouteRouteWithChildren
+  '/_app/$org/$project/sessions': typeof AppOrgProjectSessionsRouteRouteWithChildren
+  '/_app/$org/$project/suites': typeof AppOrgProjectSuitesRouteRouteWithChildren
   '/_app/$org/settings/locations': typeof AppOrgSettingsLocationsRouteRouteWithChildren
   '/_app/$org/settings/sso': typeof AppOrgSettingsSsoRouteRouteWithChildren
   '/_app/$org/settings/tunnels': typeof AppOrgSettingsTunnelsRouteRouteWithChildren
   '/_app/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRouteRouteWithChildren
-  '/_app/$org/suites/$runId': typeof AppOrgSuitesRunIdRouteRouteWithChildren
-  '/_app/$org/checks/new': typeof AppOrgChecksNewRoute
-  '/_app/$org/drafts/$draftId': typeof AppOrgDraftsDraftIdRoute
-  '/_app/$org/incidents/$incidentId': typeof AppOrgIncidentsIncidentIdRoute
   '/_app/$org/maintenance/$windowId': typeof AppOrgMaintenanceWindowIdRoute
   '/_app/$org/maintenance/new': typeof AppOrgMaintenanceNewRoute
-  '/_app/$org/recordings/$recordingId': typeof AppOrgRecordingsRecordingIdRoute
-  '/_app/$org/sessions/$sessionId': typeof AppOrgSessionsSessionIdRoute
   '/_app/$org/settings/agents': typeof AppOrgSettingsAgentsRoute
   '/_app/$org/settings/alerts': typeof AppOrgSettingsAlertsRoute
   '/_app/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
@@ -1089,59 +1177,70 @@ export interface FileRoutesById {
   '/_app/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
   '/_app/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/_app/$org/settings/variables': typeof AppOrgSettingsVariablesRoute
-  '/_app/$org/checks/': typeof AppOrgChecksIndexRoute
-  '/_app/$org/drafts/': typeof AppOrgDraftsIndexRoute
+  '/_app/$org/$project/': typeof AppOrgProjectIndexRoute
   '/_app/$org/incidents/': typeof AppOrgIncidentsIndexRoute
   '/_app/$org/maintenance/': typeof AppOrgMaintenanceIndexRoute
-  '/_app/$org/recordings/': typeof AppOrgRecordingsIndexRoute
-  '/_app/$org/runs/': typeof AppOrgRunsIndexRoute
-  '/_app/$org/sessions/': typeof AppOrgSessionsIndexRoute
   '/_app/$org/settings/': typeof AppOrgSettingsIndexRoute
   '/_app/$org/status-pages/': typeof AppOrgStatusPagesIndexRoute
-  '/_app/$org/suites/': typeof AppOrgSuitesIndexRoute
-  '/_app/$org/checks/$checkId/_detail': typeof AppOrgChecksCheckIdDetailRouteRouteWithChildren
+  '/_app/$org/$project/checks/$checkId': typeof AppOrgProjectChecksCheckIdRouteRouteWithChildren
+  '/_app/$org/$project/runs/$runId': typeof AppOrgProjectRunsRunIdRouteRouteWithChildren
+  '/_app/$org/$project/suites/$runId': typeof AppOrgProjectSuitesRunIdRouteRouteWithChildren
   '/_app/$org/settings/locations/$locationId': typeof AppOrgSettingsLocationsLocationIdRouteRouteWithChildren
   '/_app/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRouteRouteWithChildren
   '/_app/$org/settings/tunnels/$tunnelId': typeof AppOrgSettingsTunnelsTunnelIdRouteRouteWithChildren
-  '/_app/$org/suites/$runId/_detail': typeof AppOrgSuitesRunIdDetailRouteRouteWithChildren
-  '/_app/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
-  '/_app/$org/checks/$checkId/visual': typeof AppOrgChecksCheckIdVisualRoute
-  '/_app/$org/runs/$runId/$': typeof AppOrgRunsRunIdSplatRoute
-  '/_app/$org/runs/$runId/$part': typeof AppOrgRunsRunIdPartRoute
-  '/_app/$org/runs/$runId/changes': typeof AppOrgRunsRunIdChangesRoute
-  '/_app/$org/runs/$runId/console': typeof AppOrgRunsRunIdConsoleRoute
-  '/_app/$org/runs/$runId/network': typeof AppOrgRunsRunIdNetworkRoute
-  '/_app/$org/runs/$runId/output': typeof AppOrgRunsRunIdOutputRoute
-  '/_app/$org/runs/$runId/recording': typeof AppOrgRunsRunIdRecordingRoute
-  '/_app/$org/runs/$runId/tests': typeof AppOrgRunsRunIdTestsRoute
-  '/_app/$org/runs/$runId/trace': typeof AppOrgRunsRunIdTraceRoute
+  '/_app/$org/$project/checks/new': typeof AppOrgProjectChecksNewRoute
+  '/_app/$org/$project/drafts/$draftId': typeof AppOrgProjectDraftsDraftIdRoute
+  '/_app/$org/$project/incidents/$incidentId': typeof AppOrgProjectIncidentsIncidentIdRoute
+  '/_app/$org/$project/maintenance/$windowId': typeof AppOrgProjectMaintenanceWindowIdRoute
+  '/_app/$org/$project/maintenance/new': typeof AppOrgProjectMaintenanceNewRoute
+  '/_app/$org/$project/recordings/$recordingId': typeof AppOrgProjectRecordingsRecordingIdRoute
+  '/_app/$org/$project/sessions/$sessionId': typeof AppOrgProjectSessionsSessionIdRoute
   '/_app/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/_app/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
   '/_app/$org/status-pages/$pageId/notices': typeof AppOrgStatusPagesPageIdNoticesRoute
   '/_app/$org/status-pages/$pageId/settings': typeof AppOrgStatusPagesPageIdSettingsRoute
-  '/_app/$org/suites/$runId/visual': typeof AppOrgSuitesRunIdVisualRoute
-  '/_app/$org/suites/tests/$testId': typeof AppOrgSuitesTestsTestIdRoute
-  '/_app/$org/runs/$runId/': typeof AppOrgRunsRunIdIndexRoute
+  '/_app/$org/$project/checks/': typeof AppOrgProjectChecksIndexRoute
+  '/_app/$org/$project/drafts/': typeof AppOrgProjectDraftsIndexRoute
+  '/_app/$org/$project/incidents/': typeof AppOrgProjectIncidentsIndexRoute
+  '/_app/$org/$project/maintenance/': typeof AppOrgProjectMaintenanceIndexRoute
+  '/_app/$org/$project/recordings/': typeof AppOrgProjectRecordingsIndexRoute
+  '/_app/$org/$project/runs/': typeof AppOrgProjectRunsIndexRoute
+  '/_app/$org/$project/sessions/': typeof AppOrgProjectSessionsIndexRoute
+  '/_app/$org/$project/suites/': typeof AppOrgProjectSuitesIndexRoute
   '/_app/$org/settings/locations/': typeof AppOrgSettingsLocationsIndexRoute
   '/_app/$org/settings/sso/': typeof AppOrgSettingsSsoIndexRoute
   '/_app/$org/settings/tunnels/': typeof AppOrgSettingsTunnelsIndexRoute
   '/_app/$org/status-pages/$pageId/': typeof AppOrgStatusPagesPageIdIndexRoute
+  '/_app/$org/$project/checks/$checkId/_detail': typeof AppOrgProjectChecksCheckIdDetailRouteRouteWithChildren
+  '/_app/$org/$project/suites/$runId/_detail': typeof AppOrgProjectSuitesRunIdDetailRouteRouteWithChildren
   '/_app/$org/settings/locations/$locationId/_detail': typeof AppOrgSettingsLocationsLocationIdDetailRouteRouteWithChildren
-  '/_app/$org/checks/$checkId/_detail/$': typeof AppOrgChecksCheckIdDetailSplatRoute
-  '/_app/$org/checks/$checkId/_detail/definition': typeof AppOrgChecksCheckIdDetailDefinitionRoute
-  '/_app/$org/checks/$checkId/_detail/history': typeof AppOrgChecksCheckIdDetailHistoryRoute
-  '/_app/$org/checks/$checkId/_detail/locations': typeof AppOrgChecksCheckIdDetailLocationsRoute
-  '/_app/$org/checks/$checkId/_detail/tests': typeof AppOrgChecksCheckIdDetailTestsRoute
+  '/_app/$org/$project/checks/$checkId/edit': typeof AppOrgProjectChecksCheckIdEditRoute
+  '/_app/$org/$project/checks/$checkId/visual': typeof AppOrgProjectChecksCheckIdVisualRoute
+  '/_app/$org/$project/runs/$runId/$': typeof AppOrgProjectRunsRunIdSplatRoute
+  '/_app/$org/$project/runs/$runId/$part': typeof AppOrgProjectRunsRunIdPartRoute
+  '/_app/$org/$project/runs/$runId/changes': typeof AppOrgProjectRunsRunIdChangesRoute
+  '/_app/$org/$project/runs/$runId/console': typeof AppOrgProjectRunsRunIdConsoleRoute
+  '/_app/$org/$project/runs/$runId/network': typeof AppOrgProjectRunsRunIdNetworkRoute
+  '/_app/$org/$project/runs/$runId/output': typeof AppOrgProjectRunsRunIdOutputRoute
+  '/_app/$org/$project/runs/$runId/recording': typeof AppOrgProjectRunsRunIdRecordingRoute
+  '/_app/$org/$project/runs/$runId/tests': typeof AppOrgProjectRunsRunIdTestsRoute
+  '/_app/$org/$project/runs/$runId/trace': typeof AppOrgProjectRunsRunIdTraceRoute
+  '/_app/$org/$project/suites/$runId/visual': typeof AppOrgProjectSuitesRunIdVisualRoute
+  '/_app/$org/$project/suites/tests/$testId': typeof AppOrgProjectSuitesTestsTestIdRoute
   '/_app/$org/settings/tunnels/$tunnelId/$': typeof AppOrgSettingsTunnelsTunnelIdSplatRoute
   '/_app/$org/settings/tunnels/$tunnelId/allowlist': typeof AppOrgSettingsTunnelsTunnelIdAllowlistRoute
   '/_app/$org/settings/tunnels/$tunnelId/traffic': typeof AppOrgSettingsTunnelsTunnelIdTrafficRoute
-  '/_app/$org/suites/$runId/_detail/$': typeof AppOrgSuitesRunIdDetailSplatRoute
-  '/_app/$org/suites/$runId/_detail/units': typeof AppOrgSuitesRunIdDetailUnitsRoute
-  '/_app/$org/checks/$checkId/_detail/': typeof AppOrgChecksCheckIdDetailIndexRoute
+  '/_app/$org/$project/runs/$runId/': typeof AppOrgProjectRunsRunIdIndexRoute
   '/_app/$org/settings/projects/$projectId/': typeof AppOrgSettingsProjectsProjectIdIndexRoute
   '/_app/$org/settings/tunnels/$tunnelId/': typeof AppOrgSettingsTunnelsTunnelIdIndexRoute
-  '/_app/$org/suites/$runId/_detail/': typeof AppOrgSuitesRunIdDetailIndexRoute
   '/_app/$org/settings/locations/$locationId/runners/$runnerId': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRouteWithChildren
+  '/_app/$org/$project/checks/$checkId/_detail/$': typeof AppOrgProjectChecksCheckIdDetailSplatRoute
+  '/_app/$org/$project/checks/$checkId/_detail/definition': typeof AppOrgProjectChecksCheckIdDetailDefinitionRoute
+  '/_app/$org/$project/checks/$checkId/_detail/history': typeof AppOrgProjectChecksCheckIdDetailHistoryRoute
+  '/_app/$org/$project/checks/$checkId/_detail/locations': typeof AppOrgProjectChecksCheckIdDetailLocationsRoute
+  '/_app/$org/$project/checks/$checkId/_detail/tests': typeof AppOrgProjectChecksCheckIdDetailTestsRoute
+  '/_app/$org/$project/suites/$runId/_detail/$': typeof AppOrgProjectSuitesRunIdDetailSplatRoute
+  '/_app/$org/$project/suites/$runId/_detail/units': typeof AppOrgProjectSuitesRunIdDetailUnitsRoute
   '/_app/$org/settings/locations/$locationId/_detail/$': typeof AppOrgSettingsLocationsLocationIdDetailSplatRoute
   '/_app/$org/settings/locations/$locationId/_detail/keys': typeof AppOrgSettingsLocationsLocationIdDetailKeysRoute
   '/_app/$org/settings/locations/$locationId/_detail/queue': typeof AppOrgSettingsLocationsLocationIdDetailQueueRoute
@@ -1151,6 +1250,8 @@ export interface FileRoutesById {
   '/_app/$org/settings/locations/$locationId/runners/new': typeof AppOrgSettingsLocationsLocationIdRunnersNewRoute
   '/_app/$org/settings/projects/$projectId/trust-policies/$policyId': typeof AppOrgSettingsProjectsProjectIdTrustPoliciesPolicyIdRoute
   '/_app/$org/settings/projects/$projectId/trust-policies/new': typeof AppOrgSettingsProjectsProjectIdTrustPoliciesNewRoute
+  '/_app/$org/$project/checks/$checkId/_detail/': typeof AppOrgProjectChecksCheckIdDetailIndexRoute
+  '/_app/$org/$project/suites/$runId/_detail/': typeof AppOrgProjectSuitesRunIdDetailIndexRoute
   '/_app/$org/settings/locations/$locationId/_detail/': typeof AppOrgSettingsLocationsLocationIdDetailIndexRoute
   '/_app/$org/settings/locations/$locationId/runners/$runnerId/$': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdSplatRoute
   '/_app/$org/settings/locations/$locationId/runners/$runnerId/capabilities': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdCapabilitiesRoute
@@ -1175,35 +1276,30 @@ export interface FileRouteTypes {
     | '/_design/locations'
     | '/status/$slug'
     | '/_design/'
-    | '/$org/checks'
-    | '/$org/drafts'
+    | '/$org/$project'
     | '/$org/incidents'
     | '/$org/maintenance'
-    | '/$org/recordings'
-    | '/$org/runs'
-    | '/$org/sessions'
     | '/$org/settings'
     | '/$org/status-pages'
-    | '/$org/suites'
     | '/$org/account'
     | '/$org/admin'
     | '/$org/reports'
     | '/login/mfa'
     | '/$org/'
-    | '/$org/checks/$checkId'
-    | '/$org/runs/$runId'
+    | '/$org/$project/checks'
+    | '/$org/$project/drafts'
+    | '/$org/$project/incidents'
+    | '/$org/$project/maintenance'
+    | '/$org/$project/recordings'
+    | '/$org/$project/runs'
+    | '/$org/$project/sessions'
+    | '/$org/$project/suites'
     | '/$org/settings/locations'
     | '/$org/settings/sso'
     | '/$org/settings/tunnels'
     | '/$org/status-pages/$pageId'
-    | '/$org/suites/$runId'
-    | '/$org/checks/new'
-    | '/$org/drafts/$draftId'
-    | '/$org/incidents/$incidentId'
     | '/$org/maintenance/$windowId'
     | '/$org/maintenance/new'
-    | '/$org/recordings/$recordingId'
-    | '/$org/sessions/$sessionId'
     | '/$org/settings/agents'
     | '/$org/settings/alerts'
     | '/$org/settings/api-keys'
@@ -1215,56 +1311,67 @@ export interface FileRouteTypes {
     | '/$org/settings/secrets'
     | '/$org/settings/usage'
     | '/$org/settings/variables'
-    | '/$org/checks/'
-    | '/$org/drafts/'
+    | '/$org/$project/'
     | '/$org/incidents/'
     | '/$org/maintenance/'
-    | '/$org/recordings/'
-    | '/$org/runs/'
-    | '/$org/sessions/'
     | '/$org/settings/'
     | '/$org/status-pages/'
-    | '/$org/suites/'
+    | '/$org/$project/checks/$checkId'
+    | '/$org/$project/runs/$runId'
+    | '/$org/$project/suites/$runId'
     | '/$org/settings/locations/$locationId'
     | '/$org/settings/projects/$projectId'
     | '/$org/settings/tunnels/$tunnelId'
-    | '/$org/checks/$checkId/edit'
-    | '/$org/checks/$checkId/visual'
-    | '/$org/runs/$runId/$'
-    | '/$org/runs/$runId/$part'
-    | '/$org/runs/$runId/changes'
-    | '/$org/runs/$runId/console'
-    | '/$org/runs/$runId/network'
-    | '/$org/runs/$runId/output'
-    | '/$org/runs/$runId/recording'
-    | '/$org/runs/$runId/tests'
-    | '/$org/runs/$runId/trace'
+    | '/$org/$project/checks/new'
+    | '/$org/$project/drafts/$draftId'
+    | '/$org/$project/incidents/$incidentId'
+    | '/$org/$project/maintenance/$windowId'
+    | '/$org/$project/maintenance/new'
+    | '/$org/$project/recordings/$recordingId'
+    | '/$org/$project/sessions/$sessionId'
     | '/$org/settings/sso/provider'
     | '/$org/status-pages/$pageId/$'
     | '/$org/status-pages/$pageId/notices'
     | '/$org/status-pages/$pageId/settings'
-    | '/$org/suites/$runId/visual'
-    | '/$org/suites/tests/$testId'
-    | '/$org/runs/$runId/'
+    | '/$org/$project/checks/'
+    | '/$org/$project/drafts/'
+    | '/$org/$project/incidents/'
+    | '/$org/$project/maintenance/'
+    | '/$org/$project/recordings/'
+    | '/$org/$project/runs/'
+    | '/$org/$project/sessions/'
+    | '/$org/$project/suites/'
     | '/$org/settings/locations/'
     | '/$org/settings/sso/'
     | '/$org/settings/tunnels/'
     | '/$org/status-pages/$pageId/'
-    | '/$org/checks/$checkId/$'
-    | '/$org/checks/$checkId/definition'
-    | '/$org/checks/$checkId/history'
-    | '/$org/checks/$checkId/locations'
-    | '/$org/checks/$checkId/tests'
+    | '/$org/$project/checks/$checkId/edit'
+    | '/$org/$project/checks/$checkId/visual'
+    | '/$org/$project/runs/$runId/$'
+    | '/$org/$project/runs/$runId/$part'
+    | '/$org/$project/runs/$runId/changes'
+    | '/$org/$project/runs/$runId/console'
+    | '/$org/$project/runs/$runId/network'
+    | '/$org/$project/runs/$runId/output'
+    | '/$org/$project/runs/$runId/recording'
+    | '/$org/$project/runs/$runId/tests'
+    | '/$org/$project/runs/$runId/trace'
+    | '/$org/$project/suites/$runId/visual'
+    | '/$org/$project/suites/tests/$testId'
     | '/$org/settings/tunnels/$tunnelId/$'
     | '/$org/settings/tunnels/$tunnelId/allowlist'
     | '/$org/settings/tunnels/$tunnelId/traffic'
-    | '/$org/suites/$runId/$'
-    | '/$org/suites/$runId/units'
-    | '/$org/checks/$checkId/'
+    | '/$org/$project/runs/$runId/'
     | '/$org/settings/projects/$projectId/'
     | '/$org/settings/tunnels/$tunnelId/'
-    | '/$org/suites/$runId/'
     | '/$org/settings/locations/$locationId/runners/$runnerId'
+    | '/$org/$project/checks/$checkId/$'
+    | '/$org/$project/checks/$checkId/definition'
+    | '/$org/$project/checks/$checkId/history'
+    | '/$org/$project/checks/$checkId/locations'
+    | '/$org/$project/checks/$checkId/tests'
+    | '/$org/$project/suites/$runId/$'
+    | '/$org/$project/suites/$runId/units'
     | '/$org/settings/locations/$locationId/$'
     | '/$org/settings/locations/$locationId/keys'
     | '/$org/settings/locations/$locationId/queue'
@@ -1274,6 +1381,8 @@ export interface FileRouteTypes {
     | '/$org/settings/locations/$locationId/runners/new'
     | '/$org/settings/projects/$projectId/trust-policies/$policyId'
     | '/$org/settings/projects/$projectId/trust-policies/new'
+    | '/$org/$project/checks/$checkId/'
+    | '/$org/$project/suites/$runId/'
     | '/$org/settings/locations/$locationId/'
     | '/$org/settings/locations/$locationId/runners/$runnerId/$'
     | '/$org/settings/locations/$locationId/runners/$runnerId/capabilities'
@@ -1299,15 +1408,8 @@ export interface FileRouteTypes {
     | '/$org/reports'
     | '/login/mfa'
     | '/$org'
-    | '/$org/checks/$checkId'
-    | '/$org/suites/$runId'
-    | '/$org/checks/new'
-    | '/$org/drafts/$draftId'
-    | '/$org/incidents/$incidentId'
     | '/$org/maintenance/$windowId'
     | '/$org/maintenance/new'
-    | '/$org/recordings/$recordingId'
-    | '/$org/sessions/$sessionId'
     | '/$org/settings/agents'
     | '/$org/settings/alerts'
     | '/$org/settings/api-keys'
@@ -1319,51 +1421,63 @@ export interface FileRouteTypes {
     | '/$org/settings/secrets'
     | '/$org/settings/usage'
     | '/$org/settings/variables'
-    | '/$org/checks'
-    | '/$org/drafts'
+    | '/$org/$project'
     | '/$org/incidents'
     | '/$org/maintenance'
-    | '/$org/recordings'
-    | '/$org/runs'
-    | '/$org/sessions'
     | '/$org/settings'
     | '/$org/status-pages'
-    | '/$org/suites'
+    | '/$org/$project/checks/$checkId'
+    | '/$org/$project/suites/$runId'
     | '/$org/settings/locations/$locationId'
-    | '/$org/checks/$checkId/edit'
-    | '/$org/checks/$checkId/visual'
-    | '/$org/runs/$runId/$'
-    | '/$org/runs/$runId/$part'
-    | '/$org/runs/$runId/changes'
-    | '/$org/runs/$runId/console'
-    | '/$org/runs/$runId/network'
-    | '/$org/runs/$runId/output'
-    | '/$org/runs/$runId/recording'
-    | '/$org/runs/$runId/tests'
-    | '/$org/runs/$runId/trace'
+    | '/$org/$project/checks/new'
+    | '/$org/$project/drafts/$draftId'
+    | '/$org/$project/incidents/$incidentId'
+    | '/$org/$project/maintenance/$windowId'
+    | '/$org/$project/maintenance/new'
+    | '/$org/$project/recordings/$recordingId'
+    | '/$org/$project/sessions/$sessionId'
     | '/$org/settings/sso/provider'
     | '/$org/status-pages/$pageId/$'
     | '/$org/status-pages/$pageId/notices'
     | '/$org/status-pages/$pageId/settings'
-    | '/$org/suites/$runId/visual'
-    | '/$org/suites/tests/$testId'
-    | '/$org/runs/$runId'
+    | '/$org/$project/checks'
+    | '/$org/$project/drafts'
+    | '/$org/$project/incidents'
+    | '/$org/$project/maintenance'
+    | '/$org/$project/recordings'
+    | '/$org/$project/runs'
+    | '/$org/$project/sessions'
+    | '/$org/$project/suites'
     | '/$org/settings/locations'
     | '/$org/settings/sso'
     | '/$org/settings/tunnels'
     | '/$org/status-pages/$pageId'
-    | '/$org/checks/$checkId/$'
-    | '/$org/checks/$checkId/definition'
-    | '/$org/checks/$checkId/history'
-    | '/$org/checks/$checkId/locations'
-    | '/$org/checks/$checkId/tests'
+    | '/$org/$project/checks/$checkId/edit'
+    | '/$org/$project/checks/$checkId/visual'
+    | '/$org/$project/runs/$runId/$'
+    | '/$org/$project/runs/$runId/$part'
+    | '/$org/$project/runs/$runId/changes'
+    | '/$org/$project/runs/$runId/console'
+    | '/$org/$project/runs/$runId/network'
+    | '/$org/$project/runs/$runId/output'
+    | '/$org/$project/runs/$runId/recording'
+    | '/$org/$project/runs/$runId/tests'
+    | '/$org/$project/runs/$runId/trace'
+    | '/$org/$project/suites/$runId/visual'
+    | '/$org/$project/suites/tests/$testId'
     | '/$org/settings/tunnels/$tunnelId/$'
     | '/$org/settings/tunnels/$tunnelId/allowlist'
     | '/$org/settings/tunnels/$tunnelId/traffic'
-    | '/$org/suites/$runId/$'
-    | '/$org/suites/$runId/units'
+    | '/$org/$project/runs/$runId'
     | '/$org/settings/projects/$projectId'
     | '/$org/settings/tunnels/$tunnelId'
+    | '/$org/$project/checks/$checkId/$'
+    | '/$org/$project/checks/$checkId/definition'
+    | '/$org/$project/checks/$checkId/history'
+    | '/$org/$project/checks/$checkId/locations'
+    | '/$org/$project/checks/$checkId/tests'
+    | '/$org/$project/suites/$runId/$'
+    | '/$org/$project/suites/$runId/units'
     | '/$org/settings/locations/$locationId/$'
     | '/$org/settings/locations/$locationId/keys'
     | '/$org/settings/locations/$locationId/queue'
@@ -1396,35 +1510,30 @@ export interface FileRouteTypes {
     | '/_design/locations'
     | '/status/$slug'
     | '/_design/'
-    | '/_app/$org/checks'
-    | '/_app/$org/drafts'
+    | '/_app/$org/$project'
     | '/_app/$org/incidents'
     | '/_app/$org/maintenance'
-    | '/_app/$org/recordings'
-    | '/_app/$org/runs'
-    | '/_app/$org/sessions'
     | '/_app/$org/settings'
     | '/_app/$org/status-pages'
-    | '/_app/$org/suites'
     | '/_app/$org/account'
     | '/_app/$org/admin'
     | '/_app/$org/reports'
     | '/_auth/login_/mfa'
     | '/_app/$org/'
-    | '/_app/$org/checks/$checkId'
-    | '/_app/$org/runs/$runId'
+    | '/_app/$org/$project/checks'
+    | '/_app/$org/$project/drafts'
+    | '/_app/$org/$project/incidents'
+    | '/_app/$org/$project/maintenance'
+    | '/_app/$org/$project/recordings'
+    | '/_app/$org/$project/runs'
+    | '/_app/$org/$project/sessions'
+    | '/_app/$org/$project/suites'
     | '/_app/$org/settings/locations'
     | '/_app/$org/settings/sso'
     | '/_app/$org/settings/tunnels'
     | '/_app/$org/status-pages/$pageId'
-    | '/_app/$org/suites/$runId'
-    | '/_app/$org/checks/new'
-    | '/_app/$org/drafts/$draftId'
-    | '/_app/$org/incidents/$incidentId'
     | '/_app/$org/maintenance/$windowId'
     | '/_app/$org/maintenance/new'
-    | '/_app/$org/recordings/$recordingId'
-    | '/_app/$org/sessions/$sessionId'
     | '/_app/$org/settings/agents'
     | '/_app/$org/settings/alerts'
     | '/_app/$org/settings/api-keys'
@@ -1436,59 +1545,70 @@ export interface FileRouteTypes {
     | '/_app/$org/settings/secrets'
     | '/_app/$org/settings/usage'
     | '/_app/$org/settings/variables'
-    | '/_app/$org/checks/'
-    | '/_app/$org/drafts/'
+    | '/_app/$org/$project/'
     | '/_app/$org/incidents/'
     | '/_app/$org/maintenance/'
-    | '/_app/$org/recordings/'
-    | '/_app/$org/runs/'
-    | '/_app/$org/sessions/'
     | '/_app/$org/settings/'
     | '/_app/$org/status-pages/'
-    | '/_app/$org/suites/'
-    | '/_app/$org/checks/$checkId/_detail'
+    | '/_app/$org/$project/checks/$checkId'
+    | '/_app/$org/$project/runs/$runId'
+    | '/_app/$org/$project/suites/$runId'
     | '/_app/$org/settings/locations/$locationId'
     | '/_app/$org/settings/projects/$projectId'
     | '/_app/$org/settings/tunnels/$tunnelId'
-    | '/_app/$org/suites/$runId/_detail'
-    | '/_app/$org/checks/$checkId/edit'
-    | '/_app/$org/checks/$checkId/visual'
-    | '/_app/$org/runs/$runId/$'
-    | '/_app/$org/runs/$runId/$part'
-    | '/_app/$org/runs/$runId/changes'
-    | '/_app/$org/runs/$runId/console'
-    | '/_app/$org/runs/$runId/network'
-    | '/_app/$org/runs/$runId/output'
-    | '/_app/$org/runs/$runId/recording'
-    | '/_app/$org/runs/$runId/tests'
-    | '/_app/$org/runs/$runId/trace'
+    | '/_app/$org/$project/checks/new'
+    | '/_app/$org/$project/drafts/$draftId'
+    | '/_app/$org/$project/incidents/$incidentId'
+    | '/_app/$org/$project/maintenance/$windowId'
+    | '/_app/$org/$project/maintenance/new'
+    | '/_app/$org/$project/recordings/$recordingId'
+    | '/_app/$org/$project/sessions/$sessionId'
     | '/_app/$org/settings/sso/provider'
     | '/_app/$org/status-pages/$pageId/$'
     | '/_app/$org/status-pages/$pageId/notices'
     | '/_app/$org/status-pages/$pageId/settings'
-    | '/_app/$org/suites/$runId/visual'
-    | '/_app/$org/suites/tests/$testId'
-    | '/_app/$org/runs/$runId/'
+    | '/_app/$org/$project/checks/'
+    | '/_app/$org/$project/drafts/'
+    | '/_app/$org/$project/incidents/'
+    | '/_app/$org/$project/maintenance/'
+    | '/_app/$org/$project/recordings/'
+    | '/_app/$org/$project/runs/'
+    | '/_app/$org/$project/sessions/'
+    | '/_app/$org/$project/suites/'
     | '/_app/$org/settings/locations/'
     | '/_app/$org/settings/sso/'
     | '/_app/$org/settings/tunnels/'
     | '/_app/$org/status-pages/$pageId/'
+    | '/_app/$org/$project/checks/$checkId/_detail'
+    | '/_app/$org/$project/suites/$runId/_detail'
     | '/_app/$org/settings/locations/$locationId/_detail'
-    | '/_app/$org/checks/$checkId/_detail/$'
-    | '/_app/$org/checks/$checkId/_detail/definition'
-    | '/_app/$org/checks/$checkId/_detail/history'
-    | '/_app/$org/checks/$checkId/_detail/locations'
-    | '/_app/$org/checks/$checkId/_detail/tests'
+    | '/_app/$org/$project/checks/$checkId/edit'
+    | '/_app/$org/$project/checks/$checkId/visual'
+    | '/_app/$org/$project/runs/$runId/$'
+    | '/_app/$org/$project/runs/$runId/$part'
+    | '/_app/$org/$project/runs/$runId/changes'
+    | '/_app/$org/$project/runs/$runId/console'
+    | '/_app/$org/$project/runs/$runId/network'
+    | '/_app/$org/$project/runs/$runId/output'
+    | '/_app/$org/$project/runs/$runId/recording'
+    | '/_app/$org/$project/runs/$runId/tests'
+    | '/_app/$org/$project/runs/$runId/trace'
+    | '/_app/$org/$project/suites/$runId/visual'
+    | '/_app/$org/$project/suites/tests/$testId'
     | '/_app/$org/settings/tunnels/$tunnelId/$'
     | '/_app/$org/settings/tunnels/$tunnelId/allowlist'
     | '/_app/$org/settings/tunnels/$tunnelId/traffic'
-    | '/_app/$org/suites/$runId/_detail/$'
-    | '/_app/$org/suites/$runId/_detail/units'
-    | '/_app/$org/checks/$checkId/_detail/'
+    | '/_app/$org/$project/runs/$runId/'
     | '/_app/$org/settings/projects/$projectId/'
     | '/_app/$org/settings/tunnels/$tunnelId/'
-    | '/_app/$org/suites/$runId/_detail/'
     | '/_app/$org/settings/locations/$locationId/runners/$runnerId'
+    | '/_app/$org/$project/checks/$checkId/_detail/$'
+    | '/_app/$org/$project/checks/$checkId/_detail/definition'
+    | '/_app/$org/$project/checks/$checkId/_detail/history'
+    | '/_app/$org/$project/checks/$checkId/_detail/locations'
+    | '/_app/$org/$project/checks/$checkId/_detail/tests'
+    | '/_app/$org/$project/suites/$runId/_detail/$'
+    | '/_app/$org/$project/suites/$runId/_detail/units'
     | '/_app/$org/settings/locations/$locationId/_detail/$'
     | '/_app/$org/settings/locations/$locationId/_detail/keys'
     | '/_app/$org/settings/locations/$locationId/_detail/queue'
@@ -1498,6 +1618,8 @@ export interface FileRouteTypes {
     | '/_app/$org/settings/locations/$locationId/runners/new'
     | '/_app/$org/settings/projects/$projectId/trust-policies/$policyId'
     | '/_app/$org/settings/projects/$projectId/trust-policies/new'
+    | '/_app/$org/$project/checks/$checkId/_detail/'
+    | '/_app/$org/$project/suites/$runId/_detail/'
     | '/_app/$org/settings/locations/$locationId/_detail/'
     | '/_app/$org/settings/locations/$locationId/runners/$runnerId/$'
     | '/_app/$org/settings/locations/$locationId/runners/$runnerId/capabilities'
@@ -1641,6 +1763,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgIndexRouteImport
       parentRoute: typeof AppOrgRoute
     }
+    '/_app/$org/$project': {
+      id: '/_app/$org/$project'
+      path: '/$project'
+      fullPath: '/$org/$project'
+      preLoaderRoute: typeof AppOrgProjectRouteRouteImport
+      parentRoute: typeof AppOrgRoute
+    }
     '/_app/$org/account': {
       id: '/_app/$org/account'
       path: '/account'
@@ -1653,20 +1782,6 @@ declare module '@tanstack/react-router' {
       path: '/admin'
       fullPath: '/$org/admin'
       preLoaderRoute: typeof AppOrgAdminRouteImport
-      parentRoute: typeof AppOrgRoute
-    }
-    '/_app/$org/checks': {
-      id: '/_app/$org/checks'
-      path: '/checks'
-      fullPath: '/$org/checks'
-      preLoaderRoute: typeof AppOrgChecksRouteRouteImport
-      parentRoute: typeof AppOrgRoute
-    }
-    '/_app/$org/drafts': {
-      id: '/_app/$org/drafts'
-      path: '/drafts'
-      fullPath: '/$org/drafts'
-      preLoaderRoute: typeof AppOrgDraftsRouteRouteImport
       parentRoute: typeof AppOrgRoute
     }
     '/_app/$org/incidents': {
@@ -1683,32 +1798,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgMaintenanceRouteRouteImport
       parentRoute: typeof AppOrgRoute
     }
-    '/_app/$org/recordings': {
-      id: '/_app/$org/recordings'
-      path: '/recordings'
-      fullPath: '/$org/recordings'
-      preLoaderRoute: typeof AppOrgRecordingsRouteRouteImport
-      parentRoute: typeof AppOrgRoute
-    }
     '/_app/$org/reports': {
       id: '/_app/$org/reports'
       path: '/reports'
       fullPath: '/$org/reports'
       preLoaderRoute: typeof AppOrgReportsRouteImport
-      parentRoute: typeof AppOrgRoute
-    }
-    '/_app/$org/runs': {
-      id: '/_app/$org/runs'
-      path: '/runs'
-      fullPath: '/$org/runs'
-      preLoaderRoute: typeof AppOrgRunsRouteRouteImport
-      parentRoute: typeof AppOrgRoute
-    }
-    '/_app/$org/sessions': {
-      id: '/_app/$org/sessions'
-      path: '/sessions'
-      fullPath: '/$org/sessions'
-      preLoaderRoute: typeof AppOrgSessionsRouteRouteImport
       parentRoute: typeof AppOrgRoute
     }
     '/_app/$org/settings': {
@@ -1725,13 +1819,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgStatusPagesRouteRouteImport
       parentRoute: typeof AppOrgRoute
     }
-    '/_app/$org/suites': {
-      id: '/_app/$org/suites'
-      path: '/suites'
-      fullPath: '/$org/suites'
-      preLoaderRoute: typeof AppOrgSuitesRouteRouteImport
-      parentRoute: typeof AppOrgRoute
-    }
     '/_auth/login_/mfa': {
       id: '/_auth/login_/mfa'
       path: '/login/mfa'
@@ -1739,53 +1826,74 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthLoginMfaRouteImport
       parentRoute: typeof AuthRoute
     }
-    '/_app/$org/checks/': {
-      id: '/_app/$org/checks/'
+    '/_app/$org/$project/': {
+      id: '/_app/$org/$project/'
       path: '/'
-      fullPath: '/$org/checks/'
-      preLoaderRoute: typeof AppOrgChecksIndexRouteImport
-      parentRoute: typeof AppOrgChecksRouteRoute
+      fullPath: '/$org/$project/'
+      preLoaderRoute: typeof AppOrgProjectIndexRouteImport
+      parentRoute: typeof AppOrgProjectRouteRoute
     }
-    '/_app/$org/checks/$checkId': {
-      id: '/_app/$org/checks/$checkId'
-      path: '/$checkId'
-      fullPath: '/$org/checks/$checkId'
-      preLoaderRoute: typeof AppOrgChecksCheckIdRouteRouteImport
-      parentRoute: typeof AppOrgChecksRouteRoute
+    '/_app/$org/$project/checks': {
+      id: '/_app/$org/$project/checks'
+      path: '/checks'
+      fullPath: '/$org/$project/checks'
+      preLoaderRoute: typeof AppOrgProjectChecksRouteRouteImport
+      parentRoute: typeof AppOrgProjectRouteRoute
     }
-    '/_app/$org/checks/new': {
-      id: '/_app/$org/checks/new'
-      path: '/new'
-      fullPath: '/$org/checks/new'
-      preLoaderRoute: typeof AppOrgChecksNewRouteImport
-      parentRoute: typeof AppOrgChecksRouteRoute
+    '/_app/$org/$project/drafts': {
+      id: '/_app/$org/$project/drafts'
+      path: '/drafts'
+      fullPath: '/$org/$project/drafts'
+      preLoaderRoute: typeof AppOrgProjectDraftsRouteRouteImport
+      parentRoute: typeof AppOrgProjectRouteRoute
     }
-    '/_app/$org/drafts/': {
-      id: '/_app/$org/drafts/'
-      path: '/'
-      fullPath: '/$org/drafts/'
-      preLoaderRoute: typeof AppOrgDraftsIndexRouteImport
-      parentRoute: typeof AppOrgDraftsRouteRoute
+    '/_app/$org/$project/incidents': {
+      id: '/_app/$org/$project/incidents'
+      path: '/incidents'
+      fullPath: '/$org/$project/incidents'
+      preLoaderRoute: typeof AppOrgProjectIncidentsRouteRouteImport
+      parentRoute: typeof AppOrgProjectRouteRoute
     }
-    '/_app/$org/drafts/$draftId': {
-      id: '/_app/$org/drafts/$draftId'
-      path: '/$draftId'
-      fullPath: '/$org/drafts/$draftId'
-      preLoaderRoute: typeof AppOrgDraftsDraftIdRouteImport
-      parentRoute: typeof AppOrgDraftsRouteRoute
+    '/_app/$org/$project/maintenance': {
+      id: '/_app/$org/$project/maintenance'
+      path: '/maintenance'
+      fullPath: '/$org/$project/maintenance'
+      preLoaderRoute: typeof AppOrgProjectMaintenanceRouteRouteImport
+      parentRoute: typeof AppOrgProjectRouteRoute
+    }
+    '/_app/$org/$project/recordings': {
+      id: '/_app/$org/$project/recordings'
+      path: '/recordings'
+      fullPath: '/$org/$project/recordings'
+      preLoaderRoute: typeof AppOrgProjectRecordingsRouteRouteImport
+      parentRoute: typeof AppOrgProjectRouteRoute
+    }
+    '/_app/$org/$project/runs': {
+      id: '/_app/$org/$project/runs'
+      path: '/runs'
+      fullPath: '/$org/$project/runs'
+      preLoaderRoute: typeof AppOrgProjectRunsRouteRouteImport
+      parentRoute: typeof AppOrgProjectRouteRoute
+    }
+    '/_app/$org/$project/sessions': {
+      id: '/_app/$org/$project/sessions'
+      path: '/sessions'
+      fullPath: '/$org/$project/sessions'
+      preLoaderRoute: typeof AppOrgProjectSessionsRouteRouteImport
+      parentRoute: typeof AppOrgProjectRouteRoute
+    }
+    '/_app/$org/$project/suites': {
+      id: '/_app/$org/$project/suites'
+      path: '/suites'
+      fullPath: '/$org/$project/suites'
+      preLoaderRoute: typeof AppOrgProjectSuitesRouteRouteImport
+      parentRoute: typeof AppOrgProjectRouteRoute
     }
     '/_app/$org/incidents/': {
       id: '/_app/$org/incidents/'
       path: '/'
       fullPath: '/$org/incidents/'
       preLoaderRoute: typeof AppOrgIncidentsIndexRouteImport
-      parentRoute: typeof AppOrgIncidentsRouteRoute
-    }
-    '/_app/$org/incidents/$incidentId': {
-      id: '/_app/$org/incidents/$incidentId'
-      path: '/$incidentId'
-      fullPath: '/$org/incidents/$incidentId'
-      preLoaderRoute: typeof AppOrgIncidentsIncidentIdRouteImport
       parentRoute: typeof AppOrgIncidentsRouteRoute
     }
     '/_app/$org/maintenance/': {
@@ -1808,48 +1916,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/$org/maintenance/new'
       preLoaderRoute: typeof AppOrgMaintenanceNewRouteImport
       parentRoute: typeof AppOrgMaintenanceRouteRoute
-    }
-    '/_app/$org/recordings/': {
-      id: '/_app/$org/recordings/'
-      path: '/'
-      fullPath: '/$org/recordings/'
-      preLoaderRoute: typeof AppOrgRecordingsIndexRouteImport
-      parentRoute: typeof AppOrgRecordingsRouteRoute
-    }
-    '/_app/$org/recordings/$recordingId': {
-      id: '/_app/$org/recordings/$recordingId'
-      path: '/$recordingId'
-      fullPath: '/$org/recordings/$recordingId'
-      preLoaderRoute: typeof AppOrgRecordingsRecordingIdRouteImport
-      parentRoute: typeof AppOrgRecordingsRouteRoute
-    }
-    '/_app/$org/runs/': {
-      id: '/_app/$org/runs/'
-      path: '/'
-      fullPath: '/$org/runs/'
-      preLoaderRoute: typeof AppOrgRunsIndexRouteImport
-      parentRoute: typeof AppOrgRunsRouteRoute
-    }
-    '/_app/$org/runs/$runId': {
-      id: '/_app/$org/runs/$runId'
-      path: '/$runId'
-      fullPath: '/$org/runs/$runId'
-      preLoaderRoute: typeof AppOrgRunsRunIdRouteRouteImport
-      parentRoute: typeof AppOrgRunsRouteRoute
-    }
-    '/_app/$org/sessions/': {
-      id: '/_app/$org/sessions/'
-      path: '/'
-      fullPath: '/$org/sessions/'
-      preLoaderRoute: typeof AppOrgSessionsIndexRouteImport
-      parentRoute: typeof AppOrgSessionsRouteRoute
-    }
-    '/_app/$org/sessions/$sessionId': {
-      id: '/_app/$org/sessions/$sessionId'
-      path: '/$sessionId'
-      fullPath: '/$org/sessions/$sessionId'
-      preLoaderRoute: typeof AppOrgSessionsSessionIdRouteImport
-      parentRoute: typeof AppOrgSessionsRouteRoute
     }
     '/_app/$org/settings/': {
       id: '/_app/$org/settings/'
@@ -1970,110 +2036,131 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgStatusPagesPageIdRouteRouteImport
       parentRoute: typeof AppOrgStatusPagesRouteRoute
     }
-    '/_app/$org/suites/': {
-      id: '/_app/$org/suites/'
+    '/_app/$org/$project/checks/': {
+      id: '/_app/$org/$project/checks/'
       path: '/'
-      fullPath: '/$org/suites/'
-      preLoaderRoute: typeof AppOrgSuitesIndexRouteImport
-      parentRoute: typeof AppOrgSuitesRouteRoute
+      fullPath: '/$org/$project/checks/'
+      preLoaderRoute: typeof AppOrgProjectChecksIndexRouteImport
+      parentRoute: typeof AppOrgProjectChecksRouteRoute
     }
-    '/_app/$org/suites/$runId': {
-      id: '/_app/$org/suites/$runId'
+    '/_app/$org/$project/checks/$checkId': {
+      id: '/_app/$org/$project/checks/$checkId'
+      path: '/$checkId'
+      fullPath: '/$org/$project/checks/$checkId'
+      preLoaderRoute: typeof AppOrgProjectChecksCheckIdRouteRouteImport
+      parentRoute: typeof AppOrgProjectChecksRouteRoute
+    }
+    '/_app/$org/$project/checks/new': {
+      id: '/_app/$org/$project/checks/new'
+      path: '/new'
+      fullPath: '/$org/$project/checks/new'
+      preLoaderRoute: typeof AppOrgProjectChecksNewRouteImport
+      parentRoute: typeof AppOrgProjectChecksRouteRoute
+    }
+    '/_app/$org/$project/drafts/': {
+      id: '/_app/$org/$project/drafts/'
+      path: '/'
+      fullPath: '/$org/$project/drafts/'
+      preLoaderRoute: typeof AppOrgProjectDraftsIndexRouteImport
+      parentRoute: typeof AppOrgProjectDraftsRouteRoute
+    }
+    '/_app/$org/$project/drafts/$draftId': {
+      id: '/_app/$org/$project/drafts/$draftId'
+      path: '/$draftId'
+      fullPath: '/$org/$project/drafts/$draftId'
+      preLoaderRoute: typeof AppOrgProjectDraftsDraftIdRouteImport
+      parentRoute: typeof AppOrgProjectDraftsRouteRoute
+    }
+    '/_app/$org/$project/incidents/': {
+      id: '/_app/$org/$project/incidents/'
+      path: '/'
+      fullPath: '/$org/$project/incidents/'
+      preLoaderRoute: typeof AppOrgProjectIncidentsIndexRouteImport
+      parentRoute: typeof AppOrgProjectIncidentsRouteRoute
+    }
+    '/_app/$org/$project/incidents/$incidentId': {
+      id: '/_app/$org/$project/incidents/$incidentId'
+      path: '/$incidentId'
+      fullPath: '/$org/$project/incidents/$incidentId'
+      preLoaderRoute: typeof AppOrgProjectIncidentsIncidentIdRouteImport
+      parentRoute: typeof AppOrgProjectIncidentsRouteRoute
+    }
+    '/_app/$org/$project/maintenance/': {
+      id: '/_app/$org/$project/maintenance/'
+      path: '/'
+      fullPath: '/$org/$project/maintenance/'
+      preLoaderRoute: typeof AppOrgProjectMaintenanceIndexRouteImport
+      parentRoute: typeof AppOrgProjectMaintenanceRouteRoute
+    }
+    '/_app/$org/$project/maintenance/$windowId': {
+      id: '/_app/$org/$project/maintenance/$windowId'
+      path: '/$windowId'
+      fullPath: '/$org/$project/maintenance/$windowId'
+      preLoaderRoute: typeof AppOrgProjectMaintenanceWindowIdRouteImport
+      parentRoute: typeof AppOrgProjectMaintenanceRouteRoute
+    }
+    '/_app/$org/$project/maintenance/new': {
+      id: '/_app/$org/$project/maintenance/new'
+      path: '/new'
+      fullPath: '/$org/$project/maintenance/new'
+      preLoaderRoute: typeof AppOrgProjectMaintenanceNewRouteImport
+      parentRoute: typeof AppOrgProjectMaintenanceRouteRoute
+    }
+    '/_app/$org/$project/recordings/': {
+      id: '/_app/$org/$project/recordings/'
+      path: '/'
+      fullPath: '/$org/$project/recordings/'
+      preLoaderRoute: typeof AppOrgProjectRecordingsIndexRouteImport
+      parentRoute: typeof AppOrgProjectRecordingsRouteRoute
+    }
+    '/_app/$org/$project/recordings/$recordingId': {
+      id: '/_app/$org/$project/recordings/$recordingId'
+      path: '/$recordingId'
+      fullPath: '/$org/$project/recordings/$recordingId'
+      preLoaderRoute: typeof AppOrgProjectRecordingsRecordingIdRouteImport
+      parentRoute: typeof AppOrgProjectRecordingsRouteRoute
+    }
+    '/_app/$org/$project/runs/': {
+      id: '/_app/$org/$project/runs/'
+      path: '/'
+      fullPath: '/$org/$project/runs/'
+      preLoaderRoute: typeof AppOrgProjectRunsIndexRouteImport
+      parentRoute: typeof AppOrgProjectRunsRouteRoute
+    }
+    '/_app/$org/$project/runs/$runId': {
+      id: '/_app/$org/$project/runs/$runId'
       path: '/$runId'
-      fullPath: '/$org/suites/$runId'
-      preLoaderRoute: typeof AppOrgSuitesRunIdRouteRouteImport
-      parentRoute: typeof AppOrgSuitesRouteRoute
+      fullPath: '/$org/$project/runs/$runId'
+      preLoaderRoute: typeof AppOrgProjectRunsRunIdRouteRouteImport
+      parentRoute: typeof AppOrgProjectRunsRouteRoute
     }
-    '/_app/$org/checks/$checkId/_detail': {
-      id: '/_app/$org/checks/$checkId/_detail'
-      path: ''
-      fullPath: '/$org/checks/$checkId'
-      preLoaderRoute: typeof AppOrgChecksCheckIdDetailRouteRouteImport
-      parentRoute: typeof AppOrgChecksCheckIdRouteRoute
-    }
-    '/_app/$org/checks/$checkId/edit': {
-      id: '/_app/$org/checks/$checkId/edit'
-      path: '/edit'
-      fullPath: '/$org/checks/$checkId/edit'
-      preLoaderRoute: typeof AppOrgChecksCheckIdEditRouteImport
-      parentRoute: typeof AppOrgChecksCheckIdRouteRoute
-    }
-    '/_app/$org/checks/$checkId/visual': {
-      id: '/_app/$org/checks/$checkId/visual'
-      path: '/visual'
-      fullPath: '/$org/checks/$checkId/visual'
-      preLoaderRoute: typeof AppOrgChecksCheckIdVisualRouteImport
-      parentRoute: typeof AppOrgChecksCheckIdRouteRoute
-    }
-    '/_app/$org/runs/$runId/': {
-      id: '/_app/$org/runs/$runId/'
+    '/_app/$org/$project/sessions/': {
+      id: '/_app/$org/$project/sessions/'
       path: '/'
-      fullPath: '/$org/runs/$runId/'
-      preLoaderRoute: typeof AppOrgRunsRunIdIndexRouteImport
-      parentRoute: typeof AppOrgRunsRunIdRouteRoute
+      fullPath: '/$org/$project/sessions/'
+      preLoaderRoute: typeof AppOrgProjectSessionsIndexRouteImport
+      parentRoute: typeof AppOrgProjectSessionsRouteRoute
     }
-    '/_app/$org/runs/$runId/$': {
-      id: '/_app/$org/runs/$runId/$'
-      path: '/$'
-      fullPath: '/$org/runs/$runId/$'
-      preLoaderRoute: typeof AppOrgRunsRunIdSplatRouteImport
-      parentRoute: typeof AppOrgRunsRunIdRouteRoute
+    '/_app/$org/$project/sessions/$sessionId': {
+      id: '/_app/$org/$project/sessions/$sessionId'
+      path: '/$sessionId'
+      fullPath: '/$org/$project/sessions/$sessionId'
+      preLoaderRoute: typeof AppOrgProjectSessionsSessionIdRouteImport
+      parentRoute: typeof AppOrgProjectSessionsRouteRoute
     }
-    '/_app/$org/runs/$runId/$part': {
-      id: '/_app/$org/runs/$runId/$part'
-      path: '/$part'
-      fullPath: '/$org/runs/$runId/$part'
-      preLoaderRoute: typeof AppOrgRunsRunIdPartRouteImport
-      parentRoute: typeof AppOrgRunsRunIdRouteRoute
+    '/_app/$org/$project/suites/': {
+      id: '/_app/$org/$project/suites/'
+      path: '/'
+      fullPath: '/$org/$project/suites/'
+      preLoaderRoute: typeof AppOrgProjectSuitesIndexRouteImport
+      parentRoute: typeof AppOrgProjectSuitesRouteRoute
     }
-    '/_app/$org/runs/$runId/changes': {
-      id: '/_app/$org/runs/$runId/changes'
-      path: '/changes'
-      fullPath: '/$org/runs/$runId/changes'
-      preLoaderRoute: typeof AppOrgRunsRunIdChangesRouteImport
-      parentRoute: typeof AppOrgRunsRunIdRouteRoute
-    }
-    '/_app/$org/runs/$runId/console': {
-      id: '/_app/$org/runs/$runId/console'
-      path: '/console'
-      fullPath: '/$org/runs/$runId/console'
-      preLoaderRoute: typeof AppOrgRunsRunIdConsoleRouteImport
-      parentRoute: typeof AppOrgRunsRunIdRouteRoute
-    }
-    '/_app/$org/runs/$runId/network': {
-      id: '/_app/$org/runs/$runId/network'
-      path: '/network'
-      fullPath: '/$org/runs/$runId/network'
-      preLoaderRoute: typeof AppOrgRunsRunIdNetworkRouteImport
-      parentRoute: typeof AppOrgRunsRunIdRouteRoute
-    }
-    '/_app/$org/runs/$runId/output': {
-      id: '/_app/$org/runs/$runId/output'
-      path: '/output'
-      fullPath: '/$org/runs/$runId/output'
-      preLoaderRoute: typeof AppOrgRunsRunIdOutputRouteImport
-      parentRoute: typeof AppOrgRunsRunIdRouteRoute
-    }
-    '/_app/$org/runs/$runId/recording': {
-      id: '/_app/$org/runs/$runId/recording'
-      path: '/recording'
-      fullPath: '/$org/runs/$runId/recording'
-      preLoaderRoute: typeof AppOrgRunsRunIdRecordingRouteImport
-      parentRoute: typeof AppOrgRunsRunIdRouteRoute
-    }
-    '/_app/$org/runs/$runId/tests': {
-      id: '/_app/$org/runs/$runId/tests'
-      path: '/tests'
-      fullPath: '/$org/runs/$runId/tests'
-      preLoaderRoute: typeof AppOrgRunsRunIdTestsRouteImport
-      parentRoute: typeof AppOrgRunsRunIdRouteRoute
-    }
-    '/_app/$org/runs/$runId/trace': {
-      id: '/_app/$org/runs/$runId/trace'
-      path: '/trace'
-      fullPath: '/$org/runs/$runId/trace'
-      preLoaderRoute: typeof AppOrgRunsRunIdTraceRouteImport
-      parentRoute: typeof AppOrgRunsRunIdRouteRoute
+    '/_app/$org/$project/suites/$runId': {
+      id: '/_app/$org/$project/suites/$runId'
+      path: '/$runId'
+      fullPath: '/$org/$project/suites/$runId'
+      preLoaderRoute: typeof AppOrgProjectSuitesRunIdRouteRouteImport
+      parentRoute: typeof AppOrgProjectSuitesRouteRoute
     }
     '/_app/$org/settings/locations/': {
       id: '/_app/$org/settings/locations/'
@@ -2152,68 +2239,117 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgStatusPagesPageIdSettingsRouteImport
       parentRoute: typeof AppOrgStatusPagesPageIdRouteRoute
     }
-    '/_app/$org/suites/$runId/_detail': {
-      id: '/_app/$org/suites/$runId/_detail'
+    '/_app/$org/$project/checks/$checkId/_detail': {
+      id: '/_app/$org/$project/checks/$checkId/_detail'
       path: ''
-      fullPath: '/$org/suites/$runId'
-      preLoaderRoute: typeof AppOrgSuitesRunIdDetailRouteRouteImport
-      parentRoute: typeof AppOrgSuitesRunIdRouteRoute
+      fullPath: '/$org/$project/checks/$checkId'
+      preLoaderRoute: typeof AppOrgProjectChecksCheckIdDetailRouteRouteImport
+      parentRoute: typeof AppOrgProjectChecksCheckIdRouteRoute
     }
-    '/_app/$org/suites/$runId/visual': {
-      id: '/_app/$org/suites/$runId/visual'
+    '/_app/$org/$project/checks/$checkId/edit': {
+      id: '/_app/$org/$project/checks/$checkId/edit'
+      path: '/edit'
+      fullPath: '/$org/$project/checks/$checkId/edit'
+      preLoaderRoute: typeof AppOrgProjectChecksCheckIdEditRouteImport
+      parentRoute: typeof AppOrgProjectChecksCheckIdRouteRoute
+    }
+    '/_app/$org/$project/checks/$checkId/visual': {
+      id: '/_app/$org/$project/checks/$checkId/visual'
       path: '/visual'
-      fullPath: '/$org/suites/$runId/visual'
-      preLoaderRoute: typeof AppOrgSuitesRunIdVisualRouteImport
-      parentRoute: typeof AppOrgSuitesRunIdRouteRoute
+      fullPath: '/$org/$project/checks/$checkId/visual'
+      preLoaderRoute: typeof AppOrgProjectChecksCheckIdVisualRouteImport
+      parentRoute: typeof AppOrgProjectChecksCheckIdRouteRoute
     }
-    '/_app/$org/suites/tests/$testId': {
-      id: '/_app/$org/suites/tests/$testId'
-      path: '/tests/$testId'
-      fullPath: '/$org/suites/tests/$testId'
-      preLoaderRoute: typeof AppOrgSuitesTestsTestIdRouteImport
-      parentRoute: typeof AppOrgSuitesRouteRoute
-    }
-    '/_app/$org/checks/$checkId/_detail/': {
-      id: '/_app/$org/checks/$checkId/_detail/'
+    '/_app/$org/$project/runs/$runId/': {
+      id: '/_app/$org/$project/runs/$runId/'
       path: '/'
-      fullPath: '/$org/checks/$checkId/'
-      preLoaderRoute: typeof AppOrgChecksCheckIdDetailIndexRouteImport
-      parentRoute: typeof AppOrgChecksCheckIdDetailRouteRoute
+      fullPath: '/$org/$project/runs/$runId/'
+      preLoaderRoute: typeof AppOrgProjectRunsRunIdIndexRouteImport
+      parentRoute: typeof AppOrgProjectRunsRunIdRouteRoute
     }
-    '/_app/$org/checks/$checkId/_detail/$': {
-      id: '/_app/$org/checks/$checkId/_detail/$'
+    '/_app/$org/$project/runs/$runId/$': {
+      id: '/_app/$org/$project/runs/$runId/$'
       path: '/$'
-      fullPath: '/$org/checks/$checkId/$'
-      preLoaderRoute: typeof AppOrgChecksCheckIdDetailSplatRouteImport
-      parentRoute: typeof AppOrgChecksCheckIdDetailRouteRoute
+      fullPath: '/$org/$project/runs/$runId/$'
+      preLoaderRoute: typeof AppOrgProjectRunsRunIdSplatRouteImport
+      parentRoute: typeof AppOrgProjectRunsRunIdRouteRoute
     }
-    '/_app/$org/checks/$checkId/_detail/definition': {
-      id: '/_app/$org/checks/$checkId/_detail/definition'
-      path: '/definition'
-      fullPath: '/$org/checks/$checkId/definition'
-      preLoaderRoute: typeof AppOrgChecksCheckIdDetailDefinitionRouteImport
-      parentRoute: typeof AppOrgChecksCheckIdDetailRouteRoute
+    '/_app/$org/$project/runs/$runId/$part': {
+      id: '/_app/$org/$project/runs/$runId/$part'
+      path: '/$part'
+      fullPath: '/$org/$project/runs/$runId/$part'
+      preLoaderRoute: typeof AppOrgProjectRunsRunIdPartRouteImport
+      parentRoute: typeof AppOrgProjectRunsRunIdRouteRoute
     }
-    '/_app/$org/checks/$checkId/_detail/history': {
-      id: '/_app/$org/checks/$checkId/_detail/history'
-      path: '/history'
-      fullPath: '/$org/checks/$checkId/history'
-      preLoaderRoute: typeof AppOrgChecksCheckIdDetailHistoryRouteImport
-      parentRoute: typeof AppOrgChecksCheckIdDetailRouteRoute
+    '/_app/$org/$project/runs/$runId/changes': {
+      id: '/_app/$org/$project/runs/$runId/changes'
+      path: '/changes'
+      fullPath: '/$org/$project/runs/$runId/changes'
+      preLoaderRoute: typeof AppOrgProjectRunsRunIdChangesRouteImport
+      parentRoute: typeof AppOrgProjectRunsRunIdRouteRoute
     }
-    '/_app/$org/checks/$checkId/_detail/locations': {
-      id: '/_app/$org/checks/$checkId/_detail/locations'
-      path: '/locations'
-      fullPath: '/$org/checks/$checkId/locations'
-      preLoaderRoute: typeof AppOrgChecksCheckIdDetailLocationsRouteImport
-      parentRoute: typeof AppOrgChecksCheckIdDetailRouteRoute
+    '/_app/$org/$project/runs/$runId/console': {
+      id: '/_app/$org/$project/runs/$runId/console'
+      path: '/console'
+      fullPath: '/$org/$project/runs/$runId/console'
+      preLoaderRoute: typeof AppOrgProjectRunsRunIdConsoleRouteImport
+      parentRoute: typeof AppOrgProjectRunsRunIdRouteRoute
     }
-    '/_app/$org/checks/$checkId/_detail/tests': {
-      id: '/_app/$org/checks/$checkId/_detail/tests'
+    '/_app/$org/$project/runs/$runId/network': {
+      id: '/_app/$org/$project/runs/$runId/network'
+      path: '/network'
+      fullPath: '/$org/$project/runs/$runId/network'
+      preLoaderRoute: typeof AppOrgProjectRunsRunIdNetworkRouteImport
+      parentRoute: typeof AppOrgProjectRunsRunIdRouteRoute
+    }
+    '/_app/$org/$project/runs/$runId/output': {
+      id: '/_app/$org/$project/runs/$runId/output'
+      path: '/output'
+      fullPath: '/$org/$project/runs/$runId/output'
+      preLoaderRoute: typeof AppOrgProjectRunsRunIdOutputRouteImport
+      parentRoute: typeof AppOrgProjectRunsRunIdRouteRoute
+    }
+    '/_app/$org/$project/runs/$runId/recording': {
+      id: '/_app/$org/$project/runs/$runId/recording'
+      path: '/recording'
+      fullPath: '/$org/$project/runs/$runId/recording'
+      preLoaderRoute: typeof AppOrgProjectRunsRunIdRecordingRouteImport
+      parentRoute: typeof AppOrgProjectRunsRunIdRouteRoute
+    }
+    '/_app/$org/$project/runs/$runId/tests': {
+      id: '/_app/$org/$project/runs/$runId/tests'
       path: '/tests'
-      fullPath: '/$org/checks/$checkId/tests'
-      preLoaderRoute: typeof AppOrgChecksCheckIdDetailTestsRouteImport
-      parentRoute: typeof AppOrgChecksCheckIdDetailRouteRoute
+      fullPath: '/$org/$project/runs/$runId/tests'
+      preLoaderRoute: typeof AppOrgProjectRunsRunIdTestsRouteImport
+      parentRoute: typeof AppOrgProjectRunsRunIdRouteRoute
+    }
+    '/_app/$org/$project/runs/$runId/trace': {
+      id: '/_app/$org/$project/runs/$runId/trace'
+      path: '/trace'
+      fullPath: '/$org/$project/runs/$runId/trace'
+      preLoaderRoute: typeof AppOrgProjectRunsRunIdTraceRouteImport
+      parentRoute: typeof AppOrgProjectRunsRunIdRouteRoute
+    }
+    '/_app/$org/$project/suites/$runId/_detail': {
+      id: '/_app/$org/$project/suites/$runId/_detail'
+      path: ''
+      fullPath: '/$org/$project/suites/$runId'
+      preLoaderRoute: typeof AppOrgProjectSuitesRunIdDetailRouteRouteImport
+      parentRoute: typeof AppOrgProjectSuitesRunIdRouteRoute
+    }
+    '/_app/$org/$project/suites/$runId/visual': {
+      id: '/_app/$org/$project/suites/$runId/visual'
+      path: '/visual'
+      fullPath: '/$org/$project/suites/$runId/visual'
+      preLoaderRoute: typeof AppOrgProjectSuitesRunIdVisualRouteImport
+      parentRoute: typeof AppOrgProjectSuitesRunIdRouteRoute
+    }
+    '/_app/$org/$project/suites/tests/$testId': {
+      id: '/_app/$org/$project/suites/tests/$testId'
+      path: '/tests/$testId'
+      fullPath: '/$org/$project/suites/tests/$testId'
+      preLoaderRoute: typeof AppOrgProjectSuitesTestsTestIdRouteImport
+      parentRoute: typeof AppOrgProjectSuitesRouteRoute
     }
     '/_app/$org/settings/locations/$locationId/_detail': {
       id: '/_app/$org/settings/locations/$locationId/_detail'
@@ -2257,26 +2393,68 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgSettingsTunnelsTunnelIdTrafficRouteImport
       parentRoute: typeof AppOrgSettingsTunnelsTunnelIdRouteRoute
     }
-    '/_app/$org/suites/$runId/_detail/': {
-      id: '/_app/$org/suites/$runId/_detail/'
+    '/_app/$org/$project/checks/$checkId/_detail/': {
+      id: '/_app/$org/$project/checks/$checkId/_detail/'
       path: '/'
-      fullPath: '/$org/suites/$runId/'
-      preLoaderRoute: typeof AppOrgSuitesRunIdDetailIndexRouteImport
-      parentRoute: typeof AppOrgSuitesRunIdDetailRouteRoute
+      fullPath: '/$org/$project/checks/$checkId/'
+      preLoaderRoute: typeof AppOrgProjectChecksCheckIdDetailIndexRouteImport
+      parentRoute: typeof AppOrgProjectChecksCheckIdDetailRouteRoute
     }
-    '/_app/$org/suites/$runId/_detail/$': {
-      id: '/_app/$org/suites/$runId/_detail/$'
+    '/_app/$org/$project/checks/$checkId/_detail/$': {
+      id: '/_app/$org/$project/checks/$checkId/_detail/$'
       path: '/$'
-      fullPath: '/$org/suites/$runId/$'
-      preLoaderRoute: typeof AppOrgSuitesRunIdDetailSplatRouteImport
-      parentRoute: typeof AppOrgSuitesRunIdDetailRouteRoute
+      fullPath: '/$org/$project/checks/$checkId/$'
+      preLoaderRoute: typeof AppOrgProjectChecksCheckIdDetailSplatRouteImport
+      parentRoute: typeof AppOrgProjectChecksCheckIdDetailRouteRoute
     }
-    '/_app/$org/suites/$runId/_detail/units': {
-      id: '/_app/$org/suites/$runId/_detail/units'
+    '/_app/$org/$project/checks/$checkId/_detail/definition': {
+      id: '/_app/$org/$project/checks/$checkId/_detail/definition'
+      path: '/definition'
+      fullPath: '/$org/$project/checks/$checkId/definition'
+      preLoaderRoute: typeof AppOrgProjectChecksCheckIdDetailDefinitionRouteImport
+      parentRoute: typeof AppOrgProjectChecksCheckIdDetailRouteRoute
+    }
+    '/_app/$org/$project/checks/$checkId/_detail/history': {
+      id: '/_app/$org/$project/checks/$checkId/_detail/history'
+      path: '/history'
+      fullPath: '/$org/$project/checks/$checkId/history'
+      preLoaderRoute: typeof AppOrgProjectChecksCheckIdDetailHistoryRouteImport
+      parentRoute: typeof AppOrgProjectChecksCheckIdDetailRouteRoute
+    }
+    '/_app/$org/$project/checks/$checkId/_detail/locations': {
+      id: '/_app/$org/$project/checks/$checkId/_detail/locations'
+      path: '/locations'
+      fullPath: '/$org/$project/checks/$checkId/locations'
+      preLoaderRoute: typeof AppOrgProjectChecksCheckIdDetailLocationsRouteImport
+      parentRoute: typeof AppOrgProjectChecksCheckIdDetailRouteRoute
+    }
+    '/_app/$org/$project/checks/$checkId/_detail/tests': {
+      id: '/_app/$org/$project/checks/$checkId/_detail/tests'
+      path: '/tests'
+      fullPath: '/$org/$project/checks/$checkId/tests'
+      preLoaderRoute: typeof AppOrgProjectChecksCheckIdDetailTestsRouteImport
+      parentRoute: typeof AppOrgProjectChecksCheckIdDetailRouteRoute
+    }
+    '/_app/$org/$project/suites/$runId/_detail/': {
+      id: '/_app/$org/$project/suites/$runId/_detail/'
+      path: '/'
+      fullPath: '/$org/$project/suites/$runId/'
+      preLoaderRoute: typeof AppOrgProjectSuitesRunIdDetailIndexRouteImport
+      parentRoute: typeof AppOrgProjectSuitesRunIdDetailRouteRoute
+    }
+    '/_app/$org/$project/suites/$runId/_detail/$': {
+      id: '/_app/$org/$project/suites/$runId/_detail/$'
+      path: '/$'
+      fullPath: '/$org/$project/suites/$runId/$'
+      preLoaderRoute: typeof AppOrgProjectSuitesRunIdDetailSplatRouteImport
+      parentRoute: typeof AppOrgProjectSuitesRunIdDetailRouteRoute
+    }
+    '/_app/$org/$project/suites/$runId/_detail/units': {
+      id: '/_app/$org/$project/suites/$runId/_detail/units'
       path: '/units'
-      fullPath: '/$org/suites/$runId/units'
-      preLoaderRoute: typeof AppOrgSuitesRunIdDetailUnitsRouteImport
-      parentRoute: typeof AppOrgSuitesRunIdDetailRouteRoute
+      fullPath: '/$org/$project/suites/$runId/units'
+      preLoaderRoute: typeof AppOrgProjectSuitesRunIdDetailUnitsRouteImport
+      parentRoute: typeof AppOrgProjectSuitesRunIdDetailRouteRoute
     }
     '/_app/$org/settings/locations/$locationId/_detail/': {
       id: '/_app/$org/settings/locations/$locationId/_detail/'
@@ -2386,87 +2564,301 @@ declare module '@tanstack/react-router' {
   }
 }
 
-interface AppOrgChecksCheckIdDetailRouteRouteChildren {
-  AppOrgChecksCheckIdDetailSplatRoute: typeof AppOrgChecksCheckIdDetailSplatRoute
-  AppOrgChecksCheckIdDetailDefinitionRoute: typeof AppOrgChecksCheckIdDetailDefinitionRoute
-  AppOrgChecksCheckIdDetailHistoryRoute: typeof AppOrgChecksCheckIdDetailHistoryRoute
-  AppOrgChecksCheckIdDetailLocationsRoute: typeof AppOrgChecksCheckIdDetailLocationsRoute
-  AppOrgChecksCheckIdDetailTestsRoute: typeof AppOrgChecksCheckIdDetailTestsRoute
-  AppOrgChecksCheckIdDetailIndexRoute: typeof AppOrgChecksCheckIdDetailIndexRoute
+interface AppOrgProjectChecksCheckIdDetailRouteRouteChildren {
+  AppOrgProjectChecksCheckIdDetailSplatRoute: typeof AppOrgProjectChecksCheckIdDetailSplatRoute
+  AppOrgProjectChecksCheckIdDetailDefinitionRoute: typeof AppOrgProjectChecksCheckIdDetailDefinitionRoute
+  AppOrgProjectChecksCheckIdDetailHistoryRoute: typeof AppOrgProjectChecksCheckIdDetailHistoryRoute
+  AppOrgProjectChecksCheckIdDetailLocationsRoute: typeof AppOrgProjectChecksCheckIdDetailLocationsRoute
+  AppOrgProjectChecksCheckIdDetailTestsRoute: typeof AppOrgProjectChecksCheckIdDetailTestsRoute
+  AppOrgProjectChecksCheckIdDetailIndexRoute: typeof AppOrgProjectChecksCheckIdDetailIndexRoute
 }
 
-const AppOrgChecksCheckIdDetailRouteRouteChildren: AppOrgChecksCheckIdDetailRouteRouteChildren =
+const AppOrgProjectChecksCheckIdDetailRouteRouteChildren: AppOrgProjectChecksCheckIdDetailRouteRouteChildren =
   {
-    AppOrgChecksCheckIdDetailSplatRoute: AppOrgChecksCheckIdDetailSplatRoute,
-    AppOrgChecksCheckIdDetailDefinitionRoute:
-      AppOrgChecksCheckIdDetailDefinitionRoute,
-    AppOrgChecksCheckIdDetailHistoryRoute:
-      AppOrgChecksCheckIdDetailHistoryRoute,
-    AppOrgChecksCheckIdDetailLocationsRoute:
-      AppOrgChecksCheckIdDetailLocationsRoute,
-    AppOrgChecksCheckIdDetailTestsRoute: AppOrgChecksCheckIdDetailTestsRoute,
-    AppOrgChecksCheckIdDetailIndexRoute: AppOrgChecksCheckIdDetailIndexRoute,
+    AppOrgProjectChecksCheckIdDetailSplatRoute:
+      AppOrgProjectChecksCheckIdDetailSplatRoute,
+    AppOrgProjectChecksCheckIdDetailDefinitionRoute:
+      AppOrgProjectChecksCheckIdDetailDefinitionRoute,
+    AppOrgProjectChecksCheckIdDetailHistoryRoute:
+      AppOrgProjectChecksCheckIdDetailHistoryRoute,
+    AppOrgProjectChecksCheckIdDetailLocationsRoute:
+      AppOrgProjectChecksCheckIdDetailLocationsRoute,
+    AppOrgProjectChecksCheckIdDetailTestsRoute:
+      AppOrgProjectChecksCheckIdDetailTestsRoute,
+    AppOrgProjectChecksCheckIdDetailIndexRoute:
+      AppOrgProjectChecksCheckIdDetailIndexRoute,
   }
 
-const AppOrgChecksCheckIdDetailRouteRouteWithChildren =
-  AppOrgChecksCheckIdDetailRouteRoute._addFileChildren(
-    AppOrgChecksCheckIdDetailRouteRouteChildren,
+const AppOrgProjectChecksCheckIdDetailRouteRouteWithChildren =
+  AppOrgProjectChecksCheckIdDetailRouteRoute._addFileChildren(
+    AppOrgProjectChecksCheckIdDetailRouteRouteChildren,
   )
 
-interface AppOrgChecksCheckIdRouteRouteChildren {
-  AppOrgChecksCheckIdDetailRouteRoute: typeof AppOrgChecksCheckIdDetailRouteRouteWithChildren
-  AppOrgChecksCheckIdEditRoute: typeof AppOrgChecksCheckIdEditRoute
-  AppOrgChecksCheckIdVisualRoute: typeof AppOrgChecksCheckIdVisualRoute
+interface AppOrgProjectChecksCheckIdRouteRouteChildren {
+  AppOrgProjectChecksCheckIdDetailRouteRoute: typeof AppOrgProjectChecksCheckIdDetailRouteRouteWithChildren
+  AppOrgProjectChecksCheckIdEditRoute: typeof AppOrgProjectChecksCheckIdEditRoute
+  AppOrgProjectChecksCheckIdVisualRoute: typeof AppOrgProjectChecksCheckIdVisualRoute
 }
 
-const AppOrgChecksCheckIdRouteRouteChildren: AppOrgChecksCheckIdRouteRouteChildren =
+const AppOrgProjectChecksCheckIdRouteRouteChildren: AppOrgProjectChecksCheckIdRouteRouteChildren =
   {
-    AppOrgChecksCheckIdDetailRouteRoute:
-      AppOrgChecksCheckIdDetailRouteRouteWithChildren,
-    AppOrgChecksCheckIdEditRoute: AppOrgChecksCheckIdEditRoute,
-    AppOrgChecksCheckIdVisualRoute: AppOrgChecksCheckIdVisualRoute,
+    AppOrgProjectChecksCheckIdDetailRouteRoute:
+      AppOrgProjectChecksCheckIdDetailRouteRouteWithChildren,
+    AppOrgProjectChecksCheckIdEditRoute: AppOrgProjectChecksCheckIdEditRoute,
+    AppOrgProjectChecksCheckIdVisualRoute:
+      AppOrgProjectChecksCheckIdVisualRoute,
   }
 
-const AppOrgChecksCheckIdRouteRouteWithChildren =
-  AppOrgChecksCheckIdRouteRoute._addFileChildren(
-    AppOrgChecksCheckIdRouteRouteChildren,
+const AppOrgProjectChecksCheckIdRouteRouteWithChildren =
+  AppOrgProjectChecksCheckIdRouteRoute._addFileChildren(
+    AppOrgProjectChecksCheckIdRouteRouteChildren,
   )
 
-interface AppOrgChecksRouteRouteChildren {
-  AppOrgChecksCheckIdRouteRoute: typeof AppOrgChecksCheckIdRouteRouteWithChildren
-  AppOrgChecksNewRoute: typeof AppOrgChecksNewRoute
-  AppOrgChecksIndexRoute: typeof AppOrgChecksIndexRoute
+interface AppOrgProjectChecksRouteRouteChildren {
+  AppOrgProjectChecksCheckIdRouteRoute: typeof AppOrgProjectChecksCheckIdRouteRouteWithChildren
+  AppOrgProjectChecksNewRoute: typeof AppOrgProjectChecksNewRoute
+  AppOrgProjectChecksIndexRoute: typeof AppOrgProjectChecksIndexRoute
 }
 
-const AppOrgChecksRouteRouteChildren: AppOrgChecksRouteRouteChildren = {
-  AppOrgChecksCheckIdRouteRoute: AppOrgChecksCheckIdRouteRouteWithChildren,
-  AppOrgChecksNewRoute: AppOrgChecksNewRoute,
-  AppOrgChecksIndexRoute: AppOrgChecksIndexRoute,
+const AppOrgProjectChecksRouteRouteChildren: AppOrgProjectChecksRouteRouteChildren =
+  {
+    AppOrgProjectChecksCheckIdRouteRoute:
+      AppOrgProjectChecksCheckIdRouteRouteWithChildren,
+    AppOrgProjectChecksNewRoute: AppOrgProjectChecksNewRoute,
+    AppOrgProjectChecksIndexRoute: AppOrgProjectChecksIndexRoute,
+  }
+
+const AppOrgProjectChecksRouteRouteWithChildren =
+  AppOrgProjectChecksRouteRoute._addFileChildren(
+    AppOrgProjectChecksRouteRouteChildren,
+  )
+
+interface AppOrgProjectDraftsRouteRouteChildren {
+  AppOrgProjectDraftsDraftIdRoute: typeof AppOrgProjectDraftsDraftIdRoute
+  AppOrgProjectDraftsIndexRoute: typeof AppOrgProjectDraftsIndexRoute
 }
 
-const AppOrgChecksRouteRouteWithChildren =
-  AppOrgChecksRouteRoute._addFileChildren(AppOrgChecksRouteRouteChildren)
+const AppOrgProjectDraftsRouteRouteChildren: AppOrgProjectDraftsRouteRouteChildren =
+  {
+    AppOrgProjectDraftsDraftIdRoute: AppOrgProjectDraftsDraftIdRoute,
+    AppOrgProjectDraftsIndexRoute: AppOrgProjectDraftsIndexRoute,
+  }
 
-interface AppOrgDraftsRouteRouteChildren {
-  AppOrgDraftsDraftIdRoute: typeof AppOrgDraftsDraftIdRoute
-  AppOrgDraftsIndexRoute: typeof AppOrgDraftsIndexRoute
+const AppOrgProjectDraftsRouteRouteWithChildren =
+  AppOrgProjectDraftsRouteRoute._addFileChildren(
+    AppOrgProjectDraftsRouteRouteChildren,
+  )
+
+interface AppOrgProjectIncidentsRouteRouteChildren {
+  AppOrgProjectIncidentsIncidentIdRoute: typeof AppOrgProjectIncidentsIncidentIdRoute
+  AppOrgProjectIncidentsIndexRoute: typeof AppOrgProjectIncidentsIndexRoute
 }
 
-const AppOrgDraftsRouteRouteChildren: AppOrgDraftsRouteRouteChildren = {
-  AppOrgDraftsDraftIdRoute: AppOrgDraftsDraftIdRoute,
-  AppOrgDraftsIndexRoute: AppOrgDraftsIndexRoute,
+const AppOrgProjectIncidentsRouteRouteChildren: AppOrgProjectIncidentsRouteRouteChildren =
+  {
+    AppOrgProjectIncidentsIncidentIdRoute:
+      AppOrgProjectIncidentsIncidentIdRoute,
+    AppOrgProjectIncidentsIndexRoute: AppOrgProjectIncidentsIndexRoute,
+  }
+
+const AppOrgProjectIncidentsRouteRouteWithChildren =
+  AppOrgProjectIncidentsRouteRoute._addFileChildren(
+    AppOrgProjectIncidentsRouteRouteChildren,
+  )
+
+interface AppOrgProjectMaintenanceRouteRouteChildren {
+  AppOrgProjectMaintenanceWindowIdRoute: typeof AppOrgProjectMaintenanceWindowIdRoute
+  AppOrgProjectMaintenanceNewRoute: typeof AppOrgProjectMaintenanceNewRoute
+  AppOrgProjectMaintenanceIndexRoute: typeof AppOrgProjectMaintenanceIndexRoute
 }
 
-const AppOrgDraftsRouteRouteWithChildren =
-  AppOrgDraftsRouteRoute._addFileChildren(AppOrgDraftsRouteRouteChildren)
+const AppOrgProjectMaintenanceRouteRouteChildren: AppOrgProjectMaintenanceRouteRouteChildren =
+  {
+    AppOrgProjectMaintenanceWindowIdRoute:
+      AppOrgProjectMaintenanceWindowIdRoute,
+    AppOrgProjectMaintenanceNewRoute: AppOrgProjectMaintenanceNewRoute,
+    AppOrgProjectMaintenanceIndexRoute: AppOrgProjectMaintenanceIndexRoute,
+  }
+
+const AppOrgProjectMaintenanceRouteRouteWithChildren =
+  AppOrgProjectMaintenanceRouteRoute._addFileChildren(
+    AppOrgProjectMaintenanceRouteRouteChildren,
+  )
+
+interface AppOrgProjectRecordingsRouteRouteChildren {
+  AppOrgProjectRecordingsRecordingIdRoute: typeof AppOrgProjectRecordingsRecordingIdRoute
+  AppOrgProjectRecordingsIndexRoute: typeof AppOrgProjectRecordingsIndexRoute
+}
+
+const AppOrgProjectRecordingsRouteRouteChildren: AppOrgProjectRecordingsRouteRouteChildren =
+  {
+    AppOrgProjectRecordingsRecordingIdRoute:
+      AppOrgProjectRecordingsRecordingIdRoute,
+    AppOrgProjectRecordingsIndexRoute: AppOrgProjectRecordingsIndexRoute,
+  }
+
+const AppOrgProjectRecordingsRouteRouteWithChildren =
+  AppOrgProjectRecordingsRouteRoute._addFileChildren(
+    AppOrgProjectRecordingsRouteRouteChildren,
+  )
+
+interface AppOrgProjectRunsRunIdRouteRouteChildren {
+  AppOrgProjectRunsRunIdSplatRoute: typeof AppOrgProjectRunsRunIdSplatRoute
+  AppOrgProjectRunsRunIdPartRoute: typeof AppOrgProjectRunsRunIdPartRoute
+  AppOrgProjectRunsRunIdChangesRoute: typeof AppOrgProjectRunsRunIdChangesRoute
+  AppOrgProjectRunsRunIdConsoleRoute: typeof AppOrgProjectRunsRunIdConsoleRoute
+  AppOrgProjectRunsRunIdNetworkRoute: typeof AppOrgProjectRunsRunIdNetworkRoute
+  AppOrgProjectRunsRunIdOutputRoute: typeof AppOrgProjectRunsRunIdOutputRoute
+  AppOrgProjectRunsRunIdRecordingRoute: typeof AppOrgProjectRunsRunIdRecordingRoute
+  AppOrgProjectRunsRunIdTestsRoute: typeof AppOrgProjectRunsRunIdTestsRoute
+  AppOrgProjectRunsRunIdTraceRoute: typeof AppOrgProjectRunsRunIdTraceRoute
+  AppOrgProjectRunsRunIdIndexRoute: typeof AppOrgProjectRunsRunIdIndexRoute
+}
+
+const AppOrgProjectRunsRunIdRouteRouteChildren: AppOrgProjectRunsRunIdRouteRouteChildren =
+  {
+    AppOrgProjectRunsRunIdSplatRoute: AppOrgProjectRunsRunIdSplatRoute,
+    AppOrgProjectRunsRunIdPartRoute: AppOrgProjectRunsRunIdPartRoute,
+    AppOrgProjectRunsRunIdChangesRoute: AppOrgProjectRunsRunIdChangesRoute,
+    AppOrgProjectRunsRunIdConsoleRoute: AppOrgProjectRunsRunIdConsoleRoute,
+    AppOrgProjectRunsRunIdNetworkRoute: AppOrgProjectRunsRunIdNetworkRoute,
+    AppOrgProjectRunsRunIdOutputRoute: AppOrgProjectRunsRunIdOutputRoute,
+    AppOrgProjectRunsRunIdRecordingRoute: AppOrgProjectRunsRunIdRecordingRoute,
+    AppOrgProjectRunsRunIdTestsRoute: AppOrgProjectRunsRunIdTestsRoute,
+    AppOrgProjectRunsRunIdTraceRoute: AppOrgProjectRunsRunIdTraceRoute,
+    AppOrgProjectRunsRunIdIndexRoute: AppOrgProjectRunsRunIdIndexRoute,
+  }
+
+const AppOrgProjectRunsRunIdRouteRouteWithChildren =
+  AppOrgProjectRunsRunIdRouteRoute._addFileChildren(
+    AppOrgProjectRunsRunIdRouteRouteChildren,
+  )
+
+interface AppOrgProjectRunsRouteRouteChildren {
+  AppOrgProjectRunsRunIdRouteRoute: typeof AppOrgProjectRunsRunIdRouteRouteWithChildren
+  AppOrgProjectRunsIndexRoute: typeof AppOrgProjectRunsIndexRoute
+}
+
+const AppOrgProjectRunsRouteRouteChildren: AppOrgProjectRunsRouteRouteChildren =
+  {
+    AppOrgProjectRunsRunIdRouteRoute:
+      AppOrgProjectRunsRunIdRouteRouteWithChildren,
+    AppOrgProjectRunsIndexRoute: AppOrgProjectRunsIndexRoute,
+  }
+
+const AppOrgProjectRunsRouteRouteWithChildren =
+  AppOrgProjectRunsRouteRoute._addFileChildren(
+    AppOrgProjectRunsRouteRouteChildren,
+  )
+
+interface AppOrgProjectSessionsRouteRouteChildren {
+  AppOrgProjectSessionsSessionIdRoute: typeof AppOrgProjectSessionsSessionIdRoute
+  AppOrgProjectSessionsIndexRoute: typeof AppOrgProjectSessionsIndexRoute
+}
+
+const AppOrgProjectSessionsRouteRouteChildren: AppOrgProjectSessionsRouteRouteChildren =
+  {
+    AppOrgProjectSessionsSessionIdRoute: AppOrgProjectSessionsSessionIdRoute,
+    AppOrgProjectSessionsIndexRoute: AppOrgProjectSessionsIndexRoute,
+  }
+
+const AppOrgProjectSessionsRouteRouteWithChildren =
+  AppOrgProjectSessionsRouteRoute._addFileChildren(
+    AppOrgProjectSessionsRouteRouteChildren,
+  )
+
+interface AppOrgProjectSuitesRunIdDetailRouteRouteChildren {
+  AppOrgProjectSuitesRunIdDetailSplatRoute: typeof AppOrgProjectSuitesRunIdDetailSplatRoute
+  AppOrgProjectSuitesRunIdDetailUnitsRoute: typeof AppOrgProjectSuitesRunIdDetailUnitsRoute
+  AppOrgProjectSuitesRunIdDetailIndexRoute: typeof AppOrgProjectSuitesRunIdDetailIndexRoute
+}
+
+const AppOrgProjectSuitesRunIdDetailRouteRouteChildren: AppOrgProjectSuitesRunIdDetailRouteRouteChildren =
+  {
+    AppOrgProjectSuitesRunIdDetailSplatRoute:
+      AppOrgProjectSuitesRunIdDetailSplatRoute,
+    AppOrgProjectSuitesRunIdDetailUnitsRoute:
+      AppOrgProjectSuitesRunIdDetailUnitsRoute,
+    AppOrgProjectSuitesRunIdDetailIndexRoute:
+      AppOrgProjectSuitesRunIdDetailIndexRoute,
+  }
+
+const AppOrgProjectSuitesRunIdDetailRouteRouteWithChildren =
+  AppOrgProjectSuitesRunIdDetailRouteRoute._addFileChildren(
+    AppOrgProjectSuitesRunIdDetailRouteRouteChildren,
+  )
+
+interface AppOrgProjectSuitesRunIdRouteRouteChildren {
+  AppOrgProjectSuitesRunIdDetailRouteRoute: typeof AppOrgProjectSuitesRunIdDetailRouteRouteWithChildren
+  AppOrgProjectSuitesRunIdVisualRoute: typeof AppOrgProjectSuitesRunIdVisualRoute
+}
+
+const AppOrgProjectSuitesRunIdRouteRouteChildren: AppOrgProjectSuitesRunIdRouteRouteChildren =
+  {
+    AppOrgProjectSuitesRunIdDetailRouteRoute:
+      AppOrgProjectSuitesRunIdDetailRouteRouteWithChildren,
+    AppOrgProjectSuitesRunIdVisualRoute: AppOrgProjectSuitesRunIdVisualRoute,
+  }
+
+const AppOrgProjectSuitesRunIdRouteRouteWithChildren =
+  AppOrgProjectSuitesRunIdRouteRoute._addFileChildren(
+    AppOrgProjectSuitesRunIdRouteRouteChildren,
+  )
+
+interface AppOrgProjectSuitesRouteRouteChildren {
+  AppOrgProjectSuitesRunIdRouteRoute: typeof AppOrgProjectSuitesRunIdRouteRouteWithChildren
+  AppOrgProjectSuitesIndexRoute: typeof AppOrgProjectSuitesIndexRoute
+  AppOrgProjectSuitesTestsTestIdRoute: typeof AppOrgProjectSuitesTestsTestIdRoute
+}
+
+const AppOrgProjectSuitesRouteRouteChildren: AppOrgProjectSuitesRouteRouteChildren =
+  {
+    AppOrgProjectSuitesRunIdRouteRoute:
+      AppOrgProjectSuitesRunIdRouteRouteWithChildren,
+    AppOrgProjectSuitesIndexRoute: AppOrgProjectSuitesIndexRoute,
+    AppOrgProjectSuitesTestsTestIdRoute: AppOrgProjectSuitesTestsTestIdRoute,
+  }
+
+const AppOrgProjectSuitesRouteRouteWithChildren =
+  AppOrgProjectSuitesRouteRoute._addFileChildren(
+    AppOrgProjectSuitesRouteRouteChildren,
+  )
+
+interface AppOrgProjectRouteRouteChildren {
+  AppOrgProjectChecksRouteRoute: typeof AppOrgProjectChecksRouteRouteWithChildren
+  AppOrgProjectDraftsRouteRoute: typeof AppOrgProjectDraftsRouteRouteWithChildren
+  AppOrgProjectIncidentsRouteRoute: typeof AppOrgProjectIncidentsRouteRouteWithChildren
+  AppOrgProjectMaintenanceRouteRoute: typeof AppOrgProjectMaintenanceRouteRouteWithChildren
+  AppOrgProjectRecordingsRouteRoute: typeof AppOrgProjectRecordingsRouteRouteWithChildren
+  AppOrgProjectRunsRouteRoute: typeof AppOrgProjectRunsRouteRouteWithChildren
+  AppOrgProjectSessionsRouteRoute: typeof AppOrgProjectSessionsRouteRouteWithChildren
+  AppOrgProjectSuitesRouteRoute: typeof AppOrgProjectSuitesRouteRouteWithChildren
+  AppOrgProjectIndexRoute: typeof AppOrgProjectIndexRoute
+}
+
+const AppOrgProjectRouteRouteChildren: AppOrgProjectRouteRouteChildren = {
+  AppOrgProjectChecksRouteRoute: AppOrgProjectChecksRouteRouteWithChildren,
+  AppOrgProjectDraftsRouteRoute: AppOrgProjectDraftsRouteRouteWithChildren,
+  AppOrgProjectIncidentsRouteRoute:
+    AppOrgProjectIncidentsRouteRouteWithChildren,
+  AppOrgProjectMaintenanceRouteRoute:
+    AppOrgProjectMaintenanceRouteRouteWithChildren,
+  AppOrgProjectRecordingsRouteRoute:
+    AppOrgProjectRecordingsRouteRouteWithChildren,
+  AppOrgProjectRunsRouteRoute: AppOrgProjectRunsRouteRouteWithChildren,
+  AppOrgProjectSessionsRouteRoute: AppOrgProjectSessionsRouteRouteWithChildren,
+  AppOrgProjectSuitesRouteRoute: AppOrgProjectSuitesRouteRouteWithChildren,
+  AppOrgProjectIndexRoute: AppOrgProjectIndexRoute,
+}
+
+const AppOrgProjectRouteRouteWithChildren =
+  AppOrgProjectRouteRoute._addFileChildren(AppOrgProjectRouteRouteChildren)
 
 interface AppOrgIncidentsRouteRouteChildren {
-  AppOrgIncidentsIncidentIdRoute: typeof AppOrgIncidentsIncidentIdRoute
   AppOrgIncidentsIndexRoute: typeof AppOrgIncidentsIndexRoute
 }
 
 const AppOrgIncidentsRouteRouteChildren: AppOrgIncidentsRouteRouteChildren = {
-  AppOrgIncidentsIncidentIdRoute: AppOrgIncidentsIncidentIdRoute,
   AppOrgIncidentsIndexRoute: AppOrgIncidentsIndexRoute,
 }
 
@@ -2490,77 +2882,6 @@ const AppOrgMaintenanceRouteRouteWithChildren =
   AppOrgMaintenanceRouteRoute._addFileChildren(
     AppOrgMaintenanceRouteRouteChildren,
   )
-
-interface AppOrgRecordingsRouteRouteChildren {
-  AppOrgRecordingsRecordingIdRoute: typeof AppOrgRecordingsRecordingIdRoute
-  AppOrgRecordingsIndexRoute: typeof AppOrgRecordingsIndexRoute
-}
-
-const AppOrgRecordingsRouteRouteChildren: AppOrgRecordingsRouteRouteChildren = {
-  AppOrgRecordingsRecordingIdRoute: AppOrgRecordingsRecordingIdRoute,
-  AppOrgRecordingsIndexRoute: AppOrgRecordingsIndexRoute,
-}
-
-const AppOrgRecordingsRouteRouteWithChildren =
-  AppOrgRecordingsRouteRoute._addFileChildren(
-    AppOrgRecordingsRouteRouteChildren,
-  )
-
-interface AppOrgRunsRunIdRouteRouteChildren {
-  AppOrgRunsRunIdSplatRoute: typeof AppOrgRunsRunIdSplatRoute
-  AppOrgRunsRunIdPartRoute: typeof AppOrgRunsRunIdPartRoute
-  AppOrgRunsRunIdChangesRoute: typeof AppOrgRunsRunIdChangesRoute
-  AppOrgRunsRunIdConsoleRoute: typeof AppOrgRunsRunIdConsoleRoute
-  AppOrgRunsRunIdNetworkRoute: typeof AppOrgRunsRunIdNetworkRoute
-  AppOrgRunsRunIdOutputRoute: typeof AppOrgRunsRunIdOutputRoute
-  AppOrgRunsRunIdRecordingRoute: typeof AppOrgRunsRunIdRecordingRoute
-  AppOrgRunsRunIdTestsRoute: typeof AppOrgRunsRunIdTestsRoute
-  AppOrgRunsRunIdTraceRoute: typeof AppOrgRunsRunIdTraceRoute
-  AppOrgRunsRunIdIndexRoute: typeof AppOrgRunsRunIdIndexRoute
-}
-
-const AppOrgRunsRunIdRouteRouteChildren: AppOrgRunsRunIdRouteRouteChildren = {
-  AppOrgRunsRunIdSplatRoute: AppOrgRunsRunIdSplatRoute,
-  AppOrgRunsRunIdPartRoute: AppOrgRunsRunIdPartRoute,
-  AppOrgRunsRunIdChangesRoute: AppOrgRunsRunIdChangesRoute,
-  AppOrgRunsRunIdConsoleRoute: AppOrgRunsRunIdConsoleRoute,
-  AppOrgRunsRunIdNetworkRoute: AppOrgRunsRunIdNetworkRoute,
-  AppOrgRunsRunIdOutputRoute: AppOrgRunsRunIdOutputRoute,
-  AppOrgRunsRunIdRecordingRoute: AppOrgRunsRunIdRecordingRoute,
-  AppOrgRunsRunIdTestsRoute: AppOrgRunsRunIdTestsRoute,
-  AppOrgRunsRunIdTraceRoute: AppOrgRunsRunIdTraceRoute,
-  AppOrgRunsRunIdIndexRoute: AppOrgRunsRunIdIndexRoute,
-}
-
-const AppOrgRunsRunIdRouteRouteWithChildren =
-  AppOrgRunsRunIdRouteRoute._addFileChildren(AppOrgRunsRunIdRouteRouteChildren)
-
-interface AppOrgRunsRouteRouteChildren {
-  AppOrgRunsRunIdRouteRoute: typeof AppOrgRunsRunIdRouteRouteWithChildren
-  AppOrgRunsIndexRoute: typeof AppOrgRunsIndexRoute
-}
-
-const AppOrgRunsRouteRouteChildren: AppOrgRunsRouteRouteChildren = {
-  AppOrgRunsRunIdRouteRoute: AppOrgRunsRunIdRouteRouteWithChildren,
-  AppOrgRunsIndexRoute: AppOrgRunsIndexRoute,
-}
-
-const AppOrgRunsRouteRouteWithChildren = AppOrgRunsRouteRoute._addFileChildren(
-  AppOrgRunsRouteRouteChildren,
-)
-
-interface AppOrgSessionsRouteRouteChildren {
-  AppOrgSessionsSessionIdRoute: typeof AppOrgSessionsSessionIdRoute
-  AppOrgSessionsIndexRoute: typeof AppOrgSessionsIndexRoute
-}
-
-const AppOrgSessionsRouteRouteChildren: AppOrgSessionsRouteRouteChildren = {
-  AppOrgSessionsSessionIdRoute: AppOrgSessionsSessionIdRoute,
-  AppOrgSessionsIndexRoute: AppOrgSessionsIndexRoute,
-}
-
-const AppOrgSessionsRouteRouteWithChildren =
-  AppOrgSessionsRouteRoute._addFileChildren(AppOrgSessionsRouteRouteChildren)
 
 interface AppOrgSettingsLocationsLocationIdDetailRouteRouteChildren {
   AppOrgSettingsLocationsLocationIdDetailSplatRoute: typeof AppOrgSettingsLocationsLocationIdDetailSplatRoute
@@ -2815,67 +3136,12 @@ const AppOrgStatusPagesRouteRouteWithChildren =
     AppOrgStatusPagesRouteRouteChildren,
   )
 
-interface AppOrgSuitesRunIdDetailRouteRouteChildren {
-  AppOrgSuitesRunIdDetailSplatRoute: typeof AppOrgSuitesRunIdDetailSplatRoute
-  AppOrgSuitesRunIdDetailUnitsRoute: typeof AppOrgSuitesRunIdDetailUnitsRoute
-  AppOrgSuitesRunIdDetailIndexRoute: typeof AppOrgSuitesRunIdDetailIndexRoute
-}
-
-const AppOrgSuitesRunIdDetailRouteRouteChildren: AppOrgSuitesRunIdDetailRouteRouteChildren =
-  {
-    AppOrgSuitesRunIdDetailSplatRoute: AppOrgSuitesRunIdDetailSplatRoute,
-    AppOrgSuitesRunIdDetailUnitsRoute: AppOrgSuitesRunIdDetailUnitsRoute,
-    AppOrgSuitesRunIdDetailIndexRoute: AppOrgSuitesRunIdDetailIndexRoute,
-  }
-
-const AppOrgSuitesRunIdDetailRouteRouteWithChildren =
-  AppOrgSuitesRunIdDetailRouteRoute._addFileChildren(
-    AppOrgSuitesRunIdDetailRouteRouteChildren,
-  )
-
-interface AppOrgSuitesRunIdRouteRouteChildren {
-  AppOrgSuitesRunIdDetailRouteRoute: typeof AppOrgSuitesRunIdDetailRouteRouteWithChildren
-  AppOrgSuitesRunIdVisualRoute: typeof AppOrgSuitesRunIdVisualRoute
-}
-
-const AppOrgSuitesRunIdRouteRouteChildren: AppOrgSuitesRunIdRouteRouteChildren =
-  {
-    AppOrgSuitesRunIdDetailRouteRoute:
-      AppOrgSuitesRunIdDetailRouteRouteWithChildren,
-    AppOrgSuitesRunIdVisualRoute: AppOrgSuitesRunIdVisualRoute,
-  }
-
-const AppOrgSuitesRunIdRouteRouteWithChildren =
-  AppOrgSuitesRunIdRouteRoute._addFileChildren(
-    AppOrgSuitesRunIdRouteRouteChildren,
-  )
-
-interface AppOrgSuitesRouteRouteChildren {
-  AppOrgSuitesRunIdRouteRoute: typeof AppOrgSuitesRunIdRouteRouteWithChildren
-  AppOrgSuitesIndexRoute: typeof AppOrgSuitesIndexRoute
-  AppOrgSuitesTestsTestIdRoute: typeof AppOrgSuitesTestsTestIdRoute
-}
-
-const AppOrgSuitesRouteRouteChildren: AppOrgSuitesRouteRouteChildren = {
-  AppOrgSuitesRunIdRouteRoute: AppOrgSuitesRunIdRouteRouteWithChildren,
-  AppOrgSuitesIndexRoute: AppOrgSuitesIndexRoute,
-  AppOrgSuitesTestsTestIdRoute: AppOrgSuitesTestsTestIdRoute,
-}
-
-const AppOrgSuitesRouteRouteWithChildren =
-  AppOrgSuitesRouteRoute._addFileChildren(AppOrgSuitesRouteRouteChildren)
-
 interface AppOrgRouteChildren {
-  AppOrgChecksRouteRoute: typeof AppOrgChecksRouteRouteWithChildren
-  AppOrgDraftsRouteRoute: typeof AppOrgDraftsRouteRouteWithChildren
+  AppOrgProjectRouteRoute: typeof AppOrgProjectRouteRouteWithChildren
   AppOrgIncidentsRouteRoute: typeof AppOrgIncidentsRouteRouteWithChildren
   AppOrgMaintenanceRouteRoute: typeof AppOrgMaintenanceRouteRouteWithChildren
-  AppOrgRecordingsRouteRoute: typeof AppOrgRecordingsRouteRouteWithChildren
-  AppOrgRunsRouteRoute: typeof AppOrgRunsRouteRouteWithChildren
-  AppOrgSessionsRouteRoute: typeof AppOrgSessionsRouteRouteWithChildren
   AppOrgSettingsRouteRoute: typeof AppOrgSettingsRouteRouteWithChildren
   AppOrgStatusPagesRouteRoute: typeof AppOrgStatusPagesRouteRouteWithChildren
-  AppOrgSuitesRouteRoute: typeof AppOrgSuitesRouteRouteWithChildren
   AppOrgAccountRoute: typeof AppOrgAccountRoute
   AppOrgAdminRoute: typeof AppOrgAdminRoute
   AppOrgReportsRoute: typeof AppOrgReportsRoute
@@ -2883,16 +3149,11 @@ interface AppOrgRouteChildren {
 }
 
 const AppOrgRouteChildren: AppOrgRouteChildren = {
-  AppOrgChecksRouteRoute: AppOrgChecksRouteRouteWithChildren,
-  AppOrgDraftsRouteRoute: AppOrgDraftsRouteRouteWithChildren,
+  AppOrgProjectRouteRoute: AppOrgProjectRouteRouteWithChildren,
   AppOrgIncidentsRouteRoute: AppOrgIncidentsRouteRouteWithChildren,
   AppOrgMaintenanceRouteRoute: AppOrgMaintenanceRouteRouteWithChildren,
-  AppOrgRecordingsRouteRoute: AppOrgRecordingsRouteRouteWithChildren,
-  AppOrgRunsRouteRoute: AppOrgRunsRouteRouteWithChildren,
-  AppOrgSessionsRouteRoute: AppOrgSessionsRouteRouteWithChildren,
   AppOrgSettingsRouteRoute: AppOrgSettingsRouteRouteWithChildren,
   AppOrgStatusPagesRouteRoute: AppOrgStatusPagesRouteRouteWithChildren,
-  AppOrgSuitesRouteRoute: AppOrgSuitesRouteRouteWithChildren,
   AppOrgAccountRoute: AppOrgAccountRoute,
   AppOrgAdminRoute: AppOrgAdminRoute,
   AppOrgReportsRoute: AppOrgReportsRoute,

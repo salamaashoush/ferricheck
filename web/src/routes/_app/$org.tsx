@@ -1,8 +1,9 @@
-import { Outlet, createFileRoute, notFound, useLocation } from "@tanstack/react-router";
+import { Outlet, createFileRoute, notFound, useLocation, useParams } from "@tanstack/react-router";
 import { createIsomorphicFn } from "@tanstack/react-start";
 import { getRequestHeader } from "@tanstack/react-start/server";
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
+import { useSuspenseQuery } from "@tanstack/react-query";
 import { orgQuery, projectsQuery } from "#/api/queries";
 import { useLiveEvents } from "#/hooks/use-live-events";
 import { AppSidebar } from "#/components/app/app-sidebar";
@@ -14,16 +15,26 @@ import { SidebarInset, SidebarProvider } from "#/components/ui/sidebar";
 // The sidebar keeps its collapsed state in a cookie; reading it while
 // rendering on the server keeps a collapsed sidebar from opening and
 // closing again as the page hydrates.
-const sidebarCookie = createIsomorphicFn()
+const cookies = createIsomorphicFn()
   .server(() => getRequestHeader("cookie") ?? "")
   .client(() => document.cookie);
+
+// The project last opened in each organization, so the organization's own
+// pages and its bare URL know which project the sidebar is about.
+const projectCookie = (org: string) => `project_${org}`;
+
+function cookie(all: string, name: string) {
+  const found = all.split(/;\s*/).find((part) => part.startsWith(`${name}=`));
+  return found ? decodeURIComponent(found.slice(name.length + 1)) : undefined;
+}
 
 export const Route = createFileRoute("/_app/$org")({
   beforeLoad: ({ context, params }) => {
     const membership = context.me.organizations.find((o) => o.slug === params.org);
     if (!membership && !context.me.user.isStaff) throw notFound();
-    const sidebarOpen = !/(?:^|;\s*)sidebar_state=false/.test(sidebarCookie());
-    return { sidebarOpen };
+    const all = cookies();
+    const sidebarOpen = cookie(all, "sidebar_state") !== "false";
+    return { sidebarOpen, lastProject: cookie(all, projectCookie(params.org)) };
   },
   // Every page reads the caller's rights from these.
   loader: ({ context, params }) =>
@@ -44,11 +55,26 @@ function useBackPath(org: string) {
   return inSettings(back, org) ? `/${org}` : back;
 }
 
+/** The project the sidebar is about: the one in the URL, else the last one opened, else the first. */
+function useCurrentProject(org: string, last: string | undefined) {
+  const inPath = useParams({ strict: false, select: (params) => params.project });
+  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const [remembered, setRemembered] = useState(last);
+  useEffect(() => {
+    if (!inPath) return;
+    setRemembered(inPath);
+    document.cookie = `${projectCookie(org)}=${encodeURIComponent(inPath)}; path=/; max-age=31536000; samesite=lax`;
+  }, [org, inPath]);
+  const slug = inPath ?? remembered;
+  return projects.find((p) => p.slug === slug) ?? projects[0];
+}
+
 function OrgLayout() {
   const { org } = Route.useParams();
-  const { me, sidebarOpen } = Route.useRouteContext();
+  const { me, sidebarOpen, lastProject } = Route.useRouteContext();
   const live = useLiveEvents(org);
   const back = useBackPath(org);
+  const project = useCurrentProject(org, lastProject);
   return (
     <SidebarProvider defaultOpen={sidebarOpen} style={{ "--sidebar-width": "15rem" } as CSSProperties}>
       <ThemeSync saved={me.user.preferences.theme} />
@@ -58,9 +84,9 @@ function OrgLayout() {
       >
         Skip to content
       </a>
-      <AppSidebar me={me} org={org} back={back} />
+      <AppSidebar me={me} org={org} project={project} back={back} />
       <SidebarInset className="min-w-0">
-        <TopBar org={org} live={live} />
+        <TopBar org={org} project={project?.slug} live={live} />
         <div id="main" tabIndex={-1} className="flex-1 outline-none">
           <Outlet />
         </div>

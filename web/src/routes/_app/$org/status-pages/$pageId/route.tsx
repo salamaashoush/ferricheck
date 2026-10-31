@@ -1,6 +1,6 @@
 import { Outlet, createFileRoute } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { checksQuery, noticesQuery, statusPageQuery } from "#/api/queries";
+import { noticesQuery, reachableChecksQuery, statusPageQuery } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -11,7 +11,7 @@ export const Route = createFileRoute("/_app/$org/status-pages/$pageId")({
   loader: async ({ context, params }) => {
     const [page] = await Promise.all([
       context.queryClient.ensureQueryData(statusPageQuery(params.org, params.pageId)),
-      context.queryClient.ensureQueryData(checksQuery(params.org)),
+      context.queryClient.ensureQueryData(reachableChecksQuery(params.org)),
       context.queryClient.ensureQueryData(noticesQuery(params.org, params.pageId)),
     ]);
     return { crumb: page.title };

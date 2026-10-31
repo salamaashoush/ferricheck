@@ -20,7 +20,7 @@ const METRICS: { value: Budget["metric"]; label: string; unit: string }[] = [
 ];
 
 export const PerformanceFields = withForm({
-  defaultValues: defaults("", []),
+  defaultValues: defaults([]),
   render: function PerformanceFields({ form }) {
     return (
       <FieldGroup>

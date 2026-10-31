@@ -8,7 +8,7 @@ import { PageSkeleton } from "#/components/app/skeletons";
 export const Route = createFileRoute("/_app/$org/settings/variables")({
   loader: ({ context, params }) =>
     Promise.all([
-      context.queryClient.ensureQueryData(variablesQuery(params.org)),
+      context.queryClient.ensureQueryData(variablesQuery(params.org, null)),
       context.queryClient.ensureQueryData(orgQuery(params.org)),
     ]),
   staticData: { crumb: "Variables" },
@@ -21,7 +21,7 @@ const ORGANIZATION = { projectId: null, environmentId: null };
 
 function Variables() {
   const { org } = Route.useParams();
-  const { data: variables } = useSuspenseQuery(variablesQuery(org));
+  const { data: variables } = useSuspenseQuery(variablesQuery(org, null));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const admin = organization.can.includes("values.edit");
   return (

@@ -58,7 +58,11 @@ export function RunsTable({
             header: "Check",
             width: "w-56 max-w-56",
             cell: (run: RunSummary) => (
-              <Link to="/$org/runs/$runId" params={{ org, runId: run.id }} className={`block truncate ${rowLink}`}>
+              <Link
+                to="/$org/$project/runs/$runId"
+                params={{ org, project: run.projectSlug, runId: run.id }}
+                className={`block truncate ${rowLink}`}
+              >
                 {run.checkName}
               </Link>
             ),
@@ -100,7 +104,11 @@ export function RunsTable({
         showCheck ? (
           <Timestamp iso={run.startedAt} className={`text-muted-foreground ${aboveRowLink}`} />
         ) : (
-          <Link to="/$org/runs/$runId" params={{ org, runId: run.id }} className={`${rowLink} font-normal`}>
+          <Link
+            to="/$org/$project/runs/$runId"
+            params={{ org, project: run.projectSlug, runId: run.id }}
+            className={`${rowLink} font-normal`}
+          >
             <Timestamp iso={run.startedAt} />
           </Link>
         ),

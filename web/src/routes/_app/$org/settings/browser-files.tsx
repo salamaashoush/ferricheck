@@ -1,8 +1,9 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { FileJson, Plus, Trash2, Upload } from "lucide-react";
+import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { browserFilesQuery, keys, projectsQuery } from "#/api/queries";
@@ -27,11 +28,13 @@ type BrowserFile = Schemas["BrowserFile"];
 type Kind = Schemas["BrowserFileKind"];
 
 export const Route = createFileRoute("/_app/$org/settings/browser-files")({
-  loader: ({ context, params }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(browserFilesQuery(params.org)),
-      context.queryClient.ensureQueryData(projectsQuery(params.org)),
-    ]),
+  validateSearch: z.object({ project: z.string().optional() }),
+  loaderDeps: ({ search }) => ({ project: search.project }),
+  loader: async ({ context, params, deps }) => {
+    const projects = await context.queryClient.ensureQueryData(projectsQuery(params.org));
+    const project = projects.find((p) => p.slug === deps.project) ?? projects[0];
+    if (project) await context.queryClient.ensureQueryData(browserFilesQuery(params.org, project.slug));
+  },
   staticData: { crumb: "Browser files" },
   head: () => ({ meta: [{ title: "Browser files · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
@@ -123,25 +126,24 @@ function JsonInput({
 
 function AddFileDialog({
   org,
-  projects,
+  project,
   open,
   onOpenChange,
 }: {
   org: string;
-  projects: Schemas["Project"][];
+  project: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const [project, setProject] = useState(projects[0]?.id ?? "");
   const [kind, setKind] = useState<Kind>("storage_state");
   const [name, setName] = useState("");
   const [content, setContent] = useState("");
   const create = useAction(
     () =>
       unwrap(
-        api.POST("/api/v1/orgs/{org}/browser-files", {
-          params: { path: { org } },
-          body: { projectId: project, kind, name: name.trim(), content },
+        api.POST("/api/v1/orgs/{org}/projects/{project}/browser-files", {
+          params: { path: { org, project } },
+          body: { kind, name: name.trim(), content },
         }),
       ),
     { success: (file) => `${file.name} saved`, invalidates: [[...keys.org(org), "browser-files"]], inline: true },
@@ -161,7 +163,7 @@ function AddFileDialog({
       description="Checks of the project refer to it by name, under Starting state."
       submitLabel="Add file"
       errorTitle="File not added"
-      submitDisabled={!project || !name.trim() || !content.trim()}
+      submitDisabled={!name.trim() || !content.trim()}
       onSubmit={() => create.mutateAsync(undefined)}
     >
       <Field>
@@ -195,22 +197,6 @@ function AddFileDialog({
             )}
           </DialogField>
         </Field>
-        <Field>
-          <FieldLabel>Project</FieldLabel>
-          <Select value={project} onValueChange={setProject}>
-            <SelectTrigger aria-label="Project">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {projects.map((p) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {p.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <FieldDescription>Only its checks can use the file.</FieldDescription>
-        </Field>
       </div>
       <Field>
         <FieldLabel htmlFor="file-content">Content</FieldLabel>
@@ -228,10 +214,12 @@ function AddFileDialog({
 
 function ReplaceFileDialog({
   org,
+  project,
   file,
   onOpenChange,
 }: {
   org: string;
+  project: string;
   file: BrowserFile | undefined;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -239,8 +227,8 @@ function ReplaceFileDialog({
   const update = useAction(
     () =>
       unwrap(
-        api.PUT("/api/v1/orgs/{org}/browser-files/{id}", {
-          params: { path: { org, id: file?.id ?? "" } },
+        api.PUT("/api/v1/orgs/{org}/projects/{project}/browser-files/{id}", {
+          params: { path: { org, project, id: file?.id ?? "" } },
           body: { content: replacement },
         }),
       ),
@@ -277,29 +265,56 @@ function ReplaceFileDialog({
 
 function BrowserFiles() {
   const { org } = Route.useParams();
-  const { data: files } = useSuspenseQuery(browserFilesQuery(org));
+  const search = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const selected = projects.find((p) => p.slug === search.project) ?? projects[0];
+  const project = selected?.slug ?? "";
+  const files = useQuery({ ...browserFilesQuery(org, project), enabled: Boolean(project) }).data ?? [];
   const [adding, setAdding] = useState(false);
   const [replacing, setReplacing] = useState<BrowserFile>();
-  const editable = projects.filter((p) => p.can.includes("values.edit"));
+  const editable = selected?.can.includes("values.edit") ?? false;
   const remove = useAction(
-    (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/browser-files/{id}", { params: { path: { org, id } } })),
+    (id: string) =>
+      unwrap(
+        api.DELETE("/api/v1/orgs/{org}/projects/{project}/browser-files/{id}", {
+          params: { path: { org, project, id } },
+        }),
+      ),
     { success: "File deleted", invalidates: [[...keys.org(org), "browser-files"]], inline: true },
   );
-  const projectName = new Map(projects.map((p) => [p.id, p.name]));
 
   return (
     <>
       <PageHeader
         title="Browser files"
         description="Files a project's browser checks start from: a storage state, so a page starts signed in, and HAR archives to answer requests from. They are encrypted at rest like secrets, never shown again, and reach a runner only inside the job of a check that names them."
+        actions={
+          projects.length > 1 && (
+            <Select
+              value={project}
+              onValueChange={(next) => void navigate({ search: { project: next }, replace: true })}
+            >
+              <SelectTrigger aria-label="Project" className="w-48">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {projects.map((p) => (
+                  <SelectItem key={p.id} value={p.slug}>
+                    {p.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )
+        }
       />
       <SettingsCard
         id="files"
         title="Files"
-        description="Checks of a project refer to its files by name, under Starting state."
+        description={`Checks in ${selected?.name ?? "the project"} refer to its files by name, under Starting state.`}
         headerActions={
-          editable.length > 0 && (
+          editable && (
             <Button size="sm" onClick={() => setAdding(true)}>
               <Plus /> Add file
             </Button>
@@ -327,15 +342,6 @@ function BrowserFiles() {
                 cell: (file) => <Truncate className="font-mono type-meta font-medium">{file.name}</Truncate>,
               },
               {
-                id: "project",
-                header: "Project",
-                hideBelow: "lg",
-                width: "w-32 max-w-32",
-                cell: (file) => (
-                  <Truncate className="text-muted-foreground">{projectName.get(file.projectId) ?? ""}</Truncate>
-                ),
-              },
-              {
                 id: "kind",
                 header: "Kind",
                 hideBelow: "xl",
@@ -359,8 +365,8 @@ function BrowserFiles() {
                   ) : (
                     <span className="flex min-w-0 items-center gap-1.5">
                       <Link
-                        to="/$org/checks/$checkId"
-                        params={{ org, checkId: file.usedBy[0]!.id }}
+                        to="/$org/$project/checks/$checkId"
+                        params={{ org, project, checkId: file.usedBy[0]!.id }}
                         className="min-w-0 truncate text-link hover:underline"
                       >
                         {file.usedBy[0]!.name}
@@ -397,7 +403,7 @@ function BrowserFiles() {
                 header: <span className="sr-only">Actions</span>,
                 align: "end",
                 cell: (file) =>
-                  editable.some((p) => p.id === file.projectId) && (
+                  editable && (
                     <div className="flex justify-end gap-1">
                       <Button variant="ghost" size="sm" onClick={() => setReplacing(file)}>
                         Replace
@@ -423,8 +429,13 @@ function BrowserFiles() {
           />
         }
       />
-      <AddFileDialog org={org} projects={editable} open={adding} onOpenChange={setAdding} />
-      <ReplaceFileDialog org={org} file={replacing} onOpenChange={(open) => !open && setReplacing(undefined)} />
+      <AddFileDialog org={org} project={project} open={adding} onOpenChange={setAdding} />
+      <ReplaceFileDialog
+        org={org}
+        project={project}
+        file={replacing}
+        onOpenChange={(open) => !open && setReplacing(undefined)}
+      />
     </>
   );
 }

@@ -88,8 +88,8 @@ export function checkColumns({
         return (
           <div className="flex min-w-0 items-center gap-2">
             <Link
-              to="/$org/checks/$checkId"
-              params={{ org, checkId: check.id }}
+              to="/$org/$project/checks/$checkId"
+              params={{ org, project: check.projectSlug, checkId: check.id }}
               className={`min-w-0 truncate ${rowLink}`}
             >
               {check.name}

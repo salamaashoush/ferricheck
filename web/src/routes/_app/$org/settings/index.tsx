@@ -297,7 +297,8 @@ function Projects({ org, create }: { org: string; create: boolean }) {
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const [creating, setCreating] = useCreateDialog();
   const remove = useAction(
-    (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/projects/{id}", { params: { path: { org, id } } })),
+    (project: string) =>
+      unwrap(api.DELETE("/api/v1/orgs/{org}/projects/{project}", { params: { path: { org, project } } })),
     { success: "Project deleted", invalidates: [[...keys.org(org), "projects"], keys.checks(org)], inline: true },
   );
   return (
@@ -337,12 +338,16 @@ function Projects({ org, create }: { org: string; create: boolean }) {
                   </Link>
                 ),
               },
-              { id: "checks", header: "Checks", align: "end", cell: (p) => p.checks },
+              { id: "checks", header: "Checks", align: "end", cell: (p) => p.counts.checks },
               {
                 id: "failing",
                 header: "Failing",
                 align: "end",
-                cell: (p) => <span className={p.failing > 0 ? "text-bad-foreground" : undefined}>{p.failing}</span>,
+                cell: (p) => (
+                  <span className={p.counts.failingChecks > 0 ? "text-bad-foreground" : undefined}>
+                    {p.counts.failingChecks}
+                  </span>
+                ),
               },
               {
                 id: "remove",
@@ -353,7 +358,7 @@ function Projects({ org, create }: { org: string; create: boolean }) {
                   projects.length > 1 && (
                     <ConfirmDialog
                       title={`Delete ${p.name}?`}
-                      description={`Its ${p.checks} checks and their history are deleted too. This cannot be undone.`}
+                      description={`Its ${p.counts.checks} checks and their history are deleted too. This cannot be undone.`}
                       action="Delete project"
                       onConfirm={() => remove.mutateAsync(p.id)}
                     >

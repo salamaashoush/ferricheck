@@ -23,6 +23,7 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
         keys.runs(org),
         [...keys.org(org), "overview"],
         [...keys.org(org), "reports"],
+        [...keys.org(org), "projects"],
         ...check,
         ...(data.checkId ? [[...keys.visual(org), "comparisons", { check: data.checkId }]] : []),
       ];
@@ -31,7 +32,13 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
     case "incident.opened":
     case "incident.updated":
     case "incident.resolved":
-      return [keys.incidents(org), keys.checks(org), [...keys.org(org), "overview"], ...check];
+      return [
+        keys.incidents(org),
+        keys.checks(org),
+        [...keys.org(org), "overview"],
+        [...keys.org(org), "projects"],
+        ...check,
+      ];
     case "check.updated":
       return [keys.checks(org), ...check];
     case "draft.updated":

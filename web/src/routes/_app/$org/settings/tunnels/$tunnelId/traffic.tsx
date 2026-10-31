@@ -5,7 +5,7 @@ import { tunnelQuery, tunnelStreamsQuery } from "#/api/queries";
 import { DataTable } from "#/components/app/data-table";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
-import { streamColumns } from "./-parts";
+import { streamColumns, useTunnelProject } from "./-parts";
 
 export const Route = createFileRoute("/_app/$org/settings/tunnels/$tunnelId/traffic")({
   head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Tunnel", "Traffic") }] }),
@@ -15,8 +15,9 @@ export const Route = createFileRoute("/_app/$org/settings/tunnels/$tunnelId/traf
 
 function TrafficTab() {
   const { org, tunnelId } = Route.useParams();
-  const { data: tunnel } = useSuspenseQuery(tunnelQuery(org, tunnelId));
-  const streams = useQuery(tunnelStreamsQuery(org, tunnelId));
+  const project = useTunnelProject(org, tunnelId);
+  const { data: tunnel } = useSuspenseQuery(tunnelQuery(org, project, tunnelId));
+  const streams = useQuery(tunnelStreamsQuery(org, project, tunnelId));
   return (
     <>
       <PanelToolbar description="What jobs sent through the tunnel, one row per job, target and outcome, newest first." />
@@ -28,7 +29,7 @@ function TrafficTab() {
         error={streams.error}
         onRetry={() => void streams.refetch()}
         rowKey={(stream) => `${stream.jobId}-${stream.host}-${stream.port}-${stream.outcome}`}
-        columns={streamColumns(org)}
+        columns={streamColumns(org, project)}
         empty={
           <EmptyState
             icon={ArrowRightLeft}

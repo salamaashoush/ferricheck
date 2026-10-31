@@ -1,7 +1,8 @@
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import {
   Activity,
+  ArrowLeftRight,
   BookOpen,
   CalendarClock,
   Check,
@@ -27,7 +28,7 @@ import {
 import type { ComponentType } from "react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { overviewQuery } from "#/api/queries";
+import { orgQuery, projectsQuery } from "#/api/queries";
 import { CommandMenu } from "#/components/app/command-menu";
 import { SettingsMenu, inSettings } from "#/components/app/settings-nav";
 import { THEMES, useThemePreference } from "#/components/app/theme";
@@ -66,34 +67,34 @@ type Item = {
   label: string;
   icon: ComponentType<{ className?: string }>;
   exact?: boolean;
+  badge?: "project" | "org";
 };
 
-const GROUPS: { label: string; items: Item[] }[] = [
+const PROJECT_GROUPS: { label?: string; items: Item[] }[] = [
   {
-    label: "Monitor",
     items: [
-      { to: "/$org", label: "Overview", icon: Gauge, exact: true },
-      { to: "/$org/checks", label: "Checks", icon: ListChecks },
-      { to: "/$org/incidents", label: "Incidents", icon: CircleAlert },
-      { to: "/$org/runs", label: "Runs", icon: Activity },
-      { to: "/$org/reports", label: "Reports", icon: FileChartColumn },
+      { to: "/$org/$project", label: "Overview", icon: Gauge, exact: true },
+      { to: "/$org/$project/checks", label: "Checks", icon: ListChecks },
+      { to: "/$org/$project/incidents", label: "Incidents", icon: CircleAlert, badge: "project" },
+      { to: "/$org/$project/runs", label: "Runs", icon: Activity },
+      { to: "/$org/$project/maintenance", label: "Maintenance", icon: CalendarClock },
     ],
   },
   {
     label: "Test",
     items: [
-      { to: "/$org/suites", label: "Suites", icon: FlaskConical },
-      { to: "/$org/sessions", label: "Sessions", icon: MonitorPlay },
-      { to: "/$org/drafts", label: "AI drafts", icon: Sparkles },
+      { to: "/$org/$project/suites", label: "Suites", icon: FlaskConical },
+      { to: "/$org/$project/sessions", label: "Sessions", icon: MonitorPlay },
+      { to: "/$org/$project/drafts", label: "AI drafts", icon: Sparkles },
     ],
   },
-  {
-    label: "Communicate",
-    items: [
-      { to: "/$org/status-pages", label: "Status pages", icon: Megaphone },
-      { to: "/$org/maintenance", label: "Maintenance", icon: CalendarClock },
-    ],
-  },
+];
+
+const ORG_ITEMS: Item[] = [
+  { to: "/$org/incidents", label: "All incidents", icon: CircleAlert, badge: "org" },
+  { to: "/$org/reports", label: "Reports", icon: FileChartColumn },
+  { to: "/$org/status-pages", label: "Status pages", icon: Megaphone },
+  { to: "/$org/maintenance", label: "Org-wide maintenance", icon: CalendarClock },
 ];
 
 const THEME_ICON = { system: Monitor, light: Sun, dark: Moon } as const;
@@ -107,46 +108,75 @@ export function initials(name: string) {
     .toUpperCase();
 }
 
-function planLabel(plan: string | undefined) {
-  const name = plan ?? "free";
-  return `${name.charAt(0).toUpperCase()}${name.slice(1)} plan`;
+function NavGroup({
+  label,
+  items,
+  org,
+  project,
+  badges,
+}: {
+  label?: string;
+  items: Item[];
+  org: string;
+  project?: string;
+  badges: Record<"project" | "org", number>;
+}) {
+  return (
+    <SidebarGroup className="py-1">
+      {label && <SidebarGroupLabel className="truncate">{label}</SidebarGroupLabel>}
+      <SidebarGroupContent>
+        <SidebarMenu>
+          {items.map((item) => {
+            const badge = item.badge ? badges[item.badge] : 0;
+            return (
+              <SidebarMenuItem key={item.to}>
+                <SidebarMenuButton asChild tooltip={item.label} className="h-9">
+                  <Link
+                    to={item.to}
+                    params={{ org, project }}
+                    activeOptions={{ exact: item.exact }}
+                    activeProps={{ "data-active": true }}
+                  >
+                    <item.icon />
+                    <span>{item.label}</span>
+                  </Link>
+                </SidebarMenuButton>
+                {badge ? (
+                  <SidebarMenuBadge className="top-2 text-bad-foreground tabular-nums">
+                    <span className="sr-only">Open incidents: </span>
+                    {badge}
+                  </SidebarMenuBadge>
+                ) : null}
+              </SidebarMenuItem>
+            );
+          })}
+        </SidebarMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
+  );
 }
 
-function MainMenu({ org }: { org: string }) {
-  const open = useQuery({ ...overviewQuery(org), select: (data) => data.openIncidents });
-  const badges: Record<string, number> = { "/$org/incidents": open.data ?? 0 };
+function MainMenu({ org, project }: { org: string; project?: Schemas["Project"] }) {
+  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const badges = {
+    project: project?.counts.openIncidents ?? 0,
+    org: projects.reduce((sum, p) => sum + p.counts.openIncidents, 0),
+  };
   return (
     <>
-      {GROUPS.map((group) => (
-        <SidebarGroup key={group.label} className="py-1">
-          <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {group.items.map((item) => (
-                <SidebarMenuItem key={item.to}>
-                  <SidebarMenuButton asChild tooltip={item.label} className="h-9">
-                    <Link
-                      to={item.to}
-                      params={{ org }}
-                      activeOptions={{ exact: item.exact }}
-                      activeProps={{ "data-active": true }}
-                    >
-                      <item.icon />
-                      <span>{item.label}</span>
-                    </Link>
-                  </SidebarMenuButton>
-                  {badges[item.to] ? (
-                    <SidebarMenuBadge className="top-2 text-bad-foreground tabular-nums">
-                      <span className="sr-only">Open incidents: </span>
-                      {badges[item.to]}
-                    </SidebarMenuBadge>
-                  ) : null}
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-      ))}
+      {project &&
+        PROJECT_GROUPS.map((group, index) => (
+          <NavGroup
+            key={group.label ?? index}
+            label={group.label ?? project.name}
+            items={group.items}
+            org={org}
+            project={project.slug}
+            badges={badges}
+          />
+        ))}
+      <NavGroup label={organization.name} items={ORG_ITEMS} org={org} badges={badges} />
       <SidebarGroup className="mt-auto py-1">
         <SidebarMenu>
           <SidebarMenuItem>
@@ -164,17 +194,31 @@ function MainMenu({ org }: { org: string }) {
   );
 }
 
-function OrgSwitcher({ me, org }: { me: Schemas["Me"]; org: string }) {
+/**
+ * Where switching to another project goes: the same section, so checks
+ * stays checks, and a detail page's list, since the object is not in the
+ * other project. Organization pages go to the project's overview.
+ */
+export function switchedPath(pathname: string, org: string, from: string | undefined, to: string) {
+  const [, first, second, section] = pathname.split("/");
+  const inProject = first === org && second !== undefined && second === from;
+  return inProject && section ? `/${org}/${to}/${section}` : `/${org}/${to}`;
+}
+
+function ProjectSwitcher({ me, org, project }: { me: Schemas["Me"]; org: string; project?: Schemas["Project"] }) {
   const navigate = useNavigate();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const current = me.organizations.find((o) => o.slug === org);
-  const name = current?.name ?? org;
+  const orgName = current?.name ?? org;
+  const name = project?.name ?? orgName;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <SidebarMenuButton
           size="lg"
           className="h-11 data-[state=open]:bg-sidebar-accent"
-          aria-label={`${name}, switch organization`}
+          aria-label={`${name}, switch project`}
         >
           <span
             aria-hidden
@@ -184,26 +228,48 @@ function OrgSwitcher({ me, org }: { me: Schemas["Me"]; org: string }) {
           </span>
           <span className="grid flex-1 text-left leading-tight">
             <span className="truncate font-medium">{name}</span>
-            <span className="truncate type-meta text-muted-foreground">{planLabel(current?.plan)}</span>
+            <span className="truncate type-meta text-muted-foreground">{project ? orgName : "No project"}</span>
           </span>
           <ChevronsUpDown className="ml-auto text-faint" />
         </SidebarMenuButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-(--radix-dropdown-menu-trigger-width) min-w-60" align="start">
-        <DropdownMenuLabel className="type-label text-faint">Organizations</DropdownMenuLabel>
-        {me.organizations.map((o) => (
-          <DropdownMenuItem key={o.id} onSelect={() => navigate({ to: "/$org", params: { org: o.slug } })}>
+        <DropdownMenuLabel className="type-label text-faint">Projects in {orgName}</DropdownMenuLabel>
+        {projects.length === 0 && (
+          <DropdownMenuItem disabled className="text-muted-foreground">
+            You reach no project here
+          </DropdownMenuItem>
+        )}
+        {projects.map((p) => (
+          <DropdownMenuItem
+            key={p.id}
+            onSelect={() => navigate({ to: switchedPath(pathname, org, project?.slug, p.slug) })}
+          >
             <span
               aria-hidden
               className="flex size-5 items-center justify-center rounded-sm bg-muted type-label text-muted-foreground"
             >
-              {initials(o.name).slice(0, 1)}
+              {initials(p.name).slice(0, 1)}
             </span>
-            <span className="flex-1 truncate">{o.name}</span>
-            {o.slug === org && <Check aria-label="Current" />}
+            <span className="flex-1 truncate">{p.name}</span>
+            {p.slug === project?.slug && <Check aria-label="Current" />}
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <ArrowLeftRight />
+            Switch organization
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="min-w-56">
+            {me.organizations.map((o) => (
+              <DropdownMenuItem key={o.id} onSelect={() => navigate({ to: "/$org", params: { org: o.slug } })}>
+                <span className="flex-1 truncate">{o.name}</span>
+                {o.slug === org && <Check aria-label="Current" />}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
         <DropdownMenuItem onSelect={() => navigate({ to: "/$org/settings", params: { org } })}>
           <Settings />
           Organization settings
@@ -290,7 +356,17 @@ function UserMenu({ me, org }: { me: Schemas["Me"]; org: string }) {
  * The app's one navigation. Inside settings its content becomes the settings
  * menu with a way back, rather than a second menu beside this one.
  */
-export function AppSidebar({ me, org, back }: { me: Schemas["Me"]; org: string; back: string }) {
+export function AppSidebar({
+  me,
+  org,
+  project,
+  back,
+}: {
+  me: Schemas["Me"];
+  org: string;
+  project?: Schemas["Project"];
+  back: string;
+}) {
   const pathname = useLocation({ select: (location) => location.pathname });
   const settings = inSettings(pathname, org);
   return (
@@ -298,7 +374,7 @@ export function AppSidebar({ me, org, back }: { me: Schemas["Me"]; org: string; 
       <SidebarHeader className="h-14 justify-center border-b py-0">
         <SidebarMenu>
           <SidebarMenuItem>
-            <OrgSwitcher me={me} org={org} />
+            <ProjectSwitcher me={me} org={org} project={project} />
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>
@@ -306,11 +382,11 @@ export function AppSidebar({ me, org, back }: { me: Schemas["Me"]; org: string; 
         <SidebarGroup className="pb-0">
           <SidebarMenu>
             <SidebarMenuItem>
-              <CommandMenu org={org} />
+              <CommandMenu org={org} project={project?.slug} />
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
-        {settings ? <SettingsMenu org={org} back={back} /> : <MainMenu org={org} />}
+        {settings ? <SettingsMenu org={org} back={back} /> : <MainMenu org={org} project={project} />}
       </SidebarContent>
       <SidebarFooter className="border-t">
         <SidebarMenu>

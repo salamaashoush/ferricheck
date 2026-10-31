@@ -16,24 +16,29 @@ import {
 import { Kbd } from "#/components/ui/kbd";
 import { SidebarMenuButton } from "#/components/ui/sidebar";
 
-const PAGES = [
-  { label: "Overview", to: "/$org" },
-  { label: "Checks", to: "/$org/checks" },
-  { label: "New check", to: "/$org/checks/new" },
-  { label: "Incidents", to: "/$org/incidents" },
-  { label: "Runs", to: "/$org/runs" },
-  { label: "Reports", to: "/$org/reports" },
-  { label: "AI drafts", to: "/$org/drafts" },
-  { label: "Status pages", to: "/$org/status-pages" },
-  { label: "Maintenance", to: "/$org/maintenance" },
-  { label: "Suites", to: "/$org/suites" },
-  { label: "Sessions", to: "/$org/sessions" },
+const PROJECT_PAGES = [
+  { label: "Overview", to: "/$org/$project" },
+  { label: "Checks", to: "/$org/$project/checks" },
+  { label: "New check", to: "/$org/$project/checks/new" },
+  { label: "Incidents", to: "/$org/$project/incidents" },
+  { label: "Runs", to: "/$org/$project/runs" },
+  { label: "Maintenance", to: "/$org/$project/maintenance" },
+  { label: "AI drafts", to: "/$org/$project/drafts" },
+  { label: "Suites", to: "/$org/$project/suites" },
+  { label: "Sessions", to: "/$org/$project/sessions" },
 ] as const;
 
-export function CommandMenu({ org }: { org: string }) {
+const ORG_PAGES = [
+  { label: "All incidents", to: "/$org/incidents" },
+  { label: "Reports", to: "/$org/reports" },
+  { label: "Status pages", to: "/$org/status-pages" },
+  { label: "Org-wide maintenance", to: "/$org/maintenance" },
+] as const;
+
+export function CommandMenu({ org, project }: { org: string; project?: string }) {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  const checks = useQuery({ ...checksQuery(org), enabled: open });
+  const checks = useQuery({ ...checksQuery(org, project ?? ""), enabled: open && Boolean(project) });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "k" && (event.metaKey || event.ctrlKey)) {
@@ -70,7 +75,9 @@ export function CommandMenu({ org }: { org: string }) {
                 <CommandItem
                   key={check.id}
                   value={`${check.name} ${check.tags.join(" ")}`}
-                  onSelect={() => go("/$org/checks/$checkId", { org, checkId: check.id })}
+                  onSelect={() =>
+                    go("/$org/$project/checks/$checkId", { org, project: project ?? "", checkId: check.id })
+                  }
                 >
                   <KindIcon kind={check.kind} />
                   {check.name}
@@ -78,8 +85,17 @@ export function CommandMenu({ org }: { org: string }) {
               ))}
             </CommandGroup>
           )}
-          <CommandGroup heading="Pages">
-            {PAGES.map((page) => (
+          {project && (
+            <CommandGroup heading="Project">
+              {PROJECT_PAGES.map((page) => (
+                <CommandItem key={page.to} onSelect={() => go(page.to, { org, project })}>
+                  {page.label}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+          <CommandGroup heading="Organization">
+            {ORG_PAGES.map((page) => (
               <CommandItem key={page.to} onSelect={() => go(page.to, { org })}>
                 {page.label}
               </CommandItem>

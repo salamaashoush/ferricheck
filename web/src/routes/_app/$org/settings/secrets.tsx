@@ -1,10 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { environmentsQuery, keys, orgQuery, projectsQuery, secretsQuery } from "#/api/queries";
+import { keys, orgQuery, secretsQuery } from "#/api/queries";
 import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { DataTable } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
@@ -15,17 +15,16 @@ import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { Button } from "#/components/ui/button";
-import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
+import { Field, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
 import { Textarea } from "#/components/ui/textarea";
 
 export const Route = createFileRoute("/_app/$org/settings/secrets")({
   loader: ({ context, params }) =>
     Promise.all([
-      context.queryClient.ensureQueryData(secretsQuery(params.org)),
-      context.queryClient.ensureQueryData(projectsQuery(params.org)),
+      context.queryClient.ensureQueryData(secretsQuery(params.org, null)),
+      context.queryClient.ensureQueryData(orgQuery(params.org)),
     ]),
   staticData: { crumb: "Secrets" },
   head: () => ({ meta: [{ title: "Secrets · ferricheck" }] }),
@@ -93,29 +92,22 @@ function Multiline({ id, checked, onChange }: { id: string; checked: boolean; on
 
 function AddSecretDialog({
   org,
-  projects,
-  everyProject,
   open,
   onOpenChange,
 }: {
   org: string;
-  /** The projects the caller may add values to. */
-  projects: Schemas["Project"][];
-  /** The caller may add values every project reads. */
-  everyProject: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
-  const [project, setProject] = useState(everyProject ? "all" : (projects[0]?.id ?? ""));
   const [multiline, setMultiline] = useState(false);
   const create = useAction(
     () =>
       unwrap(
         api.POST("/api/v1/orgs/{org}/secrets", {
           params: { path: { org } },
-          body: { name: name.trim().toUpperCase(), value, projectId: project === "all" ? null : project },
+          body: { name: name.trim().toUpperCase(), value },
         }),
       ),
     { success: (secret) => `Added ${secret.name}`, invalidates: [[...keys.org(org), "secrets"]], inline: true },
@@ -159,23 +151,6 @@ function AddSecretDialog({
       </Field>
       <SecretValue id="secret-value" label="Value" value={value} onChange={setValue} multiline={multiline} />
       <Multiline id="secret-multiline" checked={multiline} onChange={setMultiline} />
-      <Field>
-        <FieldLabel>Scope</FieldLabel>
-        <Select value={project} onValueChange={setProject}>
-          <SelectTrigger aria-label="Scope" className="w-full sm:w-64">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {everyProject && <SelectItem value="all">Every project</SelectItem>}
-            {projects.map((p) => (
-              <SelectItem key={p.id} value={p.id}>
-                {p.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <FieldDescription>Only checks in this scope can read it.</FieldDescription>
-      </Field>
     </FormDialog>
   );
 }
@@ -226,23 +201,15 @@ function ReplaceSecretDialog({
 
 function Secrets() {
   const { org } = Route.useParams();
-  const { data: secrets } = useSuspenseQuery(secretsQuery(org));
-  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const { data: secrets } = useSuspenseQuery(secretsQuery(org, null));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const environments = useQuery(environmentsQuery(org)).data ?? [];
-  const everyProject = organization.can.includes("values.edit");
-  const editable = projects.filter((p) => p.can.includes("values.edit"));
-  const canAdd = everyProject || editable.length > 0;
-  const mayChange = (secret: Schemas["Secret"]) =>
-    secret.projectId ? editable.some((p) => p.id === secret.projectId) : everyProject;
+  const canAdd = organization.can.includes("values.edit");
   const [adding, setAdding] = useCreateDialog();
   const [replacing, setReplacing] = useState<Schemas["Secret"]>();
   const remove = useAction(
     (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/secrets/{id}", { params: { path: { org, id } } })),
     { success: "Secret deleted", invalidates: [[...keys.org(org), "secrets"]], inline: true },
   );
-  const projectName = new Map(projects.map((p) => [p.id, p.name]));
-  const environmentName = new Map(environments.map((e) => [e.id, e.name]));
   return (
     <>
       <PageHeader
@@ -251,14 +218,15 @@ function Secrets() {
           <>
             Reference them as <code className="font-mono type-meta">{"{{NAME}}"}</code> in HTTP checks or{" "}
             <code className="font-mono type-meta">process.env.NAME</code> in browser checks. A runner receives only the
-            secrets the check it runs mentions, and scrubs them from every result.
+            secrets the check it runs mentions, and scrubs them from every result. A project's own secrets, and its
+            environments', live on that project's settings page.
           </>
         }
       />
       <SettingsCard
         id="secrets"
         title="Secrets"
-        description="Tokens, passwords and keys. A name is either a secret or a variable at one scope; values that need no hiding, like a base URL, belong under Variables."
+        description="Tokens, passwords and keys every project's checks read. A name is either a secret or a variable at one scope; values that need no hiding, like a base URL, belong under Variables."
         headerActions={
           canAdd && (
             <Button size="sm" onClick={() => setAdding(true)}>
@@ -295,17 +263,6 @@ function Secrets() {
                 cell: (secret) => <span className="truncate font-mono type-meta font-medium">{secret.name}</span>,
               },
               {
-                id: "scope",
-                header: "Scope",
-                hideBelow: "sm",
-                cell: (secret) => (
-                  <span className="text-muted-foreground">
-                    {secret.projectId ? projectName.get(secret.projectId) : "Every project"}
-                    {secret.environmentId && `, ${environmentName.get(secret.environmentId) ?? "an environment"}`}
-                  </span>
-                ),
-              },
-              {
                 id: "updated",
                 header: "Updated",
                 hideBelow: "md",
@@ -316,7 +273,7 @@ function Secrets() {
                 header: <span className="sr-only">Actions</span>,
                 align: "end",
                 cell: (secret) =>
-                  mayChange(secret) && (
+                  canAdd && (
                     <div className="flex justify-end gap-1">
                       <Button
                         variant="ghost"
@@ -343,15 +300,7 @@ function Secrets() {
           />
         }
       />
-      {canAdd && (
-        <AddSecretDialog
-          org={org}
-          projects={editable}
-          everyProject={everyProject}
-          open={adding}
-          onOpenChange={setAdding}
-        />
-      )}
+      {canAdd && <AddSecretDialog org={org} open={adding} onOpenChange={setAdding} />}
       <ReplaceSecretDialog org={org} secret={replacing} onOpenChange={(open) => !open && setReplacing(undefined)} />
     </>
   );

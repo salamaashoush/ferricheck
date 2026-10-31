@@ -151,11 +151,9 @@ test("a location is not deleted while a check runs only there, then is", async (
   const org = await signUp(page, "Deletes");
   const location = await newLocation(page, org, "Lab");
   const headers = { origin: new URL(page.url()).origin };
-  const [project] = (await (await page.request.get(`/api/v1/orgs/${org}/projects`)).json()) as { id: string }[];
-  const created = await page.request.post(`/api/v1/orgs/${org}/checks`, {
+  const created = await page.request.post(`/api/v1/orgs/${org}/projects/default/checks`, {
     headers,
     data: {
-      projectId: project!.id,
       name: "Intranet login",
       kind: "http",
       config: { url: "https://intranet.example.com/" },
@@ -176,7 +174,7 @@ test("a location is not deleted while a check runs only there, then is", async (
   await expect(refused.getByRole("button", { name: "Delete location" })).toHaveCount(0);
   await refused.getByRole("button", { name: "Close" }).last().click();
 
-  const removed = await page.request.delete(`/api/v1/orgs/${org}/checks/${check}`, { headers });
+  const removed = await page.request.delete(`/api/v1/orgs/${org}/projects/default/checks/${check}`, { headers });
   expect(removed.ok()).toBe(true);
   await page.reload();
   await ready(page);
@@ -256,7 +254,7 @@ test("a check requiring runner labels says which chosen location has no runner c
   await newLocation(page, org, "Subnet B");
   await join(page, await createKey(page), "subnet-b-1");
 
-  await open(page, `/${org}/checks/new?kind=http`);
+  await open(page, `/${org}/default/checks/new?kind=http`);
   await page.getByLabel("Name").fill("Billing API");
   await page.getByLabel("URL").fill("https://example.com/");
   // New checks start at the stack's shared location, whose runner has no labels.

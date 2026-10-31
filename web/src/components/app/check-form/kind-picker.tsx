@@ -28,7 +28,7 @@ export const KIND_GROUPS: { label: string; kinds: CheckKind[] }[] = [
  * field after it. Each choice is a link, so the step is in the history and
  * works before the page has loaded its scripts.
  */
-export function KindPicker({ org }: { org: string }) {
+export function KindPicker({ org, project }: { org: string; project: string }) {
   return (
     <div className="flex flex-col gap-10">
       <div className="grid gap-x-6 gap-y-8 lg:grid-cols-3">
@@ -41,8 +41,8 @@ export function KindPicker({ org }: { org: string }) {
               {group.kinds.map((kind) => (
                 <li key={kind}>
                   <Link
-                    to="/$org/checks/new"
-                    params={{ org }}
+                    to="/$org/$project/checks/new"
+                    params={{ org, project }}
                     search={{ kind }}
                     className="flex h-19 items-center gap-4 rounded-lg border bg-card px-4 transition-colors hover:border-border-strong hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                   >
@@ -67,12 +67,12 @@ export function KindPicker({ org }: { org: string }) {
         <p className="text-muted-foreground">Or start a browser check from a journey instead of code:</p>
         <div className="flex gap-2">
           <Button variant="outline" asChild>
-            <Link to="/$org/recordings" params={{ org }} search={{ create: true }}>
+            <Link to="/$org/$project/recordings" params={{ org, project }} search={{ create: true }}>
               <CircleDot /> Record a journey
             </Link>
           </Button>
           <Button variant="outline" asChild>
-            <Link to="/$org/drafts" params={{ org }} search={{ create: true }}>
+            <Link to="/$org/$project/drafts" params={{ org, project }} search={{ create: true }}>
               <Sparkles /> Write with AI
             </Link>
           </Button>

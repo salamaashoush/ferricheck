@@ -56,10 +56,9 @@ async function runSuite(page: Page, org: string, source: string): Promise<{ id: 
     data: manifest,
   });
   expect(named.ok()).toBe(true);
-  const started = await page.request.post(`${base}/suite-runs`, {
+  const started = await page.request.post(`${base}/projects/default/suite-runs`, {
     headers,
     data: {
-      project: "default",
       manifest: sha("sha256", manifest),
       listing: sha("sha256", listing),
       mode: "test",
@@ -72,7 +71,9 @@ async function runSuite(page: Page, org: string, source: string): Promise<{ id: 
   await expect
     .poll(
       async () => {
-        status = ((await (await page.request.get(`${base}/suite-runs/${run.id}`)).json()) as { status: string }).status;
+        status = (
+          (await (await page.request.get(`${base}/projects/default/suite-runs/${run.id}`)).json()) as { status: string }
+        ).status;
         return status;
       },
       { timeout: 120000 },
@@ -84,8 +85,7 @@ async function runSuite(page: Page, org: string, source: string): Promise<{ id: 
 test("screenshots are reviewed in the diff viewer and approved into baselines", async ({ page }) => {
   const org = await signUp(page, "Visual");
   const headers = { origin: new URL(page.url()).origin };
-  const [project] = (await (await page.request.get(`/api/v1/orgs/${org}/projects`)).json()) as { id: string }[];
-  const settings = await page.request.put(`/api/v1/orgs/${org}/projects/${project!.id}/visual`, {
+  const settings = await page.request.put(`/api/v1/orgs/${org}/projects/default/visual/settings`, {
     headers,
     data: { baselines: "managed", branch: "main", missing: "new" },
   });
@@ -94,7 +94,7 @@ test("screenshots are reviewed in the diff viewer and approved into baselines", 
   // The first screenshot is new: the run passes and it waits for review.
   const first = await runSuite(page, org, spec("#1e3a8a"));
   expect(first.status).toBe("passed");
-  await open(page, `/${org}/suites/${first.id}`);
+  await open(page, `/${org}/default/suites/${first.id}`);
   await expect(page.getByText("1 screenshot needs review")).toBeVisible();
   await page.getByRole("link", { name: "Review screenshots" }).click();
   await expect(page.getByRole("heading", { name: "Visual review", level: 1 })).toBeVisible();
@@ -109,7 +109,7 @@ test("screenshots are reviewed in the diff viewer and approved into baselines", 
   // The banner changes colour: the comparison fails the test as changed.
   const changed = await runSuite(page, org, spec("#c2185b"));
   expect(changed.status).toBe("failed");
-  await open(page, `/${org}/suites/${changed.id}/visual`);
+  await open(page, `/${org}/default/suites/${changed.id}/visual`);
   await expect(page.getByText("1 screenshot needs review")).toBeVisible();
   await expect(list.getByRole("button", { name: /banner\.png/ })).toContainText("Changed");
   await expect(page.getByRole("group", { name: /^Baseline\./ })).toBeVisible();
@@ -148,6 +148,6 @@ test("screenshots are reviewed in the diff viewer and approved into baselines", 
   await expect(list.getByRole("button", { name: /banner\.png/ })).toContainText("Approved");
   const approved = await runSuite(page, org, spec("#c2185b"));
   expect(approved.status).toBe("passed");
-  await open(page, `/${org}/suites/${approved.id}`);
+  await open(page, `/${org}/default/suites/${approved.id}`);
   await expect(page.getByText("The screenshot matches its baseline")).toBeVisible();
 });

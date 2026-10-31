@@ -37,7 +37,10 @@ export default defineConfig(({ command }) => ({
         target: api,
         ws: true,
         rewrite: (path) =>
-          path.replace(/^\/sockets\/recordings\/([^/]+)\/([^/?]+)/, "/api/v1/orgs/$1/recordings/$2/socket"),
+          path.replace(
+            /^\/sockets\/recordings\/([^/]+)\/([^/]+)\/([^/?]+)/,
+            "/api/v1/orgs/$1/projects/$2/recordings/$3/socket",
+          ),
       },
       // A session's live view, and a cdp session's DevTools endpoint.
       "/sockets/sessions": {
@@ -45,9 +48,9 @@ export default defineConfig(({ command }) => ({
         ws: true,
         rewrite: (path) =>
           path.replace(
-            /^\/sockets\/sessions\/([^/]+)\/([^/?]+)(\/cdp)?/,
-            (_, org: string, id: string, cdp?: string) =>
-              `/api/v1/orgs/${org}/sessions/${id}/${cdp ? "cdp" : "socket"}`,
+            /^\/sockets\/sessions\/([^/]+)\/([^/]+)\/([^/?]+)(\/cdp)?/,
+            (_, org: string, project: string, id: string, cdp?: string) =>
+              `/api/v1/orgs/${org}/projects/${project}/sessions/${id}/${cdp ? "cdp" : "socket"}`,
           ),
       },
     },
@@ -68,9 +71,9 @@ export default defineConfig(({ command }) => ({
         ...proxied.map((route) => ({ route, handler: "./src/server/api-proxy.ts" })),
         ...(command === "build"
           ? [
-              { route: "/sockets/recordings/:org/:id", handler: "./src/server/session-socket.ts" },
-              { route: "/sockets/sessions/:org/:id", handler: "./src/server/session-socket.ts" },
-              { route: "/sockets/sessions/:org/:id/cdp", handler: "./src/server/session-socket.ts" },
+              { route: "/sockets/recordings/:org/:project/:id", handler: "./src/server/session-socket.ts" },
+              { route: "/sockets/sessions/:org/:project/:id", handler: "./src/server/session-socket.ts" },
+              { route: "/sockets/sessions/:org/:project/:id/cdp", handler: "./src/server/session-socket.ts" },
             ]
           : []),
       ],

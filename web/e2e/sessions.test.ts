@@ -11,16 +11,14 @@ test("a session is listed, watched, taken over, connected to and ended", async (
   // client that wants one asks again then.
   const base = `/api/v1/orgs/${org}`;
   const headers = { origin: new URL(page.url()).origin };
-  const [project] = (await (await page.request.get(`${base}/projects`)).json()) as { id: string }[];
   const locations = (await (await page.request.get(`${base}/locations`)).json()) as { id: string; slug: string }[];
   const local = locations.find((location) => location.slug === "local");
   const deadline = Date.now() + 60000;
   let id: string | undefined;
   while (!id) {
-    const response = await page.request.post(`${base}/sessions`, {
+    const response = await page.request.post(`${base}/projects/default/sessions`, {
       headers,
       data: {
-        projectId: project!.id,
         locationId: local!.id,
         kind: "cdp",
         url: target,
@@ -43,7 +41,7 @@ test("a session is listed, watched, taken over, connected to and ended", async (
   }
   expect(id).toBeTruthy();
 
-  await open(page, `/${org}/sessions`);
+  await open(page, `/${org}/default/sessions`);
   const row = page.getByRole("link", { name: "checkout agent" });
   await expect(row).toBeVisible();
   await row.click();
@@ -55,7 +53,7 @@ test("a session is listed, watched, taken over, connected to and ended", async (
   await expect(page.getByText("You are driving the page")).toBeVisible();
 
   await page.getByRole("button", { name: "Get a connect URL" }).click();
-  await expect(page.getByText(`/sockets/sessions/${org}/${id}/cdp?token=fcb_`)).toBeVisible();
+  await expect(page.getByText(`/sockets/sessions/${org}/default/${id}/cdp?token=fcb_`)).toBeVisible();
 
   await page.getByRole("button", { name: "End session" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "End session" }).click();

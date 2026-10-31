@@ -13,7 +13,7 @@ test("a tunnel is created, edited and rotated, and a check that uses it keeps it
   await dialog.getByLabel("Name").fill("Office");
   await dialog.getByLabel("Allowlist").fill("localhost:3000\nintranet");
   await dialog.getByRole("button", { name: "Create tunnel" }).click();
-  await expect(dialog.getByText("`intranet`: write it as host:ports")).toBeVisible();
+  await expect(dialog.getByText("intranet: write it as host:ports")).toBeVisible();
 
   await dialog.getByLabel("Allowlist").fill("localhost:3000\nIntranet.Example.COM:8000-8100,443");
   await dialog.getByRole("button", { name: "Create tunnel" }).click();
@@ -51,7 +51,7 @@ test("a tunnel is created, edited and rotated, and a check that uses it keeps it
   expect(next).toMatch(/^fct_/);
   expect(next).not.toBe(token);
 
-  await open(page, `/${org}/checks/new?kind=http`);
+  await open(page, `/${org}/default/checks/new?kind=http`);
   await page.getByLabel("Name").fill("Intranet health");
   await page.getByLabel("URL").fill("http://api.example.com:9000/health");
   // The sticky action bar covers the bottom of the viewport, where a scrolled-to control lands.

@@ -3,7 +3,7 @@ import { open, signUp } from "./support";
 
 test("a browser check is throttled to a slow network and CPU", async ({ page }) => {
   const org = await signUp(page, "Throttle");
-  await open(page, `/${org}/checks/new`);
+  await open(page, `/${org}/default/checks/new`);
   await page.getByRole("link", { name: /^Browser/ }).click();
   await page.getByLabel("Name").fill("Checkout on a phone");
   await page.getByRole("button", { name: /^Network/ }).click();
@@ -42,19 +42,18 @@ const HAR = JSON.stringify({
 test("a browser check keeps every context option it is given", async ({ page }) => {
   const org = await signUp(page, "Context");
   const headers = { origin: new URL(page.url()).origin };
-  const [project] = (await (await page.request.get(`/api/v1/orgs/${org}/projects`)).json()) as { id: string }[];
-  const file = await page.request.post(`/api/v1/orgs/${org}/browser-files`, {
+  const file = await page.request.post(`/api/v1/orgs/${org}/projects/default/browser-files`, {
     headers,
-    data: { projectId: project!.id, kind: "storage_state", name: "signed-in", content: STATE },
+    data: { kind: "storage_state", name: "signed-in", content: STATE },
   });
   expect(file.status()).toBe(201);
-  const archive = await page.request.post(`/api/v1/orgs/${org}/browser-files`, {
+  const archive = await page.request.post(`/api/v1/orgs/${org}/projects/default/browser-files`, {
     headers,
-    data: { projectId: project!.id, kind: "har", name: "shop.har", content: HAR },
+    data: { kind: "har", name: "shop.har", content: HAR },
   });
   expect(archive.status()).toBe(201);
 
-  await open(page, `/${org}/checks/new`);
+  await open(page, `/${org}/default/checks/new`);
   await page.getByRole("link", { name: /^Browser/ }).click();
   await page.getByLabel("Name").fill("Checkout in German");
   await page.getByRole("button", { name: "Firefox", exact: true }).click();
@@ -122,7 +121,7 @@ test("browser files are added, listed with the checks using them, and replaced",
   await dialog.getByLabel("Name").fill("broken.har");
   await dialog.getByLabel("Content").fill('{"log":{}}');
   await dialog.getByRole("button", { name: "Add file" }).click();
-  await expect(dialog.getByText(/a HAR archive has `log.entries`/i)).toBeVisible();
+  await expect(dialog.getByText(/a HAR archive has log.entries/i)).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
 
   await table.getByRole("button", { name: "Replace" }).click();

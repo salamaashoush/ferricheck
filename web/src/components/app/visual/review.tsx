@@ -206,6 +206,7 @@ function facts(item: VisualComparison): ReactNode[] {
  */
 export function VisualReview({
   org,
+  project,
   scope,
   title,
   meta,
@@ -217,6 +218,7 @@ export function VisualReview({
   emptyDescription,
 }: {
   org: string;
+  project: string;
   scope: VisualScope;
   title: string;
   meta: ReactNode[];
@@ -227,7 +229,7 @@ export function VisualReview({
   onSearch: (next: Partial<ReviewSearch>) => void;
   emptyDescription: ReactNode;
 }) {
-  const query = useQuery(visualComparisonsQuery(org, scope));
+  const query = useQuery(visualComparisonsQuery(org, project, scope));
   const data = query.data;
   const items = data?.items ?? [];
   const managed = items.some((item) => item.managed);
@@ -238,7 +240,7 @@ export function VisualReview({
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [shortcuts, setShortcuts] = useState(false);
   const imageUrl = (kind: "actual" | "expected" | "diff") =>
-    current ? `/api/v1/orgs/${org}/visual/comparisons/${current.id}/images/${kind}` : "";
+    current ? `/api/v1/orgs/${org}/projects/${project}/visual/comparisons/${current.id}/images/${kind}` : "";
   const size = useNaturalSize(
     current?.width,
     current?.height,
@@ -250,8 +252,8 @@ export function VisualReview({
   const decide = useAction(
     (input: { ids: string[]; decision: "approve" | "reject" }) =>
       unwrap(
-        api.POST("/api/v1/orgs/{org}/visual/review", {
-          params: { path: { org } },
+        api.POST("/api/v1/orgs/{org}/projects/{project}/visual/review", {
+          params: { path: { org, project } },
           body: { comparisons: input.ids, decision: input.decision },
         }),
       ),

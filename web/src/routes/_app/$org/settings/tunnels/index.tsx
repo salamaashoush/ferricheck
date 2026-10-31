@@ -33,8 +33,8 @@ export const Route = createFileRoute("/_app/$org/settings/tunnels/")({
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
       context.queryClient.ensureQueryData(orgQuery(params.org)),
     ]);
-    const project = projects.find((p) => p.id === deps.project) ?? projects[0];
-    if (project) await context.queryClient.ensureQueryData(tunnelsQuery(params.org, project.id, deps.ended));
+    const project = projects.find((p) => p.slug === deps.project) ?? projects[0];
+    if (project) await context.queryClient.ensureQueryData(tunnelsQuery(params.org, project.slug, deps.ended));
   },
   head: () => ({ meta: [{ title: "Tunnels · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
@@ -85,12 +85,12 @@ type NewTunnel = { name: string; allowlist: string };
 
 function NewTunnelDialog({
   org,
-  projectId,
+  project,
   open,
   onOpenChange,
 }: {
   org: string;
-  projectId: string;
+  project: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -105,9 +105,9 @@ function NewTunnelDialog({
     },
     onSubmit: async ({ value }) => {
       const made = await unwrap(
-        api.POST("/api/v1/orgs/{org}/tunnels", {
-          params: { path: { org } },
-          body: { projectId, name: value.name.trim(), allowlist: allowlistOf(value.allowlist) },
+        api.POST("/api/v1/orgs/{org}/projects/{project}/tunnels", {
+          params: { path: { org, project } },
+          body: { name: value.name.trim(), allowlist: allowlistOf(value.allowlist) },
         }),
       );
       await queryClient.invalidateQueries({ queryKey: keys.tunnels(org) });
@@ -169,10 +169,10 @@ function Tunnels() {
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const project = projects.find((p) => p.id === search.project) ?? projects[0];
-  const projectId = project?.id ?? "";
+  const project = projects.find((p) => p.slug === search.project) ?? projects[0];
+  const slug = project?.slug ?? "";
   const ended = search.ended ?? false;
-  const tunnels = useQuery({ ...tunnelsQuery(org, projectId, ended), enabled: Boolean(projectId) });
+  const tunnels = useQuery({ ...tunnelsQuery(org, slug, ended), enabled: Boolean(slug) });
   const admin = project?.can.includes("tunnels.edit") ?? false;
   const [creating, setCreating] = useCreateDialog();
   const own = tunnels.data?.filter((tunnel) => !tunnel.ephemeral);
@@ -185,15 +185,15 @@ function Tunnels() {
         actions={
           projects.length > 1 && (
             <Select
-              value={projectId}
-              onValueChange={(id) => void navigate({ search: (prev) => ({ ...prev, project: id }), replace: true })}
+              value={slug}
+              onValueChange={(next) => void navigate({ search: (prev) => ({ ...prev, project: next }), replace: true })}
             >
               <SelectTrigger aria-label="Project" className="w-48">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {projects.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
+                  <SelectItem key={p.id} value={p.slug}>
                     {p.name}
                   </SelectItem>
                 ))}
@@ -278,7 +278,7 @@ function Tunnels() {
         }
       />
 
-      {admin && <NewTunnelDialog org={org} projectId={projectId} open={creating} onOpenChange={setCreating} />}
+      {admin && <NewTunnelDialog org={org} project={slug} open={creating} onOpenChange={setCreating} />}
     </>
   );
 }
