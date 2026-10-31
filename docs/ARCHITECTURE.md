@@ -1137,6 +1137,23 @@ a script can be written against `office-network` rather than a UUID. A
 deleted location frees its slug for a new one while its ID stays its own,
 which is why the web app's links, which outlive both, keep the ID.
 
+A private location runs the work of every project or of chosen ones
+(`locations.all_projects`, `location_projects`), and `location_grants(location,
+project)` in SQL is the one test of it. Every job carries its `project_id`,
+so the claim asks it of each due job with an index rather than working
+the project out from the check, suite run, session or draft behind it: a
+runner is offered nothing of a project its location does not run, and the
+scheduler's sweep settles such work as not run after 30 seconds, naming
+the location and the project. Requests are refused earlier, in
+`refuse_unusable`, which every path that names a location calls (checks,
+tests, Run now, batches, suite runs, sessions, drafts, deploys) and which
+says unknown, not granted or paused. A check's locations are written after
+taking them `FOR SHARE`, and a grant changes under `FOR UPDATE` on its
+location, so a narrowing either waits for a check being saved there or
+sees it and refuses with `409`. A check moving to another project takes
+its jobs with it through the `ON UPDATE CASCADE` foreign key to `(project_id,
+check_id)`.
+
 A private location can hold TLS defaults: a CA bundle and a client
 certificate and key, each usually a secret reference. When a runner takes a
 job, the location's values fill in whatever the check's own `tls` leaves

@@ -134,6 +134,19 @@ control plane, over HTTPS, so nothing needs to be opened inbound.
    `ferricheck_runner_browser_info` with the versions as labels. Like the
    control plane's, these are unauthenticated; keep the port off the
    internet.
+6. Keep it to the projects that belong there. A location inside a
+   production network should not run every team's code, so its Settings
+   tab has Projects: every project (the default), or chosen ones. A
+   project left out does not list the location, its checks, tests, suite
+   runs, sessions and deploys naming it are refused with the location's
+   name, and the location's runners are never offered its work, even work
+   queued there some other way, which is settled as not run after 30
+   seconds with why. Leaving out a project whose checks run there is
+   refused with `409`, naming each project and its checks there; once it
+   goes through, that project's work waiting or running there is called
+   off. A deleted project keeps its place in the grant until it is purged,
+   so a restore within 30 days brings it back as it was. Shared locations
+   run every project's work.
 
 ## Runners, slots and the queue
 
@@ -496,6 +509,8 @@ role is admin, and prints a table, or `--output json` for scripts:
 
 ```bash
 ferricheck locations list
+ferricheck locations projects office --project payments --project storefront
+ferricheck locations projects office --all
 ferricheck locations keys list office
 ferricheck locations keys create office --name k8s --label subnet:a
 ferricheck locations keys revoke office k8s --disconnect
@@ -507,7 +522,9 @@ ferricheck runners remove 0192a3b4-0000-7000-8000-000000000000
 ```
 
 `locations list` shows each location's ID, status, runners online of
-total and the versions they run. `keys create` prints the key once. A
+total, the versions they run and the projects it runs. `locations
+projects` shows a location's projects, or with `--all` or `--project`
+sets them. `keys create` prints the key once. A
 runner is named by its id or its name; `--location` narrows a name that
 two locations share.
 
@@ -1735,8 +1752,8 @@ skills > FERRICHECK.md` gives a coding agent the context in a repository.
 
 ## API keys and scopes
 
-A key holds either a role or a list of scopes, and can be limited to some
-projects. Scopes:
+A key holds an organization role, project memberships, or scopes, which
+narrow whatever its role reaches (Project access). Scopes:
 
 - `checks:read`: projects, checks, runs, stats, reports, jobs, drafts,
   locations, environments, variables and secret names.
@@ -1773,14 +1790,39 @@ short-lived token instead of a key; see Running from CI without an API key.
 
 ## Project access
 
-An admin can limit a member or viewer to some projects, with a role in
-each, from the members page (`PUT /api/v1/orgs/{org}/members/{user}/projects`).
-They then see and change checks, runs, incidents, drafts, tests, secrets,
-variables and environments in those projects only; anything else answers
-404. Variables and secrets of a project and its environments are its
-admins' to change. They can read
-organization-wide settings (locations, channels, maintenance windows) and
-change none of them. Admins and owners always reach every project.
+Every principal (a person's membership, an identity-provider group, an
+API key) has an organization role, owner, admin, member, viewer or guest,
+and any number of project memberships, each admin, member or viewer. Its
+role in a project is the highest of:
+
+1. admin, when its organization role is owner or admin;
+2. the project's default access (none, viewer, member or admin), capped by
+   its organization role: a viewer gets viewer at most, a guest nothing;
+3. each membership it holds itself or through a group.
+
+- A private project has default access none, so only owners, admins and
+  its members reach it; a guest reaches only the projects it holds
+  memberships in. Anything in a project the caller does not reach answers
+  404, read or written.
+- Project admins change the project's settings, access, values,
+  environments, browser files, tunnels, CI trust, routes and windows, and
+  archive or delete it. Members work with its checks, suites, sessions,
+  drafts and incidents and review its screenshots. Viewers read.
+- Memberships are set on a project's Access page or with `PUT
+  /api/v1/orgs/{org}/projects/{project}/members` naming one of `userId`,
+  `groupName` or `keyId` and a `role`. Invitations and new keys can carry
+  them. A group's memberships apply to whoever the identity provider last
+  reported in it.
+- A key with a role holds the scopes of the most it holds anywhere; a key
+  with scopes is narrowed to them wherever its role reaches. A CI token
+  exchanged under a trust policy is a guest holding the policy's project.
+- Organization-wide settings that project work refers to (locations,
+  members, channel names, the organization's routes and windows) are
+  readable by guests, who change none of them.
+- A private location can be kept to chosen projects (Private locations
+  inside a company network, step 6); `GET
+  /api/v1/orgs/{org}/projects/{project}/locations` answers the ones a
+  project may use.
 
 ## Two-factor authentication
 

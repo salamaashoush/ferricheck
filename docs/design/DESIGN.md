@@ -755,11 +755,18 @@ Owners manage owners and billing; …                  (type-prose)
   linking to where they change ("Read-only here. Change them in
   organization settings."). The two never share one table: an inherited
   row with an edit menu would offer what the API refuses.
-- **Managed by deploy**: a route or window a deploy file declares carries
-  an outline Badge "Managed by deploy" beside its name, the key in its
-  tooltip; its editor, like a deployed check's, opens with a `warn`
-  InlineAlert naming the key and saying the next deploy replaces what is
-  changed here.
+- **Managed by deploy**: a check, route or window a deploy file declares
+  carries an outline Badge "Managed by deploy" beside its name in every
+  list, the key in its tooltip (`DeployBadge`); its editor opens with a
+  `warn` InlineAlert naming the key and saying the next deploy replaces
+  what is changed here.
+- **Limited to chosen ones**: a setting that is every project by default
+  or chosen projects (a location's Projects) is two RadioCards, the second
+  revealing a bordered checkbox list of the organization's projects with
+  what each has at stake beside it ("2 checks here"). Lists show the
+  default in muted text ("Every project") and a limited one by name beside
+  a `Lock` icon, so the exceptions are what stands out; a project's own
+  read-only view says whether it was chosen alone or with others.
 - Instructions and snippets (connecting an agent, running a tunnel) are a
   card with CodeBlocks and no footer action.
 - A danger card (`tone="danger"`) is last: red border, tinted footer, the

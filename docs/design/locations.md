@@ -14,7 +14,8 @@ product design the two serve.
   pick locations. The **slug** (shown as "ID") is its identity in the CLI,
   `deploy` files and the API, and it never changes: it is chosen at
   creation and renaming the location leaves it alone. Locations are
-  organization-wide, not scoped to projects.
+  organization objects, managed by its admins; a private one runs the
+  work of every project or of the projects chosen for it (Projects, below).
 - **Runner.** One `ferricheck runner` process at a location. It connects
   out over HTTPS, says what it can do on every claim and heartbeat (job
   kinds, browsers, slots, labels, isolation) and takes work. Runners appear
@@ -59,6 +60,42 @@ so refused work) is the same badge in red. An
 offline location is red only when checks run there or its offline alert
 is on (`attention` in the API); a location that never connected turns red
 once the never-connected alert has gone out. Unused locations stay calm.
+
+## Projects a location runs
+
+A private location is infrastructure inside someone's network, and one
+inside a production network should not run every project's code. So it
+has a **Projects** setting: every project (the default), or chosen
+projects. A shared location always runs every project's work.
+
+- A project left out does not see the location in its check form, test
+  panel, recordings, drafts or project settings, and the server refuses it
+  wherever work names a location: a check created, edited or deployed, a
+  test, Run now at that location, a batch, a suite run, a session or a
+  draft, each with the location's name ("Card vault is not granted to
+  Web"). A suite run that names no location picks only among the ones its
+  project may use.
+- The claim never offers a runner work of a project its location does not
+  run, whatever queued it there. Such work is settled as not run after the
+  same 30 seconds as work no runner can run, with why, so a row that
+  slipped past the API shows rather than waits.
+- **Narrowing** the grant while checks of a project it would leave out run
+  there is refused with `409`, naming each project and its count of checks
+  there, the way deleting a location in use is refused. Locations are
+  never taken off checks silently. Once it goes through, the left-out
+  projects' work queued, offered or running there is called off, since the
+  grant says this network no longer runs their code.
+- **Moving checks** into a project the location does not run is refused in
+  the move's plan, naming the location; the dry run says so.
+- **A deleted project** keeps its row in the grant while it can be
+  restored, out of every list meanwhile; a restore brings back the grant
+  it had. Setting the grant while it is deleted changes only the live
+  projects' rows. A project deleted while the location ran every project
+  has no row, so limiting the location then leaves it out on restore, and
+  is refused while its checks would come back to the location. The purge
+  takes the row with the project.
+- A grant may name no project, for a location being set up before anyone
+  runs there.
 
 ## What a location does when paused or deleted
 
@@ -150,13 +187,15 @@ Settings
 
 - **Locations.** One line above the cards for any location that stopped
   running checks. Then Private locations (yours, with New location) and
-  Shared locations, each a bare table: status, name, ID, region, runners
-  online, checks, queued. Over eight private locations, a search and a
+  Shared locations, each a bare table: status, name, ID, region, the
+  projects it runs (Every project, or the chosen ones beside a lock),
+  runners online, checks, queued. Over eight private locations, a search and a
   status filter appear, kept in the URL. New location is a dialog (name,
   ID prefilled from the name, region, the sandbox switch) that lands on
   Add a runner.
 - **A location** is a detail page (DESIGN.md). Above its tabs: the header
-  (status, ID with copy, region, checks, isolation, and Add a runner), the
+  (status, ID with copy, region, checks, isolation, "Limited to" its
+  projects when it is, and Add a runner), the
   one condition worth a line (paused, offline, never connected, outdated
   runners, or work no runner here can run) and four numbers; a location
   with no runner shows one empty state in place of the numbers. Tabs:
@@ -169,7 +208,10 @@ Settings
   with it" checked); Queue (the waiting work by what it needs);
   Scaling (the autoscaler signal with its URL for KEDA, and the warm floor
   with its time zone and windows); Settings (name and region with the ID
-  read-only, isolation, concurrency, the offline alert and TLS defaults).
+  read-only, Projects as two radio cards, Every project and Chosen
+  projects, the second listing the organization's projects to tick with
+  each one's checks here, then isolation, concurrency, the offline alert
+  and TLS defaults).
   With a cap, the Running number reads "N of cap", the condition line says
   when the cap is reached with work waiting, and Queue marks that work as
   held by the cap. With a minimum runner version, the header names it and
@@ -197,8 +239,8 @@ Settings
   `runner.updated` event with a poll behind it. The image comes from
   `FERRICHECK_RUNNER_IMAGE` on the control plane and the job image from its
   `FERRICHECK_SANDBOX_IMAGE`.
-- **The check form's picker** lists your private locations, then shared
-  ones, each with its status, and says under it when a picked location is
+- **The check form's picker** lists the private locations its project may
+  use, then shared ones, each with its status, and says under it when a picked location is
   paused, has no runner online, or has no runner carrying every label the
   check's Runner labels field asks for. It is help text, never a refusal:
   a runner may join later.
@@ -214,6 +256,9 @@ Under `/api/v1/orgs/{org}`:
   `POST /locations`, `PATCH /locations/{id}` (`paused` added), `DELETE
   /locations/{id}`.
 - `GET /locations/{id}/checks`, `/queue`, `/signals`, `/install`.
+- `GET` and `PUT /locations/{id}/grant` (`{ allProjects, projects }`,
+  projects by slug or id), and `GET /projects/{project}/locations`, the
+  locations a project may use.
 - `GET /locations/{id}/runners` (`?revoked=true` adds the last 30 days'
   removed ones), and `POST /locations/{id}/runners`, deprecated: it makes a
   runner with an `fcr_` token of its own.
@@ -244,7 +289,9 @@ its jobs and exits instead of retrying.
 `locationId`, `hostname`, `registered`, `keyId`, `keyName`, `connectedAt`,
 `pausedAt`, `drainAt` and `revokedAt`. Later, `Location` gained
 `maxRunning`, `running`, `runnerLabels` (each distinct set its runners
-carry), `unsupportedRunners` and `minRunnerVersion`; `Runner`
+carry), `unsupportedRunners`, `minRunnerVersion` and `grant`
+(`allProjects`, the chosen `projects` the caller reaches, and
+`hiddenProjects` counting the rest); `Runner`
 `versionStatus` (`current`, `outdated`, `unsupported`); a queue row
 `capped`. All additive. Deleting a location
 changed meaning: it is soft and refused while a check runs only there,
@@ -272,10 +319,13 @@ GitLab, Buildkite and Sauce Connect (researched October 2026):
 - Deleting a location stops its runners and refuses while checks depend
   on it, rather than leaving job managers running (New Relic's gap).
 
-Not taken: per-location access by project (GitHub runner groups, Datadog
-viewer and editor), one-job ephemeral runners with a controller (the
-sandbox gives per-job isolation), source CIDR allowlists on keys, and
-dropping work silently at capacity (ours records "not run").
+- Runners limited to chosen repositories or projects (GitHub runner
+  groups, GitLab project runners), taken as a location's Projects.
+
+Not taken: viewer and editor roles per location (Datadog), since
+locations stay the organization admins'; one-job ephemeral runners with a
+controller (the sandbox gives per-job isolation); source CIDR allowlists
+on keys; and dropping work silently at capacity (ours records "not run").
 
 ## Routing, limits and versions
 
@@ -295,7 +345,8 @@ dropping work silently at capacity (ours records "not run").
   register and claim and read Unsupported, and the outdated alert says
   they take no work. A refused runner at a private location stops its
   owner's monitoring, which is why it is the operator's choice.
-- **The CLI.** `ferricheck locations list`, `ferricheck locations keys
+- **The CLI.** `ferricheck locations list`, `ferricheck locations projects
+  <location> [--all | --project ...]`, `ferricheck locations keys
   list|create|revoke <location>` and `ferricheck runners
   list|pause|resume|drain|remove`, on the same API, with the CLI's usual
   `--output json`.

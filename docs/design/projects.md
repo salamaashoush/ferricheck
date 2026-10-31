@@ -6,7 +6,8 @@ and what each screen shows of it. `DESIGN.md` holds the components;
 document is the product design the two serve, built in five phases: the
 access model, the project in the path, projects as the navigation, the
 project's lifecycle, and what a project inherits from the organization
-with the aggregates across projects.
+with the aggregates across projects; and then private locations granted to
+projects.
 
 ## What a project is
 
@@ -30,7 +31,7 @@ public face.
 | Organization values | Organization | Shared defaults every project reads; a project value of the same name wins. |
 | Alert channels, escalation policies | Organization | Destinations holding credentials, and people's on-call. |
 | Status pages, reports | Organization | A public page and an SLA report often span products. |
-| Locations and runners | Organization | Infrastructure run once for every project. |
+| Locations and runners | Organization | Infrastructure run once for every project; a private location runs every project's work or the chosen projects'. |
 | Members, invitations, SSO, SCIM, groups, API keys | Organization | People and machines join the organization; project memberships say what they reach. |
 | Usage, billing, retention, audit | Organization | One contract; every audit entry names its project. |
 
@@ -163,7 +164,11 @@ own that takes over the sidebar (DESIGN.md, Settings swap):
 - **Environments**: each environment and its values.
 - **Variables and secrets**: the project's values, then the organization's
   shared values read-only, "Overridden here" on a name the project sets.
-- **Browser files**, **Tunnels** and **CI** (trust policies).
+- **Browser files**, **Locations**, **Tunnels** and **CI** (trust
+  policies). Locations lists, read-only, the private locations that run
+  the project's work and the shared ones, each linked to its page, a
+  limited one saying whether it was chosen for this project alone or with
+  others.
 - **Routes**: the project's alert routes (every check, its checks with a
   tag, or one check), changed by its admins, then "From Acme": the
   organization's routes, which cover every project, read-only and linked to
@@ -249,6 +254,8 @@ Checks
 - **Renamed**: a path naming a slug the project had before redirects to
   the same page under its slug now. Slug on General lists the previous
   slugs with when each was replaced and Release.
+- **Deploy-managed checks** carry the "Managed by deploy" badge beside
+  their name in every list of checks, as routes and windows do.
 - **Moving checks**: "Move…" in the checks list's selection bar and "Move
   to project…" in a check's menu open one FormDialog: the target (projects
   where the caller holds `checks.edit`), each environment the checks run
@@ -401,6 +408,11 @@ other paths to them and no `projectId` in a body or query string.
   organization-wide maintenance windows, usage, billing, data, audit.
   `GET /overview` and `GET /incidents` (the inbox) take `?project=` to
   narrow to one project; `GET /reports/sla` takes it too.
+- `GET /projects/{project}/locations` answers the locations the project may
+  use (the shared ones, and the organization's that run every project or
+  were granted to it). A location's grant is the organization's:
+  `GET|PUT /orgs/{org}/locations/{id}/grant`, for its admins
+  (`locations.manage`), and `grant` on every location.
 - `GET /orgs/{org}/resolve?kind=&id=` answers an object's `projectId` and
   `projectSlug` (kinds: check, run, incident, suite_run, test, session,
   recording, draft, tunnel), 404 for one the caller does not reach. The
@@ -594,6 +606,19 @@ other paths to them and no `projectId` in a body or query string.
   the unique slug on `projects`, so a deleted project keeps the slug it
   comes back under.
 
+- Migration 0043 adds a location's grant: `locations.all_projects`
+  (true for a shared one, by a check constraint) and `location_projects
+  (location_id, org_id, project_id)`, whose foreign keys keep the location
+  and the project in one organization and go with either; and the
+  function `location_grants(location, project)`, the one definition the
+  claim, the sweep and every list use. It also gives `jobs` a
+  `project_id`, from the check, suite run, session, draft or payload that
+  carried it before (a test older than projects naming none went to the
+  organization's first project), with foreign keys to the project and,
+  `ON UPDATE CASCADE`, to `(project_id, check_id)` of the check, so a
+  check's jobs follow it to another project; `job_project()` and the
+  payload's `projectId` are gone.
+
 ## Lifecycle
 
 - **Archive** pauses every enabled check, marking it
@@ -622,8 +647,8 @@ other paths to them and no `projectId` in a body or query string.
   fails keeps the project for the next pass. Shipped files and screenshots
   are the organization's by digest and go once nothing names them.
 - **Move** validates each check against the target: a deploy key, a
-  browser file the target lacks, or a tunnel with none named in the
-  target refuses it; an environment with no match, values the target
+  browser file the target lacks, a location that does not run the
+  target's work, or a tunnel with none named in the target refuses it; an environment with no match, values the target
   does not define, and maintenance windows of this project naming it are
   warnings. It moves the check with its incidents, tests, baselines and
   comparisons (runs, stats and status page components hang off the check)
@@ -773,6 +798,36 @@ Left open for inheritance and the aggregates, and decided in phase 5:
 - **The old-slug warning reaches agents** as a last text block in the
   tool's answer, so the structured result keeps its schema.
 
+Left open for granting locations, and decided after phase 5:
+
+- **The grant is rows, and every project a column**, as maintenance
+  windows' checks are, so a location whose chosen projects were all purged
+  covers none rather than all. An empty choice is allowed: a location set
+  up before anyone runs there.
+- **A deleted project keeps its grant row** until the purge, ignored by
+  every list and check meanwhile, and a grant set while it is deleted
+  changes only live projects' rows, since whoever set it was not shown
+  the project. A restore therefore brings back the grant it had. One
+  deleted while the location ran every project has no row: limiting the
+  location leaves it out on restore, and is refused while its checks would
+  come back to it, since nothing may take their location away silently.
+- **Narrowing calls off the left-out projects' work**, queued and running:
+  the grant is a statement about whose code a network runs, and their
+  checks are already off it.
+- **A job carries its project** as a column. The claim asks of every due
+  job whether its location runs its project, which a function joining five
+  tables per row would make the most expensive part of the claim, and the
+  derivations it replaces were spread over seven queries.
+- **The claim filters, and a sweep settles.** A job a grant forbids is
+  never offered and is settled as not run with the reason, so a row
+  written past the API (or a check edited at the same moment as a narrowed
+  grant) is visible instead of waiting for its deadline. Check writes hold
+  their locations `FOR SHARE` and the grant change holds the location `FOR
+  UPDATE`, so either sees the other.
+- **A slug resolves before the grant applies**: an organization's location
+  shadows a shared one of the same slug for every project, and a project
+  it does not run is refused it rather than quietly given the shared one.
+
 ## Phases
 
 1. **The access model** (built): the rule, `project_members`, guests,
@@ -794,3 +849,8 @@ Left open for inheritance and the aggregates, and decided in phase 5:
    with inherited organization ones, the incidents inbox with its project
    facet, report facets, the audit log per project, `[alerts]` and
    `[[maintenance]]` in the deploy file, and the CLI and MCP for them.
+6. **Locations granted to projects** (built): a location's Projects
+   setting, its enforcement wherever work picks a location and in the
+   claim, a project's Locations in its settings, `ferricheck locations
+   projects`, the grant on MCP's `list_locations`, and the deploy badge in
+   lists of checks.

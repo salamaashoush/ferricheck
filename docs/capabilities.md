@@ -158,6 +158,7 @@ plan's size; the run says which file was not kept and why.
 | A check only runners with labels take | Check form, Schedule, Runner labels; `runnerLabels` in a deploy file; the MCP tools `create_check`, `update_check` (`runner_labels`) and `get_check` | `runnerLabels` on the check | `e2e.rs` `a_check_requiring_a_label_runs_only_on_the_runner_carrying_it`, `locations.rs` `checks_require_runner_labels_and_their_jobs_carry_them`, `api.rs` `agents_reach_checks_over_mcp`, `web/e2e/locations.test.ts` |
 | At most N jobs at once at a location | Location, Settings, Concurrency | `maxRunning` on the location | `locations.rs` `the_cap_holds_exactly_with_serial_claims`, `the_cap_holds_within_one_batch_under_concurrent_claims`, `web/e2e/locations.test.ts` |
 | Refusing runners older than a version | `FERRICHECK_MIN_RUNNER_VERSION` on the control plane | `426` on register and claim; `versionStatus` on a runner | `locations.rs` `runners_older_than_the_minimum_are_refused_with_426`, `e2e.rs` `a_runner_older_than_the_minimum_stops_instead_of_retrying` |
+| A private location kept to chosen projects | Location, Settings, Projects; project settings, Locations; `ferricheck locations projects`; the MCP tool `list_locations` (`grant`, `project`) | `GET\|PUT .../locations/{id}/grant`, `GET .../projects/{project}/locations` | `grants.rs` `a_project_a_location_does_not_run_is_refused_it_wherever_work_picks_one`, `a_runner_at_a_limited_location_is_never_handed_another_projects_work`, `narrowing_a_grant_is_refused_while_checks_of_projects_left_out_use_it`, `a_move_into_a_project_a_location_does_not_run_is_refused_in_the_dry_run`, `a_deleted_projects_grant_waits_for_its_restore`, `web/e2e/location-grants.test.ts` |
 | Locations, keys and runners from a terminal | `ferricheck locations`, `ferricheck runners` | the same routes | `crates/ferricheck/tests/locations.rs` |
 | Nothing of an archived project | Project settings, General, Archive; `ferricheck projects archive` | `POST .../projects/{project}/archive` | `e2e.rs` `an_archived_projects_checks_do_not_run`, `projects.rs` `archive_pauses_exactly_the_enabled_checks_and_unarchive_restores_them` |
 
@@ -171,7 +172,10 @@ check form says when no runner at a chosen location carries them, and
 such runs are recorded as not run 30 seconds after they fall due. The
 cap counts the jobs a location's runners hold, offered or running, and is
 read without locking the location, so two runners asking at once may pass
-it by one claim's batch.
+it by one claim's batch. A location limited to chosen projects is offered
+to no other project, and work of another project that reaches its queue
+regardless is never claimed and is recorded as not run after the same 30
+seconds.
 
 ## Who hears about a run
 
