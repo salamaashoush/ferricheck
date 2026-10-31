@@ -218,13 +218,7 @@ pub(crate) async fn check_window(state: &AppState, owner: Owner<'_>, input: &Win
   }
   let tags = normalize_tags(&input.tags)?;
   let timezone = input.timezone.as_deref().map_or("UTC", str::trim).to_owned();
-  let known = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1) AS "known!""#,
-    timezone
-  )
-  .fetch_one(&state.db)
-  .await?;
-  if !known {
+  if !crate::api::types::known_time_zone(&state.db, &timezone).await? {
     return Err(ApiError::invalid("timezone", format!("unknown time zone {timezone}")));
   }
   let mut checks = input.check_ids.clone();

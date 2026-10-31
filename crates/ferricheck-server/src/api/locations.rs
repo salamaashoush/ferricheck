@@ -235,13 +235,7 @@ fn minutes(text: &str) -> Option<u32> {
 }
 
 async fn valid_schedule(state: &AppState, schedule: &MinimumSchedule) -> ApiResult<()> {
-  let known = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1) AS "e!""#,
-    schedule.timezone
-  )
-  .fetch_one(&state.db)
-  .await?;
-  if !known {
+  if !crate::api::types::known_time_zone(&state.db, &schedule.timezone).await? {
     return Err(ApiError::invalid(
       "minimumSchedule.timezone",
       "an IANA time zone such as Europe/Berlin or UTC",

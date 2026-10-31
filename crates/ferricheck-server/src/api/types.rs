@@ -133,6 +133,17 @@ pub fn slugify(text: &str) -> String {
     .to_owned()
 }
 
+/// Whether Postgres knows `zone` as a time zone, which is what every query
+/// converting times with it needs.
+pub async fn known_time_zone(db: &sqlx::PgPool, zone: &str) -> sqlx::Result<bool> {
+  sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1) AS "known!""#,
+    zone
+  )
+  .fetch_one(db)
+  .await
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

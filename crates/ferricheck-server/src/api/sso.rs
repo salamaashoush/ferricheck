@@ -21,10 +21,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
 use ferricheck_core::Role;
-use hickory_resolver::config::{NameServerConfig, ResolverConfig};
-use hickory_resolver::net::runtime::TokioRuntimeProvider;
 use hickory_resolver::proto::rr::{RData, RecordType};
-use hickory_resolver::{Resolver, TokioResolver};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -421,56 +418,24 @@ async fn verify_domain(
   Ok(Json(row.into()))
 }
 
-/// TXT records at `name`, from the configured nameserver or the system's.
-/// A DNS query reaches only the resolver, never the domain's own hosts, so
-/// it needs none of the egress client's address checks.
+/// TXT records at `name`.
 async fn txt_records(state: &AppState, name: &str) -> Result<Vec<String>, String> {
-  let resolver: TokioResolver = match &state.config.dns_resolver {
-    None => TokioResolver::builder_tokio()
-      .and_then(hickory_resolver::ResolverBuilder::build)
-      .map_err(|e| e.to_string())?,
-    Some(server) => {
-      let address =
-        ferricheck_core::net::nameserver(server).ok_or_else(|| format!("{server} is not a nameserver address"))?;
-      let mut nameserver = NameServerConfig::udp_and_tcp(address.ip());
-      for connection in &mut nameserver.connections {
-        connection.port = address.port();
-      }
-      Resolver::builder_with_config(
-        ResolverConfig::from_parts(None, Vec::new(), vec![nameserver]),
-        TokioRuntimeProvider::default(),
-      )
-      .build()
-      .map_err(|e| e.to_string())?
-    },
-  };
-  let query = format!("{}.", name.trim_end_matches('.'));
-  match tokio::time::timeout(
-    std::time::Duration::from_secs(10),
-    resolver.lookup(query, RecordType::TXT),
+  Ok(
+    crate::dns::records(state, name, RecordType::TXT)
+      .await?
+      .into_iter()
+      .filter_map(|data| match data {
+        RData::TXT(txt) => Some(
+          txt
+            .txt_data
+            .iter()
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect::<String>(),
+        ),
+        _ => None,
+      })
+      .collect(),
   )
-  .await
-  {
-    Ok(Ok(lookup)) => Ok(
-      lookup
-        .answers()
-        .iter()
-        .filter_map(|record| match &record.data {
-          RData::TXT(txt) => Some(
-            txt
-              .txt_data
-              .iter()
-              .map(|part| String::from_utf8_lossy(part).into_owned())
-              .collect::<String>(),
-          ),
-          _ => None,
-        })
-        .collect(),
-    ),
-    Ok(Err(error)) if error.is_no_records_found() => Ok(Vec::new()),
-    Ok(Err(error)) => Err(error.to_string()),
-    Err(_) => Err("no answer within 10 seconds".to_owned()),
-  }
 }
 
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/domains/{id}", tag = "sso",

@@ -6,6 +6,7 @@ pub mod api;
 pub mod auth;
 pub mod config;
 pub mod crypto;
+pub mod dns;
 pub mod egress;
 pub mod engine;
 pub mod error;
