@@ -7,7 +7,7 @@ type Project = { id: string; name: string; slug: string };
 /** The control plane refuses a cookie write without the web app's origin. */
 const origin = (page: Page) => ({ origin: new URL(page.url()).origin });
 
-async function post<T>(page: Page, path: string, data: unknown): Promise<T> {
+async function post<T>(page: Page, path: string, data: object): Promise<T> {
   const created = await page.request.post(path, { headers: origin(page), data });
   expect(created.status()).toBe(201);
   return (await created.json()) as T;
