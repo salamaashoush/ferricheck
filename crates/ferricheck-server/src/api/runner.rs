@@ -9,6 +9,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use chrono::{DateTime, Utc};
 use ferricheck_core::capture::{CaptureDirective, CaptureMode, CaptureState, Keep};
 use ferricheck_core::protocol::{
   Artifact, ArtifactUpload, Capabilities, CheckSpec, ClaimRequest, ClaimResponse, EnvVar, HeartbeatRequest,
@@ -139,6 +140,10 @@ pub struct RunnerAuth {
   /// Paused or draining when it called: a claim is answered at once, with
   /// nothing.
   pub idle: bool,
+  /// When the call was let in, by the database's clock. A goodbye recorded
+  /// after it came from a later call, so this one may not undo it; `None`
+  /// for the runner registering, which always starts afresh.
+  pub admitted_at: Option<DateTime<Utc>>,
 }
 
 fn bearer(parts: &Parts) -> ApiResult<&str> {
@@ -194,7 +199,8 @@ impl FromRequestParts<AppState> for RunnerAuth {
                   l.deleted_at IS NOT NULL AS "location_deleted!", r.revoked_at IS NOT NULL AS "removed!",
                   coalesce(k.revoked_at <= r.revoked_at, false) AS "key_revoked!",
                   (r.session_hash = $1 AND r.session_expires_at > now())
-                    OR (r.previous_session_hash = $1 AND r.previous_session_expires_at > now()) AS "live!"
+                    OR (r.previous_session_hash = $1 AND r.previous_session_expires_at > now()) AS "live!",
+                  now() AS "admitted_at!"
            FROM runners r JOIN locations l ON l.id = r.location_id
            LEFT JOIN location_keys k ON k.id = r.key_id
            WHERE r.session_hash = $1 OR r.previous_session_hash = $1"#,
@@ -212,12 +218,14 @@ impl FromRequestParts<AppState> for RunnerAuth {
           r.removed,
           r.key_revoked,
           r.live,
+          r.admitted_at,
         )
       })
     } else {
       sqlx::query!(
         r#"SELECT r.id, r.location_id, l.org_id, r.paused_at IS NOT NULL OR r.drain_at IS NOT NULL AS "idle!",
-                  l.deleted_at IS NOT NULL AS "location_deleted!", r.revoked_at IS NOT NULL AS "removed!"
+                  l.deleted_at IS NOT NULL AS "location_deleted!", r.revoked_at IS NOT NULL AS "removed!",
+                  now() AS "admitted_at!"
            FROM runners r JOIN locations l ON l.id = r.location_id
            WHERE r.token_hash = $1"#,
         hash,
@@ -234,10 +242,11 @@ impl FromRequestParts<AppState> for RunnerAuth {
           r.removed,
           false,
           true,
+          r.admitted_at,
         )
       })
     };
-    let (runner, location, org, idle, location_deleted, removed, key_revoked, live) =
+    let (runner, location, org, idle, location_deleted, removed, key_revoked, live, admitted_at) =
       row.ok_or(ApiError::Unauthenticated)?;
     if let Some(refusal) = gone(location_deleted, removed, key_revoked) {
       return Err(refusal);
@@ -251,6 +260,7 @@ impl FromRequestParts<AppState> for RunnerAuth {
       org,
       session,
       idle,
+      admitted_at: Some(admitted_at),
     })
   }
 }
@@ -339,7 +349,7 @@ async fn advertise(
        FROM (SELECT ARRAY(SELECT DISTINCT label FROM unnest($10::text[] || coalesce(
                 (SELECT k.labels FROM runners o JOIN location_keys k ON k.id = o.key_id WHERE o.id = $1),
                 '{}')) AS label ORDER BY label) AS labels) m
-       WHERE r.id = $1
+       WHERE r.id = $1 AND (r.goodbye_at IS NULL OR $11::timestamptz IS NULL OR r.goodbye_at < $11)
        RETURNING old.last_seen_at AS "previous?", m.labels AS "labels!",
                  old.last_seen_at IS NULL OR old.last_seen_at <= now() - interval '2 minutes'
                    OR old.goodbye_at IS NOT NULL AS "reconnected!""#,
@@ -353,9 +363,13 @@ async fn advertise(
     serde_json::to_value(capabilities).map_err(anyhow::Error::from)?,
     i16::try_from(protocol.min(PROTOCOL_VERSION)).unwrap_or(i16::MAX),
     &capabilities.labels,
+    runner.admitted_at,
   )
-  .fetch_one(&state.db)
-  .await?;
+  .fetch_optional(&state.db)
+  .await?
+  // It said goodbye after this call was let in: the call is a late one
+  // from the process that stopped, and must not mark it online again.
+  .ok_or(ApiError::Unauthenticated)?;
   // Calling in after two minutes of silence, after saying goodbye, or for
   // the first time, starts a connection the runner's page lists.
   if before.reconnected {
@@ -720,7 +734,8 @@ async fn renew_session(state: &AppState, runner: Uuid) -> ApiResult<Option<Sessi
   let renewed = sqlx::query_scalar!(
     "UPDATE runners SET previous_session_hash = session_hash, previous_session_expires_at = session_expires_at,
                         session_hash = $2, session_expires_at = now() + make_interval(secs => $3)
-     WHERE id = $1 AND session_expires_at < now() + make_interval(secs => $3::float8 / 2) RETURNING id",
+     WHERE id = $1 AND goodbye_at IS NULL
+       AND session_expires_at < now() + make_interval(secs => $3::float8 / 2) RETURNING id",
     runner,
     hash_token(&token),
     RUNNER_SESSION_TTL.as_secs_f64(),
@@ -831,6 +846,7 @@ async fn register(
     org: key.org_id,
     session: true,
     idle: false,
+    admitted_at: None,
   };
   advertise(
     &state,

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.location_id, l.org_id, r.paused_at IS NOT NULL OR r.drain_at IS NOT NULL AS \"idle!\",\n                  l.deleted_at IS NOT NULL AS \"location_deleted!\", r.revoked_at IS NOT NULL AS \"removed!\",\n                  coalesce(k.revoked_at <= r.revoked_at, false) AS \"key_revoked!\",\n                  (r.session_hash = $1 AND r.session_expires_at > now())\n                    OR (r.previous_session_hash = $1 AND r.previous_session_expires_at > now()) AS \"live!\"\n           FROM runners r JOIN locations l ON l.id = r.location_id\n           LEFT JOIN location_keys k ON k.id = r.key_id\n           WHERE r.session_hash = $1 OR r.previous_session_hash = $1",
+  "query": "SELECT r.id, r.location_id, l.org_id, r.paused_at IS NOT NULL OR r.drain_at IS NOT NULL AS \"idle!\",\n                  l.deleted_at IS NOT NULL AS \"location_deleted!\", r.revoked_at IS NOT NULL AS \"removed!\",\n                  now() AS \"admitted_at!\"\n           FROM runners r JOIN locations l ON l.id = r.location_id\n           WHERE r.token_hash = $1",
   "describe": {
     "columns": [
       {
@@ -56,14 +56,8 @@
       },
       {
         "ordinal": 6,
-        "name": "key_revoked!",
-        "type_info": "Bool",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 7,
-        "name": "live!",
-        "type_info": "Bool",
+        "name": "admitted_at!",
+        "type_info": "Timestamptz",
         "origin": "Expression"
       }
     ],
@@ -79,9 +73,8 @@
       null,
       null,
       null,
-      null,
       null
     ]
   },
-  "hash": "b39fbd01323d3385838841361883e5e34042c332c59e7ec5b71504253cb91d38"
+  "hash": "4d1f41b21a41793687bf91971cfa91239ba74cec3d78a598d30f10cd9b35fb4a"
 }

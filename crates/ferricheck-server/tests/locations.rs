@@ -1128,6 +1128,39 @@ async fn pausing_and_draining_reach_the_runner_and_goodbye_reads_as_disconnected
   );
 }
 
+/// A call let in before the runner's goodbye but handled after it, as a
+/// claim or heartbeat still in flight when the process stops, must not
+/// mark the runner online again or hand it a new session. The goodbye is
+/// stamped in the future here to stand for one recorded after the call
+/// was let in, with the session still live as it is in that window.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_call_from_before_a_goodbye_does_not_bring_the_runner_back(_: PgPoolOptions, connect: PgConnectOptions) {
+  let pool = listening(connect).await;
+  let p = place(pool).await;
+  ferricheck_server::engine::spawn_hub(&p.app.state);
+  let (_, key) = p.key("default", &[]).await;
+  let instance = Uuid::now_v7();
+  let (runner, session) = p.joined(&key, instance, "office-1").await;
+  assert_eq!(p.runner(&runner).await.body["status"], "online");
+
+  sqlx::query("UPDATE runners SET goodbye_at = now() + interval '1 minute' WHERE id = $1::uuid")
+    .bind(&runner)
+    .execute(&p.app.state.db)
+    .await
+    .unwrap();
+  let late = p.claim_as(&session).await;
+  assert_eq!(late.status, StatusCode::UNAUTHORIZED, "{}", late.body);
+  let beat = p.heartbeat_as(&session).await;
+  assert_eq!(beat.status, StatusCode::UNAUTHORIZED, "{}", beat.body);
+  let after = p.runner(&runner).await.body;
+  assert_eq!(after["status"], "disconnected", "{after}");
+
+  // Starting again registers afresh, which a goodbye never blocks.
+  let (again, _) = p.joined(&key, instance, "office-1").await;
+  assert_eq!(again, runner, "the same process is the same runner");
+  assert_eq!(p.runner(&runner).await.body["status"], "online");
+}
+
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn keys_and_registrations_reach_the_web_app_as_events(_: PgPoolOptions, connect: PgConnectOptions) {
   let pool = listening(connect).await;
