@@ -152,8 +152,9 @@ windows their projects inherit) and change none of them.
 
 ### Project settings
 
-A project's settings are at `/$org/$project/settings/...`, a menu of their
-own that takes over the sidebar (DESIGN.md, Settings swap):
+A project's settings are at `/$org/$project/settings/...`, a page of the
+project with its own menu beside the settings column; the sidebar stays,
+with Settings current (DESIGN.md, Settings page):
 
 - **General**: name, slug with the slugs it had before (each with
   Release), description, visual comparison settings, and Archive or
@@ -164,16 +165,17 @@ own that takes over the sidebar (DESIGN.md, Settings swap):
 - **Environments**: each environment and its values.
 - **Variables and secrets**: the project's values, then the organization's
   shared values read-only, "Overridden here" on a name the project sets.
-- **Browser files**, **Locations**, **Tunnels** and **CI** (trust
-  policies). Locations lists, read-only, the private locations that run
-  the project's work and the shared ones, each linked to its page, a
-  limited one saying whether it was chosen for this project alone or with
-  others.
-- **Routes**: the project's alert routes (every check, its checks with a
+- **Browser files** and **CI** (trust policies).
+- **Alert routes**: the project's alert routes (every check, its checks with a
   tag, or one check), changed by its admins, then "From Acme": the
   organization's routes, which cover every project, read-only and linked to
   organization settings. A route a deploy file declares says "Managed by
   deploy".
+
+Locations and Tunnels are sections of the project, not settings. Its
+Locations lists, read-only, the private locations that run the project's
+work and the shared ones, each linked to its page, a limited one saying
+whether it was chosen for this project alone or with others.
 
 Nothing about one project lives in organization settings. Access reads:
 
@@ -239,16 +241,16 @@ Checks
   sessions and recordings, drafts, environments, values, tunnels, browser
   files, baselines, the status page components that disappear, and the
   people and keys left with no project), with the slug typed to confirm.
-  A deleted project's admins land on All projects, Recently deleted.
-- **All projects** filters Active (the default), Archived and Recently
+  A deleted project's admins land on Projects, Recently deleted.
+- **Projects** filters Active (the default), Archived and Recently
   deleted, each with its count. Recently deleted lists the projects the
   caller may restore, who deleted each and when, the days left before the
   purge, and Restore; one whose slug was taken meanwhile restores through
   a dialog asking for another.
 - **Archived projects are retired**: the switcher's lists and Recent
   leave them out and its search finds them, marked Archived; the
-  organization overview's table and counts of projects leave them out,
-  and All projects lists them under Archived with an Archived badge after
+  Projects page's Active list and health leave them out, and it lists
+  them under Archived with an Archived badge after
   the name. Archived is a badge, never a status: the status still says
   what the checks say (paused, as archiving left them).
 - **Renamed**: a path naming a slug the project had before redirects to
@@ -324,43 +326,48 @@ Routes
 
 ### The project in the URL
 
-Every project page is under `/$org/$project/...` by the project's slug:
-overview, checks, runs, incidents, maintenance, suites, sessions,
-recordings and AI drafts, each with today's list and detail pages. The
-organization's own pages stay at `/$org/...`: the incident inbox across
-projects (`/$org/incidents`, each row linking into its project), reports,
-status pages, organization-wide maintenance windows, settings and the
-account. A slug the caller's projects do not include is not found, as is
-an object id named under a project it is not in.
+Every page of a project is under `/$org/$project/...` by the project's
+slug: overview, checks, runs, incidents, maintenance, suites, sessions
+(recordings and AI drafts' explorations among them), AI drafts, tunnels,
+locations, status pages, reports and settings. Each section also has an
+organization page at `/$org/...` (`/$org/checks`, `/$org/runs`, …) listing
+every project the person reaches, with a Project column and facet; its
+rows open the object at its project's URL, where detail pages live. The
+organization's own pages are its Projects page (`/$org`), its locations,
+status pages and settings; the account is the person's, at `/account`.
+The section names are reserved and no project slug may take them
+(`RESERVED_SLUGS`, `projects_slug_reserved`). A slug the caller's projects
+do not include is not found, as is an object id named under a project it
+is not in.
 
-The sidebar's header is the switcher for both levels (DESIGN.md,
-Switcher): the project's name over the organization's, or on an
-organization page the organization's over "All projects". Its menu has a
-search past eight projects, Recent (the last three the person opened,
-kept on the account), every project the person reaches with its status
-dot, New project, then the organization: all projects (its overview),
-organization settings, switching organization and a new organization.
-Switching keeps the section and lands a detail page on its section's list.
-The sidebar holds the project's pages and a few of the organization's in a
-project, and the organization's own on its pages. No page filters by
-project or asks for one: the path is the scope. `/$org` is always the
-organization overview, and signing in lands on the last page open (a
+The project switcher sits in the top bar (DESIGN.md, App shell): "All
+projects" at organization level, the project with its status inside one.
+Its popover searches, lists Recent (the last three the person opened,
+kept on the account) and every live project with its status dot, finds an
+archived one only when searched for, and ends with Create project.
+Selecting keeps the section: a list stays the list, a detail page lands on
+its section's list, a settings page stays the same settings page, and All
+projects goes to the organization level of the same section. The
+sidebar is the same list at both levels; only its first entry switches
+between Projects and Overview. Signing in lands on the last page open (a
 cookie naming the person and the page; another person signing in on the
 same browser lands on their own first organization).
 
 ### Navigation
 
-- **All projects** (`/$org/projects`, list page): status, checks, failing
-  checks, open incidents, suite health and the caller's role, worst first.
-- **Overviews**: the organization's at `/$org` lists projects worst first
-  with open incidents across them; a project's at `/$org/$project`. Both
-  are in DESIGN.md, Dashboard, with their empty states.
+- **Projects** (`/$org`, the organization's home): the projects as cards
+  or a list (`?view=list`), worst first, each with its status, checks
+  passing out of total, open incidents, latest suite run and the caller's
+  role; Active, Archived and Recently deleted; search. Beside them the
+  health of the projects and the open incidents across them.
+- **A project's overview** at `/$org/$project` (DESIGN.md, Dashboard),
+  with its empty state.
 - **Creating a project** is a dialog (name, slug derived and editable,
-  description, default access) opened from the switcher, All projects,
-  the organization overview, the Create menu and the command menu, for
-  whoever holds `projects.create`. A slug a visible project holds steps to
-  the next free one as it is derived; one only a private project holds is
-  refused naming the next free one. It lands on the new project's overview.
+  description, default access) opened from the switcher, the Projects
+  page, the Create menu and the command menu, for whoever holds
+  `projects.create`. A slug a visible project holds steps to the next free
+  one as it is derived; one only a private project holds is refused naming
+  the next free one. It lands on the new project's overview.
 - **Onboarding** names the organization, then its first project
   (`/onboarding/$org`, name and editable slug, required), and lands on the
   project overview's quick start. An organization has no project until
@@ -722,8 +729,9 @@ Left open for navigation, and decided in phase 3:
   so it follows a person to every device; the last page open is a cookie,
   since it is about one browser and must be read while rendering on the
   server.
-- **The organization's sidebar** lists All projects beside Overview, so the
-  list page has a place in the navigation in both states.
+- **One sidebar for both levels**: the organization's home is the
+  Projects page, its first entry, which reads Overview inside a project;
+  the project switcher in the top bar chooses the level.
 - **Project routes stayed organization routes** until phase 5, which made
   them the project's.
 - **No one removes themselves from the Members page**: removing a member
@@ -768,7 +776,8 @@ Left open by the proposal for the lifecycle, and decided in phase 4:
   the organization's configuration, and every member reaches that page,
   guests included.
 - **Archived projects stay out of the switcher's lists and the overview**,
-  as retired products, and in All projects, its search and their URLs.
+  as retired products, and on Projects under Archived, its search and their
+  URLs.
 
 Left open for inheritance and the aggregates, and decided in phase 5:
 

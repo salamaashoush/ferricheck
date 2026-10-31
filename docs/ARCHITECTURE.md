@@ -93,9 +93,12 @@ id) and take `ProjectAccess`, which is `OrgAccess` plus the project the
 path names and the caller's role in it; a project the caller does not
 reach is 404 there, before any handler runs, and handlers query
 `WHERE project_id = $1` with that project, so an id from another project
-is 404 too. The organization paths keep only what is organization-level,
-and the aggregates (`/overview`, the `/incidents` inbox, `/reports/sla`)
-narrow with `?project=`. `GET /orgs/{org}/resolve?kind=&id=` answers the
+is 404 too. Each project list also has an organization route
+(`/checks`, `/runs`, `/suite-runs`, `/sessions`, `/drafts`, `/tunnels`,
+`/maintenance`, `/incidents`) reading every project the caller reaches
+through one `Within` (`auth.rs`), and these and the aggregates
+(`/overview`, `/reports/sla`) narrow with `?project=`, repeated; a project
+named there that the caller does not reach is 404. `GET /orgs/{org}/resolve?kind=&id=` answers the
 project an object is in. `{project}` may also name a slug the project had
 before (`project_slugs`), and the answer then carries a
 `ferricheck-warning` header saying what it is called now; a deleted

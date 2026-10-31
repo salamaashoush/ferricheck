@@ -109,20 +109,22 @@ no migration path.
 ## Screens
 
 ```
-Project settings
-  Tunnels                         /$org/$project/settings/tunnels
-    <tunnel>                      /$org/$project/settings/tunnels/$tunnelId            Agents tab
-      Traffic                     /$org/$project/settings/tunnels/$tunnelId/traffic
-      Checks                      /$org/$project/settings/tunnels/$tunnelId/checks
-      Keys                        /$org/$project/settings/tunnels/$tunnelId/keys
-      Settings                    /$org/$project/settings/tunnels/$tunnelId/settings
-    Add an agent                  /$org/$project/settings/tunnels/$tunnelId/agents/new
+Tunnels (sidebar)                 /$org/$project/tunnels   (every project's: /$org/tunnels)
+  <tunnel>                        /$org/$project/tunnels/$tunnelId            Agents tab
+    Traffic                       /$org/$project/tunnels/$tunnelId/traffic
+    Checks                        /$org/$project/tunnels/$tunnelId/checks
+    Keys                          /$org/$project/tunnels/$tunnelId/keys
+    Settings                      /$org/$project/tunnels/$tunnelId/settings
+    Add an agent                  /$org/$project/tunnels/$tunnelId/agents/new
 ```
 
-- **Tunnels.** One line above the cards for tunnels whose checks have no
-  agent. Then Tunnels (with New tunnel) as a bare table: status, name,
-  agents online, what it reaches, checks; a search and a status filter past
-  eight, kept in the URL. The empty state offers New tunnel and points to
+- **Tunnels** is a section of the project in the sidebar, a list page at
+  the wide width, not a setting; at organization level it lists every
+  project's, with a Project column and facet. One line above the table for
+  tunnels whose checks have no agent. Then the tunnels (New tunnel beside
+  the H1) as a table: status, name,
+  agents online, what it reaches, checks; a search and a status filter
+  kept in the URL. The empty state offers New tunnel and points to
   private locations for checks that should run inside. Run tunnels below,
   each naming the suite run it carried. New tunnel is a dialog (name,
   allowlist, description) that lands on Add an agent with its first key,

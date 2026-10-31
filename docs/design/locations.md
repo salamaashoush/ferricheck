@@ -172,23 +172,23 @@ so a stray hard delete fails at commit instead of erasing reports.
 ## Screens
 
 ```
-Settings
-  Locations                       /settings/locations
-    <location>                    /settings/locations/$locationId            Checks tab
-      Runners                     /settings/locations/$locationId/runners
-      Keys                        /settings/locations/$locationId/keys
-      Queue                       /settings/locations/$locationId/queue
-      Scaling                     /settings/locations/$locationId/scaling
-      Settings                    /settings/locations/$locationId/settings
-      <runner>                    /settings/locations/$locationId/runners/$runnerId            Runs tab
-        Capabilities              /settings/locations/$locationId/runners/$runnerId/capabilities
-        Connections               /settings/locations/$locationId/runners/$runnerId/connections
-      Add a runner                /settings/locations/$locationId/runners/new
+Locations (sidebar)               /$org/locations   (a project's: /$org/$project/locations)
+  <location>                    /$org/locations/$locationId            Checks tab
+    Runners                     /$org/locations/$locationId/runners
+    Keys                        /$org/locations/$locationId/keys
+    Queue                       /$org/locations/$locationId/queue
+    Scaling                     /$org/locations/$locationId/scaling
+    Settings                    /$org/locations/$locationId/settings
+    <runner>                    /$org/locations/$locationId/runners/$runnerId            Runs tab
+      Capabilities              /$org/locations/$locationId/runners/$runnerId/capabilities
+      Connections               /$org/locations/$locationId/runners/$runnerId/connections
+    Add a runner                /$org/locations/$locationId/runners/new
 ```
 
-- **Locations.** One line above the cards for any location that stopped
-  running checks. Then Private locations (yours, with New location) and
-  Shared locations, each a bare table: status, name, ID, region, the
+- **Locations** is a section of its own in the sidebar, a list page at
+  the wide width, not a setting. One line above the tables for any
+  location that stopped running checks. Then Private locations (yours, New
+  location beside the H1) and Shared locations, each a table: status, name, ID, region, the
   projects it runs (Every project, or the chosen ones beside a lock),
   runners online, checks, queued. Over eight private locations, a search and a
   status filter appear, kept in the URL. New location is a dialog (name,

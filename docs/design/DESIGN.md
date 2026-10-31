@@ -258,196 +258,216 @@ not zoom.
 
 ### App shell
 
+One navigation model at both levels, after Vercel's dashboard: the sidebar
+lists the sections and stays the same everywhere; the project switcher in
+the top bar chooses whether those sections show every project or one.
+
 ```
-+--------------+---------------------------------------------------------+
-| [S] Storefr. |  [=] | Storefront / Checks / Checkout     * Live [Create v]|  top bar 56
-|     Acme  <> |---------------------------------------------------------|  one line
-|--------------|                                                         |
-| [Find… ⌘K]   |                                                         |
-| Storefront   |      page content (Page: 1184 wide, or 880 narrow)      |
-|  Overview    |                                                         |
-|  Checks      |                                                         |
-|  Incidents 3 |                                                         |
-|  …           |                                                         |
-| Test         |                                                         |
-|  Suites      |                                                         |
-|  …           |                                                         |
-| Acme         |                                                         |
-|  All proj. 2 |                                                         |
-|  Status pages|                                                         |
-|  Reports     |                                                         |
-|              |                                                         |
-| Project set.>|                                                         |
-|--------------|                                                         |
-| (SA) Name <> |                                                         |
-+--------------+---------------------------------------------------------+
+Organization level ("All projects")          Inside a project
++--------------+--------------------------   +--------------+----------------------------
+| [A] Acme  <> | [=] [All projects v] / Checks   | [A] Acme  <> | [=] [* Web v] / Checks / Intranet wiki
+|--------------|---------------------------   |--------------|----------------------------
+| [Find… ⌘K]   |                                | [Find… ⌘K]   |
+|  Projects    |  Checks                        |  Overview    |  * Intranet wiki
+|  ----------  |  Every project's checks …      |  ----------  |  Failing  HTTP  every minute
+|  Checks      |  [All|Failing|…] [Project v]   |  Checks      |  Runs  Locations  Definition …
+|  Runs        |  Status  Name   Project  …     |  Runs        |
+|  Incidents 4 |                                |  Incidents 2 |
+|  Maintenance |                                |  Maintenance |
+|  ----------  |                                |  ----------  |
+|  Suites      |                                |  Suites      |
+|  Sessions    |                                |  Sessions    |
+|  AI drafts   |                                |  AI drafts   |
+|  ----------  |                                |  ----------  |
+|  Tunnels     |                                |  Tunnels     |
+|  Locations   |                                |  Locations   |
+|  ----------  |                                |  ----------  |
+|  Status pages|                                |  Status pages|
+|  Reports     |                                |  Reports     |
+|              |                                |              |
+|  Settings    |                                |  Settings    |
+|--------------|                                |--------------|
+| (SA) Name <> |                                | (SA) Name <> |
++--------------+                                +--------------+
 ```
+
+Everything below reads one declaration, `web/src/lib/navigation.ts`: the
+sidebar's entries, each settings menu, the gate (right) each needs,
+`switchedPath` and the window title. It imports nothing, so the end-to-end
+specs (`web/e2e/navigation.test.ts`) load it too and cover every entry it
+declares.
 
 **Sidebar** (`AppSidebar`, shadcn `sidebar`, 240px, `collapsible="icon"`):
 
 - On `sunken` with a right border.
-- Header, 56px with a bottom line level with the top bar's: the switcher
-  (below).
-- Find opens the command menu (⌘K), above the first group.
-- Content, in two states, chosen by the path (`nav.ts`):
-  - **In a project** (`/$org/$project/...`): a group labelled with the
-    project's name (Overview, Checks, Incidents, Runs, Maintenance), Test
-    (Suites, Sessions, AI drafts), then a group labelled with the
-    organization's name holding the few organization pages a project's
-    people need (All projects, Status pages, Reports), and at the bottom
-    "Project settings" with a chevron.
-  - **On an organization page** (`/$org`, `/$org/projects`,
-    `/$org/incidents`, reports, status pages, organization-wide
-    maintenance, the account): one group labelled with the organization's
-    name (Overview, All projects, Incidents, Reports, Status pages,
-    Maintenance), and at the bottom "Organization settings".
-- A count shows only when non-zero, in `bad-foreground`, with its meaning
-  for screen readers: Incidents counts the project's open incidents, All
-  projects the open incidents of the other projects, the organization's
-  Incidents all of them.
-- Footer, above a line: the user menu (avatar initials, name, email): Account
-  settings, Theme (System, Light, Dark), Admin for staff, API reference,
+- Header, 56px with a bottom line level with the top bar's: the
+  organization switcher (its mark and name; the person's organizations and
+  New organization).
+- Find opens the command menu (⌘K on a Mac, Ctrl K elsewhere).
+- **One list, the same at both levels**: Projects (Overview inside a
+  project), then Checks, Runs, Incidents, Maintenance; Suites, Sessions, AI
+  drafts; Tunnels, Locations; Status pages, Reports. Groups are quiet
+  separators, never labels: nothing in the sidebar is named after the
+  project or the organization, which the top bar names. Every entry keeps
+  its place and label at both levels; only the first switches. At
+  organization level each shows every project the person reaches; inside a
+  project, that project's.
+- Settings sits at the foot: organization settings at organization level,
+  project settings inside a project. It is one entry, current on every
+  settings page. The sidebar never changes shape; settings never replace
+  it, and there is no Back row.
+- The current entry is the section the deepest loaded route declares in
+  `staticData.section`, never a URL prefix: a check's tabs, a run, a
+  recording (a session with the recorder on) mark their section, and a page
+  that is not found marks none. It alone carries `aria-current="page"`.
+- An entry the person may not read is left out (`Gate` in the
+  declaration). The Incidents count shows only when non-zero, in
+  `bad-foreground`, with its meaning for screen readers: the project's open
+  incidents inside one, every reached project's at organization level.
+- Items are 32px, `rounded-md`, `muted-foreground` at rest, `accent` fill
+  with `foreground` and 500 weight when current. Both levels fit at
+  1280x720 without the list scrolling (`navigation.test.ts` measures it). A
+  new entry must keep that or replace one.
+- Footer, above a line: the user menu (avatar initials, name, email):
+  Account settings (`/account`), Theme, Admin for staff, API reference,
   Sign out.
-- Items are 36px, `rounded-md`, `muted-foreground` at rest, `accent` fill
-  with `foreground` and 500 weight when active.
-- Every entry fits at 1280x800 without the content scrolling, in both
-  states and both settings menus (`web/e2e/projects.test.ts` measures it).
-  A new entry must keep that or replace one.
-- Collapsed (⌘B, the top bar's toggle, or the rail) it is 48px of icons,
-  each with a tooltip; the state lives in the `sidebar_state` cookie, read
-  while rendering on the server so it never jumps on load. Below `md` it is
-  a sheet opened by the top bar's toggle.
-
-**Switcher.** One control for both levels, in the sidebar's header: a 28px
-square with the initial on `primary`, then two lines. In a project they are
-the project's name and the organization's; on an organization page the
-organization's name and "All projects". Its menu, as wide as the sidebar
-and at least 256px:
-
-```
-+------------------------------------------+
-| [Search projects                    ]    |   past eight projects
-| Recent                                   |   the last three opened
-|  * [S] Storefront                    [v] |
-|  * [P] Payments                          |
-| Projects in Acme                         |
-|  * [M] Mobile API                        |
-|  * [P] Payments                          |
-|  * [S] Storefront                    [v] |
-|  [+] New project…                        |   with projects.create
-|------------------------------------------|
-|  [A] Acme: all projects                  |   the organization overview
-|  Organization settings                   |
-|  Switch organization                  >  |
-|  New organization                        |
-+------------------------------------------+
-```
-
-- Every project row carries its status dot (`projectTone`: failing `bad`,
-  degraded `warn`, anything else `neutral`, so a healthy list stays calm
-  and a failing project shows from anywhere) and says the status to screen
-  readers.
-- Archived projects are left out of Recent and the list; a search finds
-  them, each marked "Archived" in `faint` at the row's end.
-- Recent comes from each project's `visitedAt`, which the project layout
-  records with `PUT .../visit` whenever a project is opened, so it follows
-  the person to every browser. It hides while a search is typed.
-- Switching keeps the section (`/acme/storefront/checks` to
-  `/acme/payments/checks`), a detail page lands on its section's list, and
-  a project settings page stays the same settings page (`switchedPath`).
-- New project opens the create dialog in place; it lands on the new
-  project's overview.
-
-**Settings swap.** Inside settings the sidebar's content is replaced by
-that settings menu: one row, an arrow and the word Settings, that leads
-back to the last page visited outside settings (or the organization
-overview), then the menu's groups. There are two menus, from `settings-nav.tsx`:
-
-- **Organization settings** (`/$org/settings/*` and `/$org/account`):
-  Organization (General, Members, Usage and billing, Audit log), Monitoring
-  (Locations, Alerts, Observability, Data), Configuration (Shared
-  variables, Shared secrets), Access (API keys, Connected agents, Single
-  sign-on), You (Account).
-- **Project settings** (`/$org/$project/settings/*`): Project (General,
-  Access, Audit log), Configuration (Environments, Variables and secrets,
-  Browser files), Connectivity (Tunnels, CI), Alerts (Routes).
-
-The switcher, Find and the user menu stay. There is never a second menu
-beside the sidebar. Nothing about one project lives in organization
-settings. The same groups feed the command menu (`ORG_SETTINGS`,
-`PROJECT_SETTINGS`).
-
-**Command menu.** Find (⌘K) lists the current project's checks, every
-project ("Go to Storefront", recent ones first, each with its dot), New
-project…, the current project's pages and settings, then the
-organization's pages and settings.
+- Collapsed (⌘B, the top bar's toggle, or the rail) it is 48px of the same
+  icons, each with a tooltip; the state lives in the `sidebar_state`
+  cookie, read while rendering on the server so it never jumps on load.
+  Below `md` it is a sheet opened by the top bar's toggle, which closes as
+  soon as a page is chosen in it.
 
 **Top bar** (`TopBar`, 56px, sticky, `background` at 90% with a blur and a
-bottom border, 16px side padding, 12px gaps). From the start edge: the
-sidebar toggle, a 16px vertical line, then the breadcrumb, which takes the
-remaining width. At the end, only what is global: the live indicator (a
-static 6px dot and "Live" or "Connecting", from `lg`) and the Create menu.
-Page actions never go in the bar; they sit beside the H1 because they act
-on what the H1 names.
+bottom border). From the start edge: the sidebar toggle, the project
+switcher, then the page's trail, which takes the remaining width. At the
+end, only what is global: the live indicator (from `lg`) and Create. Page
+actions never go in the bar; they sit beside the H1.
 
-**Breadcrumb** (`Breadcrumbs` in `top-bar.tsx`, research.md section 12):
+**Project switcher.** A ghost button reading "All projects" at
+organization level, or the project's status dot and name inside one. It
+opens a popover, a command list driven from the keyboard:
 
-- A page in a project starts with the project's name, linking to its
-  overview ("Storefront / Checks / Checkout API"); the switcher already
-  names the organization, so organization pages start at their own name.
+```
++------------------------------------------+
+| [Find project…                     ]     |   focused on open
+|  All projects                       [v]  |
+| Recent                                   |   the last three opened
+|  * Storefront                            |
+| Projects                                 |
+|  * Mobile API                            |
+|  * Payments                              |
+|  * Storefront                            |
+|------------------------------------------|
+|  + Create project                        |   with projects.create
++------------------------------------------+
+```
+
+- Every row carries the project's status dot (`projectTone`) and says the
+  status to screen readers.
+- Archived projects are left out of Recent and the list; a search finds
+  them, each marked "Archived" in `faint`.
+- Recent comes from `visitedAt`, recorded by `PUT .../visit` whenever a
+  project is opened, so it follows the person to every browser.
+- **Selecting keeps the section** (`switchedPath`, unit-tested in
+  `web/e2e/switch.test.ts`): a list stays the same list in the other
+  project, a detail page lands on its section's list, a settings page stays
+  the same settings page where the other level has it (General otherwise),
+  and All projects goes to the organization level of the same section.
+- Create project opens the New project dialog in place.
+
+**Trail** (`Trail` in `top-bar.tsx`). After the switcher: section, object,
+sub-page.
+
 - Read from the matched routes: a section route names itself with
-  `staticData: { crumb }`, a detail route returns `{ crumb }` from its
-  loader, so the trail renders on the server with the object's real name.
-- Ancestors are links in `muted-foreground`, `foreground` on hover, each
-  at most 192px wide and truncated with the full name in its title. The
-  last item is the current page: plain text in `foreground` at 500,
-  `aria-current="page"`, never a link, truncated to the space left.
-- Separators are a slash in `border-strong`, 8px either side.
-- Below `md` only the current page shows; the sidebar sheet is the way up.
-- **The H1 repeats the last crumb word for word.** The bar stays in view
-  after the H1 scrolls away, and the H1 carries the description, status
-  and actions, so both are needed; making them identical keeps one name
-  per page. A page whose H1 would differ changes its crumb (New check,
-  Edit check), never the other way round.
+  `staticData: { crumb, section }`, a detail route returns `{ crumb }`
+  from its loader, so the trail renders on the server with the object's
+  real name. It stops at the first route that did not load, so a page that
+  is not found shows only the segments that resolved.
+- Labels are the sidebar's and the settings menus' word for word
+  ("Incidents", "Maintenance", "Usage and billing", "Alert routes"). Each
+  segment links except the last; Settings opens General, the first
+  settings page.
+- Ancestors are links in `muted-foreground`, at most 192px and truncated;
+  the last is plain text at 500 with `aria-current="page"`. Separators are
+  a slash in `border-strong`.
+- Below `md` the switcher, compact, and the last segment.
+- **The H1 repeats the last segment word for word.** A page whose H1 would
+  differ changes its crumb, never the other way round.
+- **The window title is the trail reversed, then the project and the
+  organization**: "Intranet wiki · Checks · Web · Acme". The `$org` route
+  computes it once for every page (`titleOf`); a detail page's tab puts its
+  own name first ("History · Intranet wiki · Checks · Web · Acme").
 
-**Create menu.** A primary `sm` button "Create" with a chevron, hidden for
-viewers. Items that open a page go there (Check, Maintenance window); items
-that open a modal go to their list page with `?create=true`, which the
-page's `useCreateDialog` turns into an open dialog and drops on close
-(Incident…, AI draft…, Recording…, Status page…, Project… for whoever may
-create one, and for admins Invite member…, API key…), and drops the
-parameters it was opened with when it closes, unless it navigated away on
-success. Recording… opens the Sessions page's New session dialog with its
-Recording preset (`?create=true&preset=recording`): a recording is a kind
-of session, not a list of its own. An item that opens a dialog ends with an
-ellipsis.
+**Create menu.** A primary `sm` button "Create" with a chevron, shown when
+the person may make anything. It makes things in the scope the page is in:
+
+- Monitoring: New check, New incident…, New maintenance window (the
+  project's form inside a project, the organization-wide one at
+  organization level).
+- Testing: New session…, New recording…, New AI draft…, New tunnel….
+- Organization: New project… (the dialog, in place), New status page…, New
+  location…, Invite member…, New API key….
+- At organization level an item that belongs to a project asks which, in a
+  submenu of the projects where the person may (`NewInProject` does the
+  same for a page's own "New" button). An item that opens a page goes
+  there; one that opens a dialog goes to its list with `?create=true`.
+
+**Command menu.** Find lists the current project's checks, the projects
+(recent first, an archived one only when searched for), the pages of the
+level the page is at, and the settings the person may read: a viewer is
+offered no Members, API keys or Single sign-on.
 
 **Project banner** (`ArchivedBanner` in `project-lifecycle.tsx`). A
 condition of the whole project, true on every one of its pages, is a strip
 under the top bar rather than an InlineAlert on each page: `sunken` with a
-bottom border, the top bar's side padding, one line that wraps (a 16px
-icon in `muted-foreground`, the fact at 500, a sentence in
-`muted-foreground`) and its one action, an `sm` outline button at the end.
-It scrolls with the page. Only an archived project has one today:
-"Archived by Salama Ashoush on Oct 31, 2026. Its history stays; nothing in
-it runs or changes." with Restore for those who may. Page conditions stay
-InlineAlerts.
+bottom border, the top bar's side padding, one line that wraps and its one
+action. Only an archived project has one today.
 
 **Skip link.** The first focusable element, "Skip to content", jumps to
 `#main`.
 
+### Organization level and project level
+
+Each section at organization level is the same page as inside a project
+(`components/app/sections/*`, given `project: null`): a Project column, a
+Project facet kept in the URL, and rows that open the object at its
+project's URL. The lists come from the organization routes
+(`/api/v1/orgs/{org}/checks`, `/runs`, `/suite-runs`, `/sessions`,
+`/drafts`, `/tunnels`, `/maintenance`, `/incidents`), which hold only the
+projects the person reaches and take `?project=` repeated.
+
+- Organization-owned sections inside a project show what concerns it:
+  Locations, the locations it may use; Status pages, the pages that show
+  its checks; Reports, its checks.
+- Locations live at `/$org/locations/...`, Tunnels at
+  `/$org/$project/tunnels/...`; neither is a setting.
+- `/$org` is the Projects page, the organization's home: search (`/`
+  focuses it), Active, Archived and Recently deleted, a grid or list kept
+  in the URL (`?view=list`), failing projects first, each card with its
+  status, checks passing out of total, open incidents, its latest suite run
+  and the person's role; beside them the health of the projects and the
+  open incidents across them.
+- The account is the person's, at `/account`, in the frame of the
+  organization they had open last.
+
 ### Content widths
 
-`Page` is the only content container and takes no class name.
+`Page` is the only content container and takes no class name. **Every page
+starts at the same edge**, 32px after the sidebar (16px below `md`), and is
+never centred, so the H1 sits at the same x on every page; a detail page's
+status dot hangs in the margin before it. The size only says how far
+content may run:
 
-- `size="default"`: 1248px including padding (1184px of content), centred.
-  Overview, lists, detail pages, reports, reviews.
-- `size="narrow"`: 944px including padding (880px of content), centred.
-  Settings (through `SettingsShell`) and full-page forms (through
-  `FormPage`).
+- `size="wide"`: up to 1664px including padding. Lists, detail pages,
+  reports, reviews.
+- `size="default"`: up to 1248px including padding. The Projects page,
+  overviews, settings and full-page forms.
 
-Inside the default width, a block that reads better narrow (a timeline) uses
-`Narrow` (720px, left-aligned with the title, never centred on its own).
+Settings pages and full-page forms keep the 720px column: settings beside
+their 200px menu, forms under their header (`Narrow`). Inside any width, a
+block that reads better narrow (a timeline) uses `Narrow` (720px,
+left-aligned with the title, never centred on its own); a SettingsCard is
+never wider than 720px.
 
 ## Page templates
 
@@ -726,9 +746,14 @@ icon button opening a menu with both, so the row never wraps.
 
 ### Settings page
 
-Rendered inside `SettingsShell` (from `settings/route.tsx`, or directly by
-`account.tsx`), which gives the narrow centred column and one LeaveGuard
-for the whole page.
+A page of the level it belongs to, inside the normal shell: the sidebar
+stays, with Settings current. `SettingsLayout` (from `settings/route.tsx`)
+puts the page's header at the start edge like every H1, then the settings
+menu, a 200px column sticky under the top bar headed "Organization
+settings" or "Project settings" and listing only what the person may read,
+beside the 720px settings column. Below `lg` the menu is a row that
+scrolls sideways above the column. `/settings` is General; one LeaveGuard
+covers the page.
 
 ```
 Members                                              (type-title)
@@ -792,7 +817,7 @@ Owners manage owners and billing; …                  (type-prose)
   card with CodeBlocks and no footer action.
 - A danger card (`tone="danger"`) is last: red border, tinted footer, the
   destructive button in the footer opening a ConfirmDialog.
-- Pages never wrap themselves in `Page` or `Narrow`; the shell does.
+- Pages never wrap themselves in `Page` or `Narrow`; `SettingsLayout` does.
 
 ### Full-page form
 
@@ -802,8 +827,9 @@ maintenance window, the identity provider, a CI trust policy.
 - A route of its own: `/new` to create, the object's page to edit (for
   example `/$org/maintenance/new` and `/$org/maintenance/$windowId`,
   `/$org/$project/settings/ci/new`).
-- `FormPage` (narrow column, `PageHeader` with title and description) or,
-  inside settings, the settings column with its own `PageHeader`.
+- `FormPage` (the header at the start edge, the form in the 720px column
+  under it) or, inside settings, the settings column with its own
+  `PageHeader`.
 - The form is a stack of `FormSection` cards (heading, one-line description,
   fields), 24px apart. Two fields share a row only when short and related
   (method and URL, starts and ends).
@@ -1593,8 +1619,10 @@ and a tooltip.
 
 Before merging a change to a route:
 
-1. The page renders one of the templates above, inside `Page` (or
-   `SettingsShell` or `FormPage`), with one `h1` from `PageHeader`.
+1. The page renders one of the templates above, inside `Page` at the size
+   its template names (or `SettingsLayout` or `FormPage`), with one `h1`
+   from `PageHeader`, and its route declares `staticData.section` and a
+   crumb that matches the H1.
 2. No form creates anything from under, above or inside a table. Creating is
    a FormDialog or a `/new` page, chosen by "Modal, page or inline".
 3. Dialogs are `Modal`, `FormDialog` or `ConfirmDialog`; no route imports
