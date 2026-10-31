@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT coalesce(error_cause IN ('platform', 'tunnel_offline'), false) AS \"repeated!\" FROM runs WHERE id = $1",
+  "query": "SELECT coalesce(error_cause IN ('platform', 'tunnel_offline', 'configuration'), false) AS \"repeated!\"\n       FROM runs WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -19,5 +19,5 @@
       null
     ]
   },
-  "hash": "1016b1f784f44f0bcfee7db75015e795876e85a224a9fa4a9aeec65eb818143c"
+  "hash": "64691d910e91f1140159b2fd38a87b148e9708c7ce00d2d490a663516916dffb"
 }

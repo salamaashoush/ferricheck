@@ -2129,6 +2129,13 @@ const ROWS: &[Row] = &[
   ),
   (
     Some("values.edit"),
+    "POST",
+    "/projects/{project}/variables/{id}/versions/{version}/restore",
+    "/projects/{project}/variables/{variable}/versions/1/restore",
+    None,
+  ),
+  (
+    Some("values.edit"),
     "PATCH",
     "/projects/{project}/variables/{id}",
     "/projects/{project}/variables/{variable}",

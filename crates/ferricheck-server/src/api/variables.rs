@@ -35,6 +35,9 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(list_project, create_project))
     .routes(routes!(get_project, update_project, delete_project))
     .routes(routes!(impact_project))
+    .routes(routes!(restore))
+    .routes(routes!(restore_project))
+    .routes(routes!(check_values))
 }
 
 /// The largest value a variable holds.
@@ -380,6 +383,8 @@ pub struct Resolved {
   pub version: i32,
   pub project_id: Option<Uuid>,
   pub environment_id: Option<Uuid>,
+  /// When its current version was set.
+  pub updated_at: DateTime<Utc>,
 }
 
 impl Resolved {
@@ -403,7 +408,7 @@ where
   sqlx::query_as!(
     Resolved,
     r#"SELECT DISTINCT ON (name) id, name, kind = 'secret' AS "secret!", value, ciphertext, version, project_id,
-              environment_id
+              environment_id, updated_at
        FROM variables
        WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2)
          AND (environment_id IS NULL OR environment_id = $3)
@@ -419,7 +424,7 @@ where
 /// Where a run's value of a name came from, most specific first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum Source {
+pub enum ValueSource {
   /// A test's own value, given for that run only; always secret.
   Test,
   /// The check's own variables.
@@ -429,7 +434,7 @@ pub enum Source {
   Organization,
 }
 
-impl From<Level> for Source {
+impl From<Level> for ValueSource {
   fn from(level: Level) -> Self {
     match level {
       Level::Environment => Self::Environment,
@@ -443,7 +448,7 @@ impl From<Level> for Source {
 #[derive(Debug, Clone)]
 pub struct Reading {
   pub name: String,
-  pub source: Source,
+  pub source: ValueSource,
   pub secret: bool,
   /// A plain value, or a test's own.
   pub value: Option<String>,
@@ -451,6 +456,127 @@ pub struct Reading {
   pub ciphertext: Option<Vec<u8>>,
   /// The variable and the version read, when it came from one.
   pub variable: Option<(Uuid, i32)>,
+  /// When that version was set.
+  pub set_at: Option<DateTime<Utc>>,
+}
+
+impl Reading {
+  /// What a run keeps of it: never a secret's value.
+  #[must_use]
+  pub fn kept(&self) -> RunValue {
+    RunValue {
+      name: self.name.clone(),
+      source: Some(self.source),
+      kind: Some(if self.secret {
+        VariableKind::Secret
+      } else {
+        VariableKind::Plain
+      }),
+      variable_id: self.variable.map(|(id, _)| id),
+      version: self.variable.map(|(_, version)| version),
+      set_at: self.set_at,
+      value: if self.secret { None } else { self.value.clone() },
+    }
+  }
+}
+
+/// What a run read for one name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunValue {
+  pub name: String,
+  /// Where its value came from; absent when nothing defined it.
+  pub source: Option<ValueSource>,
+  pub kind: Option<VariableKind>,
+  pub variable_id: Option<Uuid>,
+  pub version: Option<i32>,
+  /// When that version was set.
+  pub set_at: Option<DateTime<Utc>>,
+  /// A plain value; never a secret's.
+  pub value: Option<String>,
+}
+
+impl RunValue {
+  /// Whether a run reading `self` and one reading `other` got the same value.
+  #[must_use]
+  pub fn same_as(&self, other: &Self) -> bool {
+    self.source == other.source
+      && self.variable_id == other.variable_id
+      && self.version == other.version
+      && self.value == other.value
+  }
+}
+
+/// The values a run read, kept with it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunValues {
+  /// The environment it read values for.
+  pub environment: Option<String>,
+  /// One per name its definition reads, by name.
+  pub values: Vec<RunValue>,
+}
+
+impl RunValues {
+  #[must_use]
+  pub fn of(environment: Option<String>, readings: &[Reading], missing: &[String]) -> Self {
+    let mut values: Vec<RunValue> = readings.iter().map(Reading::kept).collect();
+    values.extend(missing.iter().map(|name| RunValue {
+      name: name.clone(),
+      source: None,
+      kind: None,
+      variable_id: None,
+      version: None,
+      set_at: None,
+      value: None,
+    }));
+    values.sort_by(|a, b| a.name.cmp(&b.name));
+    Self { environment, values }
+  }
+
+  #[must_use]
+  pub fn get(&self, name: &str) -> Option<&RunValue> {
+    self.values.iter().find(|value| value.name == name)
+  }
+}
+
+/// A name a run reads that nothing defines, or whose value could not be
+/// had: the run is not sent, and is not judged.
+#[derive(Debug)]
+pub struct Unconfigured(pub String);
+
+impl Unconfigured {
+  #[must_use]
+  pub fn missing(names: &[String], whose: &str) -> Self {
+    Self(match names {
+      [one] => format!("{one} is not defined for {whose}; add it under Variables"),
+      many => format!(
+        "{} are not defined for {whose}; add them under Variables",
+        many.join(", ")
+      ),
+    })
+  }
+}
+
+impl std::fmt::Display for Unconfigured {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(&self.0)
+  }
+}
+
+impl std::error::Error for Unconfigured {}
+
+/// The name of an environment, for what a run read.
+pub(crate) async fn environment_name<'e, E>(executor: E, environment: Option<Uuid>) -> sqlx::Result<Option<String>>
+where
+  E: sqlx::Executor<'e, Database = Postgres>,
+{
+  let Some(environment) = environment else {
+    return Ok(None);
+  };
+  sqlx::query_scalar!("SELECT name FROM environments WHERE id = $1", environment)
+    .fetch_optional(executor)
+    .await
 }
 
 /// What a run reads for each of `names`, applying the whole order once: a
@@ -479,20 +605,22 @@ where
     let reading = if let Some(test) = tests.iter().find(|test| &test.name == name) {
       Reading {
         name: name.clone(),
-        source: Source::Test,
+        source: ValueSource::Test,
         secret: true,
         value: Some(test.value.clone()),
         ciphertext: None,
         variable: None,
+        set_at: None,
       }
     } else if let Some(value) = own.get(name) {
       Reading {
         name: name.clone(),
-        source: Source::Check,
+        source: ValueSource::Check,
         secret: false,
         value: Some(value.clone()),
         ciphertext: None,
         variable: None,
+        set_at: None,
       }
     } else if let Some(row) = stored.remove(name) {
       Reading {
@@ -502,6 +630,7 @@ where
         value: row.value,
         ciphertext: row.ciphertext,
         variable: Some((row.id, row.version)),
+        set_at: Some(row.updated_at),
       }
     } else {
       continue;
@@ -900,6 +1029,9 @@ pub struct VariableVersion {
   pub set_by: Option<String>,
   /// When the next version replaced it.
   pub superseded_at: Option<DateTime<Utc>>,
+  /// Whether it can be made current again: a replaced secret's value is
+  /// kept 30 days.
+  pub restorable: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -967,7 +1099,8 @@ async fn detail(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<Varia
   let reach = reach(owner);
   let reachable = reach.as_deref();
   let versions = sqlx::query!(
-    r#"SELECT x.version, x.kind, x.value, x.set_at, x.superseded_at, coalesce(u.name, k.name) AS set_by
+    r#"SELECT x.version, x.kind, x.value, x.set_at, x.superseded_at, coalesce(u.name, k.name) AS set_by,
+              (x.kind = 'plain' OR x.ciphertext IS NOT NULL) AS "kept!"
        FROM variable_versions x
        LEFT JOIN users u ON u.id = x.set_by_user
        LEFT JOIN api_keys k ON k.id = x.set_by_key
@@ -989,6 +1122,7 @@ async fn detail(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<Varia
       },
       set_at: version.set_at,
       set_by: version.set_by,
+      restorable: version.superseded_at.is_some() && version.kept,
       superseded_at: version.superseded_at,
     }
   })
@@ -1243,6 +1377,188 @@ async fn update_at(state: &AppState, owner: Owner<'_>, id: Uuid, input: Variable
   }
   tx.commit().await?;
   Ok(Json(row_of(state, owner, id).await?.into_variable(owner.org())))
+}
+
+/// Makes one of the organization's own variables' earlier versions
+/// current again, as a new version.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/variables/{id}/versions/{version}/restore", tag = "variables",
+  params(("org" = String, Path), ("id" = Uuid, Path), ("version" = i32, Path)),
+  responses((status = 200, body = Variable), (status = 409, description = "Its value is no longer kept")))]
+async fn restore(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid, i32)>,
+) -> ApiResult<Json<Variable>> {
+  restore_at(&state, Owner::Org(&access), path.1, path.2).await
+}
+
+/// Makes one of the project's variables' earlier versions current again,
+/// as a new version: undoing a rotation that broke a check.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/variables/{id}/versions/{version}/restore",
+  tag = "variables",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("version" = i32, Path)),
+  responses((status = 200, body = Variable), (status = 409, description = "Its value is no longer kept")))]
+async fn restore_project(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid, i32)>,
+) -> ApiResult<Json<Variable>> {
+  restore_at(&state, Owner::Project(&access), path.2, path.3).await
+}
+
+async fn restore_at(state: &AppState, owner: Owner<'_>, id: Uuid, version: i32) -> ApiResult<Json<Variable>> {
+  owner.manage()?;
+  let org = owner.org().org_id;
+  let mut tx = state.db.begin().await?;
+  let current = sqlx::query!(
+    "SELECT name, kind, version, project_id, environment_id FROM variables
+     WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $3 FOR UPDATE",
+    id,
+    org,
+    owner.project(),
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("variable"))?;
+  let earlier = sqlx::query!(
+    "SELECT kind, value, ciphertext FROM variable_versions WHERE variable_id = $1 AND version = $2",
+    id,
+    version
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("version"))?;
+  if version == current.version {
+    tx.commit().await?;
+    return Ok(Json(row_of(state, owner, id).await?.into_variable(owner.org())));
+  }
+  let kind = VariableKind::of(&earlier.kind);
+  if kind == VariableKind::Secret && earlier.ciphertext.is_none() {
+    return Err(ApiError::Conflict(format!(
+      "version {version} of {} is no longer kept: a replaced secret's value is kept 30 days",
+      current.name
+    )));
+  }
+  let next = current.version + 1;
+  write_version(
+    &mut tx,
+    owner.org(),
+    id,
+    next,
+    kind,
+    earlier.value.as_deref(),
+    earlier.ciphertext.as_deref(),
+  )
+  .await?;
+  sqlx::query!(
+    "UPDATE variables SET kind = $2, value = $3, ciphertext = $4, version = $5, updated_at = now() WHERE id = $1",
+    id,
+    kind.as_str(),
+    earlier.value,
+    earlier.ciphertext,
+    next,
+  )
+  .execute(&mut *tx)
+  .await?;
+  let scope = Scope {
+    project: current.project_id,
+    environment: current.environment_id,
+  };
+  owner
+    .record(
+      &mut *tx,
+      "variable.restored",
+      &current.name,
+      json!({
+        "kind": kind,
+        "projectId": scope.project,
+        "environmentId": scope.environment,
+        "version": next,
+        "restored": version,
+      }),
+    )
+    .await?;
+  changed(&mut *tx, org, scope).await?;
+  tx.commit().await?;
+  Ok(Json(row_of(state, owner, id).await?.into_variable(owner.org())))
+}
+
+/// What a check reads now, name by name, and whether its last run read
+/// the same.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckValues {
+  pub environment: Option<String>,
+  pub values: Vec<CheckValue>,
+  /// When the run compared with ran; absent before the first.
+  pub last_run_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckValue {
+  #[serde(flatten)]
+  pub value: RunValue,
+  /// Its last run read something else for this name.
+  pub changed: bool,
+}
+
+/// What the check's next run would read for each name its definition
+/// reads, where each comes from, and which differ from its last run.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/values", tag = "variables",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  responses((status = 200, body = CheckValues)))]
+async fn check_values(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+) -> ApiResult<Json<CheckValues>> {
+  let check = sqlx::query!(
+    "SELECT environment_id, variables, reads FROM checks WHERE id = $1 AND project_id = $2",
+    path.2,
+    access.project_id
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("check"))?;
+  let own: BTreeMap<String, String> = serde_json::from_value(check.variables).unwrap_or_default();
+  let names: BTreeSet<String> = check.reads.into_iter().collect();
+  let (readings, missing) = readings(
+    &state.db,
+    access.org_id,
+    Some(access.project_id),
+    check.environment_id,
+    &names,
+    &own,
+    &[],
+  )
+  .await?;
+  let environment = environment_name(&state.db, check.environment_id).await?;
+  let now = RunValues::of(environment.clone(), &readings, &missing);
+  let last = sqlx::query!(
+    "SELECT readings, started_at FROM runs WHERE check_id = $1 AND readings IS NOT NULL ORDER BY id DESC LIMIT 1",
+    path.2
+  )
+  .fetch_optional(&state.db)
+  .await?;
+  let before: Option<RunValues> = last
+    .as_ref()
+    .and_then(|run| run.readings.clone())
+    .and_then(|readings| serde_json::from_value(readings).ok());
+  Ok(Json(CheckValues {
+    environment,
+    values: now
+      .values
+      .into_iter()
+      .map(|value| CheckValue {
+        changed: before
+          .as_ref()
+          .is_some_and(|before| before.get(&value.name).is_none_or(|was| !was.same_as(&value))),
+        value,
+      })
+      .collect(),
+    last_run_at: last.map(|run| run.started_at),
+  }))
 }
 
 /// What a check falling back from a deleted variable reads instead.

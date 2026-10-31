@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT x.version, x.kind, x.value, x.set_at, x.superseded_at, coalesce(u.name, k.name) AS set_by\n       FROM variable_versions x\n       LEFT JOIN users u ON u.id = x.set_by_user\n       LEFT JOIN api_keys k ON k.id = x.set_by_key\n       WHERE x.variable_id = $1 ORDER BY x.version DESC",
+  "query": "SELECT x.version, x.kind, x.value, x.set_at, x.superseded_at, coalesce(u.name, k.name) AS set_by,\n              (x.kind = 'plain' OR x.ciphertext IS NOT NULL) AS \"kept!\"\n       FROM variable_versions x\n       LEFT JOIN users u ON u.id = x.set_by_user\n       LEFT JOIN api_keys k ON k.id = x.set_by_key\n       WHERE x.variable_id = $1 ORDER BY x.version DESC",
   "describe": {
     "columns": [
       {
@@ -63,6 +63,12 @@
         "name": "set_by",
         "type_info": "Text",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "kept!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -76,8 +82,9 @@
       true,
       false,
       true,
+      null,
       null
     ]
   },
-  "hash": "d8bc7f766108bb0bba7dd41db41f39379be6d5477149b0e9e0547eb61996dac0"
+  "hash": "6e037b89530416ec26ae8127fc263e696a6ea0c2848eee30474173f705ac7a24"
 }

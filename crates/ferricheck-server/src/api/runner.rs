@@ -1158,13 +1158,23 @@ async fn build_all(state: &AppState, ids: &[Uuid]) -> ApiResult<Vec<Job>> {
 /// a runner something broken. It is the platform's failure, never the
 /// check's.
 async fn unrunnable(state: &AppState, row: &Claimed, error: &anyhow::Error) -> ApiResult<()> {
-  tracing::error!(job = %row.id, %error, "unrunnable job");
+  // A name nothing defines is the configuration's to fix, not the platform's.
+  let (error, cause) = if let Some(unconfigured) = error.downcast_ref::<crate::api::variables::Unconfigured>() {
+    tracing::info!(job = %row.id, %unconfigured, "job not sent");
+    (unconfigured.to_string(), ErrorCause::Configuration)
+  } else {
+    tracing::error!(job = %row.id, %error, "unrunnable job");
+    (
+      format!("the job could not be prepared: {error:#}"),
+      ErrorCause::Platform,
+    )
+  };
   let report = RunReport {
     status: ferricheck_core::RunStatus::Error,
     started_at: chrono::Utc::now(),
     duration_ms: 0,
-    error: Some(format!("the job could not be prepared: {error:#}")),
-    cause: Some(ErrorCause::Platform),
+    error: Some(error.clone()),
+    cause: Some(cause),
     detail: ferricheck_core::protocol::RunDetail::default(),
     artifacts: Vec::new(),
     trace: None,
@@ -1406,7 +1416,24 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
     Task::Check { spec } => crate::api::browser_files::for_job(state, values.project, &spec.config).await?,
     _ => Vec::new(),
   };
-  let env = values_for(state, row.org_id, &task, values).await?;
+  let received = values_for(state, row.org_id, &task, values).await?;
+  if !received.record.values.is_empty() {
+    sqlx::query!(
+      "UPDATE jobs SET readings = $2 WHERE id = $1",
+      row.id,
+      serde_json::to_value(&received.record)?
+    )
+    .execute(&state.db)
+    .await?;
+  }
+  if !received.missing.is_empty() {
+    let whose = match &task {
+      Task::Suite(_) => "this suite run",
+      _ => "this check",
+    };
+    return Err(crate::api::variables::Unconfigured::missing(&received.missing, whose).into());
+  }
+  let env = received.env;
   let attempt = u16::try_from(row.attempt).unwrap_or(0);
   let capture = capture_for(kind, &task, row, attempt);
   Ok(Job {
@@ -1494,7 +1521,7 @@ struct Values {
 /// organization's secrets than the job in hand reads. A check reads the
 /// names its definition does (`CheckConfig::references`, the same rule its
 /// saved `reads` come from), a suite run the names it asked for.
-async fn values_for(state: &AppState, org: Uuid, task: &Task, values: Values) -> anyhow::Result<Vec<EnvVar>> {
+async fn values_for(state: &AppState, org: Uuid, task: &Task, values: Values) -> anyhow::Result<Received> {
   let (names, secrets) = match task {
     Task::Suite(_) => (values.names.into_iter().collect(), true),
     // A page load's trace keeps its URL as loaded, so it never gets a
@@ -1503,9 +1530,9 @@ async fn values_for(state: &AppState, org: Uuid, task: &Task, values: Values) ->
       spec.config.references(),
       !matches!(spec.config, CheckConfig::Performance(_)),
     ),
-    Task::Session(_) => return Ok(Vec::new()),
+    Task::Session(_) => return Ok(Received::default()),
   };
-  let (readings, _) = crate::api::variables::readings(
+  let (readings, missing) = crate::api::variables::readings(
     &state.db,
     org,
     values.project,
@@ -1515,6 +1542,8 @@ async fn values_for(state: &AppState, org: Uuid, task: &Task, values: Values) ->
     &values.overrides,
   )
   .await?;
+  let environment = crate::api::variables::environment_name(&state.db, values.environment).await?;
+  let record = crate::api::variables::RunValues::of(environment, &readings, &missing);
   let mut env = Vec::new();
   let mut used = Vec::new();
   for reading in readings {
@@ -1536,7 +1565,16 @@ async fn values_for(state: &AppState, org: Uuid, task: &Task, values: Values) ->
     });
   }
   crate::api::variables::mark_used(&state.db, &used).await?;
-  Ok(env)
+  Ok(Received { env, record, missing })
+}
+
+/// What a job reads: its environment for the runner, the record its run
+/// keeps, and the names nothing defined.
+#[derive(Default)]
+struct Received {
+  env: Vec<EnvVar>,
+  record: crate::api::variables::RunValues,
+  missing: Vec<String>,
 }
 
 struct LeasedJob {

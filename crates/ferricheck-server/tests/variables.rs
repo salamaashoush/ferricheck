@@ -515,3 +515,177 @@ async fn what_a_location_or_trust_policy_names_is_kept(pool: PgPool) {
   let gone = p.app.request(Method::DELETE, &environment, Some(&p.cookie), None).await;
   assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
 }
+
+/// Claims every job waiting for the runner, returning their ids.
+async fn claim_ids(app: &TestApp, runner: &str) -> Vec<String> {
+  let claimed = app
+    .post(
+      "/runner/v1/claim",
+      runner,
+      json!({ "capacity": 20, "waitMs": 0, "version": "test" }),
+    )
+    .await;
+  assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
+  claimed.body["jobs"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|job| job["id"].as_str().unwrap().to_owned())
+    .collect()
+}
+
+impl Place {
+  /// Runs the check now and reports `status` for its job; the run's id.
+  async fn run(&self, check: &str, status: &str) -> String {
+    let run = self
+      .app
+      .request(
+        Method::POST,
+        &format!("{}/checks/{check}/run", self.here),
+        Some(&self.cookie),
+        None,
+      )
+      .await;
+    assert_eq!(run.status, StatusCode::ACCEPTED, "{}", run.body);
+    for job in claim_ids(&self.app, &self.runner).await {
+      let reported = self
+        .app
+        .post(
+          &format!("/runner/v1/jobs/{job}/report"),
+          &self.runner,
+          json!({ "status": status, "startedAt": "2026-10-31T10:00:00Z", "durationMs": 80 }),
+        )
+        .await;
+      assert_eq!(reported.status, StatusCode::NO_CONTENT, "{}", reported.body);
+    }
+    self.latest_run(check).await
+  }
+
+  async fn latest_run(&self, check: &str) -> String {
+    let runs = self
+      .app
+      .get(&format!("{}/checks/{check}/runs", self.here), &self.cookie)
+      .await;
+    runs.body["items"][0]["id"].as_str().unwrap().to_owned()
+  }
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_run_keeps_where_each_value_came_from_and_a_rotation_shows_as_a_change(pool: PgPool) {
+  let p = place(pool).await;
+  let check = p
+    .check(
+      "Signed webhook",
+      Some(&p.production),
+      json!({ "url": "{{BASE_URL}}/hook", "headers": [{ "name": "X-Signature", "value": "{{SIGNING_KEY}}" }] }),
+    )
+    .await;
+  let passed = p.run(&check, "passed").await;
+  let run = p.app.get(&format!("{}/runs/{passed}", p.here), &p.cookie).await;
+  assert_eq!(run.body["values"]["environment"], "production", "{}", run.body);
+  let values = &run.body["values"]["values"];
+  assert_eq!(values[0]["name"], "BASE_URL");
+  assert_eq!(values[0]["source"], "environment");
+  assert_eq!(values[0]["value"], "https://www.example.com");
+  assert_eq!(values[1]["name"], "SIGNING_KEY");
+  assert_eq!(values[1]["source"], "project");
+  assert_eq!(values[1]["kind"], "secret");
+  assert_eq!(values[1]["version"], 1);
+  assert!(values[1]["value"].is_null());
+  assert!(!run.body.to_string().contains("signing-key-value"));
+
+  // Rotating the secret is what its next run reads differently.
+  let key = p.row("SIGNING_KEY", "project").await;
+  let rotated = p
+    .app
+    .request(
+      Method::PATCH,
+      &p.path(&key),
+      Some(&p.cookie),
+      Some(json!({ "value": "rotated-key" })),
+    )
+    .await;
+  assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.body);
+  let now = p.app.get(&format!("{}/checks/{check}/values", p.here), &p.cookie).await;
+  let changed: Vec<(&str, bool)> = now.body["values"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|value| (value["name"].as_str().unwrap(), value["changed"].as_bool().unwrap()))
+    .collect();
+  assert_eq!(changed, [("BASE_URL", false), ("SIGNING_KEY", true)], "{}", now.body);
+  let failed = p.run(&check, "failed").await;
+  let context = p.app.get(&format!("{}/runs/{failed}/context", p.here), &p.cookie).await;
+  let changes = context.body["valueChanges"].as_array().unwrap();
+  assert_eq!(changes.len(), 1, "{}", context.body);
+  assert_eq!(changes[0]["name"], "SIGNING_KEY");
+  assert_eq!(changes[0]["before"]["version"], 1);
+  assert_eq!(changes[0]["after"]["version"], 2);
+
+  // Undoing the rotation is a new version holding the old value.
+  let restored = p
+    .app
+    .request(
+      Method::POST,
+      &format!("{}/versions/1/restore", p.path(&key)),
+      Some(&p.cookie),
+      None,
+    )
+    .await;
+  assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+  assert_eq!(restored.body["version"], 3);
+  let detail = p.app.get(&p.path(&key), &p.cookie).await;
+  assert_eq!(detail.body["versions"][1]["restorable"], true, "{}", detail.body);
+  assert_eq!(detail.body["versions"][0]["restorable"], false);
+  let run = p.run(&check, "passed").await;
+  let read = p.app.get(&format!("{}/runs/{run}", p.here), &p.cookie).await;
+  assert_eq!(read.body["values"]["values"][1]["version"], 3);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_name_nothing_defines_is_not_sent_and_not_judged(pool: PgPool) {
+  let p = place(pool).await;
+  let check = p
+    .check(
+      "Signed webhook",
+      None,
+      json!({ "url": "https://example.com/hook", "headers": [{ "name": "X-Signature", "value": "{{SIGNING_KEY}}" }] }),
+    )
+    .await;
+  // What only a move or a lost race leaves behind: a saved check reading a
+  // name nothing defines any more.
+  sqlx::query("DELETE FROM variables WHERE name = 'SIGNING_KEY'")
+    .execute(&p.app.state.db)
+    .await
+    .unwrap();
+  let run = p
+    .app
+    .request(
+      Method::POST,
+      &format!("{}/checks/{check}/run", p.here),
+      Some(&p.cookie),
+      None,
+    )
+    .await;
+  assert_eq!(run.status, StatusCode::ACCEPTED, "{}", run.body);
+  assert!(
+    claim_ids(&p.app, &p.runner).await.is_empty(),
+    "nothing goes to a runner"
+  );
+  let id = p.latest_run(&check).await;
+  let run = p.app.get(&format!("{}/runs/{id}", p.here), &p.cookie).await;
+  assert_eq!(run.body["status"], "error");
+  assert_eq!(run.body["errorCause"], "configuration");
+  assert_eq!(
+    run.body["error"],
+    "SIGNING_KEY is not defined for this check; add it under Variables"
+  );
+  assert!(run.body["values"]["values"][0]["source"].is_null(), "{}", run.body);
+  let incidents = p.app.get(&format!("{}/incidents", p.here), &p.cookie).await;
+  assert_eq!(
+    incidents.body["items"].as_array().map_or(0, Vec::len),
+    0,
+    "{}",
+    incidents.body
+  );
+}

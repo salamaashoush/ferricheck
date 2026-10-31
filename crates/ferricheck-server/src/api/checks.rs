@@ -63,6 +63,8 @@ pub struct Check {
   /// The check's own variable values, over every environment's, project's
   /// and organization's of the same name.
   pub variables: BTreeMap<String, String>,
+  /// The names its definition reads: exactly what its runs are sent.
+  pub reads: Vec<String>,
   pub enabled: bool,
   pub interval_seconds: i32,
   pub timeout_ms: i32,
@@ -126,6 +128,7 @@ struct CheckRow {
   kind: String,
   config: serde_json::Value,
   variables: serde_json::Value,
+  reads: Vec<String>,
   enabled: bool,
   interval_seconds: i32,
   timeout_ms: i32,
@@ -166,8 +169,8 @@ pub(crate) async fn fetch(
 ) -> ApiResult<Vec<Check>> {
   let rows = sqlx::query_as!(
     CheckRow,
-    r#"SELECT c.id, c.project_id, p.slug AS project_slug, c.environment_id, c.tunnel_id, c.name, c.kind, c.config, c.variables, c.enabled,
-              c.interval_seconds, c.timeout_ms, c.retries,
+    r#"SELECT c.id, c.project_id, p.slug AS project_slug, c.environment_id, c.tunnel_id, c.name, c.kind, c.config, c.variables, c.reads,
+              c.enabled, c.interval_seconds, c.timeout_ms, c.retries,
               c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.retry_delay_seconds, c.retry_backoff,
               c.retry_elsewhere, c.location_quorum, c.run_strategy, c.severity, c.tags, c.runner_labels, c.muted_until,
               CASE WHEN c.muted_until > now() THEN coalesce(mu.name, mk.name) END AS muted_by,
@@ -246,6 +249,7 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
     name: row.name,
     config: CheckConfig::from_parts(kind, row.config)?,
     variables: serde_json::from_value(row.variables).map_err(anyhow::Error::from)?,
+    reads: row.reads,
     enabled: row.enabled,
     interval_seconds: row.interval_seconds,
     timeout_ms: row.timeout_ms,

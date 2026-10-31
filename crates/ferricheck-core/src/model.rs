@@ -169,9 +169,25 @@ text_enum!(
   /// retried elsewhere and kept out of incidents and uptime. A tunnel
   /// with no agent for a connection the run tried (`tunnel_offline`) is
   /// not judged either, and not retried elsewhere, since every location
-  /// goes through the same tunnel.
-  ErrorCause { Check = "check", Platform = "platform", TunnelOffline = "tunnel_offline" }
+  /// goes through the same tunnel. Nor is a run never sent because a name
+  /// its definition reads has no value (`configuration`): every location
+  /// would read the same nothing.
+  ErrorCause {
+    Check = "check",
+    Platform = "platform",
+    TunnelOffline = "tunnel_offline",
+    Configuration = "configuration",
+  }
 );
+
+impl ErrorCause {
+  /// Another location would fare no better: the tunnel or the values are
+  /// the same everywhere.
+  #[must_use]
+  pub const fn retried_elsewhere(self) -> bool {
+    matches!(self, Self::Platform)
+  }
+}
 
 impl ErrorCause {
   /// The run says nothing about the target, so it is shown and never

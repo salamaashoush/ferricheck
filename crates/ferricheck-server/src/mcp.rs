@@ -924,6 +924,11 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "/api/v1/orgs/{org}/projects/{project}/runs/{id}",
   ),
   (
+    "get_check_values",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/values",
+  ),
+  (
     "diagnose_run",
     Method::POST,
     "/api/v1/orgs/{org}/projects/{project}/runs/{id}/diagnose",
@@ -1536,7 +1541,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "A run's full result: error, assertions or test outcomes, timings and any AI diagnosis. Its artifacts (trace, video, screenshots, network log) come as links to fetch with the same API key.",
+    description = "A run's full result: error, assertions or test outcomes, timings and any AI diagnosis. values says what it read: its environment and, for each name, where the value came from (source test, check, environment, project or organization; none when nothing defined it, which leaves the run not judged with cause configuration), which version, and a plain value, never a secret's. Its artifacts (trace, video, screenshots, network log) come as links to fetch with the same API key.",
     output_schema = output("Run"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -1552,6 +1557,27 @@ impl Mcp {
         let mut run = self.call(&parts, Method::GET, &owner, None).await?;
         let links = self.links(&mut run, &owner);
         Ok((run, links))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "What a check's next run would read for each name its definition reads: where each value comes from (source test, check, environment, project or organization; none when nothing defines it), its kind and version, a plain value, and changed when its last run read something else. Look here when a check broke after a value changed.",
+    output_schema = output("CheckValues"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn get_check_values(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(&parts, Method::GET, &format!("{base}/checks/{}/values", p.id), None)
+          .await
       }
       .await,
     )

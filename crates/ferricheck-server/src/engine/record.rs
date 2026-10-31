@@ -189,7 +189,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
     // judged, so it cannot open or hold an incident or cost uptime.
     if retry_left {
       queue_retry(&mut tx, &input, &check, run_id).await?;
-    } else if !manual && !input.missed_deadline && input.report.cause != Some(ErrorCause::TunnelOffline) {
+    } else if !manual && !input.missed_deadline && input.report.cause.is_some_and(ErrorCause::retried_elsewhere) {
       retry_platform_error(&mut tx, &input, run_id).await?;
     }
     export_span(&mut tx, state, &input, &check, run_id, status).await?;
@@ -277,7 +277,8 @@ struct Retry {
 async fn retry_platform_error(tx: &mut Transaction<'_, Postgres>, input: &RunInput, run_id: Uuid) -> sqlx::Result<()> {
   if let Some(previous) = input.retry_of {
     let repeated = sqlx::query_scalar!(
-      r#"SELECT coalesce(error_cause IN ('platform', 'tunnel_offline'), false) AS "repeated!" FROM runs WHERE id = $1"#,
+      r#"SELECT coalesce(error_cause IN ('platform', 'tunnel_offline', 'configuration'), false) AS "repeated!"
+       FROM runs WHERE id = $1"#,
       previous,
     )
     .fetch_optional(&mut **tx)
@@ -465,9 +466,9 @@ async fn insert_run(
     r#"INSERT INTO runs (id, org_id, check_id, location_id, job_id, trigger, status, attempt, started_at,
                          duration_ms, error, detail, artifacts, in_maintenance, retry_of, check_version, error_cause,
                          flaky, runner_id, runner_name, runner_version, ferridriver_version, browser_name,
-                         browser_version, trace_id, span_id, tunnel_id, tunnel_name)
+                         browser_version, trace_id, span_id, tunnel_id, tunnel_name, readings)
        SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-              $19::uuid, rn.name, rn.version, rn.ferridriver_version, $20, $21, $22, $23, t.id, t.name
+              $19::uuid, rn.name, rn.version, rn.ferridriver_version, $20, $21, $22, $23, t.id, t.name, j.readings
        FROM (SELECT 1) AS one LEFT JOIN runners rn ON rn.id = $19
        LEFT JOIN jobs j ON j.id = $5 LEFT JOIN tunnels t ON t.id = j.tunnel_id"#,
     run_id,
