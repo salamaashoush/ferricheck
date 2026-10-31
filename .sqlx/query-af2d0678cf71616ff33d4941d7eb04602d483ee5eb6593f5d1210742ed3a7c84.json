@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE alert_channels SET deleted_at = NULL, deleted_by = NULL, enabled = false\n     WHERE id = $1 AND org_id = $2 AND deleted_at IS NOT NULL\n     RETURNING id, kind, name, summary, enabled, events, disabled_reason, created_at, deleted_at",
+  "query": "UPDATE alert_channels SET name = coalesce($3, name), config = $4, summary = $5, kind = $6,\n            enabled = coalesce($7, enabled), events = $8,\n            disabled_reason = CASE WHEN $7 THEN NULL ELSE disabled_reason END\n     WHERE id = $1 AND org_id = $2\n     RETURNING id, kind, name, summary, enabled, events",
   "describe": {
     "columns": [
       {
@@ -68,45 +68,18 @@
             "name": "events"
           }
         }
-      },
-      {
-        "ordinal": 6,
-        "name": "disabled_reason",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "alert_channels",
-            "name": "disabled_reason"
-          }
-        }
-      },
-      {
-        "ordinal": 7,
-        "name": "created_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "alert_channels",
-            "name": "created_at"
-          }
-        }
-      },
-      {
-        "ordinal": 8,
-        "name": "deleted_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "alert_channels",
-            "name": "deleted_at"
-          }
-        }
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid"
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Text",
+        "Text",
+        "Bool",
+        "TextArray"
       ]
     },
     "nullable": [
@@ -115,11 +88,8 @@
       false,
       false,
       false,
-      false,
-      true,
-      false,
-      true
+      false
     ]
   },
-  "hash": "47d04302a4e70fbaeac1b58624c3b3ac905b0fd2e5254c491ad17cfe57ed0396"
+  "hash": "af2d0678cf71616ff33d4941d7eb04602d483ee5eb6593f5d1210742ed3a7c84"
 }

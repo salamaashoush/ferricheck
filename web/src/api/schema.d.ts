@@ -1068,6 +1068,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every delivery the caller may read across the organization, newest
+         *     first: those of the projects it reaches and, for anyone but a guest,
+         *     those about no project.
+         */
+        get: operations["alerting_list_deliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/deliveries/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["alerting_get_delivery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/deliveries/{id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends a delivery again, as a new entry in the log under the same
+         *     `webhook-id`, so a receiver that deduplicates sees one message.
+         */
+        post: operations["alerting_replay_delivery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/domains": {
         parameters: {
             query?: never;
@@ -1620,46 +1677,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/notifications": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * The delivery log: what was sent where, what the far end answered, and
-         *     what failed.
-         */
-        get: operations["alerting_deliveries"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/notifications/{id}/replay": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Sends a delivery again, as a new entry in the log under the same
-         *     `webhook-id`, so a receiver that deduplicates sees one message.
-         */
-        post: operations["alerting_replay"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/orgs/{org}/observability": {
         parameters: {
             query?: never;
@@ -2176,6 +2193,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The deliveries of the project's incidents and tunnels, newest first. */
+        get: operations["alerting_list_project_deliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/deploy": {
         parameters: {
             query?: never;
@@ -2398,6 +2432,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["incidents_comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/paging": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["alerting_paging"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4638,6 +4688,21 @@ export interface components {
             attachment?: number | null;
             artifact: components["schemas"]["Artifact"];
         };
+        Attempt: {
+            /**
+             * Format: int32
+             * @description Counted from 1.
+             */
+            number: number;
+            /** Format: date-time */
+            attemptedAt: string;
+            /** Format: int32 */
+            responseStatus?: number | null;
+            /** Format: int32 */
+            latencyMs?: number | null;
+            responseExcerpt?: string | null;
+            error?: string | null;
+        };
         AuditEntry: {
             /** Format: uuid */
             id: string;
@@ -5143,6 +5208,9 @@ export interface components {
             events: string[];
             /** @description Why ferricheck switched the channel off itself. */
             disabledReason?: string | null;
+            health: components["schemas"]["Health"];
+            lastDelivery?: components["schemas"]["LastDelivery"] | null;
+            usedBy: components["schemas"]["UsedBy"];
             /** Format: date-time */
             createdAt: string;
             /**
@@ -5213,6 +5281,10 @@ export interface components {
         ChannelDetail: components["schemas"]["Channel"] & {
             /** @description The configuration without its credentials. */
             settings: components["schemas"]["ChannelSettings"];
+            /** @description The last 7 days of deliveries here. */
+            stats: components["schemas"]["ChannelStats"];
+            /** @description Everything that sends here. */
+            uses: components["schemas"]["ChannelUses"];
         };
         ChannelInput: {
             name: string;
@@ -5331,6 +5403,16 @@ export interface components {
             /** @enum {string} */
             kind: "jira";
         };
+        ChannelStats: {
+            /** Format: int64 */
+            delivered: number;
+            /** Format: int64 */
+            failed: number;
+            /** Format: int64 */
+            notSent: number;
+            /** Format: int32 */
+            p95LatencyMs?: number | null;
+        };
         ChannelUpdate: {
             name?: string | null;
             config?: components["schemas"]["ChannelPatch"] | null;
@@ -5338,6 +5420,12 @@ export interface components {
             enabled?: boolean | null;
             /** @description For a webhook: the events it subscribes to, replacing the list. */
             events?: components["schemas"]["WebhookEvent"][] | null;
+        };
+        ChannelUses: {
+            routes: components["schemas"]["UsingRoute"][];
+            policies: components["schemas"]["UsingPolicy"][];
+            openIncidents: components["schemas"]["UsingIncident"][];
+            locationAlerts: boolean;
         };
         Check: components["schemas"]["CheckConfig"] & components["schemas"]["RunPolicy"] & {
             /** Format: uuid */
@@ -5902,17 +5990,21 @@ export interface components {
         Delivery: {
             /** Format: uuid */
             id: string;
-            /** Format: uuid */
-            channelId: string;
-            channelName: string;
-            /** Format: uuid */
-            incidentId?: string | null;
             /**
-             * @description An incident event (`opened`, `resolved`, ...), `test`, or a webhook
-             *     event type (`check.updated`, `audit.recorded`, ...).
+             * Format: uuid
+             * @description Null for an alert emailed to the organization's owners and admins.
+             */
+            channelId?: string | null;
+            /** @description The channel's name, or "Owners and admins". */
+            destination: string;
+            /** @description `incident`, `infrastructure`, `test` or `event`. */
+            kind: string;
+            /**
+             * @description An incident event (`opened`, `escalated`, ...), `test`, an
+             *     infrastructure alert (`location.offline`, ...) or a webhook event type.
              */
             event: string;
-            /** @description `pending`, `sent` or `failed`. */
+            /** @description `queued`, `retrying`, `delivered`, `failed` or `not_sent`. */
             status: string;
             /** Format: int32 */
             attempts: number;
@@ -5924,10 +6016,14 @@ export interface components {
             responseStatus?: number | null;
             /** Format: int32 */
             latencyMs?: number | null;
-            /** @description The start of the latest response body. */
+            /** @description The start of the latest response body, or why nothing was sent. */
             responseExcerpt?: string | null;
             /** Format: date-time */
             attemptedAt?: string | null;
+            /** Format: uuid */
+            incidentId?: string | null;
+            incidentTitle?: string | null;
+            projectSlug?: string | null;
             /**
              * Format: uuid
              * @description The delivery this one replays; both carry the same `webhook-id`.
@@ -5937,6 +6033,16 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             sentAt?: string | null;
+        };
+        DeliveryDetail: components["schemas"]["Delivery"] & {
+            /** @description Oldest first. */
+            attemptsMade: components["schemas"]["Attempt"][];
+            /**
+             * @description What was sent, without credentials: the message for an alert, the
+             *     body for a webhook event.
+             */
+            request?: unknown;
+            can: components["schemas"]["OrgAction"][];
         };
         /** @description The project's alerting in a deploy file: `[[alerts.route]]`. */
         DeployAlerts: {
@@ -6557,6 +6663,16 @@ export interface components {
             name: string;
             value: string;
         };
+        Health: {
+            status: components["schemas"]["HealthStatus"];
+            /**
+             * Format: date-time
+             * @description Since when it has been failing.
+             */
+            since?: string | null;
+        };
+        /** @enum {string} */
+        HealthStatus: "healthy" | "failing" | "untested" | "off";
         HeartbeatConfig: {
             /** Format: int32 */
             periodSeconds: number;
@@ -6765,6 +6881,8 @@ export interface components {
             /**
              * @description `opened`, `location_failing`, `escalated`, `reminded`, `acknowledged`,
              *     `unacknowledged` (still open past the policy's acknowledgement timeout),
+             *     `paged` (body: whom the first step paged), `page_failed` (body: which
+             *     channel did not take which message, and why),
              *     `assigned` (body: the assignee's name, empty when unassigned),
              *     `severity` (body: the new severity), `renamed`, `comment`, `resolved`.
              */
@@ -6921,6 +7039,15 @@ export interface components {
              * @description Deliveries the platform lost or could not run; never billed.
              */
             platformJobs: number;
+        };
+        LastDelivery: {
+            /** Format: date-time */
+            at: string;
+            /** @description As the delivery log says it: `delivered`, `retrying`, `failed` or `not_sent`. */
+            status: string;
+            /** Format: int32 */
+            responseStatus?: number | null;
+            error?: string | null;
         };
         Limits: {
             /** Format: int64 */
@@ -7943,17 +8070,21 @@ export interface components {
             items: {
                 /** Format: uuid */
                 id: string;
-                /** Format: uuid */
-                channelId: string;
-                channelName: string;
-                /** Format: uuid */
-                incidentId?: string | null;
                 /**
-                 * @description An incident event (`opened`, `resolved`, ...), `test`, or a webhook
-                 *     event type (`check.updated`, `audit.recorded`, ...).
+                 * Format: uuid
+                 * @description Null for an alert emailed to the organization's owners and admins.
+                 */
+                channelId?: string | null;
+                /** @description The channel's name, or "Owners and admins". */
+                destination: string;
+                /** @description `incident`, `infrastructure`, `test` or `event`. */
+                kind: string;
+                /**
+                 * @description An incident event (`opened`, `escalated`, ...), `test`, an
+                 *     infrastructure alert (`location.offline`, ...) or a webhook event type.
                  */
                 event: string;
-                /** @description `pending`, `sent` or `failed`. */
+                /** @description `queued`, `retrying`, `delivered`, `failed` or `not_sent`. */
                 status: string;
                 /** Format: int32 */
                 attempts: number;
@@ -7965,10 +8096,14 @@ export interface components {
                 responseStatus?: number | null;
                 /** Format: int32 */
                 latencyMs?: number | null;
-                /** @description The start of the latest response body. */
+                /** @description The start of the latest response body, or why nothing was sent. */
                 responseExcerpt?: string | null;
                 /** Format: date-time */
                 attemptedAt?: string | null;
+                /** Format: uuid */
+                incidentId?: string | null;
+                incidentTitle?: string | null;
+                projectSlug?: string | null;
                 /**
                  * Format: uuid
                  * @description The delivery this one replays; both carry the same `webhook-id`.
@@ -8150,6 +8285,46 @@ export interface components {
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
+        };
+        Paging: {
+            /** @description One per route that covered the incident when it opened. */
+            runs: components["schemas"]["PagingRun"][];
+            /** @description Newest first; announcements, pages and webhook subscriptions alike. */
+            deliveries: components["schemas"]["Delivery"][];
+        };
+        PagingRun: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description The escalation policy it pages by, as it was when the incident
+             *     opened; null for a route straight to a channel.
+             */
+            policyName?: string | null;
+            /** Format: int32 */
+            steps: number;
+            /**
+             * Format: int32
+             * @description The step it pages next, counted from 0; `steps` once it has paged them
+             *     all.
+             */
+            nextStep: number;
+            /**
+             * Format: int32
+             * @description Counted from 0; the policy starts again up to `repeat` times.
+             */
+            round: number;
+            /** Format: int32 */
+            repeat: number;
+            /**
+             * Format: date-time
+             * @description When it pages next; null once it has nothing more to page or while
+             *     acknowledged.
+             */
+            dueAt?: string | null;
+            /** @description Waiting for a mute or maintenance window to end. */
+            held: boolean;
+            /** @description Whom the next step pages, by name. */
+            next: string[];
         };
         /**
          * @description Loads a page in Chromium under a performance trace and judges Core Web
@@ -10896,6 +11071,20 @@ export interface components {
             /** Format: int64 */
             sessions: number;
         };
+        /** @description What would stop the channel being deleted. */
+        UsedBy: {
+            /** Format: int64 */
+            routes: number;
+            /** Format: int64 */
+            policies: number;
+            /**
+             * Format: int64
+             * @description Open incidents it was paged for, which it must hear the end of.
+             */
+            openIncidents: number;
+            /** @description Whether the location alerts go here. */
+            locationAlerts: boolean;
+        };
         User: {
             /** Format: uuid */
             id: string;
@@ -10911,6 +11100,27 @@ export interface components {
             /** @description Identity providers linked to the account. */
             providers: string[];
             preferences: components["schemas"]["Preferences"];
+        };
+        UsingIncident: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            projectSlug: string;
+        };
+        UsingPolicy: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description The steps, counted from 1, that page the channel. */
+            steps: number[];
+        };
+        UsingRoute: {
+            /** Format: uuid */
+            id: string;
+            /** @description Null for the organization's. */
+            projectSlug?: string | null;
+            /** @description What it covers, as a sentence: "every incident in Web". */
+            covers: string;
         };
         Variable: {
             /** Format: uuid */
@@ -12983,6 +13193,86 @@ export interface operations {
             };
         };
     };
+    alerting_list_deliveries: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /** @description Any of `queued`, `retrying`, `delivered`, `failed`, `not_sent`. */
+                status?: string[];
+                /** @description Any of `incident`, `infrastructure`, `test`, `event`. */
+                kind?: string[];
+                /** @description Only this channel's. */
+                channel?: string;
+                /** @description Only this incident's. */
+                incident?: string;
+                /** @description Only these projects', by slug (organization list). */
+                project?: string[];
+                since?: string;
+                until?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Delivery"];
+                };
+            };
+        };
+    };
+    alerting_get_delivery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryDetail"];
+                };
+            };
+        };
+    };
+    alerting_replay_delivery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Delivery"];
+                };
+            };
+        };
+    };
     sso_list_domains: {
         parameters: {
             query?: never;
@@ -14117,56 +14407,6 @@ export interface operations {
             };
         };
     };
-    alerting_deliveries: {
-        parameters: {
-            query?: {
-                before?: string;
-                limit?: number;
-                /** @description Only this channel's deliveries. */
-                channel?: string;
-                /** @description `pending`, `sent` or `failed`. */
-                status?: string;
-            };
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Page_Delivery"];
-                };
-            };
-        };
-    };
-    alerting_replay: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Delivery"];
-                };
-            };
-        };
-    };
     organizations_get_settings: {
         parameters: {
             query?: never;
@@ -15236,6 +15476,43 @@ export interface operations {
             };
         };
     };
+    alerting_list_project_deliveries: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /** @description Any of `queued`, `retrying`, `delivered`, `failed`, `not_sent`. */
+                status?: string[];
+                /** @description Any of `incident`, `infrastructure`, `test`, `event`. */
+                kind?: string[];
+                /** @description Only this channel's. */
+                channel?: string;
+                /** @description Only this incident's. */
+                incident?: string;
+                /** @description Only these projects', by slug (organization list). */
+                project?: string[];
+                since?: string;
+                until?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Delivery"];
+                };
+            };
+        };
+    };
     checks_deploy: {
         parameters: {
             query?: never;
@@ -15688,6 +15965,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IncidentEvent"];
+                };
+            };
+        };
+    };
+    alerting_paging: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paging"];
                 };
             };
         };

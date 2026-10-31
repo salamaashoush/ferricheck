@@ -482,7 +482,7 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
   assert!(!sla.body.to_string().contains(&theirs), "{}", sla.body);
   let status_pages = app.get(&format!("{base}/status-pages"), &pat).await;
   assert_eq!(ids(&status_pages.body), vec![pages[0].clone()]);
-  let notices = app.get(&format!("{base}/notifications"), &pat).await;
+  let notices = app.get(&format!("{base}/deliveries"), &pat).await;
   assert_eq!(notices.status, StatusCode::OK);
   let members = app.get(&format!("{base}/members"), &pat).await;
   assert_eq!(members.status, StatusCode::OK);
@@ -2946,6 +2946,7 @@ async fn mcp_hides_tools_a_key_cannot_call(pool: PgPool) {
       "acknowledge_incident",
       "diagnose_run",
       "get_incident",
+      "get_incident_paging",
       "list_incidents",
       "list_org_incidents",
       "resolve_incident"

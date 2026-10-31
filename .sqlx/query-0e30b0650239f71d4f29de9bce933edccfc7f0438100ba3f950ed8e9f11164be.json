@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE alert_channels SET name = coalesce($3, name), config = $4, summary = $5, kind = $6,\n            enabled = coalesce($7, enabled), events = $8,\n            disabled_reason = CASE WHEN $7 THEN NULL ELSE disabled_reason END\n     WHERE id = $1 AND org_id = $2\n     RETURNING id, kind, name, summary, enabled, events, disabled_reason, created_at, deleted_at",
+  "query": "UPDATE alert_channels SET deleted_at = NULL, deleted_by = NULL, enabled = false\n     WHERE id = $1 AND org_id = $2 AND deleted_at IS NOT NULL\n     RETURNING id, kind, name, summary, enabled, events",
   "describe": {
     "columns": [
       {
@@ -68,51 +68,12 @@
             "name": "events"
           }
         }
-      },
-      {
-        "ordinal": 6,
-        "name": "disabled_reason",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "alert_channels",
-            "name": "disabled_reason"
-          }
-        }
-      },
-      {
-        "ordinal": 7,
-        "name": "created_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "alert_channels",
-            "name": "created_at"
-          }
-        }
-      },
-      {
-        "ordinal": 8,
-        "name": "deleted_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "alert_channels",
-            "name": "deleted_at"
-          }
-        }
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Text",
-        "Bytea",
-        "Text",
-        "Text",
-        "Bool",
-        "TextArray"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -121,11 +82,8 @@
       false,
       false,
       false,
-      false,
-      true,
-      false,
-      true
+      false
     ]
   },
-  "hash": "ec6e51667459ad1c4cd334849788130dcf13bc4b4a817920e06f829512dc0c78"
+  "hash": "0e30b0650239f71d4f29de9bce933edccfc7f0438100ba3f950ed8e9f11164be"
 }

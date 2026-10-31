@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT attempt AS number, attempted_at, response_status, latency_ms, response_excerpt, error\n     FROM notification_attempts WHERE notification_id = $1 ORDER BY attempt",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "number",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "notification_attempts",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "attempted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "notification_attempts",
+            "name": "attempted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "response_status",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "notification_attempts",
+            "name": "response_status"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "latency_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "notification_attempts",
+            "name": "latency_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "response_excerpt",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "notification_attempts",
+            "name": "response_excerpt"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "notification_attempts",
+            "name": "error"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "28e19a6a9cbcf631da69c2e9389d797d15f8700a25c989e37d147003c7b66a79"
+}

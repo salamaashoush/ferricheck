@@ -175,6 +175,20 @@ pub struct ListOrgIncidents {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListDeliveries {
+  /// Only these projects' deliveries, by slug from `list_projects`; omit
+  /// for every project the credentials reach and alerts about none.
+  #[serde(default)]
+  pub projects: Vec<String>,
+  /// Any of `queued`, `retrying`, `delivered`, `failed`, `not_sent`; omit
+  /// for all.
+  #[serde(default)]
+  pub status: Vec<String>,
+  /// Only this channel's, by its id from `list_channels`.
+  pub channel: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct RouteFields {
   /// The project, by slug, from `list_projects`.
   pub project: String,
@@ -1087,6 +1101,13 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "/api/v1/orgs/{org}/projects/{project}/visual/merge",
   ),
   ("list_org_incidents", Method::GET, "/api/v1/orgs/{org}/incidents"),
+  ("list_channels", Method::GET, "/api/v1/orgs/{org}/channels"),
+  ("list_deliveries", Method::GET, "/api/v1/orgs/{org}/deliveries"),
+  (
+    "get_incident_paging",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/paging",
+  ),
   (
     "list_alert_routes",
     Method::GET,
@@ -2698,7 +2719,70 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Where a project's incidents are announced: its own alert routes, then the organization's (projectId null), which cover every project and change only in the organization's Alerts. Each names its channelName or policyName; a route with a key is managed by the project's deploy file.",
+    description = "The organization's alert channels: each one's kind, a summary without credentials, its health (healthy, failing, untested or off) with its latest delivery, and how many routes, escalation policies and open incidents use it. Channels are the organization's and change in its Alerts.",
+    output_schema = output_items("Channel"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_channels(&self, Extension(parts): Extension<http::request::Parts>) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let channels = self
+          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/channels"), None)
+          .await?;
+        Ok(items(channels))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "The delivery log, newest first: every message sent to a channel or to the organization's admins, with its status (queued, retrying, delivered, failed, not_sent), what the far end answered, and the incident it was about. Narrow it by project, status or channel.",
+    output_schema = output_items("Delivery"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_deliveries(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ListDeliveries>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let mut pairs: Vec<(&str, Option<&str>)> = vec![("channel", p.channel.as_deref())];
+        pairs.extend(p.projects.iter().map(|project| ("project", Some(project.as_str()))));
+        pairs.extend(p.status.iter().map(|status| ("status", Some(status.as_str()))));
+        let path = format!("/api/v1/orgs/{org}/deliveries{}", query(&pairs));
+        let page = self.call(&parts, Method::GET, &path, None).await?;
+        Ok(items(page["items"].clone()))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Who an incident is paging and what reached them: each route's escalation (the policy as it was when the incident opened, the step and round it is at, whom it pages next and when, or held by a mute or maintenance) and every delivery about the incident with its status.",
+    output_schema = output("Paging"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn get_incident_paging(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(&parts, Method::GET, &format!("{base}/incidents/{}/paging", p.id), None)
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Where a project's incidents are announced: its own alert routes, then the organization's (projectId null), which cover every project and change only in the organization's Alerts. Each names its channel or policy as targetName; a route with a key is managed by the project's deploy file.",
     output_schema = output_items("Route"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -2713,31 +2797,7 @@ impl Mcp {
         let routes = self
           .call(&parts, Method::GET, &format!("{base}/alert-routes"), None)
           .await?;
-        let (channels, policies) = self.alert_targets(&parts).await?;
-        let name = |list: &Value, id: &Value| {
-          list
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|target| target["id"] == *id)
-            .map(|target| target["name"].clone())
-        };
-        let named: Vec<Value> = routes
-          .as_array()
-          .into_iter()
-          .flatten()
-          .map(|route| {
-            let mut route = route.clone();
-            if let Some(channel) = name(&channels, &route["channelId"]) {
-              route["channelName"] = channel;
-            }
-            if let Some(policy) = name(&policies, &route["policyId"]) {
-              route["policyName"] = policy;
-            }
-            route
-          })
-          .collect();
-        Ok(items(Value::Array(named)))
+        Ok(items(routes))
       }
       .await,
     )

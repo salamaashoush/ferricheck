@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT n.channel_id, n.event, c.enabled, c.deleted_at IS NOT NULL AS \"deleted!\"\n     FROM notifications n JOIN alert_channels c ON c.id = n.channel_id\n     WHERE n.id = $1 AND n.org_id = $2",
+  "query": "SELECT n.channel_id AS \"channel_id!\", n.event, c.enabled, c.deleted_at IS NOT NULL AS \"deleted!\"\n       FROM notifications n JOIN alert_channels c ON c.id = n.channel_id\n       WHERE n.id = $1 AND n.org_id = $2",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "channel_id",
+        "name": "channel_id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -56,5 +56,5 @@
       null
     ]
   },
-  "hash": "1c4190067245cb012b4ee7c34b540d3cfbad89650b2a85ad008e8b0f92c5e191"
+  "hash": "5fb631f3bef360851f822222fc4f69d94f17bfd78d0387f3e8a86d4e853a27f5"
 }

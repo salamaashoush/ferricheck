@@ -416,7 +416,7 @@ async fn webhooks_are_standard_webhooks_with_rotation_events_and_a_delivery_log(
   // The delivery log records what the receiver answered.
   let deliveries = app
     .get(
-      &format!("/api/v1/orgs/{org}/notifications?channel={channel}&status=sent"),
+      &format!("/api/v1/orgs/{org}/deliveries?channel={channel}&status=delivered&kind=event&kind=incident"),
       &cookie,
     )
     .await;
@@ -436,7 +436,7 @@ async fn webhooks_are_standard_webhooks_with_rotation_events_and_a_delivery_log(
   let replayed = app
     .post(
       &format!(
-        "/api/v1/orgs/{org}/notifications/{}/replay",
+        "/api/v1/orgs/{org}/deliveries/{}/replay",
         original["id"].as_str().unwrap()
       ),
       &cookie,
@@ -687,15 +687,15 @@ async fn incident_integrations_send_each_vendors_payload_under_one_key(pool: PgP
   assert!(jira.iter().all(|r| r.header("authorization") == basic));
 
   // Acknowledgements a target has no use for are logged as not sent.
-  let log = app.get(&format!("/api/v1/orgs/{org}/notifications"), &cookie).await;
+  let log = app.get(&format!("/api/v1/orgs/{org}/deliveries"), &cookie).await;
   let skipped = log.body["items"]
     .as_array()
     .unwrap()
     .iter()
-    .find(|d| d["channelName"] == "incident_io" && d["event"] == "acknowledged")
+    .find(|d| d["destination"] == "incident_io" && d["event"] == "acknowledged")
     .unwrap()
     .clone();
-  assert_eq!(skipped["status"], "sent");
+  assert_eq!(skipped["status"], "not_sent");
   assert!(skipped["responseStatus"].is_null());
   assert!(
     skipped["responseExcerpt"]
@@ -1184,4 +1184,126 @@ async fn an_organization_exports_everything_and_deletes_with_its_artifacts(pool:
   .await
   .unwrap();
   assert_eq!(left, 0);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_failing_channel_says_so_on_its_page_the_incident_and_to_admins(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let (address, _) = stand_in(|path| {
+    if path == "/down" {
+      (StatusCode::INTERNAL_SERVER_ERROR, r#"{"ok":false}"#.to_owned())
+    } else {
+      (StatusCode::OK, r#"{"ok":true}"#.to_owned())
+    }
+  })
+  .await;
+  let channel = app
+    .post(
+      &format!("/api/v1/orgs/{org}/channels"),
+      &cookie,
+      json!({ "name": "Ops hook", "routeAll": true,
+              "config": { "kind": "webhook", "url": format!("http://{address}/down") } }),
+    )
+    .await;
+  assert_eq!(channel.status, StatusCode::CREATED, "{}", channel.body);
+  assert_eq!(channel.body["health"]["status"], "untested");
+  let channel = channel.body["id"].as_str().unwrap().to_owned();
+  let incident = app
+    .post(
+      &format!("/api/v1/orgs/{org}/projects/web/incidents"),
+      &cookie,
+      json!({ "title": "Checkout is down" }),
+    )
+    .await;
+  assert_eq!(incident.status, StatusCode::CREATED, "{}", incident.body);
+  let incident = incident.body["id"].as_str().unwrap().to_owned();
+
+  ferricheck_server::notify::deliver_due(&app.state).await.unwrap();
+  let retrying = app
+    .get(&format!("/api/v1/orgs/{org}/deliveries?incident={incident}"), &cookie)
+    .await;
+  assert_eq!(retrying.body["items"][0]["status"], "retrying", "{}", retrying.body);
+  assert_eq!(retrying.body["items"][0]["destination"], "Ops hook");
+
+  // The last of its retries.
+  sqlx::query("UPDATE notifications SET attempts = 7, next_attempt_at = now() WHERE incident_id = $1")
+    .bind(incident.parse::<Uuid>().unwrap())
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  ferricheck_server::notify::deliver_due(&app.state).await.unwrap();
+  let channels = app.get(&format!("/api/v1/orgs/{org}/channels"), &cookie).await;
+  assert_eq!(channels.body[0]["health"]["status"], "failing", "{}", channels.body);
+  assert_eq!(channels.body[0]["lastDelivery"]["status"], "failed");
+  assert_eq!(channels.body[0]["usedBy"]["routes"], 1);
+  assert_eq!(channels.body[0]["usedBy"]["openIncidents"], 1);
+  let told: i64 =
+    sqlx::query_scalar("SELECT count(*) FROM notifications WHERE event = 'channel.failing' AND channel_id IS NULL")
+      .fetch_one(&app.state.db)
+      .await
+      .unwrap();
+  assert_eq!(
+    told, 1,
+    "the admins hear once, by email, never through the failing channel"
+  );
+
+  let paging = app
+    .get(
+      &format!("/api/v1/orgs/{org}/projects/web/incidents/{incident}/paging"),
+      &cookie,
+    )
+    .await;
+  assert_eq!(paging.status, StatusCode::OK, "{}", paging.body);
+  assert_eq!(paging.body["runs"].as_array().unwrap().len(), 1);
+  assert_eq!(paging.body["deliveries"][0]["status"], "failed");
+  let detail = app
+    .get(
+      &format!("/api/v1/orgs/{org}/projects/web/incidents/{incident}"),
+      &cookie,
+    )
+    .await;
+  let kinds: Vec<&str> = detail.body["events"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .filter_map(|event| event["kind"].as_str())
+    .collect();
+  assert!(kinds.contains(&"paged"), "{kinds:?}");
+  assert!(kinds.contains(&"page_failed"), "{kinds:?}");
+
+  let failed = paging.body["deliveries"][0]["id"].as_str().unwrap().to_owned();
+  let one = app
+    .get(&format!("/api/v1/orgs/{org}/deliveries/{failed}"), &cookie)
+    .await;
+  assert_eq!(one.body["attemptsMade"].as_array().unwrap().len(), 2, "{}", one.body);
+  assert_eq!(one.body["attemptsMade"][1]["responseStatus"], 500);
+  assert_eq!(
+    one.body["request"]["title"], "Checkout is down",
+    "the log keeps what was sent"
+  );
+
+  let moved = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{org}/channels/{channel}"),
+      Some(&cookie),
+      Some(json!({ "config": { "kind": "webhook", "url": format!("http://{address}/up") } })),
+    )
+    .await;
+  assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
+  let replayed = app
+    .post(
+      &format!("/api/v1/orgs/{org}/deliveries/{failed}/replay"),
+      &cookie,
+      json!({}),
+    )
+    .await;
+  assert_eq!(replayed.status, StatusCode::CREATED, "{}", replayed.body);
+  drain(&app).await;
+  let channels = app.get(&format!("/api/v1/orgs/{org}/channels"), &cookie).await;
+  assert_eq!(
+    channels.body[0]["health"]["status"], "healthy",
+    "a delivery that arrives ends the streak"
+  );
 }

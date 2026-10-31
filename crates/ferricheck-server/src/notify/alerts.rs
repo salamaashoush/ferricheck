@@ -383,10 +383,10 @@ async fn unacknowledge(tx: &mut Transaction<'_, Postgres>, incident: Uuid, minut
   Ok(true)
 }
 
-/// Queues one step's messages and remembers whom they went to. A target
-/// paged before in this run is reminded; the first step of the first round
-/// announces the incident; later steps escalate it. Returns whether the
-/// timeline gained an entry.
+/// Queues one step's messages, notes them on the incident's timeline and
+/// remembers whom they went to. A target paged before in this run is
+/// reminded; the first step of the first round announces the incident;
+/// later steps escalate it. Returns whether the timeline gained an entry.
 async fn page(
   tx: &mut Transaction<'_, Postgres>,
   run: Uuid,
@@ -447,7 +447,7 @@ async fn page(
     let (kind, body) = match *event {
       "escalated" => ("escalated", format!("Paged {names}")),
       "reminder" => ("reminded", format!("Reminded {names}")),
-      _ => continue,
+      _ => ("paged", format!("Paged {names}")),
     };
     sqlx::query!(
       "INSERT INTO incident_events (incident_id, kind, body) VALUES ($1, $2, $3)",

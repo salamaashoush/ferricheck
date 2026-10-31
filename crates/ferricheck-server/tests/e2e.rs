@@ -254,7 +254,11 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
       .iter()
       .map(|e| e["kind"].as_str().unwrap())
       .collect();
-    assert_eq!(kinds, ["opened", "resolved"]);
+    assert_eq!(
+      kinds,
+      ["opened", "paged", "resolved"],
+      "the timeline says whom it paged"
+    );
 
     let stats = app
       .get(
@@ -264,13 +268,13 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
       .await;
     assert_eq!(stats.body["total"]["runs"], 3, "{}", stats.body);
     assert_eq!(stats.body["total"]["failures"], 1);
-    let deliveries = app.get(&format!("/api/v1/orgs/{org}/notifications"), &cookie).await;
+    let deliveries = app.get(&format!("/api/v1/orgs/{org}/deliveries"), &cookie).await;
     assert!(
       deliveries.body["items"]
         .as_array()
         .unwrap()
         .iter()
-        .all(|d| d["status"] == "sent"),
+        .all(|d| d["status"] == "delivered"),
       "{}",
       deliveries.body
     );

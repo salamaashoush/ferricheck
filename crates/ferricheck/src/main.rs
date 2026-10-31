@@ -155,6 +155,17 @@ enum Command {
   #[command(after_help = "Examples:
   ferricheck maintenance list --project storefront")]
   Maintenance(alerting::MaintenanceArgs),
+  /// The organization's alert channels: their health, what uses each, and
+  /// a test alert.
+  #[command(after_help = "Examples:
+  ferricheck channels list
+  ferricheck channels test '#ops'")]
+  Channels(alerting::ChannelsArgs),
+  /// The delivery log: what was sent where, and what the far end answered.
+  #[command(after_help = "Examples:
+  ferricheck deliveries --failed
+  ferricheck deliveries --project storefront --channel '#ops'")]
+  Deliveries(alerting::DeliveriesArgs),
   /// The incidents inbox across the projects the credentials reach.
   #[command(after_help = "Examples:
   ferricheck incidents list --project storefront")]
@@ -299,6 +310,8 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Routes(args) => alerting::routes(args, out).await,
     Command::Maintenance(args) => alerting::maintenance(args, out).await,
     Command::Incidents(args) => alerting::incidents(args, out).await,
+    Command::Channels(args) => alerting::channels(args, out).await,
+    Command::Deliveries(args) => alerting::deliveries(args, out).await,
     Command::Locations(args) => locations::run(args, out).await,
     Command::Runners(args) => runners::run(args, out).await,
     Command::Tunnels(args) => tunnels::run(args, out).await,

@@ -878,7 +878,7 @@ async fn viewers_read_channels_and_policies_and_guests_do_not(pool: PgPool) {
     let refused = org.app.get(&org.path(rest), &guest).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{rest}: {}", refused.body);
   }
-  let deliveries = org.app.get(&org.path("notifications"), &guest).await;
+  let deliveries = org.app.get(&org.path("deliveries"), &guest).await;
   assert_eq!(
     deliveries.status,
     StatusCode::OK,

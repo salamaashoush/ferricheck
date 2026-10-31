@@ -162,6 +162,8 @@ pub struct IncidentEvent {
   pub id: Uuid,
   /// `opened`, `location_failing`, `escalated`, `reminded`, `acknowledged`,
   /// `unacknowledged` (still open past the policy's acknowledgement timeout),
+  /// `paged` (body: whom the first step paged), `page_failed` (body: which
+  /// channel did not take which message, and why),
   /// `assigned` (body: the assignee's name, empty when unassigned),
   /// `severity` (body: the new severity), `renamed`, `comment`, `resolved`.
   pub kind: String,

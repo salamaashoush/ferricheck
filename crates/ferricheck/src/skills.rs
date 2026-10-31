@@ -119,6 +119,9 @@ const WORKFLOWS: &str = "\
 3. `diagnose_run` asks the model whether users are affected, the check drifted, or it was the network or
    flake.
 4. `acknowledge_incident` tells people someone is on it; `resolve_incident` closes it by hand.
+5. `get_incident_paging` says whom the incident paged and whether each page arrived; `list_channels`
+   shows which channels are failing, and `list_deliveries` (or `ferricheck deliveries --failed`) what
+   they answered.
 
 ### Smoke-test a release from CI
 

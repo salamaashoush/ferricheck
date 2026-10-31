@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT relay_url, count(*) AS \"count!\" FROM browser_sessions s JOIN organizations o ON o.id = s.org_id\n       WHERE o.slug = $1 GROUP BY relay_url",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "relay_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "relay_url"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      null
+    ]
+  },
+  "hash": "e9dec63d0c22fa7a9e299a4ca6b1c80a5e9bab37d3a2a6921bcd2f1a8dc46fb9"
+}

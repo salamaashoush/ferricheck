@@ -63,12 +63,16 @@ pub struct Receipt {
   pub excerpt: Option<String>,
   /// Something this delivery created that later ones must update.
   pub link: Option<String>,
+  /// Nothing was sent, on purpose: the excerpt says why.
+  pub skipped: bool,
 }
 
 impl Receipt {
-  fn skipped(why: &str) -> Self {
+  #[must_use]
+  pub fn skipped(why: &str) -> Self {
     Self {
       excerpt: Some(why.to_owned()),
+      skipped: true,
       ..Self::default()
     }
   }
@@ -117,6 +121,7 @@ async fn send(request: reqwest::RequestBuilder) -> Result<Receipt, Failure> {
     latency_ms: Some(u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX)),
     excerpt: Some(body.chars().take(EXCERPT).collect()).filter(|text: &String| !text.is_empty()),
     link: None,
+    skipped: false,
   };
   if status.is_success() {
     return Ok(receipt);

@@ -428,12 +428,27 @@ pub(crate) async fn using(
   org: Uuid,
   uses: Uses,
 ) -> sqlx::Result<Vec<String>> {
+  Ok(
+    using_routes(tx, org, uses)
+      .await?
+      .into_iter()
+      .map(|(_, _, covers)| covers)
+      .collect(),
+  )
+}
+
+/// The same routes with their ids and projects' slugs.
+pub(crate) async fn using_routes(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  org: Uuid,
+  uses: Uses,
+) -> sqlx::Result<Vec<(Uuid, Option<String>, String)>> {
   let (channel, policy) = match uses {
     Uses::Channel(id) => (Some(id), None),
     Uses::Policy(id) => (None, Some(id)),
   };
   let rows = sqlx::query!(
-    r#"SELECT p.name AS "project?", c.name AS "check_name?", r.tags
+    r#"SELECT r.id, p.slug AS "slug?", p.name AS "project?", c.name AS "check_name?", r.tags
        FROM alert_routes r
        LEFT JOIN projects p ON p.id = r.project_id
        LEFT JOIN checks c ON c.id = r.check_id
@@ -454,11 +469,12 @@ pub(crate) async fn using(
           (None, false) => format!("incidents tagged {}", or_list(&row.tags)),
           (None, true) => "every incident".to_owned(),
         };
-        match row.project {
+        let covers = match row.project {
           Some(project) if !what.ends_with("'s incidents") => format!("{what} in {project}"),
           Some(_) => what,
           None => format!("{what} in every project"),
-        }
+        };
+        (row.id, row.slug, covers)
       })
       .collect(),
   )

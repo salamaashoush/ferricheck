@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE alert_channels SET failing_since = CASE WHEN $2 THEN coalesce(failing_since, now()) END WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "80e86773ad0157f3b76141b38b6f11618dd2d788fa690caa33a75129bb8d5e11"
+}

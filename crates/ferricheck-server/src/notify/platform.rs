@@ -17,6 +17,7 @@ pub const RECOVERED: &str = "location.recovered";
 pub const OUTDATED: &str = "runner.outdated";
 pub const TUNNEL_OFFLINE: &str = "tunnel.offline";
 pub const TUNNEL_RECOVERED: &str = "tunnel.recovered";
+pub const CHANNEL_FAILING: &str = "channel.failing";
 
 /// What a platform alert is about.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,6 +33,11 @@ pub enum Subject {
     /// The slug of the tunnel's project, for the link.
     project: String,
     project_name: String,
+  },
+  /// A channel whose deliveries started failing.
+  Channel {
+    id: Uuid,
+    name: String,
   },
 }
 
@@ -89,6 +95,35 @@ pub async fn enqueue(
   Ok(())
 }
 
+/// Tells the organization's owners and admins by email that a channel's
+/// deliveries started failing: never through a channel, which may be the
+/// one failing.
+pub async fn channel_failing(
+  tx: &mut Transaction<'_, Postgres>,
+  org: Uuid,
+  channel: Uuid,
+  error: &str,
+) -> anyhow::Result<()> {
+  let name = sqlx::query_scalar!("SELECT name FROM alert_channels WHERE id = $1", channel)
+    .fetch_one(&mut **tx)
+    .await?;
+  let alert = PlatformAlert {
+    title: format!("{name} is failing: {error}"),
+    subject: Subject::Channel { id: channel, name },
+    severity: "major".to_owned(),
+    dedup_key: format!("channel:{channel}"),
+  };
+  sqlx::query!(
+    "INSERT INTO notifications (org_id, event, payload) VALUES ($1, $2, $3)",
+    org,
+    CHANNEL_FAILING,
+    serde_json::to_value(&alert)?,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
+}
+
 /// The message a channel shows for a queued platform alert.
 pub async fn message(
   state: &AppState,
@@ -105,6 +140,7 @@ pub async fn message(
   let (project, location, tunnel) = match alert.subject {
     Subject::Location { name, .. } => (None, Some(name), None),
     Subject::Tunnel { name, project_name, .. } => (Some(project_name), None, Some(name)),
+    Subject::Channel { .. } => (None, None, None),
   };
   Ok(Message {
     event: event.to_owned(),
@@ -132,6 +168,7 @@ fn page(org: &str, subject: &Subject) -> String {
   match subject {
     Subject::Location { id, .. } => format!("/{org}/locations/{id}"),
     Subject::Tunnel { id, project, .. } => format!("/{org}/{project}/tunnels/{id}"),
+    Subject::Channel { id, .. } => format!("/{org}/alerts/channels/{id}"),
   }
 }
 

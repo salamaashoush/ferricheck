@@ -1,6 +1,8 @@
-//! `ferricheck routes`, `ferricheck maintenance` and `ferricheck incidents`:
-//! a project's alert routes and maintenance windows beside the
-//! organization's it inherits, and the incidents inbox across projects.
+//! `ferricheck routes`, `ferricheck maintenance`, `ferricheck incidents`,
+//! `ferricheck channels` and `ferricheck deliveries`: a project's alert
+//! routes and maintenance windows beside the organization's it inherits, the
+//! incidents inbox across projects, the organization's channels and their
+//! health, and the delivery log.
 
 use anyhow::Context;
 use reqwest::Method;
@@ -155,6 +157,155 @@ struct InboxArgs {
   remote: Remote,
 }
 
+#[derive(Debug, clap::Args)]
+pub struct ChannelsArgs {
+  #[command(subcommand)]
+  command: ChannelsCommand,
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum ChannelsCommand {
+  /// The organization's channels, their health and what uses each.
+  #[command(after_help = "Examples:
+  ferricheck channels list")]
+  List(InOrg),
+  /// Send a channel a test alert and say what it answered.
+  #[command(after_help = "Examples:
+  ferricheck channels test '#ops'")]
+  Test(Named),
+}
+
+#[derive(Debug, clap::Args)]
+struct InOrg {
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+struct Named {
+  /// The channel, by name or id.
+  channel: String,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct DeliveriesArgs {
+  /// Only this project's, by slug; repeat for more.
+  #[arg(long = "project", value_name = "SLUG")]
+  projects: Vec<String>,
+  /// Only those that failed or are being retried.
+  #[arg(long)]
+  failed: bool,
+  /// Only this channel's, by name or id.
+  #[arg(long)]
+  channel: Option<String>,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+pub async fn channels(args: ChannelsArgs, out: Output) -> anyhow::Result<Value> {
+  match args.command {
+    ChannelsCommand::List(args) => list_channels(args, out).await,
+    ChannelsCommand::Test(args) => test_channel(args, out).await,
+  }
+}
+
+async fn list_channels(args: InOrg, out: Output) -> anyhow::Result<Value> {
+  let channels = args.remote.send(Method::GET, "channels", None).await?;
+  let rows: Vec<Vec<String>> = channels
+    .as_array()
+    .into_iter()
+    .flatten()
+    .map(|channel| {
+      let used = &channel["usedBy"];
+      vec![
+        text(&channel["health"]["status"]),
+        text(&channel["name"]),
+        text(&channel["kind"]),
+        text(&channel["summary"]),
+        format!(
+          "{} routes, {} policies",
+          used["routes"].as_i64().unwrap_or(0),
+          used["policies"].as_i64().unwrap_or(0)
+        ),
+        channel["lastDelivery"]["at"].as_str().unwrap_or("-").to_owned(),
+      ]
+    })
+    .collect();
+  if rows.is_empty() {
+    out.line("No channels yet. Add one in Alerts, Channels.");
+  } else {
+    out.line(table(
+      &["HEALTH", "NAME", "KIND", "SENDS TO", "USED BY", "LAST DELIVERY"],
+      &rows,
+    ));
+  }
+  Ok(channels)
+}
+
+async fn test_channel(args: Named, out: Output) -> anyhow::Result<Value> {
+  let channels = args.remote.send(Method::GET, "channels", None).await?;
+  let id = find(&channels, &args.channel, "channel")?;
+  let id = id.as_str().unwrap_or_default();
+  args
+    .remote
+    .send(Method::POST, &format!("channels/{id}/test"), None)
+    .await?;
+  out.line(format!("{} took the test alert.", args.channel));
+  Ok(json!({ "channelId": id, "delivered": true }))
+}
+
+pub async fn deliveries(args: DeliveriesArgs, out: Output) -> anyhow::Result<Value> {
+  let encode = |value: &str| url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>();
+  let mut query: Vec<String> = args
+    .projects
+    .iter()
+    .map(|project| format!("project={}", encode(project)))
+    .collect();
+  if args.failed {
+    query.push("status=failed".to_owned());
+    query.push("status=retrying".to_owned());
+  }
+  if let Some(channel) = &args.channel {
+    let channels = args.remote.send(Method::GET, "channels", None).await?;
+    let id = find(&channels, channel, "channel")?;
+    query.push(format!("channel={}", id.as_str().unwrap_or_default()));
+  }
+  let path = if query.is_empty() {
+    "deliveries".to_owned()
+  } else {
+    format!("deliveries?{}", query.join("&"))
+  };
+  let page = args.remote.send(Method::GET, &path, None).await?;
+  let items = page["items"]
+    .as_array()
+    .context("the control plane answered without deliveries")?;
+  let rows: Vec<Vec<String>> = items
+    .iter()
+    .map(|delivery| {
+      let answer = delivery["lastError"]
+        .as_str()
+        .or_else(|| delivery["responseExcerpt"].as_str())
+        .unwrap_or("-");
+      vec![
+        text(&delivery["status"]),
+        text(&delivery["destination"]),
+        text(&delivery["event"]),
+        delivery["incidentTitle"].as_str().unwrap_or("-").to_owned(),
+        answer.chars().take(60).collect(),
+        text(&delivery["createdAt"]),
+      ]
+    })
+    .collect();
+  if rows.is_empty() {
+    out.line("Nothing delivered matches.");
+  } else {
+    out.line(table(&["STATUS", "TO", "EVENT", "INCIDENT", "ANSWER", "AT"], &rows));
+  }
+  Ok(page)
+}
+
 pub async fn routes(args: RoutesArgs, out: Output) -> anyhow::Result<Value> {
   match args.command {
     RoutesCommand::List(args) => list_routes(args, out).await,
@@ -208,30 +359,22 @@ async fn targets(remote: &Remote) -> anyhow::Result<(Value, Value)> {
   ))
 }
 
-fn named<'a>(list: &'a Value, id: &Value) -> Option<&'a str> {
-  list
-    .as_array()?
-    .iter()
-    .find(|item| item["id"] == *id)
-    .and_then(|item| item["name"].as_str())
-}
-
 async fn list_routes(args: InProject, out: Output) -> anyhow::Result<Value> {
   let project = args.project.resolve(&args.remote).await?;
   let routes = args
     .remote
     .send(Method::GET, &projects::path(&project, "alert-routes"), None)
     .await?;
-  let (channels, policies) = targets(&args.remote).await?;
   let rows: Vec<Vec<String>> = routes
     .as_array()
     .into_iter()
     .flatten()
     .map(|route| {
-      let target = named(&channels, &route["channelId"]).map_or_else(
-        || format!("policy {}", named(&policies, &route["policyId"]).unwrap_or("?")),
-        str::to_owned,
-      );
+      let target = if route["policyId"].is_null() {
+        text(&route["targetName"])
+      } else {
+        format!("policy {}", text(&route["targetName"]))
+      };
       let covers = if !route["checkId"].is_null() {
         format!("check {}", text(&route["checkId"]))
       } else if tags(&route["tags"]).is_empty() {

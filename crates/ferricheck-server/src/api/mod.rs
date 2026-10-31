@@ -17,6 +17,7 @@ pub mod check_moves;
 pub mod checks;
 pub mod confirm;
 pub mod data;
+pub mod deliveries;
 pub mod deploy;
 pub mod deploy_alerts;
 pub mod drafts;
@@ -37,6 +38,7 @@ pub mod oauth;
 pub mod observability;
 pub mod orgs;
 pub mod owner;
+pub mod paging;
 pub mod ping;
 pub mod projects;
 pub mod reports;
@@ -163,6 +165,8 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(reports::router())
     .merge(incidents::router())
     .merge(channels::router())
+    .merge(deliveries::router())
+    .merge(paging::router())
     .merge(alert_routes::router())
     .merge(escalation::router())
     .merge(maintenance::router())

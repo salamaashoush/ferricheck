@@ -2479,6 +2479,206 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/deliveries": {
+      "get": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "Every delivery the caller may read across the organization, newest\nfirst: those of the projects it reaches and, for anyone but a guest,\nthose about no project.",
+        "operationId": "alerting_list_deliveries",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Any of `queued`, `retrying`, `delivered`, `failed`, `not_sent`.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Any of `incident`, `infrastructure`, `test`, `event`.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "channel",
+            "in": "query",
+            "description": "Only this channel's.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "incident",
+            "in": "query",
+            "description": "Only this incident's.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', by slug (organization list).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Delivery"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/deliveries/{id}": {
+      "get": {
+        "tags": [
+          "alerting"
+        ],
+        "operationId": "alerting_get_delivery",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/deliveries/{id}/replay": {
+      "post": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "Sends a delivery again, as a new entry in the log under the same\n`webhook-id`, so a receiver that deduplicates sees one message.",
+        "operationId": "alerting_replay_delivery",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Delivery"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/domains": {
       "get": {
         "tags": [
@@ -4348,113 +4548,6 @@
         ],
         "responses": {
           "204": {}
-        }
-      }
-    },
-    "/api/v1/orgs/{org}/notifications": {
-      "get": {
-        "tags": [
-          "alerting"
-        ],
-        "summary": "The delivery log: what was sent where, what the far end answered, and\nwhat failed.",
-        "operationId": "alerting_deliveries",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "before",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "channel",
-            "in": "query",
-            "description": "Only this channel's deliveries.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "status",
-            "in": "query",
-            "description": "`pending`, `sent` or `failed`.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page_Delivery"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/orgs/{org}/notifications/{id}/replay": {
-      "post": {
-        "tags": [
-          "alerting"
-        ],
-        "summary": "Sends a delivery again, as a new entry in the log under the same\n`webhook-id`, so a receiver that deduplicates sees one message.",
-        "operationId": "alerting_replay",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Delivery"
-                }
-              }
-            }
-          }
         }
       }
     },
@@ -6589,6 +6682,137 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/deliveries": {
+      "get": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "The deliveries of the project's incidents and tunnels, newest first.",
+        "operationId": "alerting_list_project_deliveries",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Any of `queued`, `retrying`, `delivered`, `failed`, `not_sent`.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Any of `incident`, `infrastructure`, `test`, `event`.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "channel",
+            "in": "query",
+            "description": "Only this channel's.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "incident",
+            "in": "query",
+            "description": "Only this incident's.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', by slug (organization list).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Delivery"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/deploy": {
       "post": {
         "tags": [
@@ -7478,6 +7702,52 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/IncidentEvent"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/paging": {
+      "get": {
+        "tags": [
+          "alerting"
+        ],
+        "operationId": "alerting_paging",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Paging"
                 }
               }
             }
@@ -15065,6 +15335,50 @@
           }
         }
       },
+      "Attempt": {
+        "type": "object",
+        "required": [
+          "number",
+          "attemptedAt"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Counted from 1."
+          },
+          "attemptedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "responseStatus": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "latencyMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "responseExcerpt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "AuditEntry": {
         "type": "object",
         "required": [
@@ -16361,6 +16675,8 @@
           "summary",
           "enabled",
           "events",
+          "health",
+          "usedBy",
           "createdAt",
           "can"
         ],
@@ -16395,6 +16711,23 @@
               "null"
             ],
             "description": "Why ferricheck switched the channel off itself."
+          },
+          "health": {
+            "$ref": "#/components/schemas/Health"
+          },
+          "lastDelivery": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastDelivery",
+                "description": "The latest attempt to deliver anything here."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "usedBy": {
+            "$ref": "#/components/schemas/UsedBy"
           },
           "createdAt": {
             "type": "string",
@@ -16660,12 +16993,22 @@
           {
             "type": "object",
             "required": [
-              "settings"
+              "settings",
+              "stats",
+              "uses"
             ],
             "properties": {
               "settings": {
                 "$ref": "#/components/schemas/ChannelSettings",
                 "description": "The configuration without its credentials."
+              },
+              "stats": {
+                "$ref": "#/components/schemas/ChannelStats",
+                "description": "The last 7 days of deliveries here."
+              },
+              "uses": {
+                "$ref": "#/components/schemas/ChannelUses",
+                "description": "Everything that sends here."
               }
             }
           }
@@ -17160,6 +17503,35 @@
         ],
         "description": "The part of a stored configuration the browser may see. Webhook URLs\ncarry their credential in the path or query, so like keys, tokens and\nsigning secrets they are write-only once stored."
       },
+      "ChannelStats": {
+        "type": "object",
+        "required": [
+          "delivered",
+          "failed",
+          "notSent"
+        ],
+        "properties": {
+          "delivered": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "notSent": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "p95LatencyMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "ChannelUpdate": {
         "type": "object",
         "properties": {
@@ -17196,6 +17568,38 @@
               "$ref": "#/components/schemas/WebhookEvent"
             },
             "description": "For a webhook: the events it subscribes to, replacing the list."
+          }
+        }
+      },
+      "ChannelUses": {
+        "type": "object",
+        "required": [
+          "routes",
+          "policies",
+          "openIncidents",
+          "locationAlerts"
+        ],
+        "properties": {
+          "routes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsingRoute"
+            }
+          },
+          "policies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsingPolicy"
+            }
+          },
+          "openIncidents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsingIncident"
+            }
+          },
+          "locationAlerts": {
+            "type": "boolean"
           }
         }
       },
@@ -18876,8 +19280,8 @@
         "type": "object",
         "required": [
           "id",
-          "channelId",
-          "channelName",
+          "destination",
+          "kind",
           "event",
           "status",
           "attempts",
@@ -18889,26 +19293,28 @@
             "format": "uuid"
           },
           "channelId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "channelName": {
-            "type": "string"
-          },
-          "incidentId": {
             "type": [
               "string",
               "null"
             ],
-            "format": "uuid"
+            "format": "uuid",
+            "description": "Null for an alert emailed to the organization's owners and admins."
+          },
+          "destination": {
+            "type": "string",
+            "description": "The channel's name, or \"Owners and admins\"."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`incident`, `infrastructure`, `test` or `event`."
           },
           "event": {
             "type": "string",
-            "description": "An incident event (`opened`, `resolved`, ...), `test`, or a webhook\nevent type (`check.updated`, `audit.recorded`, ...)."
+            "description": "An incident event (`opened`, `escalated`, ...), `test`, an\ninfrastructure alert (`location.offline`, ...) or a webhook event type."
           },
           "status": {
             "type": "string",
-            "description": "`pending`, `sent` or `failed`."
+            "description": "`queued`, `retrying`, `delivered`, `failed` or `not_sent`."
           },
           "attempts": {
             "type": "integer",
@@ -18940,7 +19346,7 @@
               "string",
               "null"
             ],
-            "description": "The start of the latest response body."
+            "description": "The start of the latest response body, or why nothing was sent."
           },
           "attemptedAt": {
             "type": [
@@ -18948,6 +19354,25 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "incidentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "incidentTitle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "projectSlug": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "replayOf": {
             "type": [
@@ -18969,6 +19394,38 @@
             "format": "date-time"
           }
         }
+      },
+      "DeliveryDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Delivery"
+          },
+          {
+            "type": "object",
+            "required": [
+              "attemptsMade",
+              "can"
+            ],
+            "properties": {
+              "attemptsMade": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Attempt"
+                },
+                "description": "Oldest first."
+              },
+              "request": {
+                "description": "What was sent, without credentials: the message for an alert, the\nbody for a webhook event."
+              },
+              "can": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/OrgAction"
+                }
+              }
+            }
+          }
+        ]
       },
       "DeployAlerts": {
         "type": "object",
@@ -20541,6 +20998,34 @@
           }
         }
       },
+      "Health": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/HealthStatus"
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when it has been failing."
+          }
+        }
+      },
+      "HealthStatus": {
+        "type": "string",
+        "enum": [
+          "healthy",
+          "failing",
+          "untested",
+          "off"
+        ]
+      },
       "HeartbeatConfig": {
         "type": "object",
         "required": [
@@ -21224,7 +21709,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`opened`, `location_failing`, `escalated`, `reminded`, `acknowledged`,\n`unacknowledged` (still open past the policy's acknowledgement timeout),\n`assigned` (body: the assignee's name, empty when unassigned),\n`severity` (body: the new severity), `renamed`, `comment`, `resolved`."
+            "description": "`opened`, `location_failing`, `escalated`, `reminded`, `acknowledged`,\n`unacknowledged` (still open past the policy's acknowledgement timeout),\n`paged` (body: whom the first step paged), `page_failed` (body: which\nchannel did not take which message, and why),\n`assigned` (body: the assignee's name, empty when unassigned),\n`severity` (body: the new severity), `renamed`, `comment`, `resolved`."
           },
           "body": {
             "type": "string"
@@ -21679,6 +22164,36 @@
             "type": "integer",
             "format": "int64",
             "description": "Deliveries the platform lost or could not run; never billed."
+          }
+        }
+      },
+      "LastDelivery": {
+        "type": "object",
+        "required": [
+          "at",
+          "status"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "As the delivery log says it: `delivered`, `retrying`, `failed` or `not_sent`."
+          },
+          "responseStatus": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -24271,8 +24786,8 @@
               "type": "object",
               "required": [
                 "id",
-                "channelId",
-                "channelName",
+                "destination",
+                "kind",
                 "event",
                 "status",
                 "attempts",
@@ -24284,26 +24799,28 @@
                   "format": "uuid"
                 },
                 "channelId": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "channelName": {
-                  "type": "string"
-                },
-                "incidentId": {
                   "type": [
                     "string",
                     "null"
                   ],
-                  "format": "uuid"
+                  "format": "uuid",
+                  "description": "Null for an alert emailed to the organization's owners and admins."
+                },
+                "destination": {
+                  "type": "string",
+                  "description": "The channel's name, or \"Owners and admins\"."
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "`incident`, `infrastructure`, `test` or `event`."
                 },
                 "event": {
                   "type": "string",
-                  "description": "An incident event (`opened`, `resolved`, ...), `test`, or a webhook\nevent type (`check.updated`, `audit.recorded`, ...)."
+                  "description": "An incident event (`opened`, `escalated`, ...), `test`, an\ninfrastructure alert (`location.offline`, ...) or a webhook event type."
                 },
                 "status": {
                   "type": "string",
-                  "description": "`pending`, `sent` or `failed`."
+                  "description": "`queued`, `retrying`, `delivered`, `failed` or `not_sent`."
                 },
                 "attempts": {
                   "type": "integer",
@@ -24335,7 +24852,7 @@
                     "string",
                     "null"
                   ],
-                  "description": "The start of the latest response body."
+                  "description": "The start of the latest response body, or why nothing was sent."
                 },
                 "attemptedAt": {
                   "type": [
@@ -24343,6 +24860,25 @@
                     "null"
                   ],
                   "format": "date-time"
+                },
+                "incidentId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "incidentTitle": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "projectSlug": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "replayOf": {
                   "type": [
@@ -24880,6 +25416,91 @@
               "null"
             ],
             "format": "uuid"
+          }
+        }
+      },
+      "Paging": {
+        "type": "object",
+        "required": [
+          "runs",
+          "deliveries"
+        ],
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PagingRun"
+            },
+            "description": "One per route that covered the incident when it opened."
+          },
+          "deliveries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Delivery"
+            },
+            "description": "Newest first; announcements, pages and webhook subscriptions alike."
+          }
+        }
+      },
+      "PagingRun": {
+        "type": "object",
+        "required": [
+          "id",
+          "steps",
+          "nextStep",
+          "round",
+          "repeat",
+          "held",
+          "next"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "policyName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The escalation policy it pages by, as it was when the incident\nopened; null for a route straight to a channel."
+          },
+          "steps": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "nextStep": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The step it pages next, counted from 0; `steps` once it has paged them\nall."
+          },
+          "round": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Counted from 0; the policy starts again up to `repeat` times."
+          },
+          "repeat": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "dueAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it pages next; null once it has nothing more to page or while\nacknowledged."
+          },
+          "held": {
+            "type": "boolean",
+            "description": "Waiting for a mute or maintenance window to end."
+          },
+          "next": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Whom the next step pages, by name."
           }
         }
       },
@@ -32191,6 +32812,35 @@
           }
         }
       },
+      "UsedBy": {
+        "type": "object",
+        "description": "What would stop the channel being deleted.",
+        "required": [
+          "routes",
+          "policies",
+          "openIncidents",
+          "locationAlerts"
+        ],
+        "properties": {
+          "routes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "policies": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "openIncidents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Open incidents it was paged for, which it must hear the end of."
+          },
+          "locationAlerts": {
+            "type": "boolean",
+            "description": "Whether the location alerts go here."
+          }
+        }
+      },
       "User": {
         "type": "object",
         "required": [
@@ -32233,6 +32883,75 @@
           },
           "preferences": {
             "$ref": "#/components/schemas/Preferences"
+          }
+        }
+      },
+      "UsingIncident": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "projectSlug"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "projectSlug": {
+            "type": "string"
+          }
+        }
+      },
+      "UsingPolicy": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "steps"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "The steps, counted from 1, that page the channel."
+          }
+        }
+      },
+      "UsingRoute": {
+        "type": "object",
+        "required": [
+          "id",
+          "covers"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectSlug": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null for the organization's."
+          },
+          "covers": {
+            "type": "string",
+            "description": "What it covers, as a sentence: \"every incident in Web\"."
           }
         }
       },
