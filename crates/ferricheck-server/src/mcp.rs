@@ -116,6 +116,74 @@ pub struct ListSessions {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListOrgIncidents {
+  /// Only these projects', by slug from `list_projects`; omit for every
+  /// project the credentials reach.
+  #[serde(default)]
+  pub projects: Vec<String>,
+  /// `open` or `resolved`; omit for all.
+  pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RouteFields {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// A channel's name or id to send to; give this or `policy`.
+  pub channel: Option<String>,
+  /// An escalation policy's name or id to start; give this or `channel`.
+  pub policy: Option<String>,
+  /// One of the project's checks; not beside `tags`.
+  pub check_id: Option<String>,
+  /// Only the project's checks carrying any of these. With neither this nor
+  /// `check_id`, the route covers every check in the project.
+  #[serde(default)]
+  pub tags: Vec<String>,
+  /// Any of `opened`, `acknowledged`, `resolved`; `opened` and `resolved`
+  /// when omitted.
+  pub events: Option<Vec<String>>,
+  /// Repeat the alert this often, 5 to 1440 minutes, while nobody
+  /// acknowledges the incident.
+  pub remind_minutes: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UpdateRoute {
+  /// The route's id, from `list_alert_routes`.
+  pub id: String,
+  #[serde(flatten)]
+  pub route: RouteFields,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct WindowFields {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  pub name: String,
+  /// RFC 3339; the first occurrence.
+  pub starts_at: String,
+  pub ends_at: String,
+  /// The project's checks it covers. With neither these nor `tags`, the
+  /// window covers every check in the project.
+  #[serde(default)]
+  pub check_ids: Vec<String>,
+  #[serde(default)]
+  pub tags: Vec<String>,
+  /// `none`, `daily` or `weekly`.
+  pub recurrence: Option<String>,
+  /// IANA name the window repeats in; UTC when omitted.
+  pub timezone: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UpdateWindow {
+  /// The window's id, from `list_maintenance_windows`.
+  pub id: String,
+  #[serde(flatten)]
+  pub window: WindowFields,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListIncidents {
   /// The project, by slug, from `list_projects`.
   pub project: String,
@@ -925,7 +993,54 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     Method::POST,
     "/api/v1/orgs/{org}/projects/{project}/visual/merge",
   ),
+  ("list_org_incidents", Method::GET, "/api/v1/orgs/{org}/incidents"),
+  (
+    "list_alert_routes",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/alert-routes",
+  ),
+  (
+    "create_alert_route",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/alert-routes",
+  ),
+  (
+    "update_alert_route",
+    Method::PUT,
+    "/api/v1/orgs/{org}/projects/{project}/alert-routes/{id}",
+  ),
+  (
+    "delete_alert_route",
+    Method::DELETE,
+    "/api/v1/orgs/{org}/projects/{project}/alert-routes/{id}",
+  ),
+  (
+    "list_maintenance_windows",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/maintenance",
+  ),
+  (
+    "create_maintenance_window",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/maintenance",
+  ),
+  (
+    "update_maintenance_window",
+    Method::PUT,
+    "/api/v1/orgs/{org}/projects/{project}/maintenance/{id}",
+  ),
+  (
+    "delete_maintenance_window",
+    Method::DELETE,
+    "/api/v1/orgs/{org}/projects/{project}/maintenance/{id}",
+  ),
 ];
+
+tokio::task_local! {
+  /// What the API warned about while a tool ran (`ferricheck-warning`, such
+  /// as a project named by a slug it had before), for the tool's answer.
+  static WARNINGS: std::cell::RefCell<Vec<String>>;
+}
 
 /// Whether a key holding `scopes` may call the tool.
 fn tool_allowed(name: &str, scopes: Scopes) -> bool {
@@ -992,6 +1107,19 @@ impl Mcp {
     let internal = |error: &dyn std::fmt::Display| Failure::new("internal", error.to_string());
     let request = request.body(body).map_err(|e| internal(&e))?;
     let response = self.api.clone().oneshot(request).await.map_err(|e| internal(&e))?;
+    if let Some(warning) = response
+      .headers()
+      .get(crate::auth::WARNING_HEADER)
+      .and_then(|value| value.to_str().ok())
+    {
+      // Outside a tool call (listing tools) there is no answer to carry it.
+      let _ = WARNINGS.try_with(|warnings| {
+        let mut warnings = warnings.borrow_mut();
+        if !warnings.iter().any(|known| known == warning) {
+          warnings.push(warning.to_owned());
+        }
+      });
+    }
     let status = response.status();
     let bytes = response
       .into_body()
@@ -2263,6 +2391,319 @@ impl Mcp {
       .await,
     )
   }
+
+  #[tool(
+    description = "The incidents inbox: incidents of every project the credentials reach, or of the projects named, newest first. Each carries its projectSlug for get_incident.",
+    output_schema = output_items("Incident"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_org_incidents(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ListOrgIncidents>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let mut pairs: Vec<(&str, Option<&str>)> = vec![("status", p.status.as_deref())];
+        pairs.extend(p.projects.iter().map(|project| ("project", Some(project.as_str()))));
+        let path = format!("/api/v1/orgs/{org}/incidents{}", query(&pairs));
+        let page = self.call(&parts, Method::GET, &path, None).await?;
+        Ok(items(page["items"].clone()))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Where a project's incidents are announced: its own alert routes, then the organization's (projectId null), which cover every project and change only in organization settings. Each names its channelName or policyName; a route with a key is managed by the project's deploy file.",
+    output_schema = output_items("Route"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_alert_routes(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<InProject>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let routes = self
+          .call(&parts, Method::GET, &format!("{base}/alert-routes"), None)
+          .await?;
+        let (channels, policies) = self.alert_targets(&parts).await?;
+        let name = |list: &Value, id: &Value| {
+          list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|target| target["id"] == *id)
+            .map(|target| target["name"].clone())
+        };
+        let named: Vec<Value> = routes
+          .as_array()
+          .into_iter()
+          .flatten()
+          .map(|route| {
+            let mut route = route.clone();
+            if let Some(channel) = name(&channels, &route["channelId"]) {
+              route["channelName"] = channel;
+            }
+            if let Some(policy) = name(&policies, &route["policyId"]) {
+              route["policyName"] = policy;
+            }
+            route
+          })
+          .collect();
+        Ok(items(Value::Array(named)))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Add an alert route to a project: its incidents (every check's, those with some tags, or one check's) go to a channel or start an escalation policy, both named as the organization names them. Needs a project admin.",
+    output_schema = output("Route"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn create_alert_route(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<RouteFields>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let body = self.route_body(&parts, &p).await?;
+        self
+          .call(&parts, Method::POST, &format!("{base}/alert-routes"), Some(body))
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Replace one of a project's alert routes: where it sends and what it covers. The organization's routes are changed in organization settings.",
+    output_schema = output("Route"),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn update_alert_route(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<UpdateRoute>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.route.project).await?;
+        let body = self.route_body(&parts, &p.route).await?;
+        self
+          .call(
+            &parts,
+            Method::PUT,
+            &format!("{base}/alert-routes/{}", p.id),
+            Some(body),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Remove one of a project's alert routes; its channel or policy stops hearing about what it covered.",
+    output_schema = deleted(),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn delete_alert_route(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(&parts, Method::DELETE, &format!("{base}/alert-routes/{}", p.id), None)
+          .await?;
+        Ok(json!({ "deleted": p.id }))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "A project's maintenance windows, then the organization's (projectId null), which silence every project and change only on the organization's page. During one, checks run and record but alert nobody.",
+    output_schema = output_items("Window"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_maintenance_windows(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<InProject>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let windows = self
+          .call(&parts, Method::GET, &format!("{base}/maintenance"), None)
+          .await?;
+        Ok(items(windows))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Schedule a maintenance window in a project, once or repeating daily or weekly, over every check in it, its checks with some tags, or the checks named. Needs a project admin.",
+    output_schema = output("Window"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn create_maintenance_window(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<WindowFields>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/maintenance"),
+            Some(window_body(&p)),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Replace one of a project's maintenance windows.",
+    output_schema = output("Window"),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn update_maintenance_window(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<UpdateWindow>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.window.project).await?;
+        self
+          .call(
+            &parts,
+            Method::PUT,
+            &format!("{base}/maintenance/{}", p.id),
+            Some(window_body(&p.window)),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Remove one of a project's maintenance windows; alerts resume at once if it was active.",
+    output_schema = deleted(),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn delete_maintenance_window(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(&parts, Method::DELETE, &format!("{base}/maintenance/{}", p.id), None)
+          .await?;
+        Ok(json!({ "deleted": p.id }))
+      }
+      .await,
+    )
+  }
+}
+
+impl Mcp {
+  /// The organization's channels and escalation policies.
+  async fn alert_targets(&self, parts: &http::request::Parts) -> Result<(Value, Value), Failure> {
+    let org = self.org(parts).await?;
+    let channels = self
+      .call(parts, Method::GET, &format!("/api/v1/orgs/{org}/channels"), None)
+      .await?;
+    let policies = self
+      .call(
+        parts,
+        Method::GET,
+        &format!("/api/v1/orgs/{org}/escalation-policies"),
+        None,
+      )
+      .await?;
+    Ok((channels, policies))
+  }
+
+  /// A route as the API takes it, its channel or policy found by name or id.
+  async fn route_body(&self, parts: &http::request::Parts, route: &RouteFields) -> Result<Value, Failure> {
+    let (channels, policies) = self.alert_targets(parts).await?;
+    let find = |list: &Value, named: Option<&str>, field: &str| -> Result<Value, Failure> {
+      let Some(named) = named else {
+        return Ok(Value::Null);
+      };
+      let found: Vec<&Value> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|target| target["id"] == named || target["name"] == named)
+        .collect();
+      match found.as_slice() {
+        [one] => Ok(one["id"].clone()),
+        [] => Err(Failure {
+          field: Some(field.to_owned()),
+          ..Failure::new("invalid", format!("no {field} is named {named}"))
+        }),
+        _ => Err(Failure {
+          field: Some(field.to_owned()),
+          ..Failure::new(
+            "invalid",
+            format!("more than one {field} is named {named}; give its id"),
+          )
+        }),
+      }
+    };
+    Ok(json!({
+      "channelId": find(&channels, route.channel.as_deref(), "channel")?,
+      "policyId": find(&policies, route.policy.as_deref(), "policy")?,
+      "checkId": route.check_id,
+      "tags": route.tags,
+      "events": route.events,
+      "remindMinutes": route.remind_minutes,
+    }))
+  }
+}
+
+fn window_body(window: &WindowFields) -> Value {
+  json!({
+    "name": window.name,
+    "startsAt": window.starts_at,
+    "endsAt": window.ends_at,
+    "checkIds": window.check_ids,
+    "tags": window.tags,
+    "recurrence": window.recurrence.as_deref().unwrap_or("none"),
+    "timezone": window.timezone,
+  })
+}
+
+fn deleted() -> Arc<JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["deleted"],
+    "properties": { "deleted": { "type": "string", "description": "The id of what was removed." } },
+  }))
 }
 
 /// Resource links arrived in protocol 2025-06-18; an older client is not
@@ -2291,8 +2732,21 @@ impl ServerHandler for Mcp {
     }
     let version = context.protocol_version();
     let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
-    Ok(match self.tool_router.call(call).await? {
-      CallToolResponse::Complete(result) => CallToolResponse::Complete(for_version(result, version.as_ref())),
+    let (outcome, warnings) = WARNINGS
+      .scope(std::cell::RefCell::new(Vec::new()), async {
+        let outcome = self.tool_router.call(call).await;
+        (outcome, WARNINGS.with(std::cell::RefCell::take))
+      })
+      .await;
+    Ok(match outcome? {
+      CallToolResponse::Complete(mut result) => {
+        result.content.extend(
+          warnings
+            .iter()
+            .map(|warning| ContentBlock::text(format!("Warning: {warning}"))),
+        );
+        CallToolResponse::Complete(for_version(result, version.as_ref()))
+      },
       other => other,
     })
   }
@@ -2326,8 +2780,10 @@ impl ServerHandler for Mcp {
 pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against websites and APIs. list_checks shows what \
   is failing; get_check and get_run give detail, and diagnose_run explains a failed run. Everything a project \
   holds is reached through it: every such tool takes `project`, a slug from list_projects. Acknowledge or resolve \
-  incidents with acknowledge_incident and resolve_incident. To write a check, take location ids from \
-  list_locations, try the definition with test_check and wait_for_job, then create_check; change one with \
+  incidents with acknowledge_incident and resolve_incident; list_org_incidents reads every project's. A \
+  project's alert routes (list_alert_routes) and maintenance windows (list_maintenance_windows) come with the \
+  organization's, which cover every project and change only in its settings. To write a check, take location \
+  ids from list_locations, try the definition with test_check and wait_for_job, then create_check; change one with \
   update_check. Checks read {{NAME}} and process.env.NAME from secrets and variables (list_variables, \
   set_variable), each name from the check's environment (list_environments) first, then its project, then the \
   organization. trigger_checks runs many checks at once and wait_for_batch returns when they settle. \
