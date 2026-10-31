@@ -28,6 +28,22 @@ enum StatusPagesCommand {
   Get(OnePage),
   /// A page's status reports.
   Reports(ReportsArgs),
+  /// Who subscribed to a page, or all of them as CSV.
+  #[command(after_help = "Examples:
+  ferricheck status-pages subscribers acme-status
+  ferricheck status-pages subscribers acme-status --csv > subscribers.csv")]
+  Subscribers(SubscribersArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct SubscribersArgs {
+  /// The page's address or id.
+  page: String,
+  /// Print every subscriber as CSV instead.
+  #[arg(long)]
+  csv: bool,
+  #[command(flatten)]
+  remote: Remote,
 }
 
 #[derive(Debug, clap::Args)]
@@ -127,6 +143,7 @@ pub async fn run(args: StatusPagesArgs, out: Output) -> anyhow::Result<Value> {
   match args.command {
     StatusPagesCommand::List(args) => list(&args.remote, out).await,
     StatusPagesCommand::Get(args) => get(args, out).await,
+    StatusPagesCommand::Subscribers(args) => subscribers(args, out).await,
     StatusPagesCommand::Reports(reports) => match reports.command {
       ReportsCommand::List(args) => list_reports(args, out).await,
       ReportsCommand::Update(args) => {
@@ -341,4 +358,58 @@ async fn list_reports(args: ListReports, out: Output) -> anyhow::Result<Value> {
     out,
   );
   Ok(reports)
+}
+
+async fn subscribers(args: SubscribersArgs, out: Output) -> anyhow::Result<Value> {
+  let page = find(&args.remote, &args.page).await?;
+  let id = text(&page["id"]);
+  let mut all: Vec<Value> = Vec::new();
+  let mut before = String::new();
+  loop {
+    let path = format!("status-pages/{id}/subscribers?limit=200{before}");
+    let listed = args.remote.send(Method::GET, &path, None).await?;
+    all.extend(listed["items"].as_array().into_iter().flatten().cloned());
+    match listed["nextCursor"].as_str() {
+      Some(next) => before = format!("&before={next}"),
+      None => break,
+    }
+  }
+  let components = |s: &Value| -> String {
+    let names: Vec<&str> = s["components"]
+      .as_array()
+      .into_iter()
+      .flatten()
+      .filter_map(Value::as_str)
+      .collect();
+    if names.is_empty() {
+      "all".to_owned()
+    } else {
+      names.join("; ")
+    }
+  };
+  if args.csv {
+    let field = |value: &str| format!("\"{}\"", value.replace('"', "\"\""));
+    out.line("kind,address,state,components,since");
+    for s in &all {
+      out.line(format!(
+        "{},{},{},{},{}",
+        text(&s["kind"]),
+        field(&text(&s["address"])),
+        text(&s["state"]),
+        field(&components(s)),
+        text(&s["createdAt"])
+      ));
+    }
+    return Ok(Value::Array(all));
+  }
+  let rows: Vec<Vec<String>> = all
+    .iter()
+    .map(|s| vec![text(&s["address"]), text(&s["kind"]), text(&s["state"]), components(s)])
+    .collect();
+  if rows.is_empty() {
+    out.line("No subscribers.");
+  } else {
+    out.line(table(&["SUBSCRIBER", "KIND", "STATE", "COMPONENTS"], &rows));
+  }
+  Ok(Value::Array(all))
 }
