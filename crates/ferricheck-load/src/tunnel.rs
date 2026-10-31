@@ -117,7 +117,6 @@ fn capabilities() -> Capabilities {
     },
     labels: Vec::new(),
     isolation: Isolation::default(),
-    tunnels: true,
     plain_scripts: true,
   }
 }
@@ -193,14 +192,14 @@ pub async fn set_up(
     )
     .await?
     .ok("creating a tunnel")?;
-  let token = tunnel["token"].as_str().context("tunnel token")?.to_owned();
+  let key = tunnel["key"]["token"].as_str().context("tunnel key")?.to_owned();
   let agent_url = agent_url.to_string();
   stack.spawn(
     &format!("agent-{name}"),
     &["tunnel"],
     &[
       ("FERRICHECK_URL", &agent_url),
-      ("FERRICHECK_TUNNEL_TOKEN", &token),
+      ("FERRICHECK_TUNNEL_KEY", &key),
       ("FERRICHECK_TUNNEL_NAME", name),
       ("RUST_LOG", "info"),
     ],

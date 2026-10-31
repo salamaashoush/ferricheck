@@ -1,8 +1,14 @@
-//! Tunnel mode (`ferricheck tunnel --name office`): an agent inside a
-//! network that opens TCP connections there for jobs running elsewhere.
-//! It only connects out, over a few long-lived sockets to the control
-//! plane, and the control plane spreads a tunnel's connections across
-//! them and across every agent running with the tunnel's token.
+//! Tunnel mode (`ferricheck tunnel`): an agent inside a network that opens
+//! TCP connections there for jobs running elsewhere. It only connects out,
+//! over a few long-lived sockets to the control plane, and the control
+//! plane spreads a tunnel's connections across them and across every agent
+//! running with one of the tunnel's keys. The key decides the tunnel; a
+//! `--name` is only shown beside the agent.
+//!
+//! It says goodbye when it is stopped, so the control plane can tell a
+//! stop from a loss, and stops for good when told to: an admin dropped it
+//! or revoked its key. With `--health-addr` it answers `/healthz` while it
+//! runs and `/readyz` while it holds a socket, for orchestrators' probes.
 //!
 //! Each connection asked for names `host:port`. The agent resolves the
 //! name itself and connects only to an address both the tunnel's allowlist
@@ -15,16 +21,17 @@
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::Context as _;
 use ferricheck_core::mux::{Control, Handlers, Streams, Tungstenite, drive, pump};
 use ferricheck_core::recording::Refused;
 use ferricheck_core::tunnel::{
-  AGENT_STREAMS, AgentMessage, Allowlist, Opened, Refusal, answer, literal, normalize_host, permitted, refuse_open,
-  unless_abandoned,
+  AGENT_PROTOCOL, AGENT_STREAMS, AgentMessage, Allowlist, Opened, Refusal, answer, literal, normalize_host, permitted,
+  refuse_open, unless_abandoned,
 };
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject as _;
 use tokio::net::TcpStream;
@@ -35,6 +42,9 @@ use uuid::Uuid;
 /// How long a connection to a target may take to open.
 const DIAL: Duration = Duration::from_secs(10);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
+/// How long the sockets stay open after the goodbye: the control plane
+/// stops giving them streams once it has it, and those already open finish.
+const DRAIN: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, clap::Args)]
 pub struct TunnelConfig {
@@ -42,18 +52,19 @@ pub struct TunnelConfig {
   #[arg(long, env = "FERRICHECK_URL", default_value = "http://localhost:8080")]
   pub url: url::Url,
 
-  /// The tunnel's token, shown when the tunnel was made or its token
-  /// rotated.
-  #[arg(long, env = "FERRICHECK_TUNNEL_TOKEN", hide_env_values = true)]
-  pub token: String,
+  /// One of the tunnel's keys (`fct_…`), shown once when it was created.
+  /// It decides the tunnel this agent serves.
+  #[arg(long, env = "FERRICHECK_TUNNEL_KEY", hide_env_values = true)]
+  pub key: String,
 
-  /// The tunnel's name. The token must be this tunnel's, so a token pasted
-  /// into the wrong agent is refused rather than serving another tunnel.
+  /// What to call this agent's tunnel in its logs and beside it in the web
+  /// app. The key decides the tunnel, so after a rename the agent keeps
+  /// working and the page shows the name it was started with.
   #[arg(long, env = "FERRICHECK_TUNNEL_NAME")]
-  pub name: String,
+  pub name: Option<String>,
 
-  /// Connections kept to the control plane; the tunnel's traffic is
-  /// spread across them.
+  /// Sockets kept to the control plane; the tunnel's traffic is spread
+  /// across them, and fewer than this reads degraded.
   #[arg(long, env = "FERRICHECK_TUNNEL_CONNECTIONS", default_value_t = 3,
         value_parser = clap::value_parser!(u8).range(1..=8))]
   pub connections: u8,
@@ -69,27 +80,51 @@ pub struct TunnelConfig {
   /// to the control plane: the CA of a proxy that inspects TLS.
   #[arg(long, env = "FERRICHECK_CA_FILE")]
   pub ca_file: Option<PathBuf>,
+
+  /// Where to answer health probes, such as `127.0.0.1:9090`: `/healthz`
+  /// while the agent runs, `/readyz` 200 while it holds a socket to the
+  /// control plane and 503 otherwise. Off unless given.
+  #[arg(long, env = "FERRICHECK_TUNNEL_HEALTH_ADDR")]
+  pub health_addr: Option<SocketAddr>,
 }
 
 /// What every connection of the agent shares.
 struct Shared {
   http: reqwest::Client,
   socket: url::Url,
-  token: String,
-  name: String,
+  goodbye: url::Url,
+  key: String,
+  name: Option<String>,
   agent: Uuid,
+  sockets: u8,
   hostname: Option<String>,
   /// The agent's own allowlist, when its operator gave one.
   local: Option<Allowlist>,
   /// The tunnel's allowlist, as the control plane last sent it.
   plane: RwLock<Option<Arc<Allowlist>>>,
   ready: watch::Sender<bool>,
+  /// Sockets open to the control plane now.
+  live: AtomicUsize,
+  /// Why the control plane told the agent to stop, once it did.
+  stopped: Mutex<Option<String>>,
+  /// Cancelled to close every socket: on shutdown, after the goodbye, or
+  /// when the control plane says stop.
+  close: CancellationToken,
+}
+
+impl Shared {
+  fn stop(&self, reason: String) {
+    self.stopped.lock().get_or_insert(reason);
+    self.close.cancel();
+  }
 }
 
 /// A running agent.
 pub struct Agent {
+  shared: Arc<Shared>,
   ready: watch::Receiver<bool>,
   connections: tokio::task::JoinSet<anyhow::Result<()>>,
+  shutdown: CancellationToken,
 }
 
 impl Agent {
@@ -111,13 +146,80 @@ impl Agent {
     }
   }
 
-  /// Runs until shutdown, or until a connection is refused for good (a
-  /// wrong token or name).
+  /// Runs until shutdown, saying goodbye first, or until the control plane
+  /// refuses it for good (a wrong or revoked key, an agent too old) or
+  /// tells it to stop.
   pub async fn wait(mut self) -> anyhow::Result<()> {
-    while let Some(ended) = self.connections.join_next().await {
-      ended??;
+    let shared = self.shared.clone();
+    let shutdown = self.shutdown.clone();
+    let goodbye = async {
+      shutdown.cancelled().await;
+      if say_goodbye(&shared).await {
+        tokio::time::sleep(DRAIN).await;
+      }
+      shared.close.cancel();
+      std::future::pending::<()>().await;
+    };
+    tokio::pin!(goodbye);
+    let mut failed = None;
+    loop {
+      tokio::select! {
+        ended = self.connections.join_next() => match ended {
+          Some(Ok(Ok(()))) => {},
+          Some(Ok(Err(error))) => {
+            failed.get_or_insert(error);
+            self.shared.close.cancel();
+          },
+          Some(Err(error)) => {
+            failed.get_or_insert(error.into());
+            self.shared.close.cancel();
+          },
+          None => break,
+        },
+        () = &mut goodbye => {},
+      }
     }
-    Ok(())
+    if let Some(reason) = self.shared.stopped.lock().take() {
+      anyhow::bail!("the control plane stopped this agent: {reason}");
+    }
+    failed.map_or(Ok(()), Err)
+  }
+
+  /// Sockets open to the control plane now.
+  #[must_use]
+  pub fn sockets(&self) -> usize {
+    self.shared.live.load(Ordering::Relaxed)
+  }
+}
+
+/// Tells the control plane the agent is stopping on purpose; whether it
+/// heard. A goodbye that does not arrive leaves the agent reading lost,
+/// which is all it costs.
+async fn say_goodbye(shared: &Shared) -> bool {
+  if shared.live.load(Ordering::Relaxed) == 0 {
+    return false;
+  }
+  let sent = shared
+    .http
+    .post(shared.goodbye.clone())
+    .bearer_auth(&shared.key)
+    .json(&serde_json::json!({ "agent": shared.agent }))
+    .timeout(Duration::from_secs(5))
+    .send()
+    .await;
+  match sent {
+    Ok(response) if response.status().is_success() => {
+      tracing::info!(agent = %shared.agent, "said goodbye");
+      true
+    },
+    Ok(response) => {
+      tracing::warn!(status = %response.status(), "the control plane did not take the goodbye");
+      false
+    },
+    Err(error) => {
+      tracing::warn!(%error, "could not say goodbye");
+      false
+    },
   }
 }
 
@@ -156,33 +258,86 @@ pub async fn start(config: TunnelConfig, shutdown: CancellationToken) -> anyhow:
     other => anyhow::bail!("the control plane's URL must be http or https, not {other}"),
   }
   socket.set_query(None);
+  let goodbye = config.url.join("tunnel/v1/goodbye")?;
   let (ready, ready_rx) = watch::channel(false);
   let shared = Arc::new(Shared {
     http: client(config.ca_file.as_deref())?,
     socket,
-    token: config.token.trim().to_owned(),
-    name: config.name.trim().to_owned(),
+    goodbye,
+    key: config.key.trim().to_owned(),
+    name: config
+      .name
+      .as_deref()
+      .map(str::trim)
+      .filter(|name| !name.is_empty())
+      .map(str::to_owned),
     agent: Uuid::now_v7(),
+    sockets: config.connections,
     hostname: hostname().await,
     local,
     plane: RwLock::new(None),
     ready,
+    live: AtomicUsize::new(0),
+    stopped: Mutex::new(None),
+    close: CancellationToken::new(),
   });
   tracing::info!(
-    tunnel = %shared.name,
+    tunnel = ?shared.name,
     agent = %shared.agent,
-    connections = config.connections,
+    sockets = config.connections,
     local_allowlist = ?shared.local.as_ref().map(Allowlist::entries),
     "tunnel agent starting"
   );
+  if let Some(address) = config.health_addr {
+    let listener = tokio::net::TcpListener::bind(address)
+      .await
+      .with_context(|| format!("listening for health probes on {address}"))?;
+    tokio::spawn(serve_health(listener, shared.clone()));
+  }
   let mut connections = tokio::task::JoinSet::new();
   for index in 0..config.connections {
-    connections.spawn(keep(shared.clone(), index, shutdown.clone()));
+    connections.spawn(keep(shared.clone(), index));
   }
   Ok(Agent {
+    shared,
     ready: ready_rx,
     connections,
+    shutdown,
   })
+}
+
+/// `/healthz` while the agent runs; `/readyz` while it holds a socket.
+async fn serve_health(listener: tokio::net::TcpListener, shared: Arc<Shared>) {
+  let ready = shared.clone();
+  let app = axum::Router::new()
+    .route("/healthz", axum::routing::get(|| async { "ok\n" }))
+    .route(
+      "/readyz",
+      axum::routing::get(move || {
+        let ready = ready.clone();
+        async move {
+          let sockets = ready.live.load(Ordering::Relaxed);
+          if sockets > 0 {
+            (
+              axum::http::StatusCode::OK,
+              format!("ready: {sockets} of {} sockets\n", ready.sockets),
+            )
+          } else {
+            (
+              axum::http::StatusCode::SERVICE_UNAVAILABLE,
+              "not ready: no socket to the control plane\n".to_owned(),
+            )
+          }
+        }
+      }),
+    );
+  let close = shared.close.clone();
+  let served = axum::serve(listener, app)
+    .with_graceful_shutdown(async move { close.cancelled().await })
+    .await;
+  if let Err(error) = served {
+    tracing::warn!(%error, "the health endpoint stopped");
+  }
 }
 
 /// Runs an agent until shutdown.
@@ -190,33 +345,65 @@ pub async fn run(config: TunnelConfig, shutdown: CancellationToken) -> anyhow::R
   start(config, shutdown).await?.wait().await
 }
 
-/// Keeps connection `index` open, reconnecting with backoff, until shutdown
-/// or a refusal no retry will change.
-async fn keep(shared: Arc<Shared>, index: u8, shutdown: CancellationToken) -> anyhow::Result<()> {
+/// The socket URL for socket `index`, saying who the agent is.
+fn socket_url(shared: &Shared, index: u8) -> url::Url {
+  let mut url = shared.socket.clone();
+  {
+    let mut query = url.query_pairs_mut();
+    query
+      .append_pair("agent", &shared.agent.to_string())
+      .append_pair("connection", &index.to_string())
+      .append_pair("sockets", &shared.sockets.to_string())
+      .append_pair("version", env!("CARGO_PKG_VERSION"))
+      .append_pair("protocol", &AGENT_PROTOCOL.to_string());
+    if let Some(name) = &shared.name {
+      query.append_pair("name", name);
+    }
+    if let Some(hostname) = &shared.hostname {
+      query.append_pair("hostname", hostname);
+    }
+    if let Some(local) = &shared.local {
+      query.append_pair("allow", &local.entries().join(" "));
+    }
+  }
+  url
+}
+
+/// The error of a refusal no retry will change: a key that is wrong or
+/// revoked, an agent removed, or one too old for the control plane.
+fn refused_for_good(refused: &Refused) -> Option<anyhow::Error> {
+  let body = refused.body.trim();
+  let message = serde_json::from_str::<serde_json::Value>(body)
+    .ok()
+    .and_then(|value| value["error"]["message"].as_str().map(str::to_owned))
+    .unwrap_or_else(|| body.to_owned());
+  match refused.status {
+    401 => Some(anyhow::anyhow!(
+      "the control plane refused the key: it is wrong, expired or revoked. Create a key on the tunnel's Keys tab and start the agent with it in FERRICHECK_TUNNEL_KEY"
+    )),
+    410 => Some(anyhow::anyhow!("the control plane removed this agent: {message}")),
+    426 => Some(anyhow::anyhow!("the control plane needs a newer agent: {message}")),
+    _ => None,
+  }
+}
+
+/// Keeps socket `index` open, reconnecting with backoff, until the agent
+/// closes or a refusal no retry will change.
+async fn keep(shared: Arc<Shared>, index: u8) -> anyhow::Result<()> {
   let mut backoff = Duration::from_millis(500);
   loop {
-    let mut url = shared.socket.clone();
-    {
-      let mut query = url.query_pairs_mut();
-      query
-        .append_pair("name", &shared.name)
-        .append_pair("agent", &shared.agent.to_string())
-        .append_pair("connection", &index.to_string())
-        .append_pair("version", env!("CARGO_PKG_VERSION"));
-      if let Some(hostname) = &shared.hostname {
-        query.append_pair("hostname", hostname);
-      }
-    }
-    let request = shared.http.get(url).bearer_auth(&shared.token);
+    let request = shared.http.get(socket_url(&shared, index)).bearer_auth(&shared.key);
     let dialled = tokio::select! {
       dialled = ferricheck_core::recording::websocket(request) => dialled,
-      () = shutdown.cancelled() => return Ok(()),
+      () = shared.close.cancelled() => return Ok(()),
     };
     match dialled {
       Ok(socket) => {
         backoff = Duration::from_millis(500);
-        serve(&shared, index, socket, &shutdown).await;
-        if shutdown.is_cancelled() {
+        shared.live.fetch_add(1, Ordering::Relaxed);
+        serve(&shared, index, socket).await;
+        shared.live.fetch_sub(1, Ordering::Relaxed);
+        if shared.close.is_cancelled() {
           return Ok(());
         }
         tracing::warn!(
@@ -225,10 +412,8 @@ async fn keep(shared: Arc<Shared>, index: u8, shutdown: CancellationToken) -> an
         );
       },
       Err(error) => match error.downcast_ref::<Refused>() {
-        Some(refused) if matches!(refused.status, 401 | 409) => {
-          anyhow::bail!("the control plane refused the tunnel: {}", refused.body.trim());
-        },
-        Some(refused) if refused.status == 429 => {
+        Some(refused) if let Some(fatal) = refused_for_good(refused) => return Err(fatal),
+        Some(refused) if matches!(refused.status, 409 | 429) => {
           tracing::warn!(connection = index, "{}", refused.body.trim());
           backoff = MAX_BACKOFF;
         },
@@ -243,7 +428,7 @@ async fn keep(shared: Arc<Shared>, index: u8, shutdown: CancellationToken) -> an
     let jitter = Duration::from_millis(u64::from(rand_jitter()) % (half + 1));
     tokio::select! {
       () = tokio::time::sleep(backoff + jitter) => {},
-      () = shutdown.cancelled() => return Ok(()),
+      () = shared.close.cancelled() => return Ok(()),
     }
     backoff = (backoff * 2).min(MAX_BACKOFF);
   }
@@ -255,12 +440,7 @@ fn rand_jitter() -> u16 {
 }
 
 /// Serves one connection until it drops.
-async fn serve(
-  shared: &Arc<Shared>,
-  index: u8,
-  socket: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>,
-  shutdown: &CancellationToken,
-) {
+async fn serve(shared: &Arc<Shared>, index: u8, socket: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>) {
   let (out, outgoing) = mpsc::channel(1024);
   let streams = Streams::new(out, AGENT_STREAMS);
   let opener = streams.clone();
@@ -276,14 +456,20 @@ async fn serve(
     outgoing,
     texts,
     handlers,
-    shutdown.clone(),
+    shared.close.clone(),
   )
   .await;
 }
 
 fn on_text(shared: &Shared, index: u8, text: &str) {
-  let Ok(AgentMessage::Config { allowlist, name, .. }) = serde_json::from_str::<AgentMessage>(text) else {
-    return;
+  let (allowlist, name) = match serde_json::from_str::<AgentMessage>(text) {
+    Ok(AgentMessage::Config { allowlist, name, .. }) => (allowlist, name),
+    Ok(AgentMessage::Stop { reason }) => {
+      tracing::error!(%reason, "the control plane told this agent to stop");
+      shared.stop(reason);
+      return;
+    },
+    Err(_) => return,
   };
   let parsed = match Allowlist::parse(&allowlist) {
     Ok(parsed) => parsed,
@@ -383,13 +569,18 @@ mod tests {
     Shared {
       http: reqwest::Client::new(),
       socket: "http://localhost/tunnel/v1/socket".parse().unwrap(),
-      token: String::new(),
-      name: "office".into(),
+      goodbye: "http://localhost/tunnel/v1/goodbye".parse().unwrap(),
+      key: String::new(),
+      name: Some("office".into()),
       agent: Uuid::now_v7(),
+      sockets: 3,
       hostname: None,
       local: local.map(|entries| Allowlist::parse(entries).unwrap()),
       plane: RwLock::new(plane.map(|entries| Arc::new(Allowlist::parse(entries).unwrap()))),
       ready: watch::channel(false).0,
+      live: AtomicUsize::new(0),
+      stopped: Mutex::new(None),
+      close: CancellationToken::new(),
     }
   }
 
@@ -466,5 +657,54 @@ mod tests {
       agent.plane.read().as_ref().unwrap().is_empty(),
       "an unreadable list reaches nothing"
     );
+  }
+
+  #[test]
+  fn a_stop_message_closes_the_agent_with_its_reason() {
+    let agent = shared(None, None);
+    on_text(
+      &agent,
+      0,
+      r#"{"type":"stop","reason":"an admin disconnected this agent"}"#,
+    );
+    assert!(agent.close.is_cancelled());
+    assert_eq!(
+      agent.stopped.lock().as_deref(),
+      Some("an admin disconnected this agent")
+    );
+  }
+
+  #[test]
+  fn the_socket_says_who_the_agent_is() {
+    let agent = shared(None, Some(&["localhost:3000", "db.example.com:5432"]));
+    let url = socket_url(&agent, 1);
+    let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+    assert_eq!(query["protocol"], AGENT_PROTOCOL.to_string());
+    assert_eq!(query["sockets"], "3");
+    assert_eq!(query["connection"], "1");
+    assert_eq!(query["name"], "office");
+    assert_eq!(query["allow"], "localhost:3000 db.example.com:5432");
+  }
+
+  #[tokio::test]
+  async fn readyz_flips_on_the_first_accepted_socket() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let agent = Arc::new(shared(None, None));
+    tokio::spawn(serve_health(listener, agent.clone()));
+    let get = |path: &'static str| async move {
+      reqwest::get(format!("http://{address}{path}"))
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+    };
+    assert_eq!(get("/healthz").await, 200, "alive before it connects");
+    assert_eq!(get("/readyz").await, 503, "not ready without a socket");
+    agent.live.fetch_add(1, Ordering::Relaxed);
+    assert_eq!(get("/readyz").await, 200, "ready once a socket is accepted");
+    agent.live.fetch_sub(1, Ordering::Relaxed);
+    assert_eq!(get("/readyz").await, 503, "not ready once it lost them");
+    agent.close.cancel();
   }
 }
