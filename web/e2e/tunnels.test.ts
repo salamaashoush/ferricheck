@@ -46,7 +46,7 @@ test("a new tunnel lands on Add an agent with its key in the commands, and turns
   page,
 }) => {
   const org = await signUp(page, "Tunnels");
-  await open(page, `/${org}/web/settings/tunnels`);
+  await open(page, `/${org}/web/tunnels`);
   await expect(page.getByText("No tunnels yet")).toBeVisible();
 
   await page.getByRole("button", { name: "New tunnel" }).click();
@@ -91,7 +91,7 @@ test("a new tunnel lands on Add an agent with its key in the commands, and turns
   await page.getByRole("button", { name: "Save allowlist" }).click();
   await expect(page.getByLabel("Entries")).toHaveValue("localhost:3000\napi.example.com:8000-8100,9000\n10.0.0.0/8:*");
 
-  await open(page, `/${org}/web/settings/tunnels`);
+  await open(page, `/${org}/web/tunnels`);
   const listed = page.getByRole("row").filter({ hasText: "office" });
   await expect(listed.getByText("Online")).toBeVisible();
   await expect(page.getByText(key)).toHaveCount(0);
@@ -102,7 +102,7 @@ test("a key is created and the old one revoked with the agents still using it", 
   const org = await signUp(page, "Tunnel keys");
   const tunnel = await newTunnel(page, org, "office", ["localhost:3000"]);
   const agent = await connectAgent(page, tunnel.key, "gw-1.example.com", 1);
-  await open(page, `/${org}/web/settings/tunnels/${tunnel.id}/keys`);
+  await open(page, `/${org}/web/tunnels/${tunnel.id}/keys`);
 
   await page.getByRole("button", { name: "Create key" }).click();
   const dialog = page.getByRole("dialog");
@@ -146,7 +146,7 @@ test("traffic filters by outcome through the URL, and a run whose tunnel had no 
   const inside = await checkThrough(page, org, tunnel.id, "Intranet", "http://intranet.example.com:9000/health");
   await checkThrough(page, org, tunnel.id, "Outside", "http://outside.example.com/");
 
-  await open(page, `/${org}/web/settings/tunnels/${tunnel.id}/traffic`);
+  await open(page, `/${org}/web/tunnels/${tunnel.id}/traffic`);
   await expect(async () => {
     await page.reload();
     await expect(page.getByText("intranet.example.com:9000", { exact: true })).toBeVisible({ timeout: 2000 });
@@ -201,6 +201,6 @@ test("a check that goes through a tunnel keeps it from being deleted, and the re
   await refusal.getByRole("link", { name: "Show checks" }).click();
   await expect(page).toHaveURL(/\/checks$/);
   await expect(page.getByRole("row").filter({ hasText: "Intranet health" })).toBeVisible();
-  await open(page, `/${org}/web/settings/tunnels`);
+  await open(page, `/${org}/web/tunnels`);
   await expect(page.getByRole("link", { name: "office" })).toBeVisible();
 });

@@ -18,7 +18,7 @@ test("an admin limits a location to one project, and only that project offers it
   });
   const vault = await post<{ id: string }>(page, `/api/v1/orgs/${org}/locations`, { name: "Card vault" });
 
-  await open(page, `/${org}/settings/locations/${vault.id}/settings`);
+  await open(page, `/${org}/locations/${vault.id}/settings`);
   const card = page.getByRole("form", { name: "Projects" });
   await expect(card.getByRole("radio", { name: /^Every project/ })).toBeChecked();
   await card.getByText("Chosen projects", { exact: true }).click();
@@ -27,7 +27,7 @@ test("an admin limits a location to one project, and only that project offers it
   await expect(page.getByText("Card vault runs only the chosen projects")).toBeVisible();
   await expect(page.getByText("Limited to Payments")).toBeVisible();
 
-  await open(page, `/${org}/settings/locations`);
+  await open(page, `/${org}/locations`);
   const row = page.getByRole("table", { name: "Private locations" }).getByRole("row", { name: /Card vault/ });
   await expect(row.getByText("Payments")).toBeVisible();
 
@@ -39,12 +39,12 @@ test("an admin limits a location to one project, and only that project offers it
   await open(page, `/${org}/${payments.slug}/checks/new?kind=http`);
   await expect(page.getByRole("group", { name: "Locations" }).getByText("Card vault")).toBeVisible();
 
-  // Project settings list it, read-only, in the granted project alone.
-  await open(page, `/${org}/${payments.slug}/settings/locations`);
+  // A project's Locations list it, read-only, in the granted project alone.
+  await open(page, `/${org}/${payments.slug}/locations`);
   const granted = page.getByRole("table", { name: "Private locations" });
   await expect(granted.getByRole("link", { name: "Card vault" })).toBeVisible();
   await expect(granted.getByText("Payments only")).toBeVisible();
   await expect(page.getByText("Read-only here.")).toBeVisible();
-  await open(page, `/${org}/${FIRST_PROJECT.slug}/settings/locations`);
+  await open(page, `/${org}/${FIRST_PROJECT.slug}/locations`);
   await expect(page.getByText(`No private location runs the work of ${FIRST_PROJECT.name}.`)).toBeVisible();
 });

@@ -25,7 +25,7 @@ test("archiving shows the banner and read-only pages, and restoring brings the c
   const org = await signUp(page, "Archive");
   await heartbeat(page, org, FIRST_PROJECT.slug, "Nightly export");
   await open(page, `/${org}/${FIRST_PROJECT.slug}/settings`);
-  await page.getByRole("button", { name: "Archive" }).click();
+  await page.getByRole("button", { name: "Archive", exact: true }).click();
   const confirm = page.getByRole("alertdialog");
   await expect(confirm).toContainText("Its checks pause and nothing in it runs");
   await confirm.getByRole("button", { name: "Archive project" }).click();
@@ -47,8 +47,8 @@ test("archiving shows the banner and read-only pages, and restoring brings the c
   await expect(page.getByRole("heading", { name: "Nightly export" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Edit" })).toHaveCount(0);
 
-  // All projects lists it under Archived, and the switcher leaves it out.
-  await open(page, `/${org}/projects?state=archived`);
+  // Projects lists it under Archived, and the switcher leaves it out.
+  await open(page, `/${org}?state=archived&view=list`);
   await expect(page.getByRole("row", { name: /Web/ })).toContainText("Archived");
 
   await open(page, `/${org}/${FIRST_PROJECT.slug}`);
@@ -71,7 +71,7 @@ test("deleting needs the slug typed, and the project comes back from Recently de
   await confirm.getByLabel("To confirm, type").fill(FIRST_PROJECT.slug);
   await go.click();
 
-  await expect(page).toHaveURL(new RegExp(`/${org}/projects\\?state=deleted`));
+  await expect(page).toHaveURL(new RegExp(`/${org}\\?state=deleted`));
   const row = page.getByRole("row", { name: /Web/ });
   await expect(row).toContainText("30 days");
   const gone = await page.request.get(`/api/v1/orgs/${org}/projects/${FIRST_PROJECT.slug}`);
@@ -162,15 +162,16 @@ test("a member leaves the organization, and its only owner cannot", async ({ pag
   await expect.poll(() => new URL(member.url()).pathname).not.toMatch(/^\/signup/);
   await ready(member);
 
-  await open(member, `/${org}/account`);
+  await open(member, `/account`);
   await member.getByRole("button", { name: "Leave organization" }).click();
   await member.getByRole("alertdialog").getByRole("button", { name: "Leave organization" }).click();
-  await expect.poll(() => new URL(member.url()).pathname).not.toMatch(new RegExp(`^/${org}`));
+  // Leaving moves off the account page, which belongs to no organization.
+  await expect.poll(() => new URL(member.url()).pathname).not.toMatch(new RegExp(`^/(${org}|account)`));
   const reached = await member.request.get(`/api/v1/orgs/${org}`);
   expect(reached.status()).toBe(404);
   await context.close();
 
-  await open(page, `/${org}/account`);
+  await open(page, `/account`);
   await page.getByRole("button", { name: "Leave organization" }).click();
   const confirm = page.getByRole("alertdialog");
   await confirm.getByRole("button", { name: "Leave organization" }).click();

@@ -1,6 +1,19 @@
 import type { Browser, Page } from "@ferridriver/test";
 import { mailUrl } from "./stack";
-import { FIRST_PROJECT, expect, open, ready, signUp, test, unique } from "./support";
+import {
+  FIRST_PROJECT,
+  expect,
+  open,
+  openSwitcher,
+  ready,
+  settingsMenu,
+  sidebarOf,
+  signUp,
+  switchProject,
+  switcherOf,
+  test,
+  unique,
+} from "./support";
 
 type Project = { id: string; name: string; slug: string };
 
@@ -60,14 +73,6 @@ async function guest(browser: Browser, baseURL: string | undefined, page: Page, 
   return { context, page: person };
 }
 
-const sidebarOf = (page: Page) => page.locator("[data-sidebar=sidebar]").first();
-
-async function openSwitcher(page: Page, current: string | RegExp) {
-  const name = typeof current === "string" ? `${current}, switch project` : current;
-  await sidebarOf(page).getByRole("button", { name }).click();
-  return page.getByRole("menu");
-}
-
 test("onboarding names the first project and lands on its overview", async ({ page }) => {
   const id = unique();
   await open(page, "/signup");
@@ -89,7 +94,7 @@ test("onboarding names the first project and lands on its overview", async ({ pa
 
   await expect(page.getByLabel("Address to monitor")).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/${org}/shop$`));
-  await expect(sidebarOf(page).getByRole("button", { name: "Storefront, switch project" })).toBeVisible();
+  await expect(switcherOf(page, "Storefront")).toBeVisible();
   await page.request.delete(`/api/v1/orgs/${org}`, { headers: origin(page) });
 });
 
@@ -97,13 +102,7 @@ test("switching project keeps the section, and from a detail page lands on the l
   const org = await signUp(page, "Switching");
   const storefront = await project(page, org, "Storefront");
   const check = await heartbeat(page, org, FIRST_PROJECT.slug, "Web heartbeat");
-  const switchTo = async (from: string, to: string) => {
-    const menu = await openSwitcher(page, from);
-    await menu
-      .getByRole("group", { name: /^Projects in / })
-      .getByRole("menuitem", { name: new RegExp(`^${to}\\b`) })
-      .click();
-  };
+  const switchTo = (from: string, to: string) => switchProject(page, from, to);
 
   await open(page, `/${org}/web/runs`);
   await switchTo("Web", "Storefront");
@@ -116,9 +115,9 @@ test("switching project keeps the section, and from a detail page lands on the l
   await expect(page).toHaveURL(new RegExp(`/${org}/${storefront.slug}/checks(\\?|$)`));
   await expect(page.getByRole("heading", { level: 1, name: "Checks" })).toBeVisible();
 
-  await open(page, `/${org}/web/settings/tunnels`);
+  await open(page, `/${org}/web/settings/variables`);
   await switchTo("Web", "Storefront");
-  await expect(page).toHaveURL(new RegExp(`/${org}/${storefront.slug}/settings/tunnels(\\?|$)`));
+  await expect(page).toHaveURL(new RegExp(`/${org}/${storefront.slug}/settings/variables(\\?|$)`));
 });
 
 test("Recent shows the last projects visited, across a sign-out and sign-in", async ({ page }) => {
@@ -139,7 +138,7 @@ test("Recent shows the last projects visited, across a sign-out and sign-in", as
     const menu = await openSwitcher(page, current);
     const names = await menu
       .getByRole("group", { name: "Recent", exact: true })
-      .getByRole("menuitem")
+      .getByRole("option")
       .evaluateAll((items: Element[]) =>
         items.map((item) => item.querySelector(".truncate")?.firstChild?.textContent ?? ""),
       );
@@ -181,53 +180,61 @@ test("a check URL under the wrong project redirects to its project; /go resolves
   await expect(page.getByText("Nothing here")).toBeVisible();
 });
 
-test("project settings and organization settings each swap the sidebar, and Back returns", async ({ page }) => {
+test("project settings and organization settings keep the sidebar, with Settings active", async ({ page }) => {
   const org = await signUp(page, "Settings menus");
   const sidebar = sidebarOf(page);
 
   await open(page, `/${org}/web/runs`);
-  await sidebar.getByRole("link", { name: "Project settings" }).click();
+  await sidebar.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "General" })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/${org}/web/settings$`));
-  for (const name of ["Access", "Audit log", "Environments", "Variables and secrets", "Browser files", "Tunnels", "CI"])
-    await expect(sidebar.getByRole("link", { name, exact: true })).toBeVisible();
-  await expect(sidebar.getByRole("link", { name: "Members" })).toHaveCount(0);
-  await expect(sidebar.getByRole("link", { name: "Runs", exact: true })).toHaveCount(0);
-  await sidebar.getByRole("link", { name: "Tunnels", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Tunnels" })).toBeVisible();
-  await sidebar.getByRole("link", { name: "Back from settings" }).click();
+  const project = settingsMenu(page, "Project");
+  for (const name of ["Access", "Audit log", "Environments", "Variables and secrets", "Browser files", "CI"])
+    await expect(project.getByRole("link", { name, exact: true })).toBeVisible();
+  await expect(project.getByRole("link", { name: "Members" })).toHaveCount(0);
+  await expect(project.getByRole("link", { name: "Tunnels" })).toHaveCount(0);
+  // The sidebar stays: the project's sections, with Settings marked.
+  await expect(sidebar.getByRole("link", { name: "Runs", exact: true })).toBeVisible();
+  await expect(sidebar.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "page");
+  await project.getByRole("link", { name: "CI", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "CI" })).toBeVisible();
+  await sidebar.getByRole("link", { name: "Runs", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/${org}/web/runs(\\?|$)`));
 
   await open(page, `/${org}/incidents`);
-  await sidebar.getByRole("link", { name: "Organization settings" }).click();
+  await sidebar.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/${org}/settings$`));
-  for (const name of ["Members", "Usage and billing", "Locations", "Shared variables", "API keys", "Account"])
-    await expect(sidebar.getByRole("link", { name, exact: true })).toBeVisible();
-  await expect(sidebar.getByRole("link", { name: "Tunnels", exact: true })).toHaveCount(0);
+  const organization = settingsMenu(page, "Organization");
+  for (const name of ["Members", "Usage and billing", "Shared variables", "API keys"])
+    await expect(organization.getByRole("link", { name, exact: true })).toBeVisible();
+  await expect(organization.getByRole("link", { name: "Locations", exact: true })).toHaveCount(0);
+  await expect(organization.getByRole("link", { name: "Account", exact: true })).toHaveCount(0);
   await expect(page.getByRole("table", { name: "Projects" })).toHaveCount(0);
-  await sidebar.getByRole("link", { name: "Members" }).click();
+  await organization.getByRole("link", { name: "Members" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Members" })).toBeVisible();
-  await sidebar.getByRole("link", { name: "Back from settings" }).click();
+  await expect(sidebar.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "page");
+  await sidebar.getByRole("link", { name: "Incidents", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/${org}/incidents(\\?|$)`));
 });
 
-test("a guest sees only their projects in the switcher and All projects", async ({ page, browser, baseURL }) => {
+test("a guest sees only their projects in the switcher and on Projects", async ({ page, browser, baseURL }) => {
   const org = await signUp(page, "Guest projects");
   const storefront = await project(page, org, "Storefront");
   await project(page, org, "Payments");
   const cy = await guest(browser, baseURL, page, org, [storefront]);
 
-  await open(cy.page, `/${org}/projects`);
+  await open(cy.page, `/${org}?view=list`);
   const table = cy.page.getByRole("table", { name: "Projects" });
   await expect(table.getByRole("link", { name: "Storefront" })).toBeVisible();
   await expect(table.getByRole("row")).toHaveCount(2);
   await expect(table.getByText("Payments")).toHaveCount(0);
 
-  const menu = await openSwitcher(cy.page, /^Guest projects \d+, switch project$/);
-  await expect(menu.getByRole("menuitem", { name: /^Storefront\b/ })).toHaveCount(1);
-  await expect(menu.getByRole("menuitem", { name: /^Payments\b/ })).toHaveCount(0);
-  await expect(menu.getByRole("menuitem", { name: /^Web\b/ })).toHaveCount(0);
-  await expect(menu.getByRole("menuitem", { name: "New project…" })).toHaveCount(0);
+  const menu = await openSwitcher(cy.page, "All projects");
+  const listed = menu.getByRole("group", { name: "Projects", exact: true });
+  await expect(listed.getByRole("option", { name: /^Storefront\b/ })).toHaveCount(1);
+  await expect(listed.getByRole("option", { name: /^Payments\b/ })).toHaveCount(0);
+  await expect(listed.getByRole("option", { name: /^Web\b/ })).toHaveCount(0);
+  await expect(menu.getByRole("option", { name: "Create project" })).toHaveCount(0);
   await cy.context.close();
 
   // With no membership at all, the overview names who can add them.
@@ -238,7 +245,7 @@ test("a guest sees only their projects in the switcher and All projects", async 
   await nobody.context.close();
 });
 
-test("the organization overview lists failing projects first", async ({ page }) => {
+test("the Projects page lists failing projects first", async ({ page }) => {
   const org = await signUp(page, "Overview");
   await project(page, org, "Alpha");
   const zulu = await project(page, org, "Zulu");
@@ -267,8 +274,13 @@ test("the organization overview lists failing projects first", async ({ page }) 
     .toBe("failing");
 
   await open(page, `/${org}`);
-  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
-  await expect(page.getByText("1 project failing")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Projects" })).toBeVisible();
+  const health = page.getByRole("complementary", { name: "Health" });
+  await expect(health.getByText("Projects failing")).toBeVisible();
+  await expect(health.getByText("1 of 3")).toBeVisible();
+  const cards = page.getByRole("list", { name: "Projects" }).getByRole("listitem");
+  await expect(cards.first()).toContainText("Zulu");
+  await open(page, `/${org}?view=list`);
   const rows = page.getByRole("table", { name: "Projects" }).getByRole("row");
   await expect(rows.nth(1)).toContainText("Zulu");
   await expect(rows.nth(1)).toContainText("Failing");
@@ -279,7 +291,7 @@ test("creating a project from the switcher lands on its empty overview", async (
   const org = await signUp(page, "Create");
   await open(page, `/${org}/web/checks`);
   const menu = await openSwitcher(page, "Web");
-  await menu.getByRole("menuitem", { name: "New project…" }).click();
+  await menu.getByRole("option", { name: "Create project" }).click();
   const dialog = page.getByRole("dialog", { name: "New project" });
   await dialog.getByLabel("Name").fill("Payments API");
   await expect(dialog.getByLabel("Slug")).toHaveValue("payments-api");
@@ -290,11 +302,11 @@ test("creating a project from the switcher lands on its empty overview", async (
   await expect(page).toHaveURL(new RegExp(`/${org}/payments-api$`));
   await expect(page.getByText("Monitor your first site")).toBeVisible();
   await expect(page.getByText('project = "payments-api"')).toBeVisible();
-  await expect(sidebarOf(page).getByRole("button", { name: "Payments API, switch project" })).toBeVisible();
+  await expect(switcherOf(page, "Payments API")).toBeVisible();
 });
 
-test("at 1280x800 every sidebar entry is visible without scrolling", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
+test("at 1280x720 every sidebar entry is visible without scrolling", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
   const org = await signUp(page, "Fit");
   type Fit = { scrolls: boolean; hidden: (string | undefined)[]; count: number };
   const fits = async () =>
@@ -314,13 +326,13 @@ test("at 1280x800 every sidebar entry is visible without scrolling", async ({ pa
     })) as Fit;
 
   await open(page, `/${org}/web`);
-  await expect(sidebarOf(page).getByRole("link", { name: "Project settings" })).toBeVisible();
+  await expect(sidebarOf(page).getByRole("link", { name: "Overview", exact: true })).toBeVisible();
   const inProject = await fits();
   expect(inProject.hidden).toEqual([]);
   expect(inProject.scrolls).toBe(false);
 
   await open(page, `/${org}`);
-  await expect(sidebarOf(page).getByRole("link", { name: "Organization settings" })).toBeVisible();
+  await expect(sidebarOf(page).getByRole("link", { name: "Projects", exact: true })).toBeVisible();
   const inOrganization = await fits();
   expect(inOrganization.hidden).toEqual([]);
   expect(inOrganization.scrolls).toBe(false);

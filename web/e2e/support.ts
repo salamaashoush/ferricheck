@@ -79,3 +79,41 @@ export async function signUp(page: Page, org: string) {
   signedUp.push(slug);
   return slug;
 }
+
+/** The app's sidebar, the same at organization level and inside a project. */
+export const sidebarOf = (page: Page) => page.locator("[data-sidebar=sidebar]").first();
+
+/** The project switcher's button in the top bar: "Web, switch project" or "All projects, switch project". */
+export const switcherOf = (page: Page, current: string | RegExp) =>
+  page
+    .getByRole("banner")
+    .getByRole("button", { name: typeof current === "string" ? `${current}, switch project` : current });
+
+/** Opens the project switcher and answers its popover. */
+export async function openSwitcher(page: Page, current: string | RegExp) {
+  await switcherOf(page, current).click();
+  const popover = page.locator("[data-slot=popover-content][data-state=open]");
+  // Asked of the document, which keeps its active element whether or not the window has focus.
+  await expect
+    .poll(() =>
+      popover.getByPlaceholder("Find project…").evaluate((input: Element) => input === document.activeElement),
+    )
+    .toBe(true);
+  return popover;
+}
+
+/** Selects `to` (a project's name, or "All projects") in the switcher that now reads `from`. */
+export async function switchProject(page: Page, from: string, to: string) {
+  const popover = await openSwitcher(page, from);
+  const option =
+    to === "All projects"
+      ? popover.getByRole("option", { name: "All projects" })
+      : popover
+          .getByRole("group", { name: "Projects", exact: true })
+          .getByRole("option", { name: new RegExp(`^${to}\\b`) });
+  await option.click();
+}
+
+/** A settings page's own menu, in the content beside the settings column. */
+export const settingsMenu = (page: Page, kind: "Organization" | "Project") =>
+  page.getByRole("navigation", { name: `${kind} settings` });

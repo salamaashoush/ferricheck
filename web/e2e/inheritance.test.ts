@@ -72,7 +72,7 @@ test("a project admin adds a route and sees the organization's inherited", async
   await post(page, `/api/v1/orgs/${org}/alert-routes`, { channelId: ops.id });
   const admin = await projectAdmin(page, browser, baseURL, org, storefront);
 
-  await open(admin.page, `/${org}/${storefront.slug}/settings/alerts`);
+  await open(admin.page, `/${org}/${storefront.slug}/settings/alert-routes`);
   const inherited = admin.page.getByRole("table", { name: /^From / });
   await expect(inherited.getByText("Operations")).toBeVisible();
   await expect(inherited.getByText("Every project's checks")).toBeVisible();

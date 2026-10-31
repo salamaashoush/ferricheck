@@ -50,18 +50,18 @@ async function createKey(page: Page): Promise<string> {
 }
 
 async function newLocation(page: Page, org: string, name: string) {
-  await open(page, `/${org}/settings/locations`);
+  await open(page, `/${org}/locations`);
   await page.getByRole("button", { name: "New location" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name", { exact: true }).fill(name);
   await dialog.getByRole("button", { name: "Create location" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Add a runner" })).toBeVisible();
-  return new URL(page.url()).pathname.split("/")[4]!;
+  return new URL(page.url()).pathname.split("/")[3]!;
 }
 
 test("a new location gets a runner that shows as connected the moment it joins with a key", async ({ page }) => {
   const org = await signUp(page, "Locations");
-  await open(page, `/${org}/settings/locations`);
+  await open(page, `/${org}/locations`);
   await expect(page.getByText("No private locations yet")).toBeVisible();
 
   await page.getByRole("button", { name: "New location" }).click();
@@ -104,7 +104,7 @@ test("a runner and its location can be renamed and paused, and both resume", asy
   const location = await newLocation(page, org, "Office network");
   await join(page, await createKey(page), "office-network-1");
 
-  await open(page, `/${org}/settings/locations/${location}/runners`);
+  await open(page, `/${org}/locations/${location}/runners`);
   const runners = page.getByRole("table", { name: "Runners" });
   await runners.getByRole("button", { name: "Actions for office-network-1" }).click();
   await page.getByRole("menuitem", { name: "Rename…" }).click();
@@ -123,7 +123,7 @@ test("a runner and its location can be renamed and paused, and both resume", asy
   await page.getByRole("button", { name: "Resume" }).first().click();
   await expect(page.getByText("office-1 resumed")).toBeVisible();
 
-  await open(page, `/${org}/settings/locations/${location}/settings`);
+  await open(page, `/${org}/locations/${location}/settings`);
   const general = page.getByRole("form", { name: "Name and region" });
   await general.getByLabel("Name").fill("Head office");
   await general.getByRole("button", { name: "Save" }).click();
@@ -165,7 +165,7 @@ test("a location is not deleted while a check runs only there, then is", async (
   expect(created.status()).toBe(201);
   const check = ((await created.json()) as { id: string }).id;
 
-  await open(page, `/${org}/settings/locations/${location}/settings`);
+  await open(page, `/${org}/locations/${location}/settings`);
   await page.getByRole("button", { name: "More actions" }).click();
   await page.getByRole("menuitem", { name: "Delete location…" }).click();
   const refused = page.getByRole("dialog", { name: "Lab cannot be deleted yet" });
@@ -189,7 +189,7 @@ test("a location is not deleted while a check runs only there, then is", async (
 test("keys are created and revoked on their own tab, their runners removed with them", async ({ page }) => {
   const org = await signUp(page, "Keys");
   const location = await newLocation(page, org, "Staging VPC");
-  const base = `/${org}/settings/locations/${location}`;
+  const base = `/${org}/locations/${location}`;
   await open(page, `${base}/keys`);
   const tabs = page.getByRole("navigation", { name: "Location" });
   await expect(tabs.getByRole("link", { name: /^Keys/ })).toHaveAttribute("aria-current", "page");
@@ -283,7 +283,7 @@ test("a cap set on the location's Settings tab shows on the location page", asyn
   const org = await signUp(page, "Caps");
   const location = await newLocation(page, org, "Lab");
   await join(page, await createKey(page), "lab-1");
-  const base = `/${org}/settings/locations/${location}`;
+  const base = `/${org}/locations/${location}`;
 
   await open(page, `${base}/settings`);
   const card = page.getByRole("form", { name: "Concurrency" });

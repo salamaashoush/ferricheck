@@ -103,13 +103,13 @@ test("a check's tabs are routes: links, deep links, history and per-tab filters"
 
 test("a location's tabs are routes with the location's header kept across them", async ({ page }) => {
   const org = await signUp(page, "Location tabs");
-  await open(page, `/${org}/settings/locations`);
+  await open(page, `/${org}/locations`);
   await page.getByRole("button", { name: "New location" }).click();
   await page.getByRole("dialog").getByLabel("Name", { exact: true }).fill("Office network");
   await page.getByRole("dialog").getByRole("button", { name: "Create location" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Add a runner" })).toBeVisible();
-  const id = new URL(page.url()).pathname.split("/")[4]!;
-  const base = `/${org}/settings/locations/${id}`;
+  const id = new URL(page.url()).pathname.split("/")[3]!;
+  const base = `/${org}/locations/${id}`;
 
   // A deep link straight to a tab.
   await open(page, `${base}/runners`);

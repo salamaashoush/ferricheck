@@ -59,7 +59,7 @@ test("a project trusts CI id tokens through a policy it can edit and delete", as
 
 test("a private location can require sandboxes for its customer code", async ({ page }) => {
   const org = await signUp(page, "Isolation");
-  await open(page, `/${org}/settings/locations`);
+  await open(page, `/${org}/locations`);
   const shared = page.getByRole("table", { name: "Shared locations" });
   await expect(shared.getByRole("columnheader", { name: "Isolation" })).toBeVisible();
 
