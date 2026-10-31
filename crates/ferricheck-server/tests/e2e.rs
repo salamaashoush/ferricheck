@@ -3799,15 +3799,12 @@ async fn a_tunnel_rotates_its_key_without_a_failed_connection(_: PgPoolOptions, 
     .await;
     old_agent.cancel();
     old.await.unwrap().unwrap();
-    let keys = app.get(&format!("{base}/keys"), &cookie).await.body;
-    let default = keys
-      .as_array()
-      .unwrap()
-      .iter()
-      .find(|key| key["name"] == "default")
-      .unwrap()
-      .clone();
-    assert_eq!(default["agents"], 0, "no agent uses the old key now: {default}");
+    let default = eventually("no agent to use the old key", || async {
+      let keys = app.get(&format!("{base}/keys"), &cookie).await.body;
+      let default = keys.as_array()?.iter().find(|key| key["name"] == "default")?.clone();
+      (default["agents"] == 0).then_some(default)
+    })
+    .await;
     let revoked = app
       .request(
         Method::DELETE,
