@@ -684,6 +684,52 @@
         }
       }
     },
+    "/api/v1/me/agents": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "The person's own agents, in every organization they belong to.",
+        "operationId": "agents_list_mine",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ConnectedAgent"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/agents/{id}": {
+      "delete": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Disconnects one of the person's own agents, in whichever organization\nit acts.",
+        "operationId": "agents_revoke_mine",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
     "/api/v1/me/mfa": {
       "get": {
         "tags": [
@@ -1132,12 +1178,80 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/agent-policy": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "The organization's agent policy, with the clients its list may name.",
+        "operationId": "agents_get_policy",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPolicyView"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Replaces the organization's agent policy. It applies to every grant at\nonce, at its next use.",
+        "operationId": "agents_put_policy",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPolicyView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/agents": {
       "get": {
         "tags": [
           "agents"
         ],
-        "summary": "Admins see every agent connected to the organization; anyone else sees\ntheir own.",
+        "summary": "Every agent connected to the organization, whoever authorized it: the\nadmin's view. A person's own agents, in every organization, are at\n`/me/agents`.",
         "operationId": "agents_list",
         "parameters": [
           {
@@ -1170,7 +1284,7 @@
         "tags": [
           "agents"
         ],
-        "summary": "Disconnects an agent at once: its tokens stop working on the next\nrequest. Anyone may disconnect their own; an admin, anyone's.",
+        "summary": "Disconnects any member's agent at once: its tokens stop working on the\nnext request.",
         "operationId": "agents_revoke",
         "parameters": [
           {
@@ -14582,6 +14696,95 @@
           }
         }
       },
+      "AgentClients": {
+        "type": "object",
+        "required": [
+          "hosts",
+          "ids"
+        ],
+        "properties": {
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Hosts serving Client ID Metadata Documents, such as `claude.ai`: any\nclient whose `client_id` is a document there."
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Client ids: a registered client's, or the ferricheck CLI's."
+          }
+        }
+      },
+      "AgentOrganization": {
+        "type": "object",
+        "required": [
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "AgentPolicy": {
+        "type": "object",
+        "required": [
+          "allowed"
+        ],
+        "properties": {
+          "allowed": {
+            "type": "boolean",
+            "description": "Whether agents may connect at all."
+          },
+          "scopes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            },
+            "description": "The most scope an agent may hold; `null` leaves it to each person's\nrole."
+          },
+          "clients": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentClients",
+                "description": "The only clients that may connect; `null` for any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AgentPolicyView": {
+        "type": "object",
+        "required": [
+          "policy",
+          "clients"
+        ],
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/AgentPolicy"
+          },
+          "clients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnownClient"
+            }
+          }
+        }
+      },
       "AgentStatus": {
         "type": "string",
         "description": "How an agent stands.",
@@ -18259,6 +18462,7 @@
           "clientName",
           "redirectHost",
           "scopes",
+          "organization",
           "user",
           "mine",
           "createdAt"
@@ -18290,12 +18494,23 @@
               "$ref": "#/components/schemas/Scope"
             }
           },
+          "organization": {
+            "$ref": "#/components/schemas/AgentOrganization",
+            "description": "The organization it acts in."
+          },
           "user": {
             "$ref": "#/components/schemas/AgentUser",
             "description": "Who authorized it."
           },
           "mine": {
             "type": "boolean"
+          },
+          "blocked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the organization's agent policy stops it now, if it does."
           },
           "createdAt": {
             "type": "string",
@@ -18414,7 +18629,14 @@
             "items": {
               "$ref": "#/components/schemas/Scope"
             },
-            "description": "The scopes the person may grant here: no more than their role holds."
+            "description": "The scopes the person may grant here: no more than their role holds\nand the organization's agent policy allows."
+          },
+          "blocked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the organization's agent policy keeps this client out, if it does."
           }
         }
       },
@@ -21563,6 +21785,34 @@
           }
         }
       },
+      "KnownClient": {
+        "type": "object",
+        "description": "A client the policy's list may name: one that connected here, one the\nlist names already, or ferricheck's own.",
+        "required": [
+          "kind",
+          "value",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/KnownClientKind"
+          },
+          "value": {
+            "type": "string",
+            "description": "The host, or the client id."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "KnownClientKind": {
+        "type": "string",
+        "enum": [
+          "host",
+          "client"
+        ]
+      },
       "Limits": {
         "type": "object",
         "required": [
@@ -23468,6 +23718,7 @@
           "members.manage",
           "owners.manage",
           "keys.manage",
+          "agents.manage",
           "sso.manage",
           "billing.manage",
           "locations.manage",

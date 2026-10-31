@@ -66,7 +66,7 @@ function Consent({ id }: { id: string }) {
 }
 
 function ConsentForm({ request }: { request: Schemas["AuthorizationRequest"] }) {
-  const [org, setOrg] = useState(request.organizations[0].slug);
+  const [org, setOrg] = useState((request.organizations.find((o) => !o.blocked) ?? request.organizations[0]).slug);
   const chosen = request.organizations.find((o) => o.slug === org) ?? request.organizations[0];
   const offered = (allowed: Scope[]) => request.scopes.filter((scope) => allowed.includes(scope));
   const [scopes, setScopes] = useState<Scope[]>(offered(chosen.allowed));
@@ -91,7 +91,7 @@ function ConsentForm({ request }: { request: Schemas["AuthorizationRequest"] }) 
     <>
       <AuthHeader
         title={`Connect ${request.client.name} to ferricheck?`}
-        description="It will act as you in the organization you pick, with the scopes you leave on, until you disconnect it in Settings."
+        description="It will act as you in the organization you pick, with what you leave ticked, until you disconnect it from your account's Connected agents."
       />
       <KeyValue
         items={[
@@ -138,21 +138,39 @@ function ConsentForm({ request }: { request: Schemas["AuthorizationRequest"] }) 
             {request.organizations.map((o) => (
               <SelectItem key={o.slug} value={o.slug}>
                 {o.name}
+                {o.blocked && <span className="text-faint">Agents not allowed</span>}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
         <FieldDescription>You are {statusLabel(chosen.role).toLowerCase()} here.</FieldDescription>
       </Field>
-      <FieldSet>
-        <FieldLegend variant="label">Scopes</FieldLegend>
-        <ScopePicker value={scopes} onChange={setScopes} allowed={chosen.allowed} idPrefix="grant" />
-        <FieldDescription>
-          {request.client.name} asked for {request.scopes.join(", ")}. Writing a resource includes reading it.
-        </FieldDescription>
-      </FieldSet>
+      {chosen.blocked ? (
+        <InlineAlert tone="warn" title={`${request.client.name} cannot connect to ${chosen.name}`}>
+          {chosen.blocked}. An owner or admin of {chosen.name} changes this in its settings, under Connected agents.
+        </InlineAlert>
+      ) : (
+        <FieldSet>
+          <FieldLegend variant="label">What it may do</FieldLegend>
+          <ScopePicker
+            value={scopes}
+            onChange={setScopes}
+            allowed={chosen.allowed}
+            blocked="Your role or this organization's agent policy does not include this."
+            forAgent
+            idPrefix="grant"
+          />
+          <FieldDescription>
+            {request.client.name} asked for {request.scopes.join(", ")}. Writing a resource includes reading it.
+          </FieldDescription>
+        </FieldSet>
+      )}
       <div className="flex flex-col gap-2 sm:flex-row-reverse">
-        <Button className="sm:flex-1" onClick={() => allow.mutate()} disabled={busy || scopes.length === 0}>
+        <Button
+          className="sm:flex-1"
+          onClick={() => allow.mutate()}
+          disabled={busy || scopes.length === 0 || Boolean(chosen.blocked)}
+        >
           {allow.isPending && <Spinner />}
           Allow access
         </Button>

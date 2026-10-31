@@ -393,6 +393,43 @@ export interface paths {
         patch: operations["auth_update_me"];
         trace?: never;
     };
+    "/api/v1/me/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The person's own agents, in every organization they belong to. */
+        get: operations["agents_list_mine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/agents/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnects one of the person's own agents, in whichever organization
+         *     it acts.
+         */
+        delete: operations["agents_revoke_mine"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/mfa": {
         parameters: {
             query?: never;
@@ -627,6 +664,27 @@ export interface paths {
         patch: operations["organizations_update_org"];
         trace?: never;
     };
+    "/api/v1/orgs/{org}/agent-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's agent policy, with the clients its list may name. */
+        get: operations["agents_get_policy"];
+        /**
+         * Replaces the organization's agent policy. It applies to every grant at
+         *     once, at its next use.
+         */
+        put: operations["agents_put_policy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/agents": {
         parameters: {
             query?: never;
@@ -635,8 +693,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Admins see every agent connected to the organization; anyone else sees
-         *     their own.
+         * Every agent connected to the organization, whoever authorized it: the
+         *     admin's view. A person's own agents, in every organization, are at
+         *     `/me/agents`.
          */
         get: operations["agents_list"];
         put?: never;
@@ -658,8 +717,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Disconnects an agent at once: its tokens stop working on the next
-         *     request. Anyone may disconnect their own; an admin, anyone's.
+         * Disconnects any member's agent at once: its tokens stop working on the
+         *     next request.
          */
         delete: operations["agents_revoke"];
         options?: never;
@@ -4466,6 +4525,33 @@ export interface components {
             nodeCount: number;
             nodes: components["schemas"]["AccessibilityNode"][];
         };
+        AgentClients: {
+            /**
+             * @description Hosts serving Client ID Metadata Documents, such as `claude.ai`: any
+             *     client whose `client_id` is a document there.
+             */
+            hosts: string[];
+            /** @description Client ids: a registered client's, or the ferricheck CLI's. */
+            ids: string[];
+        };
+        AgentOrganization: {
+            slug: string;
+            name: string;
+        };
+        AgentPolicy: {
+            /** @description Whether agents may connect at all. */
+            allowed: boolean;
+            /**
+             * @description The most scope an agent may hold; `null` leaves it to each person's
+             *     role.
+             */
+            scopes?: components["schemas"]["Scope"][] | null;
+            clients?: components["schemas"]["AgentClients"] | null;
+        };
+        AgentPolicyView: {
+            policy: components["schemas"]["AgentPolicy"];
+            clients: components["schemas"]["KnownClient"][];
+        };
         /**
          * @description How an agent stands.
          * @enum {string}
@@ -5670,9 +5756,13 @@ export interface components {
             clientHost?: string | null;
             redirectHost: string;
             scopes: components["schemas"]["Scope"][];
+            /** @description The organization it acts in. */
+            organization: components["schemas"]["AgentOrganization"];
             /** @description Who authorized it. */
             user: components["schemas"]["AgentUser"];
             mine: boolean;
+            /** @description Why the organization's agent policy stops it now, if it does. */
+            blocked?: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -5709,8 +5799,13 @@ export interface components {
             slug: string;
             name: string;
             role: string;
-            /** @description The scopes the person may grant here: no more than their role holds. */
+            /**
+             * @description The scopes the person may grant here: no more than their role holds
+             *     and the organization's agent policy allows.
+             */
             allowed: components["schemas"]["Scope"][];
+            /** @description Why the organization's agent policy keeps this client out, if it does. */
+            blocked?: string | null;
         };
         ConsoleEntry: {
             /** Format: int32 */
@@ -6848,6 +6943,18 @@ export interface components {
              */
             platformJobs: number;
         };
+        /**
+         * @description A client the policy's list may name: one that connected here, one the
+         *     list names already, or ferricheck's own.
+         */
+        KnownClient: {
+            kind: components["schemas"]["KnownClientKind"];
+            /** @description The host, or the client id. */
+            value: string;
+            name: string;
+        };
+        /** @enum {string} */
+        KnownClientKind: "host" | "client";
         Limits: {
             /** Format: int64 */
             maxChecks: number;
@@ -7640,7 +7747,7 @@ export interface components {
          * @description Something a caller may do across the organization.
          * @enum {string}
          */
-        OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "sso.manage" | "billing.manage" | "locations.manage" | "values.edit" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "notices.post" | "audit.read";
+        OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "agents.manage" | "sso.manage" | "billing.manage" | "locations.manage" | "values.edit" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "notices.post" | "audit.read";
         OrgRow: {
             /** Format: uuid */
             id: string;
@@ -11752,6 +11859,44 @@ export interface operations {
             };
         };
     };
+    agents_list_mine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectedAgent"][];
+                };
+            };
+        };
+    };
+    agents_revoke_mine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     auth_status: {
         parameters: {
             query?: never;
@@ -12121,6 +12266,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Organization"];
+                };
+            };
+        };
+    };
+    agents_get_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentPolicyView"];
+                };
+            };
+        };
+    };
+    agents_put_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentPolicy"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentPolicyView"];
                 };
             };
         };
