@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE status_subscribers SET confirmed_at = coalesce(confirmed_at, now()) WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "72c0a6fd55721b32b814759ddc7bd795ee249aa0f0f80456138285eb9d60b58d"
+}

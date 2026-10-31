@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE status_subscribers SET failures = failures + 1,\n                    disabled_at = CASE WHEN kind = 'webhook' THEN coalesce(disabled_at, now()) END\n             WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ae3d892d8e9199bac1a18cc4d37bec837144a5efb5f608d07e4c853354aef708"
+}

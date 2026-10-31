@@ -14266,6 +14266,214 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/status-pages/{id}/subscribers": {
+      "get": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "The page's subscribers, newest first. Their addresses are personal\ndata, so only those who manage the page see them.",
+        "operationId": "status_pages_list_subscribers",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SubscriberKind"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SubscriberState"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Part of the address.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Subscriber"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "Adds a subscriber for someone: an email still confirms by its link, a\nwebhook by answering its test delivery.",
+        "operationId": "status_pages_add_subscriber",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscribeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Subscribed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/status-pages/{id}/subscribers.csv": {
+      "get": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "The page's subscribers as CSV: kind, address, state, components, since.",
+        "operationId": "status_pages_export_subscribers",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/status-pages/{id}/subscribers/{subscriber}": {
+      "delete": {
+        "tags": [
+          "status-pages"
+        ],
+        "operationId": "status_pages_remove_subscriber",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "subscriber",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
     "/api/v1/orgs/{org}/suite-runs": {
       "get": {
         "tags": [
@@ -14727,6 +14935,66 @@
         }
       }
     },
+    "/api/v1/public/status/{slug}/feed.atom": {
+      "get": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "The page's report updates as an Atom feed, newest first.",
+        "operationId": "status_pages_atom",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/atom+xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/status/{slug}/feed.rss": {
+      "get": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "The page's report updates as an RSS 2.0 feed, newest first.",
+        "operationId": "status_pages_rss",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/rss+xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/public/status/{slug}/history": {
       "get": {
         "tags": [
@@ -14830,6 +15098,165 @@
               }
             }
           }
+        }
+      }
+    },
+    "/api/v1/public/status/{slug}/subscriptions": {
+      "post": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "Subscribes to a published page's reports, by email (confirmed by a\nlink) or webhook (confirmed by a test delivery).",
+        "operationId": "status_pages_subscribe",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscribeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Subscribed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/subscriptions/{token}": {
+      "get": {
+        "tags": [
+          "status-pages"
+        ],
+        "operationId": "status_pages_get_subscription",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Subscription"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "Chooses the components a subscriber hears about.",
+        "operationId": "status_pages_change_subscription",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Subscription"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/subscriptions/{token}/confirm": {
+      "post": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "Confirms an email subscription: the link in its confirmation email.",
+        "operationId": "status_pages_confirm_subscription",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Subscription"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/subscriptions/{token}/unsubscribe": {
+      "post": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "Ends a subscription: the manage page's button, and the one-click\nunsubscribe (RFC 8058) mailbox providers post to.",
+        "operationId": "status_pages_unsubscribe",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
         }
       }
     },
@@ -24721,6 +25148,24 @@
               "boolean",
               "null"
             ]
+          },
+          "emailSubscriptions": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "webhookSubscriptions": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "feeds": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         }
       },
@@ -25645,6 +26090,62 @@
                     "string",
                     "null"
                   ],
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Subscriber": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "kind",
+                "address",
+                "state",
+                "components",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/SubscriberKind"
+                },
+                "address": {
+                  "type": "string",
+                  "description": "The email address, or the webhook's host and path."
+                },
+                "state": {
+                  "$ref": "#/components/schemas/SubscriberState"
+                },
+                "components": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The components it hears about; empty for all of them."
+                },
+                "createdAt": {
+                  "type": "string",
                   "format": "date-time"
                 }
               }
@@ -26974,6 +27475,7 @@
           "reports",
           "maintenance",
           "recent",
+          "subscriptions",
           "preview",
           "generatedAt"
         ],
@@ -27018,6 +27520,10 @@
             },
             "description": "Reports closed in the last 14 days, newest first."
           },
+          "subscriptions": {
+            "$ref": "#/components/schemas/PublicSubscriptions",
+            "description": "What readers may subscribe with."
+          },
           "preview": {
             "type": "boolean",
             "description": "A preview of a page that is not published, for its organization."
@@ -27025,6 +27531,25 @@
           "generatedAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "PublicSubscriptions": {
+        "type": "object",
+        "required": [
+          "email",
+          "webhook",
+          "feeds"
+        ],
+        "properties": {
+          "email": {
+            "type": "boolean"
+          },
+          "webhook": {
+            "type": "boolean"
+          },
+          "feeds": {
+            "type": "boolean"
           }
         }
       },
@@ -30659,7 +31184,9 @@
           "projects",
           "status",
           "openReports",
-          "drafts"
+          "drafts",
+          "subscribers",
+          "subscriptions"
         ],
         "properties": {
           "id": {
@@ -30713,6 +31240,15 @@
             "type": "integer",
             "format": "int64",
             "description": "Reports automation drafted, waiting for a person."
+          },
+          "subscribers": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Confirmed subscribers."
+          },
+          "subscriptions": {
+            "$ref": "#/components/schemas/PublicSubscriptions",
+            "description": "What readers may subscribe with."
           }
         }
       },
@@ -31039,6 +31575,184 @@
           "failed",
           "interrupted"
         ]
+      },
+      "SubscribeInput": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For updates by email; or give `webhookUrl`."
+          },
+          "webhookUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "componentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Only these components' reports; all of them when empty."
+          }
+        }
+      },
+      "Subscribed": {
+        "type": "object",
+        "description": "What subscribing answers: for a webhook the secret its deliveries are\nsigned with, shown once.",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Subscriber": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "address",
+          "state",
+          "components",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SubscriberKind"
+          },
+          "address": {
+            "type": "string",
+            "description": "The email address, or the webhook's host and path."
+          },
+          "state": {
+            "$ref": "#/components/schemas/SubscriberState"
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The components it hears about; empty for all of them."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SubscriberKind": {
+        "type": "string",
+        "enum": [
+          "email",
+          "webhook"
+        ]
+      },
+      "SubscriberState": {
+        "type": "string",
+        "description": "Where a subscriber stands: waiting for confirmation, receiving updates,\nor stopped after its webhook kept failing.",
+        "enum": [
+          "pending",
+          "confirmed",
+          "failing"
+        ]
+      },
+      "Subscription": {
+        "type": "object",
+        "description": "A subscription as its manage link shows it.",
+        "required": [
+          "pageTitle",
+          "pageSlug",
+          "kind",
+          "address",
+          "confirmed",
+          "components",
+          "allComponents"
+        ],
+        "properties": {
+          "pageTitle": {
+            "type": "string"
+          },
+          "pageSlug": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SubscriberKind"
+          },
+          "address": {
+            "type": "string"
+          },
+          "confirmed": {
+            "type": "boolean"
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubscriptionComponent"
+            },
+            "description": "Every component of the page, and whether it hears about each."
+          },
+          "allComponents": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SubscriptionChange": {
+        "type": "object",
+        "required": [
+          "componentIds"
+        ],
+        "properties": {
+          "componentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The components to hear about; empty for all of them."
+          }
+        }
+      },
+      "SubscriptionComponent": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "groupName",
+          "chosen"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "groupName": {
+            "type": "string"
+          },
+          "chosen": {
+            "type": "boolean"
+          }
+        }
       },
       "SuiteAttempt": {
         "type": "object",

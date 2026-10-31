@@ -4293,6 +4293,63 @@ export interface paths {
         patch: operations["status_pages_edit_update"];
         trace?: never;
     };
+    "/api/v1/orgs/{org}/status-pages/{id}/subscribers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The page's subscribers, newest first. Their addresses are personal
+         *     data, so only those who manage the page see them.
+         */
+        get: operations["status_pages_list_subscribers"];
+        put?: never;
+        /**
+         * Adds a subscriber for someone: an email still confirms by its link, a
+         *     webhook by answering its test delivery.
+         */
+        post: operations["status_pages_add_subscriber"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/status-pages/{id}/subscribers.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The page's subscribers as CSV: kind, address, state, components, since. */
+        get: operations["status_pages_export_subscribers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/status-pages/{id}/subscribers/{subscriber}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["status_pages_remove_subscriber"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/suite-runs": {
         parameters: {
             query?: never;
@@ -4442,6 +4499,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/status/{slug}/feed.atom": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The page's report updates as an Atom feed, newest first. */
+        get: operations["status_pages_atom"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/status/{slug}/feed.rss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The page's report updates as an RSS 2.0 feed, newest first. */
+        get: operations["status_pages_rss"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/status/{slug}/history": {
         parameters: {
             query?: never;
@@ -4473,6 +4564,80 @@ export interface paths {
         get: operations["status_pages_public_report"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/status/{slug}/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Subscribes to a published page's reports, by email (confirmed by a
+         *     link) or webhook (confirmed by a test delivery).
+         */
+        post: operations["status_pages_subscribe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/subscriptions/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["status_pages_get_subscription"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Chooses the components a subscriber hears about. */
+        patch: operations["status_pages_change_subscription"];
+        trace?: never;
+    };
+    "/api/v1/public/subscriptions/{token}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirms an email subscription: the link in its confirmation email. */
+        post: operations["status_pages_confirm_subscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/subscriptions/{token}/unsubscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ends a subscription: the manage page's button, and the one-click
+         *     unsubscribe (RFC 8058) mailbox providers post to.
+         */
+        post: operations["status_pages_unsubscribe"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8009,6 +8174,9 @@ export interface components {
             /** @description An empty string removes the domain. */
             customDomain?: string | null;
             published?: boolean | null;
+            emailSubscriptions?: boolean | null;
+            webhookSubscriptions?: boolean | null;
+            feeds?: boolean | null;
         };
         Page_AuditEntry: {
             items: {
@@ -8321,6 +8489,22 @@ export interface components {
                 publishedAt?: string | null;
                 /** Format: date-time */
                 resolvedAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_Subscriber: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                kind: components["schemas"]["SubscriberKind"];
+                /** @description The email address, or the webhook's host and path. */
+                address: string;
+                state: components["schemas"]["SubscriberState"];
+                /** @description The components it hears about; empty for all of them. */
+                components: string[];
+                /** Format: date-time */
+                createdAt: string;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -8834,10 +9018,17 @@ export interface components {
             maintenance: components["schemas"]["PublicReport"][];
             /** @description Reports closed in the last 14 days, newest first. */
             recent: components["schemas"]["PublicReport"][];
+            /** @description What readers may subscribe with. */
+            subscriptions: components["schemas"]["PublicSubscriptions"];
             /** @description A preview of a page that is not published, for its organization. */
             preview: boolean;
             /** Format: date-time */
             generatedAt: string;
+        };
+        PublicSubscriptions: {
+            email: boolean;
+            webhook: boolean;
+            feeds: boolean;
         };
         PublicUpdate: {
             state: components["schemas"]["ReportState"];
@@ -10164,6 +10355,13 @@ export interface components {
              * @description Reports automation drafted, waiting for a person.
              */
             drafts: number;
+            /**
+             * Format: int64
+             * @description Confirmed subscribers.
+             */
+            subscribers: number;
+            /** @description What readers may subscribe with. */
+            subscriptions: components["schemas"]["PublicSubscriptions"];
         };
         StatusPageDetail: components["schemas"]["StatusPage"] & {
             url: string;
@@ -10254,6 +10452,63 @@ export interface components {
         };
         /** @enum {string} */
         StepStatus: "passed" | "failed" | "interrupted";
+        SubscribeInput: {
+            /** @description For updates by email; or give `webhookUrl`. */
+            email?: string | null;
+            webhookUrl?: string | null;
+            /** @description Only these components' reports; all of them when empty. */
+            componentIds?: string[];
+        };
+        /**
+         * @description What subscribing answers: for a webhook the secret its deliveries are
+         *     signed with, shown once.
+         */
+        Subscribed: {
+            message: string;
+            secret?: string | null;
+        };
+        Subscriber: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["SubscriberKind"];
+            /** @description The email address, or the webhook's host and path. */
+            address: string;
+            state: components["schemas"]["SubscriberState"];
+            /** @description The components it hears about; empty for all of them. */
+            components: string[];
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @enum {string} */
+        SubscriberKind: "email" | "webhook";
+        /**
+         * @description Where a subscriber stands: waiting for confirmation, receiving updates,
+         *     or stopped after its webhook kept failing.
+         * @enum {string}
+         */
+        SubscriberState: "pending" | "confirmed" | "failing";
+        /** @description A subscription as its manage link shows it. */
+        Subscription: {
+            pageTitle: string;
+            pageSlug: string;
+            kind: components["schemas"]["SubscriberKind"];
+            address: string;
+            confirmed: boolean;
+            /** @description Every component of the page, and whether it hears about each. */
+            components: components["schemas"]["SubscriptionComponent"][];
+            allComponents: boolean;
+        };
+        SubscriptionChange: {
+            /** @description The components to hear about; empty for all of them. */
+            componentIds: string[];
+        };
+        SubscriptionComponent: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            groupName: string;
+            chosen: boolean;
+        };
         /** @description One attempt of a test, in a suite run or in a monitor's retry chain. */
         SuiteAttempt: {
             /** Format: uuid */
@@ -19631,6 +19886,104 @@ export interface operations {
             };
         };
     };
+    status_pages_list_subscribers: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                kind?: components["schemas"]["SubscriberKind"];
+                state?: components["schemas"]["SubscriberState"];
+                /** @description Part of the address. */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Subscriber"];
+                };
+            };
+        };
+    };
+    status_pages_add_subscriber: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscribeInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscribed"];
+                };
+            };
+        };
+    };
+    status_pages_export_subscribers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+        };
+    };
+    status_pages_remove_subscriber: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                subscriber: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     suites_list_org_suite_runs: {
         parameters: {
             query?: {
@@ -19889,6 +20242,48 @@ export interface operations {
             };
         };
     };
+    status_pages_atom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/atom+xml": string;
+                };
+            };
+        };
+    };
+    status_pages_rss: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/rss+xml": string;
+                };
+            };
+        };
+    };
     status_pages_public_history: {
         parameters: {
             query?: {
@@ -19943,6 +20338,117 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PublicReport"];
                 };
+            };
+        };
+    };
+    status_pages_subscribe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscribeInput"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscribed"];
+                };
+            };
+        };
+    };
+    status_pages_get_subscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"];
+                };
+            };
+        };
+    };
+    status_pages_change_subscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"];
+                };
+            };
+        };
+    };
+    status_pages_confirm_subscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"];
+                };
+            };
+        };
+    };
+    status_pages_unsubscribe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

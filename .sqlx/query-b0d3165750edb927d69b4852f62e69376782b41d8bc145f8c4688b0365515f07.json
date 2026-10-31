@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id, s.kind, s.email, s.webhook_label, s.confirmed_at, s.disabled_at, s.created_at,\n              coalesce((SELECT array_agg(sc.name ORDER BY sc.position) FROM status_subscriber_components x\n                        JOIN status_components sc ON sc.id = x.component_id WHERE x.subscriber_id = s.id\n                        AND NOT s.all_components), '{}') AS \"components!\"\n       FROM status_subscribers s\n       WHERE s.page_id = $1 AND s.id < $2\n         AND ($3::text IS NULL OR s.kind = $3)\n         AND ($4::text IS NULL OR CASE $4 WHEN 'pending' THEN s.confirmed_at IS NULL\n                                          WHEN 'failing' THEN s.disabled_at IS NOT NULL\n                                          ELSE s.confirmed_at IS NOT NULL AND s.disabled_at IS NULL END)\n         AND ($5::text IS NULL OR coalesce(s.email, s.webhook_label) ILIKE $5)\n       ORDER BY s.id DESC LIMIT $6",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_subscribers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_subscribers",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_subscribers",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "webhook_label",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_subscribers",
+            "name": "webhook_label"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "confirmed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "status_subscribers",
+            "name": "confirmed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "disabled_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "status_subscribers",
+            "name": "disabled_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "status_subscribers",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "components!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      null
+    ]
+  },
+  "hash": "b0d3165750edb927d69b4852f62e69376782b41d8bc145f8c4688b0365515f07"
+}

@@ -1,0 +1,61 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE status_pages SET title = coalesce($2, title), slug = coalesce($3, slug),\n              description = coalesce($4, description),\n              custom_domain = CASE WHEN $5 THEN $6 ELSE custom_domain END,\n              published = coalesce($7, published),\n              email_subscriptions = coalesce($8, email_subscriptions),\n              webhook_subscriptions = coalesce($9, webhook_subscriptions),\n              feeds = coalesce($10, feeds)\n       WHERE id = $1\n       RETURNING slug, custom_domain, published",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "custom_domain",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "custom_domain"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "published",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "published"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "Text",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "9c10c7efb6e6e8b5d34531b1fd344509f9936733b6f01d72f6c4539abd450498"
+}

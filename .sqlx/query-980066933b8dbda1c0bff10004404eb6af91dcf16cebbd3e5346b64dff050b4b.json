@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT slug, title, description, email_subscriptions, webhook_subscriptions, feeds FROM status_pages WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "email_subscriptions",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "email_subscriptions"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "webhook_subscriptions",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "webhook_subscriptions"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "feeds",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "feeds"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "980066933b8dbda1c0bff10004404eb6af91dcf16cebbd3e5346b64dff050b4b"
+}

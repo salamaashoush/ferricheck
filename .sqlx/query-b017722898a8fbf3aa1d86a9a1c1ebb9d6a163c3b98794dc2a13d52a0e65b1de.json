@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT slug, title, description FROM status_pages WHERE id = $1",
+  "query": "SELECT id, title FROM status_pages WHERE slug = $1 AND published AND feeds",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "slug",
-        "type_info": "Text",
+        "name": "id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "status_pages",
-            "name": "slug"
+            "name": "id"
           }
         }
       },
@@ -24,29 +24,17 @@
             "name": "title"
           }
         }
-      },
-      {
-        "ordinal": 2,
-        "name": "description",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "status_pages",
-            "name": "description"
-          }
-        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Text"
       ]
     },
     "nullable": [
       false,
-      false,
       false
     ]
   },
-  "hash": "2a0552ae9a85aa9361116ce48d08d30e2751f1ae9465b45b0429ec2d964b3e61"
+  "hash": "b017722898a8fbf3aa1d86a9a1c1ebb9d6a163c3b98794dc2a13d52a0e65b1de"
 }

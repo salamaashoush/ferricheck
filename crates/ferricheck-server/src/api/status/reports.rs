@@ -630,7 +630,7 @@ async fn record_update(
   })
   .collect::<Vec<_>>();
   let impacts = serde_json::to_value(named(tx, &current).await?).unwrap_or_default();
-  sqlx::query_scalar!(
+  let id = sqlx::query_scalar!(
     r#"INSERT INTO status_report_updates (report_id, state, message, impacts, author_id, notify)
        VALUES ($1, $2, $3, $4, $5, $6) RETURNING id"#,
     report,
@@ -641,7 +641,11 @@ async fn record_update(
     notify,
   )
   .fetch_one(&mut **tx)
-  .await
+  .await?;
+  if notify {
+    super::subscribers::enqueue_update(tx, id).await?;
+  }
+  Ok(id)
 }
 
 /// Brings the components' phases in line with what the published report
@@ -1106,14 +1110,18 @@ async fn publish_report(
   if !publish_draft(&mut tx, id).await? {
     return Err(ApiError::Conflict("the report is already published".to_owned()));
   }
-  sqlx::query!(
+  let latest = sqlx::query_scalar!(
     r#"UPDATE status_report_updates SET notify = $2
-       WHERE id = (SELECT id FROM status_report_updates WHERE report_id = $1 ORDER BY id DESC LIMIT 1)"#,
+       WHERE id = (SELECT id FROM status_report_updates WHERE report_id = $1 ORDER BY id DESC LIMIT 1)
+       RETURNING id"#,
     id,
     input.notify,
   )
-  .execute(&mut *tx)
+  .fetch_one(&mut *tx)
   .await?;
+  if input.notify {
+    super::subscribers::enqueue_update(&mut tx, latest).await?;
+  }
   tell_incidents(&mut tx, id, access.actor.user_id()).await?;
   audit::record(
     &mut *tx,

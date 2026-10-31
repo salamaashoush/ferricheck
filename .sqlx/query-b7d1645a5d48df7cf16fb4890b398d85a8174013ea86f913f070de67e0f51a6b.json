@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.kind, s.email, s.webhook_label, s.confirmed_at, s.all_components, p.title, p.slug, p.id AS page_id\n       FROM status_subscribers s JOIN status_pages p ON p.id = s.page_id WHERE s.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_subscribers",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_subscribers",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "webhook_label",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_subscribers",
+            "name": "webhook_label"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "confirmed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "status_subscribers",
+            "name": "confirmed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "all_components",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "status_subscribers",
+            "name": "all_components"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "page_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b7d1645a5d48df7cf16fb4890b398d85a8174013ea86f913f070de67e0f51a6b"
+}

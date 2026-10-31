@@ -1,4 +1,5 @@
 use anyhow::Context;
+use lettre::message::header::{HeaderName, HeaderValue};
 use lettre::message::{Mailbox, MultiPart};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
@@ -46,14 +47,36 @@ impl Mailer {
   }
 
   pub async fn send(&self, mail: Mail) -> anyhow::Result<()> {
+    self.deliver(mail, None).await
+  }
+
+  /// Sends mail to someone who subscribed to it, with the one-click
+  /// unsubscribe headers (RFC 8058) that mailbox providers ask of bulk
+  /// senders: `unsubscribe` takes a POST and ends the subscription.
+  pub async fn send_subscribed(&self, mail: Mail, unsubscribe: &str) -> anyhow::Result<()> {
+    self.deliver(mail, Some(unsubscribe)).await
+  }
+
+  async fn deliver(&self, mail: Mail, unsubscribe: Option<&str>) -> anyhow::Result<()> {
     let Some(transport) = &self.transport else {
       tracing::info!(to = %mail.to, subject = %mail.subject, body = %mail.text, "email (not sent: no SMTP)");
       return Ok(());
     };
-    let builder = Message::builder()
+    let mut builder = Message::builder()
       .from(self.from.clone())
       .to(mail.to.parse()?)
       .subject(mail.subject);
+    if let Some(url) = unsubscribe {
+      builder = builder
+        .raw_header(HeaderValue::new(
+          HeaderName::new_from_ascii_str("List-Unsubscribe"),
+          format!("<{url}>"),
+        ))
+        .raw_header(HeaderValue::new(
+          HeaderName::new_from_ascii_str("List-Unsubscribe-Post"),
+          "List-Unsubscribe=One-Click".to_owned(),
+        ));
+    }
     let message = match mail.html {
       Some(html) => builder.multipart(MultiPart::alternative_plain_html(mail.text, html))?,
       None => builder.body(mail.text)?,

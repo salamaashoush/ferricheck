@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE status_deliveries SET status = 'sent', sent_at = now(), last_error = NULL WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b13e74009d346d07f6d939a7e315aa2facdf41dfa3f5f90321931acc4fa6e2f2"
+}

@@ -1,0 +1,78 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.kind, coalesce(s.email, s.webhook_label) AS \"address!\", s.confirmed_at, s.disabled_at, s.created_at,\n              coalesce((SELECT string_agg(sc.name, '; ' ORDER BY sc.position) FROM status_subscriber_components x\n                        JOIN status_components sc ON sc.id = x.component_id WHERE x.subscriber_id = s.id), '') AS \"components!\"\n       FROM status_subscribers s WHERE s.page_id = $1 ORDER BY s.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_subscribers",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "address!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "confirmed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "status_subscribers",
+            "name": "confirmed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "disabled_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "status_subscribers",
+            "name": "disabled_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "status_subscribers",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "components!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      true,
+      true,
+      false,
+      null
+    ]
+  },
+  "hash": "c92f4ab161cbecc2825edc8bd7ac5fefecaa22ec24c85dc6f85bea3f81bb454c"
+}

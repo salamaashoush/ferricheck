@@ -3,9 +3,12 @@
 
 pub mod automation;
 pub mod components;
+pub mod deliver;
+pub mod feeds;
 pub mod pages;
 pub mod public;
 pub mod reports;
+pub mod subscribers;
 
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
@@ -23,6 +26,8 @@ pub fn router() -> OpenApiRouter<AppState> {
     .merge(pages::router())
     .merge(components::router())
     .merge(reports::router())
+    .merge(subscribers::router())
+    .merge(feeds::router())
     .merge(public::router())
 }
 

@@ -20,7 +20,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
 use super::changed;
-use super::public::ComponentStatus;
+use super::public::{ComponentStatus, PublicSubscriptions};
 
 #[must_use]
 pub fn router() -> OpenApiRouter<AppState> {
@@ -51,6 +51,10 @@ pub struct StatusPage {
   pub open_reports: i64,
   /// Reports automation drafted, waiting for a person.
   pub drafts: i64,
+  /// Confirmed subscribers.
+  pub subscribers: i64,
+  /// What readers may subscribe with.
+  pub subscriptions: PublicSubscriptions,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -126,7 +130,10 @@ async fn pages(
                LIMIT 1) AS impact,
               (SELECT count(*) FROM status_reports r WHERE r.page_id = p.id AND NOT r.draft AND r.resolved_at IS NULL)
                 AS "open_reports!",
-              (SELECT count(*) FROM status_reports r WHERE r.page_id = p.id AND r.draft) AS "drafts!"
+              (SELECT count(*) FROM status_reports r WHERE r.page_id = p.id AND r.draft) AS "drafts!",
+              (SELECT count(*) FROM status_subscribers s WHERE s.page_id = p.id AND s.confirmed_at IS NOT NULL)
+                AS "subscribers!",
+              p.email_subscriptions, p.webhook_subscriptions, p.feeds
        FROM status_pages p
        WHERE p.org_id = $1 AND ($2::uuid IS NULL OR p.id = $2)
          AND ($3::uuid[] IS NULL OR $4 OR EXISTS (
@@ -160,6 +167,12 @@ async fn pages(
         projects: row.projects,
         open_reports: row.open_reports,
         drafts: row.drafts,
+        subscribers: row.subscribers,
+        subscriptions: PublicSubscriptions {
+          email: row.email_subscriptions,
+          webhook: row.webhook_subscriptions,
+          feeds: row.feeds,
+        },
       })
     })
     .collect()
@@ -318,6 +331,9 @@ pub struct PageUpdate {
   /// An empty string removes the domain.
   pub custom_domain: Option<String>,
   pub published: Option<bool>,
+  pub email_subscriptions: Option<bool>,
+  pub webhook_subscriptions: Option<bool>,
+  pub feeds: Option<bool>,
 }
 
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/status-pages/{id}", tag = "status-pages",
@@ -347,7 +363,10 @@ async fn update(
     r#"UPDATE status_pages SET title = coalesce($2, title), slug = coalesce($3, slug),
               description = coalesce($4, description),
               custom_domain = CASE WHEN $5 THEN $6 ELSE custom_domain END,
-              published = coalesce($7, published)
+              published = coalesce($7, published),
+              email_subscriptions = coalesce($8, email_subscriptions),
+              webhook_subscriptions = coalesce($9, webhook_subscriptions),
+              feeds = coalesce($10, feeds)
        WHERE id = $1
        RETURNING slug, custom_domain, published"#,
     id,
@@ -357,6 +376,9 @@ async fn update(
     domain.is_some(),
     domain.flatten(),
     input.published,
+    input.email_subscriptions,
+    input.webhook_subscriptions,
+    input.feeds,
   )
   .fetch_one(&mut *tx)
   .await?;

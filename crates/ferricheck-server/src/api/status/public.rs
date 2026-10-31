@@ -151,9 +151,19 @@ pub struct PublicStatus {
   pub maintenance: Vec<PublicReport>,
   /// Reports closed in the last 14 days, newest first.
   pub recent: Vec<PublicReport>,
+  /// What readers may subscribe with.
+  pub subscriptions: PublicSubscriptions,
   /// A preview of a page that is not published, for its organization.
   pub preview: bool,
   pub generated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicSubscriptions {
+  pub email: bool,
+  pub webhook: bool,
+  pub feeds: bool,
 }
 
 pub type StatusCache = Mutex<FxHashMap<String, (Instant, Arc<PublicStatus>)>>;
@@ -393,10 +403,61 @@ struct Phase {
 }
 
 async fn build(state: &AppState, page: Uuid, preview: bool) -> ApiResult<PublicStatus> {
-  let row = sqlx::query!("SELECT slug, title, description FROM status_pages WHERE id = $1", page)
+  let row = sqlx::query!(
+    "SELECT slug, title, description, email_subscriptions, webhook_subscriptions, feeds FROM status_pages WHERE id = $1",
+    page
+  )
     .fetch_one(&state.db)
     .await?;
   let now = Utc::now();
+  let components = components(state, page, now).await?;
+  let status = components
+    .iter()
+    .map(|c| c.status)
+    .max_by_key(|s| s.rank())
+    .unwrap_or(ComponentStatus::Operational);
+  let open = sqlx::query_scalar!(
+    r#"SELECT id FROM status_reports WHERE page_id = $1 AND NOT draft AND kind = 'incident' AND resolved_at IS NULL
+       ORDER BY id DESC"#,
+    page
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let maintenance = sqlx::query_scalar!(
+    r#"SELECT id FROM status_reports WHERE page_id = $1 AND NOT draft AND kind = 'maintenance' AND resolved_at IS NULL
+       ORDER BY starts_at NULLS LAST, id"#,
+    page
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let recent = sqlx::query_scalar!(
+    r#"SELECT id FROM status_reports WHERE page_id = $1 AND NOT draft AND resolved_at > now() - interval '14 days'
+       ORDER BY id DESC LIMIT 50"#,
+    page
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(PublicStatus {
+    slug: row.slug,
+    title: row.title,
+    description: row.description,
+    status,
+    components,
+    reports: public_reports(state, &open).await?,
+    maintenance: public_reports(state, &maintenance).await?,
+    recent: public_reports(state, &recent).await?,
+    subscriptions: PublicSubscriptions {
+      email: row.email_subscriptions,
+      webhook: row.webhook_subscriptions,
+      feeds: row.feeds,
+    },
+    preview,
+    generated_at: now,
+  })
+}
+
+/// The page's components with their status now and their 90 days.
+async fn components(state: &AppState, page: Uuid, now: DateTime<Utc>) -> ApiResult<Vec<PublicComponent>> {
   let since = now - chrono::Duration::days(i64::try_from(DAYS).unwrap_or(90));
   let components = sqlx::query!(
     r#"SELECT sc.id, sc.name, sc.description, sc.group_name, sc.created_at
@@ -453,44 +514,7 @@ async fn build(state: &AppState, page: Uuid, preview: bool) -> ApiResult<PublicS
       }
     })
     .collect();
-  let status = components
-    .iter()
-    .map(|c| c.status)
-    .max_by_key(|s| s.rank())
-    .unwrap_or(ComponentStatus::Operational);
-  let open = sqlx::query_scalar!(
-    r#"SELECT id FROM status_reports WHERE page_id = $1 AND NOT draft AND kind = 'incident' AND resolved_at IS NULL
-       ORDER BY id DESC"#,
-    page
-  )
-  .fetch_all(&state.db)
-  .await?;
-  let maintenance = sqlx::query_scalar!(
-    r#"SELECT id FROM status_reports WHERE page_id = $1 AND NOT draft AND kind = 'maintenance' AND resolved_at IS NULL
-       ORDER BY starts_at NULLS LAST, id"#,
-    page
-  )
-  .fetch_all(&state.db)
-  .await?;
-  let recent = sqlx::query_scalar!(
-    r#"SELECT id FROM status_reports WHERE page_id = $1 AND NOT draft AND resolved_at > now() - interval '14 days'
-       ORDER BY id DESC LIMIT 50"#,
-    page
-  )
-  .fetch_all(&state.db)
-  .await?;
-  Ok(PublicStatus {
-    slug: row.slug,
-    title: row.title,
-    description: row.description,
-    status,
-    components,
-    reports: public_reports(state, &open).await?,
-    maintenance: public_reports(state, &maintenance).await?,
-    recent: public_reports(state, &recent).await?,
-    preview,
-    generated_at: now,
-  })
+  Ok(components)
 }
 
 /// A component's last 90 UTC days, oldest first, and its uptime over them:

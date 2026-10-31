@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE status_report_updates SET notify = $2\n       WHERE id = (SELECT id FROM status_report_updates WHERE report_id = $1 ORDER BY id DESC LIMIT 1)\n       RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_report_updates",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fa2185975c4941f6a20b1eb2a7a4f3ce3c5ee91151566896291ab739a3f582c3"
+}
