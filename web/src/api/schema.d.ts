@@ -3952,8 +3952,7 @@ export interface paths {
         put?: never;
         /**
          * Asks the runner to stop: it is offered no more work, finishes what it
-         *     holds and exits, and its orchestrator may start a replacement. Only a
-         *     runner of protocol 3 or later knows to.
+         *     holds and exits, and its orchestrator may start a replacement.
          */
         post: operations["locations_drain_runner"];
         delete?: never;
@@ -5056,12 +5055,6 @@ export interface components {
             /** @description What the runner's operator says about it (`gpu`, `region:eu`). */
             labels?: string[];
             isolation?: components["schemas"]["Isolation"];
-            /**
-             * @description Whether it runs a browser check written as a plain script and asks
-             *     the recorder for one. A runner from before plain scripts runs every
-             *     script as a test file.
-             */
-            plainScripts?: boolean;
         };
         /**
          * @description When to keep an artifact, as a check's owner chooses it.
@@ -6776,7 +6769,7 @@ export interface components {
          */
         Isolation: "process" | "sandbox";
         /** @enum {string} */
-        JobKind: "run" | "trial" | "recording" | "suite" | "session";
+        JobKind: "run" | "trial" | "suite" | "session";
         JobView: {
             /** Format: uuid */
             id: string;
@@ -8551,9 +8544,8 @@ export interface components {
              */
             oldestDueAt?: string | null;
             /**
-             * @description Whether any runner here has said it can run this work, or one of the
-             *     first protocol, which takes anything, is online. Work no runner can
-             *     run is settled as unrunnable shortly after it falls due.
+             * @description Whether any runner here has said it can run this work. Work no runner
+             *     can run is settled as unrunnable shortly after it falls due.
              */
             satisfiable: boolean;
             /**

@@ -24,7 +24,6 @@ const BROWSERS: Record<string, string> = { chromium: "Chromium", firefox: "Firef
 const KINDS: Record<Schemas["JobKind"], string> = {
   run: "check runs",
   trial: "check tests",
-  recording: "recordings",
   suite: "suites",
   session: "browser sessions",
 };
@@ -88,11 +87,6 @@ function Capabilities({ runner }: { runner: Runner }) {
               ) : (
                 "None"
               ),
-            },
-            {
-              label: "Tunnels",
-              value:
-                runner.protocol >= 4 ? "Sends a job's traffic through its tunnel" : "No; tunnel jobs need protocol 4",
             },
             { label: "Protocol", value: runner.protocol },
           ]}

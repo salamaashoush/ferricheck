@@ -203,22 +203,20 @@ async fn requirements(db: &sqlx::PgPool, location: Option<Uuid>) -> sqlx::Result
        FROM active a
        CROSS JOIN LATERAL (
          SELECT count(*) AS workers,
-                coalesce(sum(CASE WHEN r.capabilities IS NULL THEN r.capacity
-                                  ELSE (r.capabilities->'slots'->a.resource->>'free')::int END), 0)::bigint AS free_slots
+                coalesce(sum((r.capabilities->'slots'->a.resource->>'free')::int), 0)::bigint AS free_slots
          FROM runners r
          WHERE r.location_id = a.location_id AND r.revoked_at IS NULL
            AND r.last_seen_at > now() - interval '2 minutes' AND r.goodbye_at IS NULL
-           AND CASE WHEN r.capabilities IS NULL THEN cardinality(a.labels) = 0 AND a.isolation = 'process'
-                    ELSE job_fits(r.capabilities, a.kind, a.resource, a.browser, a.browsers, a.labels, a.isolation,
-                                  false) END
+           AND r.capabilities IS NOT NULL
+           AND job_fits(r.capabilities, a.kind, a.resource, a.browser, a.browsers, a.labels, a.isolation, false)
        ) fit
        CROSS JOIN LATERAL (
          SELECT NOT EXISTS (SELECT 1 FROM runners r WHERE r.location_id = a.location_id AND r.revoked_at IS NULL
                                                        AND r.capabilities IS NOT NULL)
                 OR EXISTS (SELECT 1 FROM runners r WHERE r.location_id = a.location_id AND r.revoked_at IS NULL
-                             AND CASE WHEN r.capabilities IS NULL THEN cardinality(a.labels) = 0
-                                      ELSE job_fits(r.capabilities, a.kind, a.resource, a.browser, a.browsers, a.labels,
-                                                    a.isolation, true) END) AS scalable
+                             AND r.capabilities IS NOT NULL
+                             AND job_fits(r.capabilities, a.kind, a.resource, a.browser, a.browsers, a.labels,
+                                          a.isolation, true)) AS scalable
        ) known
        ORDER BY a.location_id, a.queued + a.offered + a.running DESC"#,
     location,

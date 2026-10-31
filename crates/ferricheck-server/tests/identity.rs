@@ -1428,7 +1428,7 @@ async fn fixture(app: &TestApp, label: &str) -> (String, Fixture) {
     .post(
       "/runner/v1/heartbeat",
       &runner,
-      json!({ "running": [], "waitMs": 0, "version": "test", "capabilities": {
+      json!({ "protocol": 5, "running": [], "waitMs": 0, "version": "test", "capabilities": {
         "kinds": ["session", "recording"], "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
         "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process",
         "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 8, "free": 8 } } } }),

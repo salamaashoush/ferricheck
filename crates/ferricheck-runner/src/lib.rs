@@ -325,7 +325,6 @@ impl Runner {
       } else {
         Isolation::Process
       },
-      plain_scripts: true,
     }
   }
 }
@@ -590,12 +589,8 @@ async fn claims(runner: &Arc<Runner>, shutdown: &CancellationToken) {
       capacity: free,
       wait_ms: LONG_POLL_MS,
       version: VERSION.to_owned(),
-      in_flight: Vec::new(),
-      slots: runner.concurrency,
-      ferridriver: capabilities.ferridriver.clone(),
-      browsers: capabilities.browsers.clone(),
       protocol: PROTOCOL_VERSION,
-      capabilities: Some(capabilities),
+      capabilities,
     };
     let credential = runner.plane.credential();
     let Some(response) = claim(runner, request, browsers_busy, shutdown).await else {
@@ -605,15 +600,6 @@ async fn claims(runner: &Arc<Runner>, shutdown: &CancellationToken) {
       continue;
     };
     match response {
-      Ok(response) if response.protocol < 2 => {
-        tracing::error!(
-          "the control plane is older than this runner and does not offer jobs; upgrade it before its runners"
-        );
-        tokio::select! {
-          () = tokio::time::sleep(Duration::from_secs(30)) => {},
-          () = shutdown.cancelled() => break,
-        }
-      },
       Ok(response) => {
         backoff = Duration::from_secs(1);
         runner.health.polled(response.queued);

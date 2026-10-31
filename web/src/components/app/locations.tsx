@@ -184,7 +184,6 @@ export function LocationHeader({ org, location, admin }: { org: string; location
 const JOB_KINDS: Record<Schemas["JobKind"], string> = {
   run: "Check run",
   trial: "Check test",
-  recording: "Recording",
   suite: "Suite unit",
   session: "Browser session",
 };
@@ -353,9 +352,9 @@ export function useRunnerActions(org: string, runner: Runner) {
   return { pause, drain, remove };
 }
 
-/** Draining needs a runner new enough to stop when asked, connected to hear it. */
+/** Draining needs a runner connected to hear it. */
 export function canDrain(runner: Runner): boolean {
-  return !runner.revokedAt && !runner.drainAt && runner.online && runner.protocol >= 3;
+  return !runner.revokedAt && !runner.drainAt && runner.online;
 }
 
 export function RenameRunnerDialog({

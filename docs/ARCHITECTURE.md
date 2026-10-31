@@ -508,14 +508,13 @@ the browser its run names and the labels it asks for.
 
 The protocol is versioned (3 adds registration, session tokens, pause and
 drain in answers, and goodbye; 4 carries tunnels; 5 serves every session on
-`browser serve` with its replay and drops the `explore` job, and a runner
-older than 5 has a session job settled as a platform error that says to
-upgrade it). A runner of the first protocol advertises
-nothing; the control plane leases it jobs at once as before (matching it as
-able to run anything with no labels), renews them from its claims, and
-accepts its runner token on the job routes for jobs leased without a
-token. A current runner refuses to work against a control plane that
-answers without a protocol version, so upgrade the control plane first.
+`browser serve` with its replay, drops the `explore` job, and runs plain
+scripts). The control plane serves runners of the current protocol only:
+a register, claim or heartbeat from an older one is answered `426` with a
+message naming the protocol it speaks and the one it needs, before its
+body is read, and the runner stops rather than retrying. So one verdict
+means one thing whichever runner gave it, and the job routes take only a
+job's own token.
 
 ### Metering
 
@@ -1079,9 +1078,8 @@ WebSockets to `/tunnel/v1/socket` (three by default), and every agent with
 one of the tunnel's keys shares its traffic. Checks (`checks.tunnel_id`,
 held against deletion like an environment), suite runs and sessions name a
 tunnel; `job_tunnel(jobs)` fixes a job's when a runner takes it, and the job
-tells the runner. Job requirements are untouched: any runner of protocol 4
-or later carries any tunnel, and an older one has a tunnelled job settled
-as a platform error that says to upgrade it rather than run without it.
+tells the runner. Job requirements are untouched: every runner the control
+plane serves carries any tunnel.
 `docs/design/tunnels.md` is the product design these serve.
 
 ```

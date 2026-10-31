@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT j.location_id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, j.priority,\n              count(*) AS \"queued!\", min(j.scheduled_at) AS oldest_due_at,\n              EXISTS (\n                SELECT 1 FROM runners r\n                WHERE r.location_id = j.location_id AND r.revoked_at IS NULL\n                  AND CASE WHEN r.capabilities IS NULL THEN r.last_seen_at > now() - interval '2 minutes'\n                           ELSE job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels,\n                                         j.isolation, true) END\n              ) AS \"satisfiable!\",\n              location_room(j.location_id, 1) = 0 AS \"capped!\"\n       FROM jobs j\n       WHERE j.status = 'queued' AND j.scheduled_at <= now()\n         AND ($1::uuid IS NULL OR j.location_id = $1) AND ($2::uuid IS NULL OR j.org_id = $2)\n       GROUP BY j.location_id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, j.priority\n       ORDER BY j.location_id, j.priority DESC, count(*) DESC",
+  "query": "SELECT j.location_id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, j.priority,\n              count(*) AS \"queued!\", min(j.scheduled_at) AS oldest_due_at,\n              EXISTS (\n                SELECT 1 FROM runners r\n                WHERE r.location_id = j.location_id AND r.revoked_at IS NULL\n                  AND r.capabilities IS NOT NULL\n                  AND job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels,\n                               j.isolation, true)\n              ) AS \"satisfiable!\",\n              location_room(j.location_id, 1) = 0 AS \"capped!\"\n       FROM jobs j\n       WHERE j.status = 'queued' AND j.scheduled_at <= now()\n         AND ($1::uuid IS NULL OR j.location_id = $1) AND ($2::uuid IS NULL OR j.org_id = $2)\n       GROUP BY j.location_id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, j.priority\n       ORDER BY j.location_id, j.priority DESC, count(*) DESC",
   "describe": {
     "columns": [
       {
@@ -137,5 +137,5 @@
       null
     ]
   },
-  "hash": "56029b7eb242a31b55ac50d3294aaeca92d65b5ec452d13ea29464a460d85362"
+  "hash": "dcd051e7018155766d61bbc83045c3521ae84176380d06077901957e0d01cb33"
 }

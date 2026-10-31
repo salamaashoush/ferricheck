@@ -169,7 +169,7 @@ async fn run_on(place: &Place, suite: &(String, String), branch: &str) -> (Strin
     .post(
       "/runner/v1/claim",
       &place.runner,
-      json!({ "capacity": 8, "waitMs": 0, "version": "test", "protocol": 2, "capabilities": capabilities() }),
+      json!({ "capacity": 8, "waitMs": 0, "version": "test", "protocol": 5, "capabilities": capabilities() }),
     )
     .await;
   assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);

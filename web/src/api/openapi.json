@@ -12784,7 +12784,7 @@
         "tags": [
           "locations"
         ],
-        "summary": "Asks the runner to stop: it is offered no more work, finishes what it\nholds and exits, and its orchestrator may start a replacement. Only a\nrunner of protocol 3 or later knows to.",
+        "summary": "Asks the runner to stop: it is offered no more work, finishes what it\nholds and exits, and its orchestrator may start a replacement.",
         "operationId": "locations_drain_runner",
         "parameters": [
           {
@@ -16188,10 +16188,6 @@
           },
           "isolation": {
             "$ref": "#/components/schemas/Isolation"
-          },
-          "plainScripts": {
-            "type": "boolean",
-            "description": "Whether it runs a browser check written as a plain script and asks\nthe recorder for one. A runner from before plain scripts runs every\nscript as a test file."
           }
         }
       },
@@ -21333,7 +21329,6 @@
         "enum": [
           "run",
           "trial",
-          "recording",
           "suite",
           "session"
         ]
@@ -25972,7 +25967,7 @@
           },
           "satisfiable": {
             "type": "boolean",
-            "description": "Whether any runner here has said it can run this work, or one of the\nfirst protocol, which takes anything, is online. Work no runner can\nrun is settled as unrunnable shortly after it falls due."
+            "description": "Whether any runner here has said it can run this work. Work no runner\ncan run is settled as unrunnable shortly after it falls due."
           },
           "capped": {
             "type": "boolean",
@@ -28109,7 +28104,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Capabilities",
-                "description": "What it last said it can do: job kinds, browsers, slots per resource,\nlabels, isolation, platform. Absent for a runner of the first\nprotocol, which takes any job."
+                "description": "What it last said it can do: job kinds, browsers, slots per resource,\nlabels, isolation, platform. Absent until it first calls in."
               },
               {
                 "type": "null"

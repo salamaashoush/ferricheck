@@ -233,7 +233,7 @@ async fn locations_and_runners_are_managed_from_the_cli(_: PgPoolOptions, connec
       .post(format!("{base}/runner/v1/register"))
       .bearer_auth(&token)
       .json(
-        &json!({ "instance": uuid::Uuid::now_v7(), "hostname": pod, "version": "0.1.0", "protocol": 3,
+        &json!({ "instance": uuid::Uuid::now_v7(), "hostname": pod, "version": "0.1.0", "protocol": 5,
                      "capabilities": { "kinds": ["run"], "browsers": [], "browsersProbed": true, "os": "linux",
                                        "arch": "x86_64", "labels": ["subnet:a"], "isolation": "process",
                                        "slots": { "cpu": { "total": 4, "free": 4 },

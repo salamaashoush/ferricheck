@@ -562,8 +562,7 @@ struct Stuck {
 /// location like any), anything else called off. That is work whose
 /// project the location does not run, which no runner is ever offered, and
 /// work every runner there has said it cannot run. A location with no
-/// runner that has ever advertised, or with a runner of the first protocol
-/// online, which takes anything, holds work its project may have there.
+/// runner that has ever advertised holds work its project may have there.
 async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
   let mut tx = state.db.begin().await?;
   let stuck = sqlx::query_as!(
@@ -579,9 +578,9 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
                     AND NOT EXISTS (
                       SELECT 1 FROM runners r
                       WHERE r.location_id = j.location_id AND r.revoked_at IS NULL
-                        AND CASE WHEN r.capabilities IS NULL THEN r.last_seen_at > now() - interval '2 minutes'
-                                 ELSE job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels,
-                                               j.isolation, true) END)))
+                        AND r.capabilities IS NOT NULL
+                        AND job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels,
+                                     j.isolation, true))))
          FOR UPDATE OF j SKIP LOCKED
        )
        RETURNING id, org_id, project_id, kind, check_id, location_id, trigger, attempt, delivery, retry_of,

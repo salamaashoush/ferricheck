@@ -94,7 +94,7 @@ impl Place {
       .post(
         "/runner/v1/claim",
         token,
-        json!({ "capacity": 4, "waitMs": 0, "version": "0.1.0", "protocol": 2, "capabilities": capabilities() }),
+        json!({ "capacity": 4, "waitMs": 0, "version": "0.1.0", "protocol": 5, "capabilities": capabilities() }),
       )
       .await;
     assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
@@ -187,7 +187,7 @@ impl Place {
       .post(
         "/runner/v1/register",
         key,
-        json!({ "instance": instance, "hostname": hostname, "version": "0.1.0", "protocol": 3,
+        json!({ "instance": instance, "hostname": hostname, "version": "0.1.0", "protocol": 5,
                 "capabilities": capabilities() }),
       )
       .await
@@ -209,7 +209,7 @@ impl Place {
       .post(
         "/runner/v1/claim",
         token,
-        json!({ "capacity": 4, "waitMs": 0, "version": "0.1.0", "protocol": 3, "capabilities": capabilities() }),
+        json!({ "capacity": 4, "waitMs": 0, "version": "0.1.0", "protocol": 5, "capabilities": capabilities() }),
       )
       .await
   }
@@ -220,7 +220,7 @@ impl Place {
       .post(
         "/runner/v1/heartbeat",
         token,
-        json!({ "version": "0.1.0", "protocol": 3, "running": [], "waitMs": 0, "capabilities": capabilities() }),
+        json!({ "version": "0.1.0", "protocol": 5, "running": [], "waitMs": 0, "capabilities": capabilities() }),
       )
       .await
   }
@@ -341,7 +341,7 @@ async fn a_paused_runner_takes_no_work_and_keeps_its_leases_until_resumed(pool: 
     .post(
       "/runner/v1/heartbeat",
       &p.runner,
-      json!({ "version": "0.1.0", "running": [held], "waitMs": 0, "capabilities": capabilities() }),
+      json!({ "protocol": 5, "version": "0.1.0", "running": [held], "waitMs": 0, "capabilities": capabilities() }),
     )
     .await;
   assert_eq!(beat.status, StatusCode::OK, "{}", beat.body);
@@ -561,7 +561,7 @@ async fn a_deleted_location_keeps_its_history_frees_its_slug_and_stops_its_runne
     .post(
       "/runner/v1/claim",
       &p.runner,
-      json!({ "capacity": 1, "waitMs": 0, "version": "0.1.0", "protocol": 2, "capabilities": capabilities() }),
+      json!({ "capacity": 1, "waitMs": 0, "version": "0.1.0", "protocol": 5, "capabilities": capabilities() }),
     )
     .await;
   assert_eq!(refused.status, StatusCode::GONE, "its runners are told to stop");
@@ -835,11 +835,16 @@ async fn every_process_with_a_key_registers_as_a_runner_of_its_own(pool: PgPool)
     .post(
       "/runner/v1/register",
       &token,
-      json!({ "instance": Uuid::now_v7(), "hostname": "office-3", "version": "0.1.0", "protocol": 2,
+      json!({ "instance": Uuid::now_v7(), "hostname": "office-3", "version": "0.1.0", "protocol": 4,
               "capabilities": capabilities() }),
     )
     .await;
-  assert_eq!(old.status, StatusCode::UNPROCESSABLE_ENTITY);
+  assert_eq!(old.status, StatusCode::UPGRADE_REQUIRED, "{}", old.body);
+  assert!(
+    old.body["error"]["message"].as_str().unwrap().contains("needs 5"),
+    "{}",
+    old.body
+  );
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -1067,7 +1072,7 @@ async fn pausing_and_draining_reach_the_runner_and_goodbye_reads_as_disconnected
   let heartbeat = p.app.post(
     "/runner/v1/heartbeat",
     &session,
-    json!({ "version": "0.1.0", "protocol": 3, "running": [], "waitMs": 20_000, "capabilities": capabilities() }),
+    json!({ "version": "0.1.0", "protocol": 5, "running": [], "waitMs": 20_000, "capabilities": capabilities() }),
   );
   let pause = async {
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1120,24 +1125,6 @@ async fn pausing_and_draining_reach_the_runner_and_goodbye_reads_as_disconnected
     StatusCode::UNAUTHORIZED,
     "its session ended with it"
   );
-
-  // A runner too old to know about draining is not asked to.
-  p.claim(&p.runner).await;
-  let legacy = p
-    .runners(false)
-    .await
-    .into_iter()
-    .find(|runner| runner["registered"] == false)
-    .unwrap();
-  assert_eq!(legacy["protocol"], 2);
-  let refused = p
-    .send(
-      Method::POST,
-      &format!("runners/{}/drain", legacy["id"].as_str().unwrap()),
-      None,
-    )
-    .await;
-  assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -1420,10 +1407,10 @@ async fn runners_older_than_the_minimum_are_refused_with_426(pool: PgPool) {
   let p = place(pool).await;
   let (_, key) = p.key("default", &[]).await;
   let old = |instance: Uuid| {
-    json!({ "instance": instance, "hostname": "office-old", "version": "0.0.9", "protocol": 3,
+    json!({ "instance": instance, "hostname": "office-old", "version": "0.0.9", "protocol": 5,
             "capabilities": capabilities() })
   };
-  let claim = json!({ "capacity": 4, "waitMs": 0, "version": "0.0.9", "protocol": 3,
+  let claim = json!({ "capacity": 4, "waitMs": 0, "version": "0.0.9", "protocol": 5,
                       "capabilities": capabilities() });
 
   // Unset, nothing is refused: an older runner only reads outdated.
@@ -1457,7 +1444,7 @@ async fn runners_older_than_the_minimum_are_refused_with_426(pool: PgPool) {
     .post(
       "/runner/v1/register",
       &key,
-      json!({ "instance": Uuid::now_v7(), "hostname": "office-new", "version": "0.1.0", "protocol": 3,
+      json!({ "instance": Uuid::now_v7(), "hostname": "office-new", "version": "0.1.0", "protocol": 5,
               "capabilities": capabilities() }),
     )
     .await;

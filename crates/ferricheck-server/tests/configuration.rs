@@ -6,7 +6,7 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
-use common::TestApp;
+use common::{Started, TestApp};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -36,19 +36,11 @@ async fn created(app: &TestApp, path: &str, cookie: &str, body: Value) -> String
 
 /// The values each claimed job carries, by check id: name to (value, secret).
 async fn claim(app: &TestApp, runner: &str) -> Vec<(Value, Vec<(String, String, bool)>)> {
-  let claimed = app
-    .post(
-      "/runner/v1/claim",
-      runner,
-      json!({ "capacity": 20, "waitMs": 0, "version": "test" }),
-    )
-    .await;
-  assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
-  claimed.body["jobs"]
-    .as_array()
-    .unwrap()
-    .iter()
-    .map(|job| {
+  app
+    .start_jobs(runner, 20)
+    .await
+    .into_iter()
+    .map(|Started { job, .. }| {
       let mut env: Vec<(String, String, bool)> = job["env"]
         .as_array()
         .unwrap()

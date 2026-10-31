@@ -40,7 +40,7 @@ covered by `web/e2e/browser-options.test.ts` and `web/e2e/video.test.ts`.
 | Headers for some hosts only | the script: `check.setHeaders(headers, { hosts })` | none | none | same test |
 | A run fails on a metric outside its budget | Script, Metric budgets | `config.metricBudgets` | none | same test; `browser.rs` `a_metric_outside_its_budget_or_missing_fails_the_run` |
 | A metric's history | none yet | `GET .../checks/{id}/metrics` | none | same test |
-| No plain script for a runner from before them | none | none | none | `execution.rs` `plain_scripts_go_only_to_runners_that_run_them`, `sessions.rs` `a_recording_is_written_in_the_style_its_runner_records` |
+| A runner older than the current protocol is refused every job | none | `426` from `/runner/v1/*` | none | `execution.rs` `runners_below_the_current_protocol_are_refused` |
 | Completion of the check API and a plain script's globals | the editor | `GET /api/v1/editor/types` | none | `api.rs` `the_editor_knows_the_globals_of_each_script_style`, `web/e2e/plain-scripts.test.ts` |
 
 New checks, recordings and AI drafts are plain scripts; a check saved with

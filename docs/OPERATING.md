@@ -1078,9 +1078,7 @@ with the Recording preset; `GET .../sessions?recorder=true` lists them.
 ### Operating sessions
 
 - The runner opens a WebSocket to `{FERRICHECK_URL}/runner/v1/sessions/{job}/socket`,
-  through `HTTPS_PROXY` when one is set. Sessions and AI drafts need runner
-  protocol 5; an older runner that takes one has it settled as a platform
-  error that says to upgrade the runner. Whatever sits in front of the web app and the control
+  through `HTTPS_PROXY` when one is set. Whatever sits in front of the web app and the control
   plane must pass WebSocket upgrades on that path, on `/sockets/...` and on
   the endpoints above, and keep an idle connection open for more than 20
   seconds; each side pings every 20.
@@ -1195,9 +1193,7 @@ connection it tried, and failed, reads Not judged with cause
 `tunnel_offline`: no incident, no streak, no change to uptime, and no retry
 from another location, since every location goes through the same tunnel.
 The run's page names the tunnel and shows what the run sent through it. A
-run that failed for another reason stays failed. Runners of protocol 4
-(this release) report it; an older runner handed a job naming a tunnel
-records a platform error saying to upgrade it.
+run that failed for another reason stays failed.
 
 For a job naming a tunnel, the runner starts a proxy on `127.0.0.1`,
 open only with credentials of the job's own, and sends the job's connections

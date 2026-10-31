@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT j.org_id, j.check_id, j.suite_unit_id,\n              (SELECT u.suite_run_id FROM suite_units u WHERE u.id = j.suite_unit_id) AS suite_run_id,\n              j.location_id, j.runner_id, j.kind, j.trigger, j.attempt, j.delivery, j.draft_id, j.retry_of,\n              j.judged_location_id, j.browser_session_id\n       FROM jobs j\n       WHERE j.id = $1 AND j.status = 'leased'\n         AND ((j.runner_id = $2 AND j.token_hash IS NULL) OR j.token_hash = $3)",
+  "query": "SELECT j.org_id, j.check_id, j.suite_unit_id,\n              (SELECT u.suite_run_id FROM suite_units u WHERE u.id = j.suite_unit_id) AS suite_run_id,\n              j.location_id, j.runner_id, j.kind, j.trigger, j.attempt, j.delivery, j.draft_id, j.retry_of,\n              j.judged_location_id, j.browser_session_id\n       FROM jobs j\n       WHERE j.id = $1 AND j.status = 'leased'\n         AND j.token_hash = $2",
   "describe": {
     "columns": [
       {
@@ -156,7 +156,6 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
         "Bytea"
       ]
     },
@@ -177,5 +176,5 @@
       true
     ]
   },
-  "hash": "09e14af371828e6a364a58511df8c9ed9c6f0c34f2ab6e313af40fe898da62b0"
+  "hash": "b09cf41247b14ffe06034ff2a2f6bdcac5debc34e244de5c61363536cba60875"
 }

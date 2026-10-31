@@ -4,24 +4,20 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
+use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use ferricheck_core::capture::{CaptureDirective, CaptureMode, CaptureState, Keep};
 use ferricheck_core::protocol::{
-  Artifact, ArtifactUpload, BrowserBuild, Capabilities, CheckSpec, ClaimRequest, ClaimResponse, EnvVar,
-  HeartbeatRequest, HeartbeatResponse, Job, LiveStep, MAX_LABELS, MAX_LIVE_STEPS, Offer, PROTOCOL_VERSION,
-  RegisterRequest, RegisterResponse, Requirements, ResourceSlots, RunReport, SESSION_PROTOCOL, Session, Slot,
-  TUNNEL_PROTOCOL, Task, UploadTarget, valid_label,
+  Artifact, ArtifactUpload, Capabilities, CheckSpec, ClaimRequest, ClaimResponse, EnvVar, HeartbeatRequest,
+  HeartbeatResponse, Job, LiveStep, MAX_LABELS, MAX_LIVE_STEPS, Offer, PROTOCOL_VERSION, RegisterRequest,
+  RegisterResponse, Requirements, RunReport, Session, Task, UploadTarget, valid_label,
 };
 use ferricheck_core::session::SessionEnd;
 use ferricheck_core::tunnel::JobTunnel;
-use ferricheck_core::{
-  BrowserName, CheckConfig, CheckKind, ErrorCause, Isolation, JobKind, Resource, ScriptStyle, TlsOptions, TraceContext,
-  Trigger,
-};
+use ferricheck_core::{CheckConfig, CheckKind, ErrorCause, JobKind, Resource, TlsOptions, TraceContext, Trigger};
 use futures::StreamExt as _;
 use rand::RngExt as _;
 use serde_json::json;
@@ -113,17 +109,15 @@ pub fn uploads() -> Router<AppState> {
 /// Only a test still leased to its runner takes one.
 async fn progress(
   State(state): State<AppState>,
-  caller: Caller,
+  token: JobToken,
   Path(job): Path<Uuid>,
   Json(mut steps): Json<Vec<LiveStep>>,
 ) -> ApiResult<StatusCode> {
   steps.truncate(MAX_LIVE_STEPS);
   sqlx::query!(
-    "UPDATE jobs SET progress = $4 WHERE id = $1 AND status = 'leased' AND kind = 'trial'
-       AND ((runner_id = $2 AND token_hash IS NULL) OR token_hash = $3)",
+    "UPDATE jobs SET progress = $3 WHERE id = $1 AND status = 'leased' AND kind = 'trial' AND token_hash = $2",
     job,
-    caller.runner(),
-    caller.token_hash(),
+    token.hash(),
     serde_json::to_value(&steps).map_err(anyhow::Error::from)?,
   )
   .execute(&state.db)
@@ -286,45 +280,31 @@ impl FromRequestParts<AppState> for JobToken {
   }
 }
 
-/// Who acts on a job: its token, or for a runner of the first protocol, the
-/// runner token of the runner holding it.
-pub enum Caller {
-  Job(JobToken),
-  Runner(RunnerAuth),
-}
+/// A register, claim or heartbeat body from a runner of the current
+/// protocol. An older runner is refused with `426`, naming the protocol it
+/// needs, before its body is read as the current one, which it would not
+/// parse as.
+pub struct Current<T>(pub T);
 
-impl Caller {
-  #[must_use]
-  pub const fn runner(&self) -> Option<Uuid> {
-    match self {
-      Self::Runner(auth) => Some(auth.runner),
-      Self::Job(_) => None,
-    }
-  }
-
-  #[must_use]
-  pub fn token_hash(&self) -> Option<&[u8]> {
-    match self {
-      Self::Job(token) => Some(&token.0),
-      Self::Runner(_) => None,
-    }
-  }
-}
-
-impl FromRequestParts<AppState> for Caller {
+impl<T: serde::de::DeserializeOwned> FromRequest<AppState> for Current<T> {
   type Rejection = ApiError;
 
-  async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-    if is_job_token(bearer(parts)?) {
-      Ok(Self::Job(JobToken::from_request_parts(parts, state).await?))
-    } else {
-      Ok(Self::Runner(RunnerAuth::from_request_parts(parts, state).await?))
+  async fn from_request(request: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+    let Json(body) = Json::<serde_json::Value>::from_request(request, state)
+      .await
+      .map_err(|rejection| ApiError::BadRequest(rejection.body_text()))?;
+    // A runner of the first protocol sent no version at all.
+    let protocol = body.get("protocol").and_then(serde_json::Value::as_u64).unwrap_or(1);
+    if protocol < u64::from(PROTOCOL_VERSION) {
+      return Err(ApiError::UpgradeRequired(format!(
+        "this runner speaks runner protocol {protocol}, and this control plane needs {PROTOCOL_VERSION}. {}",
+        crate::engine::locations::UPGRADE
+      )));
     }
+    serde_json::from_value(body)
+      .map(Self)
+      .map_err(|error| ApiError::Unprocessable(error.to_string()))
   }
-}
-
-fn count(n: usize) -> i32 {
-  i32::try_from(n).unwrap_or(i32::MAX)
 }
 
 fn validate(capabilities: &Capabilities) -> ApiResult<()> {
@@ -403,124 +383,42 @@ fn supported(state: &AppState, version: &str) -> ApiResult<()> {
 async fn claim(
   State(state): State<AppState>,
   runner: RunnerAuth,
-  Json(request): Json<ClaimRequest>,
+  Current(request): Current<ClaimRequest>,
 ) -> ApiResult<Json<ClaimResponse>> {
   supported(&state, &request.version)?;
-  match &request.capabilities {
-    Some(advertised) if request.protocol >= 2 => {
-      validate(advertised)?;
-      let capabilities = Capabilities {
-        labels: advertise(&state, runner, &request.version, request.protocol, advertised).await?,
-        ..advertised.clone()
-      };
-      let room = Room {
-        cpu: if runner.idle {
-          0
-        } else {
-          capabilities.free(Resource::Cpu).min(MAX_JOBS_PER_CLAIM)
-        },
-        browser: capabilities.free(Resource::Browser).min(MAX_JOBS_PER_CLAIM),
-      };
-      let taken = long_poll(&state, runner, room, request.wait_ms, |state| {
-        take(state, runner, &capabilities, room, Hold::Offer)
-      })
-      .await?;
-      let offers = taken
-        .into_iter()
-        .map(|job| Offer {
-          id: job.id,
-          token: job.token,
-          requirements: job.requirements,
-        })
-        .collect();
-      respond(&state, runner, Vec::new(), offers, Vec::new()).await
-    },
-    _ => claim_first_protocol(&state, runner, &request).await,
-  }
-}
-
-/// A runner of the first protocol: it advertises nothing, so it is handed
-/// whatever its location queues, leased at once, and renews those leases
-/// by listing the jobs in its next claim.
-async fn claim_first_protocol(
-  state: &AppState,
-  runner: RunnerAuth,
-  request: &ClaimRequest,
-) -> ApiResult<Json<ClaimResponse>> {
-  let before = sqlx::query!(
-    r#"UPDATE runners SET last_seen_at = now(), goodbye_at = NULL, version = $2, capacity = $3, slots = $4,
-                          in_flight = $5, ferridriver_version = $6, browsers = $7, capabilities = NULL, protocol = 1
-       WHERE id = $1
-       RETURNING old.last_seen_at AS "previous?",
-                 old.last_seen_at IS NULL OR old.last_seen_at <= now() - interval '2 minutes'
-                   OR old.goodbye_at IS NOT NULL AS "reconnected!""#,
-    runner.runner,
-    request.version,
-    i32::try_from(request.capacity).unwrap_or(i32::MAX),
-    i32::try_from(request.slots).unwrap_or(i32::MAX),
-    count(request.in_flight.len()),
-    request.ferridriver.as_deref(),
-    serde_json::to_value(&request.browsers).map_err(anyhow::Error::from)?,
-  )
-  .fetch_one(&state.db)
-  .await?;
-  if before.reconnected {
-    connected(
-      state,
-      runner.runner,
-      runner.org,
-      runner.location,
+  validate(&request.capabilities)?;
+  let capabilities = Capabilities {
+    labels: advertise(
+      &state,
+      runner,
       &request.version,
-      before.previous,
+      request.protocol,
+      &request.capabilities,
     )
-    .await?;
-  }
-  let cancelled = renew(state, runner, &request.in_flight).await?;
-  let capacity = request.capacity.min(MAX_JOBS_PER_CLAIM);
-  let anything = first_protocol_capabilities(capacity);
-  let room = Room {
-    cpu: capacity,
-    browser: capacity,
+    .await?,
+    ..request.capabilities.clone()
   };
-  let taken = long_poll(state, runner, room, request.wait_ms, |state| {
-    take(state, runner, &anything, room, Hold::Lease)
+  let room = Room {
+    cpu: if runner.idle {
+      0
+    } else {
+      capabilities.free(Resource::Cpu).min(MAX_JOBS_PER_CLAIM)
+    },
+    browser: capabilities.free(Resource::Browser).min(MAX_JOBS_PER_CLAIM),
+  };
+  let taken = long_poll(&state, runner, room, request.wait_ms, |state| {
+    take(state, runner, &capabilities, room)
   })
   .await?;
-  let jobs = build_all(state, &taken.iter().map(|job| job.id).collect::<Vec<_>>()).await?;
-  if !jobs.is_empty() {
-    metrics::counter!("ferricheck_jobs_claimed_total").increment(jobs.len() as u64);
-  }
-  respond(state, runner, jobs, Vec::new(), cancelled).await
-}
-
-/// What a runner of the first protocol is taken to be: able to run every
-/// kind of job on every browser, with no labels.
-fn first_protocol_capabilities(capacity: u32) -> Capabilities {
-  let slot = Slot {
-    total: capacity,
-    free: capacity,
-  };
-  Capabilities {
-    kinds: JobKind::FIRST_PROTOCOL.to_vec(),
-    browsers: BrowserName::ALL
-      .into_iter()
-      .map(|name| BrowserBuild {
-        name,
-        version: String::new(),
-      })
-      .collect(),
-    browsers_probed: true,
-    ferridriver: None,
-    os: String::new(),
-    arch: String::new(),
-    slots: ResourceSlots {
-      cpu: slot,
-      browser: slot,
-    },
-    labels: Vec::new(),
-    isolation: Isolation::Process,
-    plain_scripts: false,
-  }
+  let offers = taken
+    .into_iter()
+    .map(|job| Offer {
+      id: job.id,
+      token: job.token,
+      requirements: job.requirements,
+    })
+    .collect();
+  respond(&state, runner, offers).await
 }
 
 /// Renews the leases of `jobs`; returns the ones no longer leased to the
@@ -583,13 +481,7 @@ where
 
 /// The claim's answer, with how much work is still waiting at the
 /// location, which the runner exposes for autoscaling.
-async fn respond(
-  state: &AppState,
-  runner: RunnerAuth,
-  jobs: Vec<Job>,
-  offers: Vec<Offer>,
-  cancelled: Vec<Uuid>,
-) -> ApiResult<Json<ClaimResponse>> {
+async fn respond(state: &AppState, runner: RunnerAuth, offers: Vec<Offer>) -> ApiResult<Json<ClaimResponse>> {
   let answer = sqlx::query!(
     r#"SELECT (SELECT count(*) FROM jobs
                WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now()
@@ -603,22 +495,12 @@ async fn respond(
   .fetch_one(&state.db)
   .await?;
   Ok(Json(ClaimResponse {
-    jobs,
-    cancelled,
     queued: u32::try_from(answer.queued).unwrap_or(u32::MAX),
     offers,
     protocol: PROTOCOL_VERSION,
     paused: answer.paused,
     drain: answer.drain,
   }))
-}
-
-/// How a claimed job is held: offered to a runner that acknowledges it
-/// when it starts, or leased at once to a runner of the first protocol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Hold {
-  Offer,
-  Lease,
 }
 
 struct Taken {
@@ -676,19 +558,9 @@ impl TakenRow {
 /// another claim holds, so concurrent claims share the head of the queue
 /// instead of colliding on it, and the lock step never joins the whole
 /// backlog.
-async fn take(
-  state: &AppState,
-  runner: RunnerAuth,
-  capabilities: &Capabilities,
-  room: Room,
-  hold: Hold,
-) -> ApiResult<Vec<Taken>> {
+async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities, room: Room) -> ApiResult<Vec<Taken>> {
   let tokens: Vec<String> = (0..room.cpu).map(|_| new_token(JOB_TOKEN_PREFIX)).collect();
   let hashes: Vec<Vec<u8>> = tokens.iter().map(|token| hash_token(token)).collect();
-  let (status, seconds) = match hold {
-    Hold::Offer => ("offered", OFFER_TIMEOUT.as_secs_f64()),
-    Hold::Lease => ("leased", RUNNER_LEASE.as_secs_f64()),
-  };
   let kinds: Vec<&str> = capabilities.kinds.iter().map(|kind| kind.as_str()).collect();
   let browsers: Vec<&str> = capabilities.browsers.iter().map(|build| build.name.as_str()).collect();
   let window = i64::from(room.cpu) * 4 + 64;
@@ -710,8 +582,8 @@ async fn take(
            -- A location limited to chosen projects is never offered another
            -- project's work, whatever queued it there.
            AND location_grants($1, j.project_id)
-           AND job_matches(j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, $4, $10, $11, $12, $13)
-           AND pool_admits((SELECT l.isolation FROM locations l WHERE l.id = $1), j.kind, j.browser, $12)
+           AND job_matches(j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, $4, $9, $10, $11, $12)
+           AND pool_admits((SELECT l.isolation FROM locations l WHERE l.id = $1), j.kind, j.browser, $11)
            -- A paused location or runner, or a draining one, is offered nothing;
            -- the runner stays parked on the location's wakeups until resumed.
            AND NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = $1
@@ -726,13 +598,13 @@ async fn take(
        ),
        browser_jobs AS (
          SELECT j.id, r.place FROM ranked r JOIN jobs j ON j.id = r.id
-         WHERE r.resource = 'browser' AND r.nth <= $14 AND j.status = 'queued'
+         WHERE r.resource = 'browser' AND r.nth <= $13 AND j.status = 'queued'
          ORDER BY r.place LIMIT least($6, location_room($1, $5))
          FOR UPDATE OF j SKIP LOCKED
        ),
        cpu_jobs AS (
          SELECT j.id, r.place FROM ranked r JOIN jobs j ON j.id = r.id
-         WHERE r.resource = 'cpu' AND r.nth <= $14 AND j.status = 'queued'
+         WHERE r.resource = 'cpu' AND r.nth <= $13 AND j.status = 'queued'
          ORDER BY r.place LIMIT location_room($1, $5)
          FOR UPDATE OF j SKIP LOCKED
        ),
@@ -741,12 +613,9 @@ async fn take(
          FROM (SELECT * FROM browser_jobs UNION ALL SELECT * FROM cpu_jobs) c
          ORDER BY place LIMIT location_room($1, $5)
        )
-       UPDATE jobs j SET status = $7, runner_id = $3, lease_until = now() + make_interval(secs => $8),
-                         leased_at = CASE WHEN $7 = 'leased' THEN now() END,
-                         delivery = j.delivery + CASE WHEN $7 = 'leased' THEN 1 ELSE 0 END,
-                         token_hash = CASE WHEN $7 = 'offered' THEN t.hash END,
-                         tunnel_id = CASE WHEN $7 = 'leased' THEN job_tunnel(j) END
-       FROM picked p JOIN unnest($9::bytea[]) WITH ORDINALITY AS t(hash, n) ON t.n = p.n
+       UPDATE jobs j SET status = 'offered', runner_id = $3, lease_until = now() + make_interval(secs => $7),
+                         leased_at = NULL, token_hash = t.hash, tunnel_id = NULL
+       FROM picked p JOIN unnest($8::bytea[]) WITH ORDINALITY AS t(hash, n) ON t.n = p.n
        WHERE j.id = p.id
        RETURNING j.id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, t.hash AS "hash!""#,
     runner.location,
@@ -755,8 +624,7 @@ async fn take(
     &kinds as &[&str],
     i64::from(room.cpu),
     i64::from(room.browser.min(room.cpu)),
-    status,
-    seconds,
+    OFFER_TIMEOUT.as_secs_f64(),
     &hashes,
     &browsers as &[&str],
     &capabilities.labels,
@@ -789,7 +657,7 @@ async fn take(
 async fn heartbeat(
   State(state): State<AppState>,
   runner: RunnerAuth,
-  Json(request): Json<HeartbeatRequest>,
+  Current(request): Current<HeartbeatRequest>,
 ) -> ApiResult<Json<HeartbeatResponse>> {
   validate(&request.capabilities)?;
   // Subscribed before renewing, so a job taken away in between is not missed.
@@ -883,7 +751,7 @@ const fn unusable_key(location_deleted: bool, revoked: bool, expired: bool) -> O
 async fn register(
   State(state): State<AppState>,
   headers: HeaderMap,
-  Json(request): Json<RegisterRequest>,
+  Current(request): Current<RegisterRequest>,
 ) -> ApiResult<Json<RegisterResponse>> {
   let token = headers
     .get(header::AUTHORIZATION)
@@ -892,11 +760,6 @@ async fn register(
     .map(str::trim)
     .filter(|token| has_prefix(token, LOCATION_KEY_PREFIX))
     .ok_or(ApiError::Unauthenticated)?;
-  if request.protocol < 3 {
-    return Err(ApiError::Unprocessable(
-      "registering needs runner protocol 3 or later".to_owned(),
-    ));
-  }
   validate(&request.capabilities)?;
   let hostname: String = request.hostname.trim().chars().take(255).collect();
   let name = required(
@@ -1107,8 +970,6 @@ struct Claimed {
   location_tls: serde_json::Value,
   tunnel_id: Option<Uuid>,
   tunnel_name: Option<String>,
-  runner_protocol: i16,
-  runner_plain_scripts: bool,
 }
 
 /// What a runner needs to run each of `ids`, read as the job starts. A job
@@ -1128,10 +989,7 @@ async fn build_all(state: &AppState, ids: &[Uuid]) -> ApiResult<Vec<Job>> {
               extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,
               coalesce(ob.trace_propagation, true) AS "trace_propagation!", ob.trace_state AS "trace_state?",
               o.trace_capture, o.video_capture, j.browser_session_id, j.suite_unit_id, l.tls AS location_tls,
-              j.tunnel_id, t.name AS "tunnel_name?",
-              coalesce((SELECT r.protocol FROM runners r WHERE r.id = j.runner_id), 1::smallint) AS "runner_protocol!",
-              coalesce((SELECT (r.capabilities->>'plainScripts')::boolean FROM runners r WHERE r.id = j.runner_id),
-                       false) AS "runner_plain_scripts!"
+              j.tunnel_id, t.name AS "tunnel_name?"
        FROM jobs j JOIN organizations o ON o.id = j.org_id JOIN locations l ON l.id = j.location_id
        LEFT JOIN checks c ON c.id = j.check_id
        LEFT JOIN tunnels t ON t.id = j.tunnel_id AND t.closed_at IS NULL
@@ -1290,19 +1148,9 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
       let session = row
         .browser_session_id
         .ok_or_else(|| anyhow::anyhow!("session job without a session"))?;
-      // Sessions are hosted on a served browser with a replay since this
-      // protocol; an older runner would host one without either.
-      if u32::try_from(row.runner_protocol).unwrap_or(0) < SESSION_PROTOCOL {
-        anyhow::bail!(
-          "the runner that took it speaks runner protocol {}, older than the {SESSION_PROTOCOL} a browser session needs. {}",
-          row.runner_protocol,
-          crate::engine::locations::UPGRADE
-        );
-      }
       let task = crate::api::sessions::task(state, session).await?;
       (Task::Session(task), Values::default())
     },
-    JobKind::Recording => anyhow::bail!("recordings are queued as sessions"),
     JobKind::Suite => {
       let unit = row
         .suite_unit_id
@@ -1321,8 +1169,7 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
   })
 }
 
-/// The tunnel the job's traffic leaves through, when it names one the
-/// runner can use.
+/// The tunnel the job's traffic leaves through, when it names one.
 fn tunnel_for(row: &Claimed) -> anyhow::Result<Option<JobTunnel>> {
   let Some(id) = row.tunnel_id else {
     return Ok(None);
@@ -1331,50 +1178,13 @@ fn tunnel_for(row: &Claimed) -> anyhow::Result<Option<JobTunnel>> {
     .tunnel_name
     .clone()
     .ok_or_else(|| anyhow::anyhow!("the tunnel it names was deleted or closed"))?;
-  if u32::try_from(row.runner_protocol).unwrap_or(0) < TUNNEL_PROTOCOL {
-    anyhow::bail!(
-      "it goes through the tunnel {name}, and the runner that took it speaks runner protocol {}, older than the {TUNNEL_PROTOCOL} a job through a tunnel needs. {}",
-      row.runner_protocol,
-      crate::engine::locations::UPGRADE
-    );
-  }
   Ok(Some(JobTunnel { id, name }))
-}
-
-/// A plain script a runner from before plain scripts would run as a test
-/// file, and fail as one that declares no tests: such a check is not handed
-/// to it, and a recording it hosts writes a test file, as it always did.
-async fn styled_for(state: &AppState, row: &Claimed, task: &mut Task) -> anyhow::Result<()> {
-  if row.runner_plain_scripts {
-    return Ok(());
-  }
-  match task {
-    Task::Check { spec } => {
-      if let CheckConfig::Browser(config) = &spec.config
-        && config.style == ScriptStyle::Script
-      {
-        anyhow::bail!("it is a plain script, and the runner that took it is too old to run one; upgrade it");
-      }
-    },
-    Task::Session(session) if session.recorder && session.style == ScriptStyle::Script => {
-      session.style = ScriptStyle::Test;
-      sqlx::query!(
-        "UPDATE browser_sessions SET script_style = 'test' WHERE id = $1",
-        session.session_id
-      )
-      .execute(&state.db)
-      .await?;
-    },
-    _ => {},
-  }
-  Ok(())
 }
 
 async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -> anyhow::Result<Job> {
   let kind: JobKind = row.kind.parse()?;
   let tunnel = tunnel_for(row)?;
   let (mut task, values) = task_for(state, kind, row).await?;
-  styled_for(state, row, &mut task).await?;
   // A private location's CA bundle and client certificate fill in what the
   // check leaves unset, before values are chosen, so the ones they name
   // travel with the job.
@@ -1595,7 +1405,7 @@ struct LeasedJob {
   browser_session_id: Option<Uuid>,
 }
 
-async fn leased_job(state: &AppState, caller: &Caller, job: Uuid) -> ApiResult<LeasedJob> {
+async fn leased_job(state: &AppState, token: &JobToken, job: Uuid) -> ApiResult<LeasedJob> {
   sqlx::query_as!(
     LeasedJob,
     r#"SELECT j.org_id, j.check_id, j.suite_unit_id,
@@ -1604,14 +1414,13 @@ async fn leased_job(state: &AppState, caller: &Caller, job: Uuid) -> ApiResult<L
               j.judged_location_id, j.browser_session_id
        FROM jobs j
        WHERE j.id = $1 AND j.status = 'leased'
-         AND ((j.runner_id = $2 AND j.token_hash IS NULL) OR j.token_hash = $3)"#,
+         AND j.token_hash = $2"#,
     job,
-    caller.runner(),
-    caller.token_hash(),
+    token.hash(),
   )
   .fetch_optional(&state.db)
   .await?
-  .ok_or(ApiError::Conflict("the job is not leased to this caller".to_owned()))
+  .ok_or(ApiError::Conflict("the job is not leased with this token".to_owned()))
 }
 
 impl LeasedJob {
@@ -1672,14 +1481,14 @@ async fn artifact_limit(
 /// route below.
 async fn upload_target(
   State(state): State<AppState>,
-  caller: Caller,
+  token: JobToken,
   Path(job): Path<Uuid>,
   Json(upload): Json<ArtifactUpload>,
 ) -> ApiResult<Json<UploadTarget>> {
   if !valid_artifact_name(&upload.name) {
     return Err(ApiError::BadRequest("invalid artifact name".to_owned()));
   }
-  let leased = leased_job(&state, &caller, job).await?;
+  let leased = leased_job(&state, &token, job).await?;
   let (limit, refuse) = artifact_limit(&state, leased.org_id, &upload.content_type).await?;
   if upload.size > limit {
     return Err(refuse(&upload.name, limit));
@@ -1707,7 +1516,7 @@ async fn upload_target(
 /// is kept.
 async fn upload(
   State(state): State<AppState>,
-  caller: Caller,
+  token: JobToken,
   Path(path): Path<(Uuid, String)>,
   headers: HeaderMap,
   body: Body,
@@ -1716,7 +1525,7 @@ async fn upload(
   if !valid_artifact_name(&name) {
     return Err(ApiError::BadRequest("invalid artifact name".to_owned()));
   }
-  let leased = leased_job(&state, &caller, job).await?;
+  let leased = leased_job(&state, &token, job).await?;
   let declared = headers
     .get(header::CONTENT_LENGTH)
     .and_then(|v| v.to_str().ok())
@@ -1809,11 +1618,11 @@ async fn settle_artifacts(state: &AppState, org: Uuid, report: &mut RunReport) -
 
 async fn report(
   State(state): State<AppState>,
-  caller: Caller,
+  token: JobToken,
   Path(job): Path<Uuid>,
   Json(mut report): Json<RunReport>,
 ) -> ApiResult<StatusCode> {
-  let leased = leased_job(&state, &caller, job).await?;
+  let leased = leased_job(&state, &token, job).await?;
   // Artifacts must be ones this job uploaded.
   let prefix = leased.artifact_key(job, "");
   if report.artifacts.iter().any(|a| !a.key.starts_with(&prefix)) {
@@ -1852,7 +1661,7 @@ async fn report(
         });
       }
     },
-    JobKind::Session | JobKind::Recording => {
+    JobKind::Session => {
       return Err(ApiError::BadRequest(
         "a session reports how it ended through its finish endpoint".to_owned(),
       ));
@@ -1893,10 +1702,10 @@ async fn report(
 /// The tree a suite unit runs in.
 async fn suite_manifest(
   State(state): State<AppState>,
-  caller: Caller,
+  token: JobToken,
   Path(job): Path<Uuid>,
 ) -> ApiResult<axum::response::Response> {
-  let leased = leased_job(&state, &caller, job).await?;
+  let leased = leased_job(&state, &token, job).await?;
   let unit = leased.unit(job)?;
   let digest = sqlx::query_scalar!("SELECT manifest FROM suite_runs WHERE id = $1", unit.run)
     .fetch_one(&state.db)
@@ -1918,11 +1727,11 @@ async fn suite_manifest(
 /// knowing what it holds.
 async fn suite_blobs(
   State(state): State<AppState>,
-  caller: Caller,
+  token: JobToken,
   Path(job): Path<Uuid>,
   Json(request): Json<ferricheck_core::suite::BlobRequest>,
 ) -> ApiResult<axum::response::Response> {
-  let leased = leased_job(&state, &caller, job).await?;
+  let leased = leased_job(&state, &token, job).await?;
   if request.digests.len() > ferricheck_core::suite::MAX_MANIFEST_FILES {
     return Err(ApiError::BadRequest("too many blobs in one request".to_owned()));
   }
@@ -1962,11 +1771,11 @@ async fn suite_blobs(
 /// A batch of the stream events a suite unit's ferridriver wrote.
 async fn suite_events(
   State(state): State<AppState>,
-  caller: Caller,
+  token: JobToken,
   Path(job): Path<Uuid>,
   Json(batch): Json<ferricheck_core::suite::EventBatch>,
 ) -> ApiResult<Json<ferricheck_core::suite::EventAck>> {
-  let leased = leased_job(&state, &caller, job).await?;
+  let leased = leased_job(&state, &token, job).await?;
   let unit = leased.unit(job)?;
   Ok(Json(crate::engine::suites::ingest(&state, unit, batch).await?))
 }
@@ -1974,11 +1783,11 @@ async fn suite_events(
 /// How a suite unit ended.
 async fn suite_outcome(
   State(state): State<AppState>,
-  caller: Caller,
+  token: JobToken,
   Path(job): Path<Uuid>,
   Json(outcome): Json<ferricheck_core::suite::UnitOutcome>,
 ) -> ApiResult<StatusCode> {
-  let leased = leased_job(&state, &caller, job).await?;
+  let leased = leased_job(&state, &token, job).await?;
   let unit = leased.unit(job)?;
   crate::engine::suites::finish(&state, unit, &outcome).await?;
   Ok(StatusCode::NO_CONTENT)
@@ -1996,11 +1805,11 @@ struct BaselineQuery {
 /// gets none.
 async fn job_baselines(
   State(state): State<AppState>,
-  caller: Caller,
+  token: JobToken,
   Path(job): Path<Uuid>,
   axum::extract::Query(query): axum::extract::Query<BaselineQuery>,
 ) -> ApiResult<Json<ferricheck_core::visual::BaselineSet>> {
-  let leased = leased_job(&state, &caller, job).await?;
+  let leased = leased_job(&state, &token, job).await?;
   let platform = query.platform.trim();
   if platform.is_empty()
     || platform.len() > 64
@@ -2045,11 +1854,11 @@ async fn job_baselines(
 /// Which of a job's images the organization lacks.
 async fn job_missing_blobs(
   State(state): State<AppState>,
-  caller: Caller,
+  token: JobToken,
   Path(job): Path<Uuid>,
   Json(request): Json<ferricheck_core::suite::BlobRequest>,
 ) -> ApiResult<Json<crate::api::blobs::MissingBlobs>> {
-  let leased = leased_job(&state, &caller, job).await?;
+  let leased = leased_job(&state, &token, job).await?;
   Ok(Json(crate::api::blobs::MissingBlobs {
     missing: crate::api::blobs::missing(&state, leased.org_id, request.digests).await?,
   }))
@@ -2058,11 +1867,11 @@ async fn job_missing_blobs(
 /// A job's images as a pack, kept by digest in its organization's blobs.
 async fn job_upload_blobs(
   State(state): State<AppState>,
-  caller: Caller,
+  token: JobToken,
   Path(job): Path<Uuid>,
   body: Body,
 ) -> ApiResult<Json<crate::api::blobs::UploadedBlobs>> {
-  let leased = leased_job(&state, &caller, job).await?;
+  let leased = leased_job(&state, &token, job).await?;
   Ok(Json(
     crate::api::blobs::receive_pack(&state, leased.org_id, body).await?,
   ))

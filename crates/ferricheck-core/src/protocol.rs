@@ -56,10 +56,9 @@
 //!   `POST /runner/v1/jobs/{job}/outcome` with [`crate::suite::UnitOutcome`]
 //!   at the end, instead of a report.
 //!
-//! A runner of the first protocol advertises nothing, gets [`Job`]s leased
-//! at once in [`ClaimResponse::jobs`], renews them by listing them in its
-//! next claim, and uses its own token for the job routes. The control plane
-//! still serves it, so runners can be upgraded after the control plane.
+//! Register, claim and heartbeat requests carry the runner's protocol. A
+//! runner speaking an older one than [`PROTOCOL_VERSION`] is refused with
+//! `426 Upgrade Required`, naming the protocol it needs, for every job.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -75,30 +74,15 @@ use crate::trace::TraceContext;
 /// 2: capabilities, offers and job tokens, heartbeats. 3: registration
 /// with a location key, session tokens, pause and drain in answers,
 /// goodbye. 4: a run through a tunnel that had no agent for a connection
-/// it tried, and failed, is reported not judged (`tunnel_offline`), so only
-/// a runner of 4 or later is handed a job naming a tunnel. A request or
-/// answer without a version is the first protocol.
+/// it tried, and failed, is reported not judged (`tunnel_offline`). 5:
+/// every session kind on a served browser, with a replay, a starting state
+/// and the draft's exploration, and plain scripts. The control plane
+/// serves no runner older than this.
 pub const PROTOCOL_VERSION: u32 = 5;
-
-/// The first runner protocol that runs jobs through a tunnel.
-pub const TUNNEL_PROTOCOL: u32 = 4;
-
-/// The first runner protocol that hosts sessions as they are now: every
-/// kind on a served browser, with a replay, a starting state and the
-/// draft's exploration.
-pub const SESSION_PROTOCOL: u32 = 5;
 
 fn known_kinds<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<JobKind>, D::Error> {
   let names = Vec::<String>::deserialize(deserializer)?;
   Ok(names.iter().filter_map(|name| name.parse().ok()).collect())
-}
-
-const fn first_protocol() -> u32 {
-  1
-}
-
-const fn second_protocol() -> u32 {
-  2
 }
 
 /// The most labels a runner carries.
@@ -145,22 +129,8 @@ pub struct ClaimRequest {
   /// How long the control plane may hold the request open when nothing is due.
   pub wait_ms: u32,
   pub version: String,
-  #[serde(default)]
-  pub in_flight: Vec<Uuid>,
-  /// Jobs the runner runs at once, busy or not.
-  #[serde(default)]
-  pub slots: u32,
-  /// What `ferridriver --version` printed, once the runner has asked.
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub ferridriver: Option<String>,
-  /// The browsers ferridriver could launch, with the versions they reported.
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub browsers: Vec<BrowserBuild>,
-  #[serde(default = "first_protocol")]
   pub protocol: u32,
-  /// Absent from a runner of the first protocol, which takes any job.
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub capabilities: Option<Capabilities>,
+  pub capabilities: Capabilities,
 }
 
 /// What a runner can do and has room for, sent with every claim and
@@ -194,11 +164,6 @@ pub struct Capabilities {
   pub labels: Vec<String>,
   #[serde(default)]
   pub isolation: Isolation,
-  /// Whether it runs a browser check written as a plain script and asks
-  /// the recorder for one. A runner from before plain scripts runs every
-  /// script as a test file.
-  #[serde(default)]
-  pub plain_scripts: bool,
 }
 
 impl Capabilities {
@@ -278,9 +243,6 @@ impl std::fmt::Debug for Offer {
 #[serde(rename_all = "camelCase")]
 pub struct HeartbeatRequest {
   pub version: String,
-  /// Absent from a runner of the second protocol, the first to send
-  /// heartbeats.
-  #[serde(default = "second_protocol")]
   pub protocol: u32,
   /// The jobs it is running, whose leases this renews.
   #[serde(default)]
@@ -424,20 +386,12 @@ pub struct BrowserBuild {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ClaimResponse {
-  pub jobs: Vec<Job>,
-  /// Jobs listed as in flight whose lease is gone (cancelled, check deleted):
-  /// the runner should stop them.
-  #[serde(default)]
-  pub cancelled: Vec<Uuid>,
   /// Jobs due at the runner's location that no runner has taken yet.
   #[serde(default)]
   pub queued: u32,
-  /// For a runner that advertised capabilities: jobs to acknowledge before
-  /// running them.
+  /// Jobs to acknowledge before running them.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub offers: Vec<Offer>,
-  /// A control plane of the first protocol sends none.
-  #[serde(default = "first_protocol")]
   pub protocol: u32,
   /// As in [`HeartbeatResponse::paused`].
   #[serde(default)]
@@ -946,16 +900,6 @@ mod tests {
     for label in ["", "GPU", ":eu", "has space", "\u{e9}t\u{e9}", &"x".repeat(65)] {
       assert!(!valid_label(label), "{label}");
     }
-  }
-
-  #[test]
-  fn first_protocol_messages_still_read() {
-    let claim: ClaimRequest = serde_json::from_str(r#"{ "capacity": 4, "waitMs": 0, "version": "0.1.0" }"#).unwrap();
-    assert_eq!(claim.protocol, 1);
-    assert!(claim.capabilities.is_none());
-    let answer: ClaimResponse = serde_json::from_str(r#"{ "jobs": [] }"#).unwrap();
-    assert_eq!(answer.protocol, 1);
-    assert!(answer.offers.is_empty());
   }
 
   #[test]

@@ -32,7 +32,7 @@ async fn offered(app: &TestApp, runner: &str, isolation: &str) -> Vec<Uuid> {
     .post(
       "/runner/v1/claim",
       runner,
-      json!({ "capacity": 16, "waitMs": 0, "version": "test", "protocol": 2, "capabilities": capabilities(isolation) }),
+      json!({ "capacity": 16, "waitMs": 0, "version": "test", "protocol": 5, "capabilities": capabilities(isolation) }),
     )
     .await;
   assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
@@ -190,19 +190,6 @@ async fn a_public_pool_offers_customer_code_only_to_sandboxed_workers(pool: PgPo
     offered(&app, &process, "process").await,
     [http],
     "a process worker takes only what runs no customer code"
-  );
-  let first_protocol = app
-    .post(
-      "/runner/v1/claim",
-      &process,
-      json!({ "capacity": 8, "waitMs": 0, "version": "0.1.0", "slots": 8 }),
-    )
-    .await;
-  assert_eq!(first_protocol.status, StatusCode::OK, "{}", first_protocol.body);
-  assert_eq!(
-    first_protocol.body["jobs"],
-    json!([]),
-    "a runner advertising nothing isolates nothing"
   );
   assert_eq!(offered(&app, &sandbox, "sandbox").await, sorted(customer));
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT j.org_id, j.project_id, j.browser_session_id AS \"session_id!\",\n              (SELECT s.kind FROM browser_sessions s WHERE s.id = j.browser_session_id) AS kind\n       FROM jobs j\n       WHERE j.id = $1 AND ((j.runner_id = $2 AND j.token_hash IS NULL) OR j.token_hash = $3)\n         AND j.status = 'leased' AND j.kind = 'session' AND j.browser_session_id IS NOT NULL",
+  "query": "SELECT j.org_id, j.project_id, j.browser_session_id AS \"session_id!\",\n              (SELECT s.kind FROM browser_sessions s WHERE s.id = j.browser_session_id) AS kind\n       FROM jobs j\n       WHERE j.id = $1 AND j.token_hash = $2\n         AND j.status = 'leased' AND j.kind = 'session' AND j.browser_session_id IS NOT NULL",
   "describe": {
     "columns": [
       {
@@ -46,7 +46,6 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
         "Bytea"
       ]
     },
@@ -57,5 +56,5 @@
       null
     ]
   },
-  "hash": "867e4e0638a71911a5921f54847f1eceff0116bbe76deca514f9736e9d2134d9"
+  "hash": "dab23ce1fb1a662cec34b056c1e67d1107af71217adcc2d8fb8a598836105b26"
 }
