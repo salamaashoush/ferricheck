@@ -11,12 +11,12 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
 pub enum Scope {
-  /// Projects, checks, runs, stats, reports, jobs, drafts, recordings,
-  /// locations, environments, variables and secret names.
+  /// Projects, checks, runs, stats, reports, jobs, drafts, sessions and
+  /// their replays, locations, environments, variables and secret names.
   #[serde(rename = "checks:read")]
   ChecksRead,
-  /// Create, change and delete checks; deploy; drafts; recordings; test
-  /// unsaved definitions.
+  /// Create, change and delete checks; deploy; drafts; record a check in a
+  /// session; test unsaved definitions.
   #[serde(rename = "checks:write")]
   ChecksWrite,
   /// Run checks now, alone or in batches, and cancel their jobs.
@@ -315,8 +315,6 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     ["suite-runs", ..] | ["tests", "{id}"] => pick(ChecksRead, SuitesRun),
     // Deciding on a screenshot rewrites the baseline others compare against.
     ["visual", ..] => pick(ChecksRead, VisualApprove),
-    // Opening a recording's socket drives its browser.
-    ["recordings", "{id}", "socket"] => Need::Scope(ChecksWrite),
     // Connecting to a session, whatever the method, drives its browser.
     ["sessions", "{id}", "socket" | "cdp" | "mcp"] => Need::Scope(SessionsRun),
     ["sessions", ..] => pick(ChecksRead, SessionsRun),
@@ -324,7 +322,7 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     ["tunnels", "ephemeral", ..] if !read => Need::Scope(SuitesRun),
     ["tunnels", ..] => pick(ChecksRead, TunnelsWrite),
     // Export also marks the project's checks as managed by deploy.
-    ["checks" | "drafts" | "recordings", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
+    ["checks" | "drafts", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
     // Opening the project (`visit`) writes only to the caller's own Recent list.
     ["visit" | "runs"] | ["runs" | "batches" | "jobs", "{id}", ..] => Need::Scope(ChecksRead),
     ["locations"] if read => Need::Scope(ChecksRead),
@@ -408,15 +406,22 @@ mod tests {
       Some(Need::Scope(Scope::Admin))
     );
     assert_eq!(
-      need(Method::GET, "/api/v1/orgs/{org}/projects/{project}/recordings/{id}"),
+      need(Method::GET, "/api/v1/orgs/{org}/projects/{project}/sessions/{id}"),
       Some(Need::Scope(Scope::ChecksRead))
     );
     assert_eq!(
       need(
         Method::GET,
-        "/api/v1/orgs/{org}/projects/{project}/recordings/{id}/socket"
+        "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/replay"
       ),
-      Some(Need::Scope(Scope::ChecksWrite))
+      Some(Need::Scope(Scope::ChecksRead))
+    );
+    assert_eq!(
+      need(
+        Method::POST,
+        "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/control"
+      ),
+      Some(Need::Scope(Scope::SessionsRun))
     );
     assert_eq!(
       need(Method::POST, "/api/v1/orgs/{org}/projects/{project}/suite-runs"),

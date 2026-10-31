@@ -636,8 +636,8 @@ pub struct ProjectImpact {
   /// Suites, each a source with runs here.
   pub suites: i64,
   pub suite_runs: i64,
+  /// Browser sessions, recordings among them.
   pub sessions: i64,
-  pub recordings: i64,
   pub drafts: i64,
   pub environments: i64,
   /// Variables and secrets of the project and its environments.
@@ -692,8 +692,7 @@ async fn impact(State(state): State<AppState>, access: ProjectAccess) -> ApiResu
          (SELECT count(*) FROM incidents WHERE project_id = $1) AS "incidents!",
          (SELECT count(DISTINCT source) FROM suite_runs WHERE project_id = $1) AS "suites!",
          (SELECT count(*) FROM suite_runs WHERE project_id = $1) AS "suite_runs!",
-         (SELECT count(*) FROM browser_sessions WHERE project_id = $1 AND NOT recorder) AS "sessions!",
-         (SELECT count(*) FROM browser_sessions WHERE project_id = $1 AND recorder) AS "recordings!",
+         (SELECT count(*) FROM browser_sessions WHERE project_id = $1) AS "sessions!",
          (SELECT count(*) FROM check_drafts WHERE project_id = $1) AS "drafts!",
          (SELECT count(*) FROM environments WHERE project_id = $1) AS "environments!",
          (SELECT count(*) FROM variables WHERE project_id = $1)
@@ -767,7 +766,6 @@ async fn impact(State(state): State<AppState>, access: ProjectAccess) -> ApiResu
     suites: counts.suites,
     suite_runs: counts.suite_runs,
     sessions: counts.sessions,
-    recordings: counts.recordings,
     drafts: counts.drafts,
     environments: counts.environments,
     values: counts.values,

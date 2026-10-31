@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE browser_sessions SET stop_requested_at = coalesce(stop_requested_at, now()),\n            stopped_by = coalesce(stopped_by, $2)\n     WHERE id = $1 AND status IN ('starting', 'active') RETURNING status",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "584034a1593912793d0d4f47999ae20ebe5089bd2c1b186386f1d2477afe155a"
+}

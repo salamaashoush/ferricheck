@@ -34,7 +34,7 @@ where
 {
   let row = sqlx::query!(
     "SELECT plan, run_retention_days, artifact_retention_days, video_retention_days, audit_retention_days,
-            trace_capture, video_capture
+            trace_capture, video_capture, session_replays
      FROM organizations WHERE id = $1",
     org
   )
@@ -50,6 +50,7 @@ where
       audit_retention_days: days(row.audit_retention_days),
       trace_capture: row.trace_capture.as_deref().and_then(Allowance::parse),
       video_capture: row.video_capture.as_deref().and_then(Allowance::parse),
+      session_replays: row.session_replays,
     },
   ))
 }
@@ -114,7 +115,7 @@ async fn set_controls(
   let days = |value: Option<u32>| value.map(|days| i32::try_from(days).unwrap_or(i32::MAX));
   sqlx::query!(
     "UPDATE organizations SET run_retention_days = $2, artifact_retention_days = $3, audit_retention_days = $4,
-            trace_capture = $5, video_capture = $6, video_retention_days = $7
+            trace_capture = $5, video_capture = $6, video_retention_days = $7, session_replays = $8
      WHERE id = $1",
     access.org_id,
     days(controls.run_retention_days),
@@ -123,6 +124,7 @@ async fn set_controls(
     controls.trace_capture.map(Allowance::as_str),
     controls.video_capture.map(Allowance::as_str),
     days(controls.video_retention_days),
+    controls.session_replays,
   )
   .execute(&mut *tx)
   .await?;

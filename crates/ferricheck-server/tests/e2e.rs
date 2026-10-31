@@ -1396,6 +1396,41 @@ async fn drafts_explore_write_and_try_a_check(_: PgPoolOptions, connect: PgConne
       .collect();
     assert_eq!(steps, ["explore", "explored", "wrote", "passed"]);
 
+    // It explored through a browser session of its own, whose replay shows
+    // the page it read.
+    let session = app
+      .get(
+        &format!(
+          "/api/v1/orgs/{org}/projects/web/sessions/{}",
+          settled["sessionId"].as_str().unwrap()
+        ),
+        &cookie,
+      )
+      .await
+      .body;
+    assert_eq!(session["startedBy"]["via"], "draft", "{session}");
+    assert_eq!(session["draft"]["id"], settled["id"]);
+    assert_eq!(session["status"], "ended", "{session}");
+    assert!(session["replay"]["frames"].as_u64().unwrap() >= 1, "{session}");
+    let replay = app
+      .get(
+        &format!(
+          "/api/v1/orgs/{org}/projects/web/sessions/{}/replay",
+          settled["sessionId"].as_str().unwrap()
+        ),
+        &cookie,
+      )
+      .await
+      .body;
+    assert!(
+      replay["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|page| page["url"] == format!("http://{site}/")),
+      "{replay}"
+    );
+
     shutdown.cancel();
     runner.await.unwrap().unwrap();
   })
@@ -2279,7 +2314,7 @@ const SIGNUP_PAGE: &str = r#"<!doctype html><title>Acme signup</title>
 <button id="go" onclick="document.querySelector('#out').textContent = 'Signed up ' + document.querySelector('#email').value">Sign up</button>
 <p id="out"></p>"#;
 
-/// The web app's side of a recording's socket.
+/// The web app's side of a session's live view.
 struct Viewer {
   socket: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>,
   steps: Vec<Value>,
@@ -2294,7 +2329,7 @@ impl Viewer {
   async fn connect(base: SocketAddr, org: &str, recording: &str, cookie: &str, origin: &str) -> Self {
     Self::open(
       base,
-      &format!("/api/v1/orgs/{org}/projects/web/recordings/{recording}/socket"),
+      &format!("/api/v1/orgs/{org}/projects/web/sessions/{recording}/socket"),
       cookie,
       origin,
     )
@@ -2456,9 +2491,9 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
 
     let created = other
       .post(
-        &format!("/api/v1/orgs/{org}/projects/web/recordings"),
+        &format!("/api/v1/orgs/{org}/projects/web/sessions"),
         &cookie,
-        json!({ "locationId": location, "url": format!("http://{site}/"),
+        json!({ "locationId": location, "url": format!("http://{site}/"), "recorder": true,
                 "viewport": { "width": 800, "height": 600 } }),
       )
       .await;
@@ -2469,7 +2504,7 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
     // A cross-site page riding the cookie gets no socket.
     let refused = reqwest::Client::new()
       .get(format!(
-        "http://{second}/api/v1/orgs/{org}/projects/web/recordings/{id}/socket"
+        "http://{second}/api/v1/orgs/{org}/projects/web/sessions/{id}/socket"
       ))
       .header("cookie", &cookie)
       .header("origin", "https://evil.example")
@@ -2490,9 +2525,9 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
       .await;
     assert_eq!(viewer.viewport, Some((800, 600)), "frames depict the chosen viewport");
     let row = app
-      .get(&format!("/api/v1/orgs/{org}/projects/web/recordings/{id}"), &cookie)
+      .get(&format!("/api/v1/orgs/{org}/projects/web/sessions/{id}"), &cookie)
       .await;
-    assert_eq!(row.body["status"], "recording", "{}", row.body);
+    assert_eq!(row.body["status"], "live", "{}", row.body);
     let relayed_by: (Option<uuid::Uuid>,) =
       sqlx::query_as("SELECT relay_replica FROM browser_sessions WHERE id = $1::uuid")
         .bind(&id)
@@ -2504,6 +2539,18 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
       Some(app.state.relay.replica),
       "the runner's replica holds the session; the viewer reached the other"
     );
+
+    // Input counts once the person holds control, taken on the other
+    // replica too.
+    let taken = other
+      .post(
+        &format!("/api/v1/orgs/{org}/projects/web/sessions/{id}/control"),
+        &cookie,
+        json!({}),
+      )
+      .await;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    tokio::time::sleep(Duration::from_millis(500)).await;
 
     // Type an address, sign up, and assert on what the page then says. The
     // recorder writes a field's fill when the field is left.
@@ -2554,7 +2601,7 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
     // the replica holding its socket, and the spec comes back.
     let stopped = other
       .post(
-        &format!("/api/v1/orgs/{org}/projects/web/recordings/{id}/stop"),
+        &format!("/api/v1/orgs/{org}/projects/web/sessions/{id}/end"),
         &cookie,
         json!({}),
       )
@@ -2562,15 +2609,15 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
     assert_eq!(stopped.status, StatusCode::OK, "{}", stopped.body);
     let finished = eventually("the spec", || async {
       let row = app
-        .get(&format!("/api/v1/orgs/{org}/projects/web/recordings/{id}"), &cookie)
+        .get(&format!("/api/v1/orgs/{org}/projects/web/sessions/{id}"), &cookie)
         .await;
-      (row.body["status"] == "finished").then_some(row.body)
+      (row.body["status"] == "ended").then_some(row.body)
     })
     .await;
     assert_eq!(finished["endedReason"], "stopped", "{finished}");
-    let spec = finished["spec"].as_str().unwrap();
+    let spec = finished["recording"]["spec"].as_str().unwrap();
     // A recording is the steps alone, the style a new check starts in.
-    assert_eq!(finished["style"], "script", "{finished}");
+    assert_eq!(finished["recording"]["style"], "script", "{finished}");
     assert!(
       spec.starts_with(&format!("await page.goto('http://{site}/');\n")) && !spec.contains("import "),
       "{spec}"
@@ -2583,7 +2630,10 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
     ] {
       assert!(spec.contains(line), "{line} missing from the spec:\n{spec}");
     }
-    assert!(finished["actions"].as_array().unwrap().len() >= 4, "{finished}");
+    assert!(
+      finished["recording"]["actions"].as_array().unwrap().len() >= 4,
+      "{finished}"
+    );
 
     // The spec passes as a browser check.
     let trial = app
@@ -2591,7 +2641,7 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
         &format!("/api/v1/orgs/{org}/projects/web/checks/test"),
         &cookie,
         json!({ "locationId": location, "kind": "browser",
-                "config": { "script": spec, "style": finished["style"],
+                "config": { "script": spec, "style": finished["recording"]["style"],
                             "context": { "viewport": { "width": 800, "height": 600 } } } }),
       )
       .await;
@@ -2657,12 +2707,12 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
       },
       shutdown.clone(),
     ));
-    let recordings = format!("/api/v1/orgs/{org}/projects/web/recordings");
+    let recordings = format!("/api/v1/orgs/{org}/projects/web/sessions");
     let start = || {
       app.post(
         &recordings,
         &cookie,
-        json!({ "locationId": location, "url": format!("http://{site}/"), "device": "iPhone 15" }),
+        json!({ "locationId": location, "url": format!("http://{site}/"), "device": "iPhone 15", "recorder": true }),
       )
     };
     let status = |id: String| {
@@ -2672,7 +2722,7 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
         async move {
           eventually(wanted, || async {
             let row = app
-              .get(&format!("/api/v1/orgs/{org}/projects/web/recordings/{id}"), cookie)
+              .get(&format!("/api/v1/orgs/{org}/projects/web/sessions/{id}"), cookie)
               .await;
             (row.body["status"] == wanted).then_some(row.body)
           })
@@ -2684,10 +2734,10 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
     let idle = start().await;
     assert_eq!(idle.status, StatusCode::CREATED, "{}", idle.body);
     assert_eq!(idle.body["device"], "iPhone 15");
-    let ended = status(idle.body["id"].as_str().unwrap().to_owned())("finished").await;
+    let ended = status(idle.body["id"].as_str().unwrap().to_owned())("ended").await;
     assert_eq!(ended["endedReason"], "idle", "{ended}");
     assert!(
-      ended["spec"].as_str().unwrap().contains("page.goto"),
+      ended["recording"]["spec"].as_str().unwrap().contains("page.goto"),
       "an idle recording keeps what it recorded: {ended}"
     );
 
@@ -2695,20 +2745,20 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
     let cancelled = start().await;
     assert_eq!(cancelled.status, StatusCode::CREATED, "{}", cancelled.body);
     let id = cancelled.body["id"].as_str().unwrap().to_owned();
-    status(id.clone())("recording").await;
+    status(id.clone())("live").await;
     let response = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/web/recordings/{id}/cancel"),
+        &format!("/api/v1/orgs/{org}/projects/web/sessions/{id}/end"),
         &cookie,
-        json!({}),
+        json!({ "discard": true }),
       )
       .await;
     assert_eq!(response.status, StatusCode::OK, "{}", response.body);
     assert_eq!(response.body["status"], "cancelled");
-    assert!(response.body["spec"].is_null());
+    assert!(response.body["recording"]["spec"].is_null());
     let again = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/web/recordings/{id}/stop"),
+        &format!("/api/v1/orgs/{org}/projects/web/sessions/{id}/end"),
         &cookie,
         json!({}),
       )
@@ -2718,17 +2768,20 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
     // a third starts.
     let third = start().await;
     let third = third.body["id"].as_str().unwrap().to_owned();
-    status(third.clone())("recording").await;
+    status(third.clone())("live").await;
     let response = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/web/recordings/{third}/cancel"),
+        &format!("/api/v1/orgs/{org}/projects/web/sessions/{third}/end"),
         &cookie,
-        json!({}),
+        json!({ "discard": true }),
       )
       .await;
     assert_eq!(response.status, StatusCode::OK, "{}", response.body);
     let listed = app
-      .get(&format!("/api/v1/orgs/{org}/projects/web/recordings"), &cookie)
+      .get(
+        &format!("/api/v1/orgs/{org}/projects/web/sessions?recorder=true"),
+        &cookie,
+      )
       .await;
     let statuses: Vec<&str> = listed.body["items"]
       .as_array()
@@ -2736,7 +2789,7 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
       .iter()
       .map(|row| row["status"].as_str().unwrap())
       .collect();
-    assert_eq!(statuses, ["cancelled", "cancelled", "finished"]);
+    assert_eq!(statuses, ["cancelled", "cancelled", "ended"]);
 
     shutdown.cancel();
     runner.await.unwrap().unwrap();
@@ -3066,7 +3119,7 @@ async fn sessions_relay_cdp_and_mcp_across_replicas(_: PgPoolOptions, connect: P
     let id = created.body["id"].as_str().unwrap().to_owned();
     let cdp = on_replica(created.body["connect"]["url"].as_str().unwrap(), second);
     let active = settled(&other, &org, &id, &key).await;
-    assert_eq!(active["status"], "active", "{active}");
+    assert_eq!(active["status"], "live", "{active}");
     let held: (Option<uuid::Uuid>,) = sqlx::query_as("SELECT relay_replica FROM browser_sessions WHERE id = $1::uuid")
       .bind(&id)
       .fetch_one(&pool)
@@ -3082,6 +3135,11 @@ async fn sessions_relay_cdp_and_mcp_across_replicas(_: PgPoolOptions, connect: P
         viewer.viewport == Some((800, 600))
       })
       .await;
+    let taken = other
+      .post(&format!("{sessions}/{id}/control"), &cookie, json!({}))
+      .await;
+    assert_eq!(taken.status, StatusCode::OK, "an admin takes control: {}", taken.body);
+    tokio::time::sleep(Duration::from_millis(500)).await;
     viewer.click(100.0, 35.0).await;
     viewer
       .send(json!({ "type": "insert_text", "text": "taken over" }))
@@ -3154,7 +3212,7 @@ test('signs up on a remote browser', async ({{ page }}) => {{
     let finished = ended(&app, &org, &id, &key).await;
     assert_eq!(
       (finished["status"].as_str(), finished["endedReason"].as_str()),
-      (Some("finished"), Some("stopped")),
+      (Some("ended"), Some("stopped")),
       "{finished}"
     );
     closed(client, "the connected client was let go").await;
@@ -3171,7 +3229,7 @@ test('signs up on a remote browser', async ({{ page }}) => {{
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     let mcp_id = created.body["id"].as_str().unwrap().to_owned();
     let mcp = on_replica(created.body["connect"]["url"].as_str().unwrap(), second);
-    assert_eq!(settled(&other, &org, &mcp_id, &key).await["status"], "active");
+    assert_eq!(settled(&other, &org, &mcp_id, &key).await["status"], "live");
     let (mcp_session, initialized) = mcp_call(
       &mcp,
       None,
@@ -3290,13 +3348,13 @@ async fn sessions_end_when_unused_or_at_their_limit(_: PgPoolOptions, connect: P
     assert_eq!(held.status, StatusCode::CREATED, "{}", held.body);
     let unused = unused.body["id"].as_str().unwrap().to_owned();
     let held_id = held.body["id"].as_str().unwrap().to_owned();
-    assert_eq!(settled(&app, &org, &held_id, &cookie).await["status"], "active");
+    assert_eq!(settled(&app, &org, &held_id, &cookie).await["status"], "live");
     let client = cdp_client(&on_replica(held.body["connect"]["url"].as_str().unwrap(), plane)).await;
 
     let idle = ended(&app, &org, &unused, &cookie).await;
     assert_eq!(
       (idle["status"].as_str(), idle["endedReason"].as_str()),
-      (Some("finished"), Some("idle")),
+      (Some("ended"), Some("idle")),
       "{idle}"
     );
     let limited = ended(&app, &org, &held_id, &cookie).await;
@@ -3885,7 +3943,7 @@ async fn sessions_reach_private_hosts_through_their_tunnel(_: PgPoolOptions, con
     assert_eq!(created.body["tunnel"]["id"], tunnel.as_str());
     let id = created.body["id"].as_str().unwrap().to_owned();
     let cdp = on_replica(created.body["connect"]["url"].as_str().unwrap(), plane);
-    assert_eq!(settled(&app, &org, &id, &cookie).await["status"], "active");
+    assert_eq!(settled(&app, &org, &id, &cookie).await["status"], "live");
     let drive = "const browser = await chromium().connectOverCDP(args[0]);
 const context = await browser.newContext();
 const page = await context.newPage();
@@ -3914,7 +3972,7 @@ return own + ' / ' + default_;";
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     let mcp_id = created.body["id"].as_str().unwrap().to_owned();
     let mcp = on_replica(created.body["connect"]["url"].as_str().unwrap(), plane);
-    assert_eq!(settled(&app, &org, &mcp_id, &cookie).await["status"], "active");
+    assert_eq!(settled(&app, &org, &mcp_id, &cookie).await["status"], "live");
     let (mcp_session, _) = mcp_call(
       &mcp,
       None,
@@ -3949,7 +4007,7 @@ return own + ' / ' + default_;";
     let created = open("ferridriver", Some(format!("http://{site}/"))).await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     let live_id = created.body["id"].as_str().unwrap().to_owned();
-    assert_eq!(settled(&app, &org, &live_id, &cookie).await["status"], "active");
+    assert_eq!(settled(&app, &org, &live_id, &cookie).await["status"], "live");
     eventually("the live view's page through the tunnel", || async {
       (visits.load(Ordering::SeqCst) > before).then_some(Value::Null)
     })
@@ -4654,7 +4712,7 @@ async fn sessions_run_in_a_sandbox(_: PgPoolOptions, connect: PgConnectOptions) 
     let id = created.body["id"].as_str().unwrap().to_owned();
     let cdp = on_replica(created.body["connect"]["url"].as_str().unwrap(), plane);
     let session = settled(&app, &org, &id, &cookie).await;
-    assert_eq!(session["status"], "active", "{session}");
+    assert_eq!(session["status"], "live", "{session}");
     let drive = "const browser = await chromium().connectOverCDP(args[0]);
 const context = await browser.newContext();
 const page = await context.newPage();
@@ -4672,7 +4730,7 @@ return text;";
     let mcp_id = created.body["id"].as_str().unwrap().to_owned();
     let mcp = on_replica(created.body["connect"]["url"].as_str().unwrap(), plane);
     let session = settled(&app, &org, &mcp_id, &cookie).await;
-    assert_eq!(session["status"], "active", "{session}");
+    assert_eq!(session["status"], "live", "{session}");
     let (mcp_session, _) = mcp_call(
       &mcp,
       None,
@@ -4706,7 +4764,7 @@ return text;";
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     let live_id = created.body["id"].as_str().unwrap().to_owned();
     let session = settled(&app, &org, &live_id, &cookie).await;
-    assert_eq!(session["status"], "active", "{session}");
+    assert_eq!(session["status"], "live", "{session}");
     eventually("the live view's page", || async {
       (visits.load(Ordering::SeqCst) > before).then_some(Value::Null)
     })
@@ -5400,7 +5458,7 @@ async fn no_browser_outlives_its_session(_: PgPoolOptions, connect: PgConnectOpt
           if created.status == StatusCode::CREATED {
             let id = created.body["id"].as_str().unwrap().to_owned();
             let active = settled(app, org, &id, cookie).await;
-            assert_eq!(active["status"], "active", "{active}");
+            assert_eq!(active["status"], "live", "{active}");
             return id;
           }
           // The runner has not said it hosts sessions yet.
@@ -5943,6 +6001,375 @@ async fn an_archived_projects_checks_do_not_run(_: PgPoolOptions, connect: PgCon
     .await;
     assert_eq!(first["status"], "passed", "{first}");
     assert!(hits.load(Ordering::SeqCst) > 0);
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+/// A runner of this build at a new location, for a session test.
+fn session_runner(
+  plane: SocketAddr,
+  token: String,
+  shutdown: &CancellationToken,
+) -> tokio::task::JoinHandle<anyhow::Result<()>> {
+  tokio::spawn(ferricheck_runner::run(
+    RunnerConfig {
+      url: format!("http://{plane}").parse().unwrap(),
+      location_key: None,
+      token: Some(token),
+      name: None,
+      concurrency: 4,
+      browsers: 2,
+      ferridriver: ferridriver(),
+      work_dir: None,
+      allow_private_targets: true,
+      ca_file: None,
+      listen: None,
+      labels: Vec::new(),
+      egress_proxy: false,
+      sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
+    },
+    shutdown.clone(),
+  ))
+}
+
+/// A CDP session opened and waited for until it is live, with its connect
+/// URL as the runner's replica serves it.
+async fn live_cdp(app: &TestApp, plane: SocketAddr, org: &str, cookie: &str, body: Value) -> (String, String) {
+  let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+  loop {
+    let created = app.post(&sessions, cookie, body.clone()).await;
+    if created.status == StatusCode::CREATED {
+      let id = created.body["id"].as_str().unwrap().to_owned();
+      let live = settled(app, org, &id, cookie).await;
+      assert_eq!(live["status"], "live", "{live}");
+      return (id, on_replica(created.body["connect"]["url"].as_str().unwrap(), plane));
+    }
+    // The runner has not said it hosts sessions yet.
+    assert_eq!(created.status, StatusCode::TOO_MANY_REQUESTS, "{}", created.body);
+    assert!(tokio::time::Instant::now() < deadline, "{}", created.body);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+  }
+}
+
+const LOGGING_PAGE: &str = r"<!doctype html><title>Acme cart</title>
+<h1>Cart</h1><script>console.warn('cart loaded'); fetch('/api/cart').then((r) => r.json());</script>";
+
+/// A CDP client drives a session to two pages: the replay keeps both
+/// navigations, the console message the page logged and its requests, with
+/// the credential the client sent redacted; frames are served from it, and
+/// it goes with the session. A session that keeps no replay keeps nothing.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_session_leaves_a_replay_of_what_it_showed_and_logged(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = serve(
+      Router::new()
+        .route("/", get(|| async { axum::response::Html(SIGNUP_PAGE) }))
+        .route("/cart", get(|| async { axum::response::Html(LOGGING_PAGE) }))
+        .route("/api/cart", get(|| async { Json(json!({ "items": 2 })) })),
+    )
+    .await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = session_runner(plane, token, &shutdown);
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+
+    let (id, cdp) = live_cdp(
+      &app,
+      plane,
+      &org,
+      &cookie,
+      json!({ "locationId": location, "kind": "cdp" }),
+    )
+    .await;
+    let drive = "const browser = await chromium().connectOverCDP(args[0]);
+const context = browser.contexts()[0];
+const page = context.pages().at(-1) ?? await context.newPage();
+await page.setExtraHTTPHeaders({ authorization: 'Bearer s3cr3t-cart-token' });
+await page.goto(args[1]);
+await page.fill('#email', 'salama@example.com');
+await page.goto(args[1] + 'cart');
+await page.waitForTimeout(1500);
+return page.url();";
+    let report = script(drive, &[&cdp, &format!("http://{site}/")]).await;
+    assert!(report.contains("/cart"), "{report}");
+    let end = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+    assert_eq!(end.status, StatusCode::OK, "{}", end.body);
+    let finished = eventually("the replay", || async {
+      let session = app.get(&format!("{sessions}/{id}"), &cookie).await.body;
+      session["replay"].is_object().then_some(session)
+    })
+    .await;
+    assert!(finished["replay"]["frames"].as_u64().unwrap() >= 2, "{finished}");
+
+    let replay = app.get(&format!("{sessions}/{id}/replay"), &cookie).await;
+    assert_eq!(replay.status, StatusCode::OK, "{}", replay.body);
+    let navigated: Vec<&str> = replay.body["pages"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .filter(|page| page["kind"] == "navigated")
+      .filter_map(|page| page["url"].as_str())
+      .collect();
+    for url in [format!("http://{site}/"), format!("http://{site}/cart")] {
+      assert!(navigated.contains(&url.as_str()), "{url} not among {navigated:?}");
+    }
+    let frames = replay.body["frames"].as_array().unwrap();
+    let (status, headers, jpeg) = app
+      .raw(
+        &format!("{sessions}/{id}/replay/frames/{}", frames.len() - 1),
+        &cookie,
+        None,
+      )
+      .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "image/jpeg");
+    assert_eq!(&jpeg[..2], b"\xff\xd8", "a frame is a JPEG");
+
+    let console = app.get(&format!("{sessions}/{id}/console"), &cookie).await;
+    assert!(
+      console.body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["text"] == "cart loaded" && entry["level"] == "warning"),
+      "{}",
+      console.body
+    );
+    let network = app.get(&format!("{sessions}/{id}/network"), &cookie).await;
+    let entries = network.body["entries"].as_array().unwrap();
+    let api = entries
+      .iter()
+      .find(|entry| entry["url"] == format!("http://{site}/api/cart"))
+      .unwrap_or_else(|| panic!("the page's request is in the log: {}", network.body));
+    assert_eq!(api["status"], 200);
+    assert!(
+      api["requestHeaders"].as_array().unwrap().iter().any(|header| header[0]
+        .as_str()
+        .unwrap()
+        .eq_ignore_ascii_case("authorization")
+        && header[1] == "<secret>credentials</secret>"),
+      "{api}"
+    );
+    for logged in [&console.body, &network.body, &replay.body] {
+      assert!(
+        !logged.to_string().contains("s3cr3t-cart-token"),
+        "the token leaked: {logged}"
+      );
+    }
+    let timeline = app.get(&format!("{sessions}/{id}/timeline"), &cookie).await;
+    let kinds: Vec<&str> = timeline.body["items"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|item| item["kind"].as_str().unwrap())
+      .collect();
+    assert!(
+      kinds.contains(&"page_navigated") && kinds.last() == Some(&"ended"),
+      "{kinds:?}"
+    );
+
+    // Asked to keep nothing, it keeps nothing.
+    let (unrecorded, _) = live_cdp(
+      &app,
+      plane,
+      &org,
+      &cookie,
+      json!({ "locationId": location, "kind": "cdp", "record": false }),
+    )
+    .await;
+    app
+      .post(&format!("{sessions}/{unrecorded}/end"), &cookie, json!({}))
+      .await;
+    let none = ended(&app, &org, &unrecorded, &cookie).await;
+    assert!(none["replay"].is_null(), "{none}");
+    assert_eq!(
+      app
+        .get(&format!("{sessions}/{unrecorded}/replay"), &cookie)
+        .await
+        .status,
+      StatusCode::NOT_FOUND
+    );
+
+    // The replay goes with its session, after the 30 days ended sessions
+    // are kept.
+    let evidence: Value = sqlx::query_scalar("SELECT evidence FROM browser_sessions WHERE id = $1::uuid")
+      .bind(&id)
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+    let keys: Vec<String> = evidence["artifacts"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|artifact| artifact["key"].as_str().unwrap().to_owned())
+      .collect();
+    assert_eq!(keys.len(), 2, "the frames and the log");
+    for key in &keys {
+      assert!(app.state.storage.size(key).await.is_ok(), "{key} is kept");
+    }
+    sqlx::query("UPDATE browser_sessions SET ended_at = now() - interval '31 days' WHERE id = $1::uuid")
+      .bind(&id)
+      .execute(&pool)
+      .await
+      .unwrap();
+    ferricheck_server::engine::maintenance::maintain(&app.state)
+      .await
+      .unwrap();
+    assert_eq!(
+      app.get(&format!("{sessions}/{id}"), &cookie).await.status,
+      StatusCode::NOT_FOUND
+    );
+    for key in &keys {
+      assert!(
+        app.state.storage.size(key).await.is_err(),
+        "{key} went with its session"
+      );
+    }
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+async fn signed_in(headers: HeaderMap) -> axum::response::Html<String> {
+  let cookie = headers
+    .get("cookie")
+    .and_then(|value| value.to_str().ok())
+    .unwrap_or_default()
+    .split(';')
+    .find_map(|pair| pair.trim().strip_prefix("sid=").map(str::to_owned));
+  axum::response::Html(match cookie {
+    Some(who) => format!("<!doctype html><title>Acme</title><p id=\"who\">Signed in as {who}</p>"),
+    None => "<!doctype html><title>Acme</title><p id=\"who\">Signed out</p>".to_owned(),
+  })
+}
+
+/// A session starts signed in from a project's storage state, and the state
+/// a person signs in with there, saved as a browser file, signs a browser
+/// check in.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn sessions_start_from_and_save_signed_in_state(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = serve(
+      Router::new().route("/", get(signed_in)).route(
+        "/login",
+        get(|| async {
+          (
+            [("set-cookie", "sid=fresh; Path=/")],
+            axum::response::Html("<!doctype html><title>Signed in</title><p>Welcome back</p>"),
+          )
+        }),
+      ),
+    )
+    .await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = session_runner(plane, token, &shutdown);
+    let state = json!({ "cookies": [{ "name": "sid", "value": "from-file", "domain": "127.0.0.1", "path": "/",
+                                      "expires": -1, "httpOnly": false, "secure": false, "sameSite": "Lax" }],
+                        "origins": [] });
+    let file = app
+      .post(
+        &format!("/api/v1/orgs/{org}/projects/web/browser-files"),
+        &cookie,
+        json!({ "kind": "storage_state", "name": "signed-in", "content": state.to_string() }),
+      )
+      .await;
+    assert_eq!(file.status, StatusCode::CREATED, "{}", file.body);
+
+    let (id, cdp) = live_cdp(
+      &app,
+      plane,
+      &org,
+      &cookie,
+      json!({ "locationId": location, "kind": "cdp", "browserFile": "signed-in" }),
+    )
+    .await;
+    let read = "const browser = await chromium().connectOverCDP(args[0]);
+const context = browser.contexts()[0];
+const page = await context.newPage();
+await page.goto(args[1]);
+const who = await page.textContent('#who');
+await page.goto(args[1] + 'login');
+return who;";
+    let report = script(read, &[&cdp, &format!("http://{site}/")]).await;
+    assert!(report.contains("Signed in as from-file"), "{report}");
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+    let shown = app.get(&format!("{sessions}/{id}"), &cookie).await;
+    assert_eq!(shown.body["browserFile"], "signed-in");
+    assert!(
+      shown.body["can"].as_array().unwrap().iter().any(|can| can == "save_state"),
+      "{}",
+      shown.body
+    );
+
+    // Saved under a name taken, it is refused unless replacing.
+    let taken = app
+      .post(&format!("{sessions}/{id}/state"), &cookie, json!({ "name": "signed-in" }))
+      .await;
+    assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.body);
+    assert_eq!(taken.body["error"]["field"], "name");
+    let saved = app
+      .post(&format!("{sessions}/{id}/state"), &cookie, json!({ "name": "fresh-sign-in" }))
+      .await;
+    assert_eq!(saved.status, StatusCode::CREATED, "{}", saved.body);
+    assert_eq!(saved.body["kind"], "storage_state");
+    assert_eq!(saved.body["summary"]["cookies"], 1, "{}", saved.body);
+
+    // A browser check starts signed in from the saved state.
+    let trial = app
+      .post(
+        &format!("/api/v1/orgs/{org}/projects/web/checks/test"),
+        &cookie,
+        json!({ "locationId": location, "kind": "browser",
+                "config": { "style": "script",
+                            "script": format!("await page.goto('http://{site}/');\nawait expect(page.getByText('Signed in as fresh')).toBeVisible();\n"),
+                            "context": { "storageState": "fresh-sign-in" } } }),
+      )
+      .await;
+    assert_eq!(trial.status, StatusCode::ACCEPTED, "{}", trial.body);
+    let job = app
+      .get(
+        &format!(
+          "/api/v1/orgs/{org}/projects/web/jobs/{}?waitSeconds=60",
+          trial.body["id"].as_str().unwrap()
+        ),
+        &cookie,
+      )
+      .await;
+    assert_eq!(job.body["result"]["status"], "passed", "{}", job.body);
+    let timeline = app.get(&format!("{sessions}/{id}/timeline"), &cookie).await;
+    assert!(
+      timeline.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["kind"] == "state_saved" && item["data"]["browserFile"] == "fresh-sign-in"),
+      "{}",
+      timeline.body
+    );
+    app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+    let replay = ended(&app, &org, &id, &cookie).await;
+    let network = app.get(&format!("{sessions}/{id}/network"), &cookie).await;
+    assert!(
+      !network.body.to_string().contains("from-file"),
+      "the state's values are redacted from the replay: {replay}"
+    );
 
     shutdown.cancel();
     runner.await.unwrap().unwrap();

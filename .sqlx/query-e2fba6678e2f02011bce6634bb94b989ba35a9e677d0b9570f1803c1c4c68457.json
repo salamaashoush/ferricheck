@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE check_drafts SET session_id = $2,\n              transcript = jsonb_set(transcript, ARRAY[(jsonb_array_length(transcript) - 1)::text, 'sessionId'],\n                                     to_jsonb($2::uuid))\n       WHERE id = $1 AND project_id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e2fba6678e2f02011bce6634bb94b989ba35a9e677d0b9570f1803c1c4c68457"
+}

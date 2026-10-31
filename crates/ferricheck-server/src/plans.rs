@@ -38,6 +38,8 @@ pub struct Limits {
   pub max_session_seconds: u32,
   /// Tunnels with an agent connected at once, ephemeral ones included.
   pub max_tunnels: i64,
+  /// Browser sessions keep a replay: frames, pages, console and network.
+  pub session_replays: bool,
 }
 
 /// How far a plan lets a check keep an artifact.
@@ -73,6 +75,7 @@ pub fn limits(plan: &str) -> Limits {
       max_sessions: 20,
       max_session_seconds: 4 * 3600,
       max_tunnels: 10,
+      session_replays: true,
     },
     "enterprise" => Limits {
       max_checks: 100_000,
@@ -94,6 +97,7 @@ pub fn limits(plan: &str) -> Limits {
       max_sessions: 200,
       max_session_seconds: 12 * 3600,
       max_tunnels: 200,
+      session_replays: true,
     },
     _ => Limits {
       max_checks: 20,
@@ -115,6 +119,7 @@ pub fn limits(plan: &str) -> Limits {
       max_sessions: 5,
       max_session_seconds: 3600,
       max_tunnels: 2,
+      session_replays: true,
     },
   }
 }
@@ -177,6 +182,10 @@ pub struct DataControls {
   pub trace_capture: Option<Allowance>,
   /// The most any check may keep of its video.
   pub video_capture: Option<Allowance>,
+  /// Keep replays of browser sessions; `false` keeps none, whatever a
+  /// session asks.
+  #[serde(default)]
+  pub session_replays: Option<bool>,
 }
 
 impl DataControls {
@@ -261,6 +270,7 @@ impl Limits {
     self.video = controls
       .video_capture
       .map_or(self.video, |chosen| chosen.min(self.video));
+    self.session_replays &= controls.session_replays.unwrap_or(true);
     self
   }
 
@@ -393,10 +403,16 @@ mod tests {
       audit_retention_days: Some(900),
       trace_capture: Some(Allowance::OnFailure),
       video_capture: Some(Allowance::Never),
+      session_replays: Some(false),
     };
     assert_eq!(
       controls.excess(&team).map(|(field, _)| field),
       Some("auditRetentionDays")
+    );
+    assert!(team.session_replays, "a plan keeps replays");
+    assert!(
+      !team.narrowed(&controls).session_replays,
+      "an organization may keep none"
     );
     let narrowed = team.narrowed(&controls);
     assert_eq!(narrowed.retention_days, 14);

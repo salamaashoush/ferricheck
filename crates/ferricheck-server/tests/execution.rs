@@ -52,7 +52,7 @@ async fn place(pool: PgPool) -> Place {
 /// What a runner of the current protocol says about itself.
 fn capabilities(browsers: &[&str], labels: &[&str], cpu: u32, browser: u32) -> Value {
   json!({
-    "kinds": ["run", "trial", "explore", "recording"],
+    "kinds": ["run", "trial", "recording"],
     "browsers": browsers.iter().map(|name| json!({ "name": name, "version": "1.0" })).collect::<Vec<_>>(),
     "browsersProbed": true,
     "os": "linux",
@@ -73,7 +73,7 @@ async fn claim(app: &TestApp, runner: &str, capabilities: &Value) -> Vec<Value> 
     )
     .await;
   assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
-  assert_eq!(claimed.body["protocol"], 4);
+  assert_eq!(claimed.body["protocol"], 5);
   assert!(claimed.body["jobs"].as_array().unwrap().is_empty(), "{}", claimed.body);
   claimed.body["offers"].as_array().cloned().unwrap_or_default()
 }
@@ -1165,9 +1165,10 @@ async fn requirements_and_priority_follow_from_the_work(pool: PgPool) {
   }
   let firefox = trial(app, p.org, p.location, browser("firefox"), None).await;
   assert_eq!(requirements(firefox).await.1.as_deref(), Some("firefox"));
-  let explore: Uuid = sqlx::query_scalar(
-    "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload)
-     VALUES ($1, (SELECT p.id FROM projects p WHERE p.org_id = $1 ORDER BY p.created_at LIMIT 1), $2, 'explore', 'draft', '{\"url\": \"https://example.com\", \"browser\": \"webkit\"}') RETURNING id",
+  // A session, a draft's exploration among them, needs Chromium now.
+  let session: Uuid = sqlx::query_scalar(
+    "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger)
+     VALUES ($1, (SELECT p.id FROM projects p WHERE p.org_id = $1 ORDER BY p.created_at LIMIT 1), $2, 'session', 'manual') RETURNING id",
   )
   .bind(p.org)
   .bind(p.location)
@@ -1175,8 +1176,8 @@ async fn requirements_and_priority_follow_from_the_work(pool: PgPool) {
   .await
   .unwrap();
   assert_eq!(
-    requirements(explore).await,
-    ("browser".to_owned(), Some("webkit".to_owned()), 20)
+    requirements(session).await,
+    ("browser".to_owned(), Some("chromium".to_owned()), 20)
   );
 
   let check = app

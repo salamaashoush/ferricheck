@@ -1,0 +1,1586 @@
+//! The live half of a session: the runner's socket, the replica that
+//! holds the session while it is connected, and every client meeting it
+//! there or through another replica: the live view, a CDP client and an
+//! MCP client. The holder counts who is connected, writes it on the row,
+//! and lets go of control for a person whose every live view closed.
+
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{FromRequestParts, Path, Query, RawPathParams, Request, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse as _, Response};
+use bytes::Bytes;
+use ferricheck_core::SessionKind;
+use ferricheck_core::mux::{Chunk, Control, DataKind, HttpRequestHead, Incoming, StreamReceiver};
+use ferricheck_core::recording::{RecorderCommand, RecorderUpdate, RunnerEvent};
+use ferricheck_core::session::{Binary, MAX_STREAM_MESSAGE, MCP_REQUEST_HEADERS, MCP_RESPONSE_HEADERS, decode_binary};
+use futures::{SinkExt as _, StreamExt as _};
+use serde_json::json;
+use tokio::sync::watch;
+use tokio_tungstenite::tungstenite::Message as Upstream;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame as UpstreamClose;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use super::runner::leased_session;
+use super::{CONNECT_TOKEN_PREFIX, OPEN, action, drivable, load, names, release, timeline};
+use crate::api::runner::Caller;
+use crate::auth::{Actor, AgentAudience, ProjectAccess};
+use crate::crypto::{Crypto, hash_token};
+use crate::error::{ApiError, ApiResult};
+use crate::events::publish;
+use crate::notify::channels::WebhookEvent;
+use crate::relay::{RELAY_TOKEN_HEADER, Session as Held};
+use crate::state::AppState;
+
+/// How often an idle socket is pinged, inside the idle limits of the load
+/// balancers between it and its peer.
+const PING: Duration = Duration::from_secs(20);
+/// The largest message a viewer's socket takes: a command, with room for
+/// pasted text.
+const MAX_COMMAND: usize = 64 * 1024;
+/// How long a client of a session that has not started yet waits for it.
+const READY_WAIT: Duration = Duration::from_mins(1);
+/// The longest an MCP request waits for the server's answer to begin.
+const MCP_ANSWER: Duration = Duration::from_mins(2);
+const MAX_MCP_BODY: usize = 4 * 1024 * 1024;
+/// How often the holder looks at who is connected.
+const CLIENTS_TICK: Duration = Duration::from_secs(2);
+/// How long the person in control may have no live view open (a reload, a
+/// dropped connection) before control is let go.
+const CONTROL_GRACE: Duration = Duration::from_secs(30);
+/// How far the runner's idle deadline moves before the row hears of it.
+const IDLE_SLACK_SECONDS: i64 = 15;
+
+/// The live view, kept out of the request timeout and compression the other
+/// API routes go through.
+pub fn sockets() -> OpenApiRouter<AppState> {
+  OpenApiRouter::new().routes(routes!(socket))
+}
+
+/// The endpoints clients drive the browser through, which also take a
+/// connect URL's token and an MCP client's access token. Outside the
+/// request timeout: a CDP socket or an MCP event stream lasts as long as
+/// its client.
+pub fn endpoints() -> OpenApiRouter<AppState> {
+  OpenApiRouter::new()
+    .routes(routes!(cdp))
+    .routes(routes!(mcp_post, mcp_get, mcp_delete))
+    .layer(axum::middleware::from_fn(mark_agent_audience))
+}
+
+async fn mark_agent_audience(mut request: Request, next: axum::middleware::Next) -> Response {
+  request.extensions_mut().insert(AgentAudience);
+  next.run(request).await
+}
+
+/// The runner's socket and the ones replicas open to each other.
+pub fn streams() -> Router<AppState> {
+  Router::new()
+    .route("/runner/v1/sessions/{job}/socket", axum::routing::get(runner_socket))
+    .route("/internal/v1/sessions/{id}/socket", axum::routing::get(internal_socket))
+    .route("/internal/v1/sessions/{id}/cdp", axum::routing::get(internal_cdp))
+    .route("/internal/v1/sessions/{id}/mcp", axum::routing::any(internal_mcp))
+}
+
+// ── the runner's socket ──
+
+/// The runner's socket: frames, recorded steps and stream data up;
+/// commands and stream data down. The replica it lands on holds the
+/// session and says so on the row, so every client can find it.
+async fn runner_socket(
+  State(state): State<AppState>,
+  caller: Caller,
+  Path(job): Path<Uuid>,
+  upgrade: WebSocketUpgrade,
+) -> ApiResult<Response> {
+  let leased = leased_session(&state, &caller, job).await?;
+  let (org, project, id, kind) = (leased.org, leased.project, leased.session, leased.kind);
+  Ok(
+    upgrade
+      .max_message_size(MAX_STREAM_MESSAGE + 64)
+      .on_upgrade(move |socket| async move {
+        if let Err(error) = serve_runner(&state, (org, project), id, kind, socket).await {
+          tracing::warn!(session = %id, error = %format!("{error:#}"), "session relay failed");
+        }
+      }),
+  )
+}
+
+async fn serve_runner(
+  state: &AppState,
+  (org, project): (Uuid, Uuid),
+  id: Uuid,
+  kind: SessionKind,
+  socket: WebSocket,
+) -> anyhow::Result<()> {
+  let mut events = state.hub.subscribe();
+  let (session, outbox) = state.relay.open(id, kind);
+  let counter = tokio::spawn(count_clients(state.clone(), (org, project), session.clone()));
+  let mut idle_at: Option<Noted> = None;
+  match hold(state, org, id).await? {
+    None => {
+      session.command(RecorderCommand::Cancel).await;
+    },
+    Some(true) => {
+      session.command(RecorderCommand::Stop).await;
+    },
+    Some(false) => {},
+  }
+  let (sink, mut stream) = socket.split();
+  let writer = tokio::spawn(write_runner(sink, outbox, session.ended.clone()));
+  loop {
+    tokio::select! {
+      message = stream.next() => match message {
+        Some(Ok(Message::Binary(message))) => take_binary(&session, &message),
+        Some(Ok(Message::Text(text))) => match Control::parse(&text) {
+          Some(control) => {
+            session.streams.control(&control);
+          },
+          None => match serde_json::from_str::<RunnerEvent>(&text) {
+            Ok(RunnerEvent::Deadlines { idle_ms, .. }) => {
+              deadlines(state, (org, project), id, idle_ms, &mut idle_at).await;
+            },
+            Ok(event) => session.runner_event(event),
+            Err(error) => tracing::debug!(%error, "unreadable message from a runner"),
+          },
+        },
+        Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+        Some(Ok(_)) => {},
+      },
+      event = events.recv() => match event.ok().and_then(|event| control(&event, id)) {
+        Some(Signal::Command(command)) => {
+          session.command(command).await;
+        },
+        Some(Signal::Touch) => session.touch(),
+        None => {},
+      },
+      () = session.ended.cancelled() => break,
+      () = state.shutdown.cancelled() => break,
+    }
+  }
+  state.relay.close(&session);
+  writer.abort();
+  counter.abort();
+  // The runner came back on this replica, and the row names it already.
+  if state.relay.get(id).is_some() {
+    return Ok(());
+  }
+  let_go(state, org, id).await
+}
+
+/// A frame for viewers, or a stream's data for its client.
+fn take_binary(session: &Held, message: &Bytes) {
+  match decode_binary(message) {
+    Some(Binary::Frame(frame)) => session.frame(message.slice(message.len() - frame.len()..)),
+    Some(Binary::Data { stream, kind, payload }) => session.streams.deliver(
+      stream,
+      Chunk {
+        kind,
+        payload: message.slice(message.len() - payload.len()..),
+      },
+    ),
+    None => tracing::debug!("unreadable binary message from a runner"),
+  }
+}
+
+/// The idle deadline last written on the row: none while a client keeps
+/// the session busy.
+#[derive(Clone, Copy)]
+struct Noted(Option<chrono::DateTime<chrono::Utc>>);
+
+/// Writes when the runner will end the session idle, once it moved far
+/// enough from what the row says for anyone to notice.
+async fn deadlines(
+  state: &AppState,
+  (org, project): (Uuid, Uuid),
+  id: Uuid,
+  idle_ms: Option<u64>,
+  written: &mut Option<Noted>,
+) {
+  let idle_at = idle_ms.map(|ms| chrono::Utc::now() + chrono::Duration::milliseconds(i64::try_from(ms).unwrap_or(0)));
+  let moved = match (*written, idle_at) {
+    (Some(Noted(Some(was))), Some(now)) => (now - was).num_seconds().abs() > IDLE_SLACK_SECONDS,
+    (Some(Noted(None)), None) => false,
+    _ => true,
+  };
+  if !moved {
+    return;
+  }
+  let result = async {
+    let mut tx = state.db.begin().await?;
+    sqlx::query!(
+      "UPDATE browser_sessions SET idle_at = $2 WHERE id = $1 AND status = 'active'",
+      id,
+      idle_at
+    )
+    .execute(&mut *tx)
+    .await?;
+    publish(
+      &mut *tx,
+      org,
+      Some(project),
+      "session.updated",
+      json!({ "sessionId": id, "idleAt": idle_at }),
+    )
+    .await?;
+    tx.commit().await
+  }
+  .await;
+  match result {
+    Ok(()) => *written = Some(Noted(idle_at)),
+    Err(error) => tracing::debug!(session = %id, %error, "could not note a session's idle deadline"),
+  }
+}
+
+/// Counts who is connected to the session held here, writes it on the row
+/// when it changes, and lets go of control for a person in control whose
+/// every live view has been closed for a while.
+async fn count_clients(state: AppState, (org, project): (Uuid, Uuid), session: std::sync::Arc<Held>) {
+  let mut written = None;
+  let mut absent_since: Option<tokio::time::Instant> = None;
+  loop {
+    tokio::select! {
+      () = session.clients_changed.notified() => {},
+      () = tokio::time::sleep(CLIENTS_TICK) => {},
+      () = session.ended.cancelled() => return,
+    }
+    let watching = session.watching();
+    let streams = u32::try_from(session.streams.len()).unwrap_or(u32::MAX);
+    let clients = super::Clients {
+      viewers: u32::try_from(watching.len()).unwrap_or(u32::MAX),
+      cdp: if session.kind == SessionKind::Cdp { streams } else { 0 },
+      mcp: if session.kind == SessionKind::Mcp { streams } else { 0 },
+    };
+    if written != Some(clients) {
+      let result = async {
+        let mut tx = state.db.begin().await?;
+        sqlx::query!(
+          "UPDATE browser_sessions SET clients = $2 WHERE id = $1 AND status = 'active'",
+          session.id,
+          json!(clients),
+        )
+        .execute(&mut *tx)
+        .await?;
+        publish(
+          &mut *tx,
+          org,
+          Some(project),
+          "session.updated",
+          json!({ "sessionId": session.id, "clients": clients }),
+        )
+        .await?;
+        tx.commit().await
+      }
+      .await;
+      if result.is_ok() {
+        written = Some(clients);
+      }
+    }
+    let driver = sqlx::query!(
+      r#"SELECT s.driver_id, (SELECT u.name FROM users u WHERE u.id = s.driver_id) AS driver_name
+         FROM browser_sessions s WHERE s.id = $1"#,
+      session.id
+    )
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+    let Some(driver) = driver.filter(|row| row.driver_id.is_some()) else {
+      absent_since = None;
+      continue;
+    };
+    if watching.contains(&driver.driver_id) {
+      absent_since = None;
+      continue;
+    }
+    let since = *absent_since.get_or_insert_with(tokio::time::Instant::now);
+    if since.elapsed() < CONTROL_GRACE {
+      continue;
+    }
+    absent_since = None;
+    let released = async {
+      let mut tx = state.db.begin().await?;
+      release(
+        &mut tx,
+        org,
+        project,
+        session.id,
+        driver.driver_id,
+        driver.driver_name.as_deref(),
+        "left",
+      )
+      .await?;
+      tx.commit().await
+    }
+    .await;
+    if let Err(error) = released {
+      tracing::debug!(session = %session.id, %error, "could not let go of a session's control");
+    }
+  }
+}
+
+/// Names this replica as the session's relay, so its clients find it, and
+/// tells the webhooks subscribed to `session.started` the first time.
+/// `None` when the session has ended, else whether an end was already
+/// asked for.
+async fn hold(state: &AppState, org: Uuid, id: Uuid) -> anyhow::Result<Option<bool>> {
+  let mut tx = state.db.begin().await?;
+  let row = sqlx::query!(
+    r#"UPDATE browser_sessions SET relay_replica = $2, relay_url = $3, status = 'active',
+              started_at = coalesce(started_at, now())
+       WHERE id = $1 AND status IN ('starting', 'active')
+       RETURNING stop_requested_at, project_id, kind, recorder, name, url, labels,
+                 old.started_at IS NULL AS "first!""#,
+    id,
+    state.relay.replica,
+    state.config.internal_url.as_ref().map(url::Url::as_str),
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+  if let Some(row) = row.as_ref().filter(|row| row.first) {
+    timeline(&mut *tx, id, "started", None, json!({})).await?;
+    crate::notify::emit(
+      &mut *tx,
+      org,
+      WebhookEvent::SessionStarted,
+      json!({ "sessionId": id, "projectId": row.project_id, "kind": row.kind, "recorder": row.recorder,
+              "name": row.name, "url": row.url, "labels": row.labels }),
+    )
+    .await?;
+  }
+  if let Some(row) = &row {
+    publish(
+      &mut *tx,
+      org,
+      Some(row.project_id),
+      "session.updated",
+      json!({ "sessionId": id, "status": "active" }),
+    )
+    .await?;
+  }
+  tx.commit().await?;
+  Ok(row.map(|row| row.stop_requested_at.is_some()))
+}
+
+/// Stops naming this replica as the relay, unless another took over.
+async fn let_go(state: &AppState, org: Uuid, id: Uuid) -> anyhow::Result<()> {
+  let mut tx = state.db.begin().await?;
+  let left = sqlx::query!(
+    "UPDATE browser_sessions SET relay_replica = NULL, relay_url = NULL
+     WHERE id = $1 AND relay_replica = $2 RETURNING status, project_id",
+    id,
+    state.relay.replica,
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+  if let Some(left) = left {
+    publish(
+      &mut *tx,
+      org,
+      Some(left.project_id),
+      "session.updated",
+      json!({ "sessionId": id, "status": left.status }),
+    )
+    .await?;
+  }
+  tx.commit().await?;
+  Ok(())
+}
+
+/// Sends the runner its commands and the streams' messages, and a ping when
+/// there are none.
+async fn write_runner(
+  mut sink: futures::stream::SplitSink<WebSocket, Message>,
+  mut outbox: crate::relay::Outbox,
+  ended: tokio_util::sync::CancellationToken,
+) {
+  let mut ping = tokio::time::interval(PING);
+  loop {
+    let message = tokio::select! {
+      command = outbox.commands.recv() => match command {
+        Some(command) => Message::Text(serde_json::to_string(&command).unwrap_or_default().into()),
+        None => break,
+      },
+      outgoing = outbox.streams.recv() => match outgoing {
+        Some(ferricheck_core::mux::Outgoing::Control(control)) => {
+          Message::Text(serde_json::to_string(&control).unwrap_or_default().into())
+        },
+        Some(ferricheck_core::mux::Outgoing::Data(data)) => Message::Binary(data.into()),
+        None => break,
+      },
+      _ = ping.tick() => Message::Ping(Bytes::new()),
+      () = ended.cancelled() => break,
+    };
+    if sink.send(message).await.is_err() {
+      break;
+    }
+  }
+  let _ = sink.close().await;
+}
+
+/// What a change to the session asks of its runner.
+#[derive(Debug, PartialEq)]
+enum Signal {
+  Command(RecorderCommand),
+  Touch,
+}
+
+/// To stop when someone ended the session, to give up when it was
+/// cancelled, to reset its idle timer when someone asked to keep it, to
+/// move its limit when it was extended, to read its state for a request.
+fn control(event: &crate::events::Event, id: Uuid) -> Option<Signal> {
+  if !names(event, id) {
+    return None;
+  }
+  let data = &event.data;
+  match data["status"].as_str() {
+    Some("cancelled" | "failed") => Some(Signal::Command(RecorderCommand::Cancel)),
+    _ if data["stopRequested"] == true => Some(Signal::Command(RecorderCommand::Stop)),
+    _ if data["touched"] == true => Some(Signal::Touch),
+    _ => {
+      if let Some(max_seconds) = data["maxSeconds"].as_u64().and_then(|max| u32::try_from(max).ok()) {
+        return Some(Signal::Command(RecorderCommand::Extend { max_seconds }));
+      }
+      data["saveState"]
+        .as_str()
+        .and_then(|request| request.parse().ok())
+        .map(|request| Signal::Command(RecorderCommand::SaveState { request }))
+    },
+  }
+}
+
+// ── finding the session ──
+
+/// Where a client finds the session.
+enum Hub {
+  Ended,
+  Here(std::sync::Arc<Held>),
+  There(url::Url),
+  /// Held by a replica with no internal address to reach it by.
+  Unreachable,
+  Waiting,
+}
+
+async fn hub(state: &AppState, id: Uuid) -> Hub {
+  let row = sqlx::query!(
+    "SELECT status, relay_replica, relay_url FROM browser_sessions WHERE id = $1",
+    id
+  )
+  .fetch_optional(&state.db)
+  .await;
+  let row = match row {
+    Ok(Some(row)) => row,
+    Ok(None) => return Hub::Ended,
+    // The next look decides; a database hiccup ends nothing.
+    Err(_) => return Hub::Waiting,
+  };
+  if !OPEN.contains(&row.status.as_str()) {
+    return Hub::Ended;
+  }
+  match (row.relay_replica, row.relay_url) {
+    (Some(replica), _) if replica == state.relay.replica => state.relay.get(id).map_or(Hub::Waiting, Hub::Here),
+    (Some(_), Some(address)) => address.parse().map_or(Hub::Unreachable, Hub::There),
+    (Some(_), None) => Hub::Unreachable,
+    (None, _) => Hub::Waiting,
+  }
+}
+
+/// Resolves when the session changes, or when events were missed.
+async fn changed(events: &mut tokio::sync::broadcast::Receiver<std::sync::Arc<crate::events::Event>>, id: Uuid) {
+  loop {
+    match events.recv().await {
+      Ok(event) if names(&event, id) => return,
+      Ok(_) => {},
+      Err(_) => return,
+    }
+  }
+}
+
+const UNREACHABLE: &str = "Another server replica holds this session, and this one has no FERRICHECK_INTERNAL_URL \
+                           to reach it by. Ask your administrator to set it on every replica.";
+
+/// Where an endpoint's client meets the session.
+enum Found {
+  Here(std::sync::Arc<Held>),
+  There(url::Url),
+  /// Why there is nothing to connect to.
+  Gone(&'static str),
+}
+
+/// Waits up to `patience` for the session's runner to connect somewhere.
+async fn find(state: &AppState, id: Uuid, patience: Duration) -> Found {
+  let mut events = state.hub.subscribe();
+  let deadline = tokio::time::Instant::now() + patience;
+  loop {
+    match hub(state, id).await {
+      Hub::Ended => return Found::Gone("the session has ended"),
+      Hub::Here(session) => return Found::Here(session),
+      Hub::There(address) => return Found::There(address),
+      Hub::Unreachable => return Found::Gone(UNREACHABLE),
+      Hub::Waiting => {},
+    }
+    tokio::select! {
+      () = changed(&mut events, id) => {},
+      () = tokio::time::sleep(Duration::from_secs(5)) => {},
+      () = tokio::time::sleep_until(deadline) => return Found::Gone("the session's browser did not start in time"),
+      () = state.shutdown.cancelled() => return Found::Gone("the server is shutting down"),
+    }
+  }
+}
+
+// ── the live view ──
+
+/// What a viewer's input may do.
+#[derive(Debug, Clone, Copy)]
+struct Rights {
+  /// The person watching, whose input counts only while they hold control.
+  viewer: Option<Uuid>,
+  /// Take control at all: whoever started the session, or a project admin.
+  drive: bool,
+  /// Use the recorder's controls: the session records.
+  record: bool,
+  /// Checked already by the replica that relayed the viewer here.
+  relayed: bool,
+}
+
+fn current(driver: &watch::Receiver<Option<Uuid>>) -> Option<Uuid> {
+  *driver.borrow()
+}
+
+/// The person in control of session `id` as it changes, read from its row
+/// whenever a change to it names its driver.
+fn follow_driver(state: &AppState, id: Uuid) -> (watch::Receiver<Option<Uuid>>, tokio::task::JoinHandle<()>) {
+  let (sender, receiver) = watch::channel(None);
+  let state = state.clone();
+  let task = tokio::spawn(async move {
+    let mut events = state.hub.subscribe();
+    let read = || async {
+      sqlx::query_scalar!("SELECT driver_id FROM browser_sessions WHERE id = $1", id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten()
+        .flatten()
+    };
+    sender.send_replace(read().await);
+    loop {
+      match events.recv().await {
+        Ok(event) if names(&event, id) && event.data.get("driver").is_some() => {
+          sender.send_replace(read().await);
+        },
+        Ok(_) => {},
+        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+          sender.send_replace(read().await);
+        },
+        Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+      }
+      if sender.is_closed() {
+        return;
+      }
+    }
+  });
+  (receiver, task)
+}
+
+/// A session's live view: binary messages are screencast frames (an 8-byte
+/// header holding the viewport's width and height as big-endian `u32`s,
+/// then a JPEG), text messages are `RecorderUpdate`s. The person holding
+/// control (`POST .../control`) drives the page by sending
+/// `RecorderCommand`s as text; anyone else in the project watches.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/socket", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  responses((status = 101, description = "Switches to a WebSocket")))]
+async fn socket(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  headers: HeaderMap,
+  upgrade: WebSocketUpgrade,
+) -> ApiResult<Response> {
+  let (_, _, id) = path;
+  live_view(state, access, id, &headers, upgrade).await
+}
+
+/// The live view's socket.
+async fn live_view(
+  state: AppState,
+  access: ProjectAccess,
+  id: Uuid,
+  headers: &HeaderMap,
+  upgrade: WebSocketUpgrade,
+) -> ApiResult<Response> {
+  same_origin(&state, &access, headers)?;
+  let session = load(&state, &access, id).await?;
+  access.allow(action(session.recorder))?;
+  let rights = Rights {
+    viewer: access.actor.user_id(),
+    drive: session.can.contains(&super::SessionAction::Drive),
+    record: session.recorder,
+    relayed: false,
+  };
+  Ok(
+    upgrade
+      .max_message_size(MAX_COMMAND)
+      .on_upgrade(move |socket| serve_client(state, id, rights, socket)),
+  )
+}
+
+/// A browser sends cookies with a cross-site WebSocket too, and the
+/// handshake is a GET, which the cookie check lets through.
+fn same_origin(state: &AppState, access: &ProjectAccess, headers: &HeaderMap) -> ApiResult<()> {
+  if matches!(access.actor, Actor::User { .. }) {
+    let origin = headers.get(header::ORIGIN).and_then(|value| value.to_str().ok());
+    if origin != Some(state.config.public_origin().as_str()) {
+      return Err(ApiError::Forbidden("cross-origin request refused"));
+    }
+  }
+  Ok(())
+}
+
+/// Why a viewer stopped.
+enum Left {
+  /// The person hung up.
+  Client,
+  /// The runner's side went; look for it again.
+  Runner,
+}
+
+async fn send(socket: &mut WebSocket, update: &RecorderUpdate) -> bool {
+  let text = serde_json::to_string(update).unwrap_or_default();
+  socket.send(Message::Text(text.into())).await.is_ok()
+}
+
+async fn serve_client(state: AppState, id: Uuid, rights: Rights, mut socket: WebSocket) {
+  let (driver, follower) = follow_driver(&state, id);
+  serve_client_following(&state, id, rights, &driver, &mut socket).await;
+  follower.abort();
+}
+
+async fn serve_client_following(
+  state: &AppState,
+  id: Uuid,
+  rights: Rights,
+  driver: &watch::Receiver<Option<Uuid>>,
+  socket: &mut WebSocket,
+) {
+  let state = state.clone();
+  let mut events = state.hub.subscribe();
+  let mut told_waiting = false;
+  let mut told_unreachable = false;
+  loop {
+    let wait = match hub(&state, id).await {
+      Hub::Ended => {
+        let _ = socket
+          .send(Message::Close(Some(CloseFrame {
+            code: 1000,
+            reason: "the session ended".into(),
+          })))
+          .await;
+        return;
+      },
+      Hub::Here(session) => {
+        told_waiting = false;
+        if matches!(
+          serve_viewer(socket, &session, &state, rights, driver).await,
+          Left::Client
+        ) {
+          return;
+        }
+        false
+      },
+      Hub::There(address) => match upstream(&state, &address, id, Purpose::Socket, rights.viewer).await {
+        Ok(upstream) => {
+          told_waiting = false;
+          if matches!(proxy(socket, upstream, &state, rights, driver).await, Left::Client) {
+            return;
+          }
+          false
+        },
+        Err(error) => {
+          tracing::warn!(session = %id, %address, error = %format!("{error:#}"), "could not reach the replica relaying a session");
+          true
+        },
+      },
+      Hub::Unreachable => {
+        if !told_unreachable {
+          told_unreachable = true;
+          let notice = RecorderUpdate::Notice {
+            message: UNREACHABLE.to_owned(),
+          };
+          if !send(socket, &notice).await {
+            return;
+          }
+        }
+        true
+      },
+      Hub::Waiting => true,
+    };
+    // The runner's side just went: look again at once, since the session
+    // may have ended or moved rather than be waiting.
+    if !wait {
+      continue;
+    }
+    if !told_waiting {
+      told_waiting = true;
+      if !send(socket, &RecorderUpdate::Waiting).await {
+        return;
+      }
+    }
+    tokio::select! {
+      () = changed(&mut events, id) => {},
+      message = socket.recv() => {
+        // Input with nobody to take it is dropped; a hang-up ends it all.
+        if matches!(message, None | Some(Err(_) | Ok(Message::Close(_)))) {
+          return;
+        }
+      },
+      () = tokio::time::sleep(Duration::from_secs(5)) => {},
+      () = state.shutdown.cancelled() => return,
+    }
+  }
+}
+
+fn command(text: &str, rights: Rights, driver: Option<Uuid>) -> Result<RecorderCommand, String> {
+  let command: RecorderCommand =
+    serde_json::from_str(text).map_err(|error| format!("could not read the message: {error}"))?;
+  command.validate()?;
+  if !rights.relayed {
+    if !rights.drive {
+      return Err("only whoever started this session, or a project admin, can take control of it".to_owned());
+    }
+    match driver {
+      Some(driver) if Some(driver) == rights.viewer => {},
+      Some(_) => return Err("someone else is in control of this session".to_owned()),
+      None => return Err("take control of the session to drive it".to_owned()),
+    }
+  }
+  let recorder_only = matches!(
+    command,
+    RecorderCommand::Mode { .. } | RecorderCommand::Assert { .. } | RecorderCommand::Stop
+  );
+  if recorder_only && !rights.record {
+    return Err("this session does not record; end it from the sessions page or the API".to_owned());
+  }
+  Ok(command)
+}
+
+/// Relays between a viewer's socket and the session held here: the newest
+/// frame whenever the socket can take one, every update, and its input.
+async fn serve_viewer(
+  socket: &mut WebSocket,
+  session: &std::sync::Arc<Held>,
+  state: &AppState,
+  rights: Rights,
+  driver: &watch::Receiver<Option<Uuid>>,
+) -> Left {
+  let _counted = session.viewer(rights.viewer);
+  let (mut frames, mut updates) = session.watch();
+  if !send(socket, &session.snapshot()).await {
+    return Left::Client;
+  }
+  let mut ping = tokio::time::interval(PING);
+  loop {
+    tokio::select! {
+      () = session.ended.cancelled() => return Left::Runner,
+      () = state.shutdown.cancelled() => return Left::Client,
+      message = socket.recv() => match message {
+        Some(Ok(Message::Text(text))) => match command(&text, rights, current(driver)) {
+          Ok(command) => {
+            if !session.command(command).await {
+              return Left::Runner;
+            }
+          },
+          Err(message) => {
+            if !send(socket, &RecorderUpdate::Notice { message }).await {
+              return Left::Client;
+            }
+          },
+        },
+        Some(Ok(Message::Close(_)) | Err(_)) | None => return Left::Client,
+        Some(Ok(_)) => {},
+      },
+      update = updates.recv() => {
+        let update = match update {
+          Ok(update) => update,
+          Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => session.snapshot(),
+          Err(tokio::sync::broadcast::error::RecvError::Closed) => return Left::Runner,
+        };
+        if !send(socket, &update).await {
+          return Left::Client;
+        }
+      },
+      changed = frames.changed() => {
+        if changed.is_err() {
+          return Left::Runner;
+        }
+        let frame = frames.borrow_and_update().clone();
+        if let Some(frame) = frame
+          && socket.send(Message::Binary(frame)).await.is_err()
+        {
+          return Left::Client;
+        }
+      },
+      _ = ping.tick() => {
+        if socket.send(Message::Ping(Bytes::new())).await.is_err() {
+          return Left::Client;
+        }
+      },
+    }
+  }
+}
+
+/// What a replica asks another replica's socket or request for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+  Socket,
+  Cdp,
+  Mcp,
+}
+
+impl Purpose {
+  const fn as_str(self) -> &'static str {
+    match self {
+      Self::Socket => "socket",
+      Self::Cdp => "cdp",
+      Self::Mcp => "mcp",
+    }
+  }
+}
+
+/// A token another replica presents to reach `purpose` of session `id`
+/// here, sealed with the key every replica shares.
+fn relay_token(crypto: &Crypto, id: Uuid, purpose: Purpose) -> anyhow::Result<String> {
+  crate::relay::relay_token(crypto, id, purpose.as_str())
+}
+
+fn relay_token_valid(crypto: &Crypto, token: &str, id: Uuid, purpose: Purpose) -> bool {
+  crate::relay::relay_token_valid(crypto, token, id, purpose.as_str())
+}
+
+fn relayed(state: &AppState, headers: &HeaderMap, id: Uuid, purpose: Purpose) -> ApiResult<std::sync::Arc<Held>> {
+  let token = headers
+    .get(RELAY_TOKEN_HEADER)
+    .and_then(|value| value.to_str().ok())
+    .ok_or(ApiError::Unauthenticated)?;
+  if !relay_token_valid(&state.crypto, token, id, purpose) {
+    return Err(ApiError::Unauthenticated);
+  }
+  state.relay.get(id).ok_or(ApiError::NotFound("session"))
+}
+
+async fn upstream(
+  state: &AppState,
+  address: &url::Url,
+  id: Uuid,
+  purpose: Purpose,
+  viewer: Option<Uuid>,
+) -> anyhow::Result<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>> {
+  let mut url = address.join(&format!("internal/v1/sessions/{id}/{}", purpose.as_str()))?;
+  if let Some(viewer) = viewer {
+    url.query_pairs_mut().append_pair("viewer", &viewer.to_string());
+  }
+  let request = state
+    .relay
+    .http
+    .get(url)
+    .header(RELAY_TOKEN_HEADER, relay_token(&state.crypto, id, purpose)?);
+  ferricheck_core::recording::websocket(request).await
+}
+
+/// Relays between a viewer's socket here and the session on another
+/// replica. The input is checked here as well as there, so nothing
+/// malformed or unpermitted crosses between replicas.
+async fn proxy(
+  socket: &mut WebSocket,
+  upstream: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>,
+  state: &AppState,
+  rights: Rights,
+  driver: &watch::Receiver<Option<Uuid>>,
+) -> Left {
+  let (mut up, mut down) = upstream.split();
+  let mut ping = tokio::time::interval(PING);
+  loop {
+    tokio::select! {
+      () = state.shutdown.cancelled() => return Left::Client,
+      message = socket.recv() => match message {
+        Some(Ok(Message::Text(text))) => match command(&text, rights, current(driver)) {
+          Ok(_) => {
+            if up.send(Upstream::Text(text.as_str().into())).await.is_err() {
+              return Left::Runner;
+            }
+          },
+          Err(message) => {
+            if !send(socket, &RecorderUpdate::Notice { message }).await {
+              return Left::Client;
+            }
+          },
+        },
+        Some(Ok(Message::Close(_)) | Err(_)) | None => {
+          let _ = up.close().await;
+          return Left::Client;
+        },
+        Some(Ok(_)) => {},
+      },
+      message = down.next() => {
+        let relayed = match message {
+          Some(Ok(Upstream::Text(text))) => Message::Text(text.as_str().into()),
+          Some(Ok(Upstream::Binary(frame))) => Message::Binary(frame),
+          Some(Ok(Upstream::Close(_)) | Err(_)) | None => return Left::Runner,
+          Some(Ok(_)) => continue,
+        };
+        if socket.send(relayed).await.is_err() {
+          let _ = up.close().await;
+          return Left::Client;
+        }
+      },
+      _ = ping.tick() => {
+        if socket.send(Message::Ping(Bytes::new())).await.is_err() {
+          return Left::Client;
+        }
+      },
+    }
+  }
+}
+
+#[derive(serde::Deserialize)]
+struct Relayed {
+  viewer: Option<Uuid>,
+}
+
+/// The live view another replica opens to relay a viewer of a session held
+/// here; that replica checked what the viewer may do, and says who they
+/// are so the viewer counts here.
+async fn internal_socket(
+  State(state): State<AppState>,
+  Path(id): Path<Uuid>,
+  Query(relayed_for): Query<Relayed>,
+  headers: HeaderMap,
+  upgrade: WebSocketUpgrade,
+) -> ApiResult<Response> {
+  let session = relayed(&state, &headers, id, Purpose::Socket)?;
+  let rights = Rights {
+    viewer: relayed_for.viewer,
+    drive: true,
+    record: true,
+    relayed: true,
+  };
+  let (_, unchecked) = watch::channel::<Option<Uuid>>(None);
+  Ok(
+    upgrade
+      .max_message_size(MAX_COMMAND)
+      .on_upgrade(move |mut socket| async move {
+        serve_viewer(&mut socket, &session, &state, rights, &unchecked).await;
+        let _ = socket.send(Message::Close(None)).await;
+      }),
+  )
+}
+
+// ── the endpoints ──
+
+/// Who connects to a session's endpoint: the holder of a connect URL's
+/// token, or a caller of the API.
+pub enum EndpointCaller {
+  Token { session: Uuid, endpoint: SessionKind },
+  Access(Box<ProjectAccess>),
+}
+
+fn query_token(parts: &Parts) -> Option<String> {
+  let query = parts.uri.query()?;
+  url::form_urlencoded::parse(query.as_bytes())
+    .find(|(name, _)| name == "token")
+    .map(|(_, value)| value.into_owned())
+}
+
+impl FromRequestParts<AppState> for EndpointCaller {
+  type Rejection = ApiError;
+
+  async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+    let bearer = crate::auth::bearer(parts)
+      .filter(|token| {
+        token
+          .strip_prefix(CONNECT_TOKEN_PREFIX)
+          .is_some_and(|rest| rest.starts_with('_'))
+      })
+      .map(str::to_owned);
+    let Some(token) = query_token(parts).or(bearer) else {
+      return Ok(Self::Access(Box::new(
+        ProjectAccess::from_request_parts(parts, state).await?,
+      )));
+    };
+    let params = RawPathParams::from_request_parts(parts, state)
+      .await
+      .map_err(|_| ApiError::Unauthenticated)?;
+    let param = |name: &str| {
+      params
+        .iter()
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| value.to_owned())
+    };
+    let (slug, project, id) = (
+      param("org"),
+      param("project"),
+      param("id").and_then(|id| id.parse::<Uuid>().ok()),
+    );
+    let row = sqlx::query!(
+      r#"SELECT t.session_id, t.endpoint, o.slug, p.slug AS project_slug, p.id AS project_id
+         FROM browser_session_tokens t
+         JOIN browser_sessions s ON s.id = t.session_id
+         JOIN organizations o ON o.id = s.org_id AND o.deletion_requested_at IS NULL
+         JOIN projects p ON p.id = s.project_id
+         WHERE t.token_hash = $1 AND t.expires_at > now()"#,
+      hash_token(&token),
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::Unauthenticated)?;
+    // A token opens its own session's endpoint and nothing else; any other
+    // answers as no credential at all.
+    let own_project = project
+      .as_deref()
+      .is_some_and(|named| named == row.project_slug || named == row.project_id.to_string());
+    if slug.as_deref() != Some(row.slug.as_str()) || !own_project || id != Some(row.session_id) {
+      return Err(ApiError::Unauthenticated);
+    }
+    Ok(Self::Token {
+      session: row.session_id,
+      endpoint: row.endpoint.parse()?,
+    })
+  }
+}
+
+/// Checks that `caller` may use `endpoint` of session `id` now.
+async fn authorize(
+  state: &AppState,
+  caller: EndpointCaller,
+  id: Uuid,
+  endpoint: SessionKind,
+  headers: &HeaderMap,
+) -> ApiResult<()> {
+  match caller {
+    EndpointCaller::Token {
+      session,
+      endpoint: granted,
+    } => {
+      if session != id || granted != endpoint {
+        return Err(ApiError::Unauthenticated);
+      }
+      let open = sqlx::query_scalar!(
+        r#"SELECT status = ANY($2) AS "open!" FROM browser_sessions WHERE id = $1"#,
+        id,
+        &OPEN.map(str::to_owned),
+      )
+      .fetch_optional(&state.db)
+      .await?
+      .unwrap_or(false);
+      if !open {
+        return Err(ApiError::Gone("the session has ended".to_owned()));
+      }
+    },
+    EndpointCaller::Access(access) => {
+      same_origin(state, &access, headers)?;
+      let session = drivable(state, &access, id).await?;
+      if session.kind != endpoint {
+        return Err(ApiError::NotFound("endpoint"));
+      }
+      if !OPEN.contains(&session.status.as_str()) {
+        return Err(ApiError::Gone("the session has ended".to_owned()));
+      }
+    },
+  }
+  Ok(())
+}
+
+/// A `cdp` session's `DevTools` endpoint: a WebSocket a CDP client
+/// (`connectOverCDP`, `ferridriver test --connect`) dials, relayed message
+/// for message to the browser. Takes the token of a connect URL as
+/// `?token=`, an API key or an MCP client's access token with
+/// `sessions:run`. A session not started yet is waited for.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/cdp", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  responses((status = 101, description = "Switches to a WebSocket")))]
+async fn cdp(
+  State(state): State<AppState>,
+  caller: EndpointCaller,
+  Path(path): Path<(String, String, Uuid)>,
+  headers: HeaderMap,
+  upgrade: WebSocketUpgrade,
+) -> ApiResult<Response> {
+  let (_, _, id) = path;
+  authorize(&state, caller, id, SessionKind::Cdp, &headers).await?;
+  tracing::info!(session = %id, "CDP client connected");
+  Ok(
+    upgrade
+      .max_message_size(MAX_STREAM_MESSAGE)
+      .on_upgrade(move |socket| serve_cdp(state, id, socket)),
+  )
+}
+
+async fn close_socket(mut socket: WebSocket, code: u16, reason: &str) {
+  let _ = socket
+    .send(Message::Close(Some(CloseFrame {
+      code,
+      reason: reason.to_owned().into(),
+    })))
+    .await;
+}
+
+async fn serve_cdp(state: AppState, id: Uuid, socket: WebSocket) {
+  match find(&state, id, READY_WAIT).await {
+    Found::Here(session) => cdp_local(socket, &session).await,
+    Found::There(address) => match upstream(&state, &address, id, Purpose::Cdp, None).await {
+      Ok(upstream) => pipe(socket, upstream).await,
+      Err(error) => {
+        tracing::warn!(session = %id, %address, error = %format!("{error:#}"), "could not reach the replica relaying a session");
+        close_socket(socket, 1011, "the replica holding the session could not be reached").await;
+      },
+    },
+    Found::Gone(reason) => close_socket(socket, 1011, reason).await,
+  }
+}
+
+fn to_upstream(message: Message) -> Option<Upstream> {
+  match message {
+    Message::Text(text) => Some(Upstream::Text(text.as_str().into())),
+    Message::Binary(data) => Some(Upstream::Binary(data)),
+    _ => None,
+  }
+}
+
+/// A CDP client's socket bridged to a stream on the runner's socket held
+/// here. Each direction runs on its own, so a client slow to read never
+/// stops its own requests from going out, nor the other way round.
+async fn cdp_local(socket: WebSocket, session: &Held) {
+  let Some((sender, mut receiver)) = session.open_stream(None).await else {
+    close_socket(socket, 1013, "the session has as many connections as it takes").await;
+    return;
+  };
+  let (mut sink, mut stream) = socket.split();
+  let up = async move {
+    while let Some(Ok(message)) = stream.next().await {
+      let sent = match &message {
+        Message::Text(text) => sender.send(DataKind::Text, text.as_bytes()).await,
+        Message::Binary(data) => sender.send(DataKind::Binary, data).await,
+        Message::Close(_) => break,
+        Message::Ping(_) | Message::Pong(_) => Ok(()),
+      };
+      if sent.is_err() {
+        return;
+      }
+    }
+    let _ = sender.finish().await;
+  };
+  let down = async move {
+    let mut ping = tokio::time::interval(PING);
+    let close = loop {
+      let message = tokio::select! {
+        incoming = receiver.recv() => match incoming {
+          Some(Incoming::Data(chunk)) => match chunk.kind {
+            DataKind::Text => match String::from_utf8(chunk.payload.to_vec()) {
+              Ok(text) => Message::Text(text.into()),
+              Err(_) => break Some((1007, "the browser sent text that is not UTF-8".to_owned())),
+            },
+            DataKind::Binary | DataKind::Bytes => Message::Binary(chunk.payload),
+          },
+          Some(Incoming::Response { .. }) => continue,
+          Some(Incoming::End(None)) => break Some((1000, "the browser closed the connection".to_owned())),
+          Some(Incoming::End(Some(error))) => break Some((1011, error)),
+          None => break Some((1011, "the runner's connection to the session dropped".to_owned())),
+        },
+        _ = ping.tick() => Message::Ping(Bytes::new()),
+      };
+      if sink.send(message).await.is_err() {
+        break None;
+      }
+    };
+    if let Some((code, reason)) = close {
+      let reason: String = reason.chars().take(120).collect();
+      let _ = sink
+        .send(Message::Close(Some(CloseFrame {
+          code,
+          reason: reason.into(),
+        })))
+        .await;
+    }
+  };
+  tokio::select! {
+    () = up => {},
+    () = down => {},
+  }
+}
+
+/// A client's socket here and the holding replica's socket for it, joined
+/// message for message, each direction on its own.
+async fn pipe(socket: WebSocket, upstream: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>) {
+  let (mut sink, mut stream) = socket.split();
+  let (mut to_holder, mut from_holder) = upstream.split();
+  let up = async move {
+    while let Some(Ok(message)) = stream.next().await {
+      if matches!(message, Message::Close(_)) {
+        break;
+      }
+      if let Some(message) = to_upstream(message)
+        && to_holder.send(message).await.is_err()
+      {
+        return;
+      }
+    }
+    let _ = to_holder.close().await;
+  };
+  let down = async move {
+    let mut ping = tokio::time::interval(PING);
+    loop {
+      let message = tokio::select! {
+        message = from_holder.next() => match message {
+          Some(Ok(Upstream::Text(text))) => Message::Text(text.as_str().into()),
+          Some(Ok(Upstream::Binary(data))) => Message::Binary(data),
+          Some(Ok(Upstream::Close(frame))) => {
+            let frame = frame.map(|UpstreamClose { code, reason }| CloseFrame {
+              code: code.into(),
+              reason: reason.as_str().into(),
+            });
+            let _ = sink.send(Message::Close(frame)).await;
+            return;
+          },
+          Some(Ok(_)) => continue,
+          Some(Err(_)) | None => {
+            let _ = sink
+              .send(Message::Close(Some(CloseFrame {
+                code: 1011,
+                reason: "the replica holding the session went away".into(),
+              })))
+              .await;
+            return;
+          },
+        },
+        _ = ping.tick() => Message::Ping(Bytes::new()),
+      };
+      if sink.send(message).await.is_err() {
+        return;
+      }
+    }
+  };
+  tokio::select! {
+    () = up => {},
+    () = down => {},
+  }
+}
+
+/// The CDP socket another replica opens to relay a client of a session held
+/// here; that replica checked the client.
+async fn internal_cdp(
+  State(state): State<AppState>,
+  Path(id): Path<Uuid>,
+  headers: HeaderMap,
+  upgrade: WebSocketUpgrade,
+) -> ApiResult<Response> {
+  let session = relayed(&state, &headers, id, Purpose::Cdp)?;
+  Ok(
+    upgrade
+      .max_message_size(MAX_STREAM_MESSAGE)
+      .on_upgrade(move |socket| async move { cdp_local(socket, &session).await }),
+  )
+}
+
+/// An `mcp` session's MCP endpoint (streamable HTTP): each request is
+/// relayed to ferridriver's MCP server for the session's browser, its
+/// answer streamed back. Takes the token of a connect URL as `?token=`, an
+/// API key or an MCP client's access token with `sessions:run`.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  responses((status = 200, description = "The MCP server's answer, JSON or an event stream")))]
+async fn mcp_post(
+  State(state): State<AppState>,
+  caller: EndpointCaller,
+  Path(path): Path<(String, String, Uuid)>,
+  request: Request,
+) -> ApiResult<Response> {
+  mcp(state, caller, path.2, request).await
+}
+
+/// The MCP endpoint's event stream for messages the server starts.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  responses((status = 200, description = "An event stream")))]
+async fn mcp_get(
+  State(state): State<AppState>,
+  caller: EndpointCaller,
+  Path(path): Path<(String, String, Uuid)>,
+  request: Request,
+) -> ApiResult<Response> {
+  mcp(state, caller, path.2, request).await
+}
+
+/// Ends the client's MCP session on the server; the browser session stays.
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  responses((status = 200, description = "The MCP server's answer")))]
+async fn mcp_delete(
+  State(state): State<AppState>,
+  caller: EndpointCaller,
+  Path(path): Path<(String, String, Uuid)>,
+  request: Request,
+) -> ApiResult<Response> {
+  mcp(state, caller, path.2, request).await
+}
+
+async fn mcp(state: AppState, caller: EndpointCaller, id: Uuid, request: Request) -> ApiResult<Response> {
+  authorize(&state, caller, id, SessionKind::Mcp, request.headers()).await?;
+  match find(&state, id, READY_WAIT).await {
+    Found::Here(session) => mcp_local(&session, request).await,
+    Found::There(address) => mcp_remote(&state, &address, id, request).await,
+    Found::Gone(reason) => Err(ApiError::Unavailable(reason.to_owned())),
+  }
+}
+
+fn kept_headers(headers: &HeaderMap, allowed: &[&str]) -> Vec<(String, String)> {
+  headers
+    .iter()
+    .filter(|(name, _)| allowed.contains(&name.as_str()))
+    .filter_map(|(name, value)| Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned())))
+    .collect()
+}
+
+fn header_map(headers: &[(String, String)], allowed: &[&str]) -> HeaderMap {
+  let mut map = HeaderMap::new();
+  for (name, value) in headers {
+    let name = name.to_ascii_lowercase();
+    if !allowed.contains(&name.as_str()) {
+      continue;
+    }
+    if let (Ok(name), Ok(value)) = (HeaderName::try_from(name), HeaderValue::from_str(value)) {
+      map.append(name, value);
+    }
+  }
+  map
+}
+
+/// One MCP request as a stream on the runner's socket held here: the
+/// request's head and body up, the answer's head and body down as the
+/// server writes them, an event stream included.
+async fn mcp_local(session: &Held, request: Request) -> ApiResult<Response> {
+  let (parts, body) = request.into_parts();
+  let head = HttpRequestHead {
+    method: parts.method.to_string(),
+    headers: kept_headers(&parts.headers, MCP_REQUEST_HEADERS),
+  };
+  let Some((sender, mut receiver)) = session.open_stream(Some(head)).await else {
+    return Err(ApiError::Unavailable(
+      "the session has as many connections as it takes".to_owned(),
+    ));
+  };
+  tokio::spawn(async move {
+    let mut body = body.into_data_stream();
+    let mut size = 0;
+    while let Some(Ok(chunk)) = body.next().await {
+      size += chunk.len();
+      if size > MAX_MCP_BODY || sender.send(DataKind::Binary, &chunk).await.is_err() {
+        return;
+      }
+    }
+    let _ = sender.finish().await;
+  });
+  let (status, headers) = match tokio::time::timeout(MCP_ANSWER, receiver.recv()).await {
+    Ok(Some(Incoming::Response { status, headers })) => (status, headers),
+    Ok(Some(Incoming::End(Some(error)))) => return Err(ApiError::Unavailable(error)),
+    Ok(_) => {
+      return Err(ApiError::Unavailable(
+        "the session's MCP server did not answer".to_owned(),
+      ));
+    },
+    Err(_) => {
+      return Err(ApiError::Unavailable(
+        "the session's MCP server took too long to answer".to_owned(),
+      ));
+    },
+  };
+  let mut response = Body::from_stream(answer(receiver)).into_response();
+  *response.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
+  *response.headers_mut() = header_map(&headers, MCP_RESPONSE_HEADERS);
+  Ok(response)
+}
+
+/// The body of an MCP answer as it arrives.
+fn answer(receiver: StreamReceiver) -> impl futures::Stream<Item = std::io::Result<Bytes>> {
+  futures::stream::unfold(receiver, |mut receiver| async move {
+    loop {
+      match receiver.recv().await? {
+        Incoming::Data(chunk) => return Some((Ok(chunk.payload), receiver)),
+        Incoming::Response { .. } => {},
+        Incoming::End(None) => return None,
+        Incoming::End(Some(error)) => return Some((Err(std::io::Error::other(error)), receiver)),
+      }
+    }
+  })
+}
+
+/// One MCP request relayed to the replica holding the session.
+async fn mcp_remote(state: &AppState, address: &url::Url, id: Uuid, request: Request) -> ApiResult<Response> {
+  let (parts, body) = request.into_parts();
+  let url = address
+    .join(&format!("internal/v1/sessions/{id}/mcp"))
+    .map_err(anyhow::Error::from)?;
+  let mut forwarded = state
+    .relay
+    .http
+    .request(parts.method.clone(), url)
+    .header(RELAY_TOKEN_HEADER, relay_token(&state.crypto, id, Purpose::Mcp)?)
+    .body(reqwest::Body::wrap_stream(body.into_data_stream()));
+  for (name, value) in kept_headers(&parts.headers, MCP_REQUEST_HEADERS) {
+    forwarded = forwarded.header(name, value);
+  }
+  let answer = forwarded
+    .send()
+    .await
+    .map_err(|error| ApiError::Unavailable(format!("the replica holding the session could not be reached: {error}")))?;
+  let status = answer.status();
+  let headers = kept_headers(answer.headers(), MCP_RESPONSE_HEADERS);
+  let mut response = Body::from_stream(answer.bytes_stream()).into_response();
+  *response.status_mut() = status;
+  *response.headers_mut() = header_map(&headers, MCP_RESPONSE_HEADERS);
+  Ok(response)
+}
+
+/// An MCP request another replica relays for a client of a session held
+/// here; that replica checked the client.
+async fn internal_mcp(State(state): State<AppState>, Path(id): Path<Uuid>, request: Request) -> ApiResult<Response> {
+  let session = relayed(&state, request.headers(), id, Purpose::Mcp)?;
+  mcp_local(&session, request).await
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn event(data: serde_json::Value) -> crate::events::Event {
+    crate::events::Event {
+      org_id: Uuid::nil(),
+      project_id: None,
+      kind: "session.updated".to_owned(),
+      data,
+    }
+  }
+
+  #[test]
+  fn changes_to_the_session_become_signals_for_its_runner() {
+    let id = Uuid::now_v7();
+    let stop = event(json!({ "sessionId": id, "status": "active", "stopRequested": true }));
+    assert_eq!(control(&stop, id), Some(Signal::Command(RecorderCommand::Stop)));
+    let cancelled = event(json!({ "sessionId": id, "status": "cancelled" }));
+    assert_eq!(control(&cancelled, id), Some(Signal::Command(RecorderCommand::Cancel)));
+    let touched = event(json!({ "sessionId": id, "touched": true }));
+    assert_eq!(control(&touched, id), Some(Signal::Touch));
+    let started = event(json!({ "sessionId": id, "status": "active" }));
+    assert_eq!(control(&started, id), None);
+    assert_eq!(control(&stop, Uuid::now_v7()), None, "another session's stop");
+  }
+
+  #[test]
+  fn the_socket_takes_only_well_formed_permitted_commands() {
+    let me = Some(Uuid::now_v7());
+    let all = Rights {
+      viewer: me,
+      drive: true,
+      record: true,
+      relayed: false,
+    };
+    assert_eq!(
+      command(r#"{"type":"insert_text","text":"salama@example.com"}"#, all, me),
+      Ok(RecorderCommand::InsertText {
+        text: "salama@example.com".into()
+      })
+    );
+    assert!(command(r#"{"type":"cancel"}"#, all, me).is_err());
+    assert!(command(r#"{"type":"extend","maxSeconds":60}"#, all, me).is_err());
+    assert!(command(r#"{"type":"run","code":"process.exit()"}"#, all, me).is_err());
+    assert!(command("not json", all, me).is_err());
+    let watching = Rights { drive: false, ..all };
+    assert!(command(r#"{"type":"mouse_move","x":1,"y":2}"#, watching, me).is_err());
+    let browsing = Rights { record: false, ..all };
+    assert!(command(r#"{"type":"mouse_move","x":1,"y":2}"#, browsing, me).is_ok());
+    assert!(command(r#"{"type":"mode","mode":"assertingText"}"#, browsing, me).is_err());
+    assert!(command(r#"{"type":"stop"}"#, browsing, me).is_err());
+  }
+
+  #[test]
+  fn only_the_person_in_control_drives() {
+    let me = Some(Uuid::now_v7());
+    let rights = Rights {
+      viewer: me,
+      drive: true,
+      record: false,
+      relayed: false,
+    };
+    let click = r#"{"type":"mouse_down","x":1,"y":2}"#;
+    assert!(command(click, rights, me).is_ok());
+    assert!(command(click, rights, None).is_err(), "nobody took control");
+    assert!(
+      command(click, rights, Some(Uuid::now_v7())).is_err(),
+      "someone else holds it"
+    );
+    let relayed = Rights {
+      viewer: None,
+      relayed: true,
+      ..rights
+    };
+    assert!(command(click, relayed, None).is_ok(), "the relaying replica checked it");
+  }
+
+  #[test]
+  fn extending_and_saving_state_reach_the_runner() {
+    let id = Uuid::now_v7();
+    let extended = event(json!({ "sessionId": id, "maxSeconds": 1800 }));
+    assert_eq!(
+      control(&extended, id),
+      Some(Signal::Command(RecorderCommand::Extend { max_seconds: 1800 }))
+    );
+    let request = Uuid::now_v7();
+    let save = event(json!({ "sessionId": id, "saveState": request }));
+    assert_eq!(
+      control(&save, id),
+      Some(Signal::Command(RecorderCommand::SaveState { request }))
+    );
+  }
+
+  #[test]
+  fn a_relay_token_opens_only_its_session_and_purpose() {
+    let crypto = Crypto::from_base64("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=").unwrap();
+    let id = Uuid::now_v7();
+    let token = relay_token(&crypto, id, Purpose::Cdp).unwrap();
+    assert!(relay_token_valid(&crypto, &token, id, Purpose::Cdp));
+    assert!(!relay_token_valid(&crypto, &token, id, Purpose::Mcp));
+    assert!(!relay_token_valid(&crypto, &token, Uuid::now_v7(), Purpose::Cdp));
+    let other = Crypto::from_base64("HxwdHh8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRo=").unwrap();
+    assert!(
+      !relay_token_valid(&other, &token, id, Purpose::Cdp),
+      "sealed with another key"
+    );
+    assert!(!relay_token_valid(&crypto, "not-a-token", id, Purpose::Cdp));
+  }
+
+  #[test]
+  fn mcp_requests_carry_only_the_protocol_s_headers() {
+    let mut headers = HeaderMap::new();
+    headers.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer fck_secret"));
+    headers.insert(header::COOKIE, HeaderValue::from_static("fc_session=x"));
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    headers.insert("mcp-session-id", HeaderValue::from_static("abc"));
+    let kept = kept_headers(&headers, MCP_REQUEST_HEADERS);
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert!(kept.iter().all(|(name, _)| name != "authorization" && name != "cookie"));
+    let back = header_map(
+      &[
+        ("Content-Type".into(), "text/event-stream".into()),
+        ("set-cookie".into(), "x=y".into()),
+      ],
+      MCP_RESPONSE_HEADERS,
+    );
+    assert_eq!(back.len(), 1);
+    assert_eq!(back[header::CONTENT_TYPE], "text/event-stream");
+  }
+}

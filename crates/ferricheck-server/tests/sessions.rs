@@ -163,7 +163,7 @@ async fn sessions_need_their_scope_and_stay_with_their_creator(pool: PgPool) {
 
   // Reading is enough to list them, not to open one.
   let reader = key(&app, &acme, "reader", &["checks:read"]).await;
-  let listed = app.get(&format!("{base}?open=true"), &reader).await;
+  let listed = app.get(&format!("{base}?status=live"), &reader).await;
   assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
   assert_eq!(listed.body["items"][0]["id"], id.as_str());
   assert!(
@@ -370,7 +370,7 @@ async fn sessions_are_refused_rather_than_queued(pool: PgPool) {
     .unwrap();
   ferricheck_server::engine::scheduler::reap(&app.state).await.unwrap();
   let ended = app.get(&format!("{base}/{id}"), &acme.cookie).await;
-  assert_eq!(ended.body["status"], "failed", "{}", ended.body);
+  assert_eq!(ended.body["status"], "no_runner", "{}", ended.body);
   assert_eq!(ended.body["endedReason"], "no_runner");
   assert!(
     ended.body["error"].as_str().unwrap().contains("in time"),
@@ -423,54 +423,690 @@ async fn the_control_plane_ends_what_its_runner_did_not(pool: PgPool) {
   assert_eq!(connect.status, StatusCode::CONFLICT, "{}", connect.body);
 }
 
-/// A recording asks for a plain script, unless the runner that hosts it is
-/// from before plain scripts: that one records a test file, as it always
-/// did, and the recording says so, so the check made from it runs.
+/// Whether a session's `can` lists `action` for its reader.
+fn may(session: &Value, action: &str) -> bool {
+  session["can"].as_array().unwrap().iter().any(|can| can == action)
+}
+
+/// A runner of `protocol` that runs sessions claims the location's next
+/// job and acknowledges it; returns the job, its token and the task.
+async fn host(app: &TestApp, runner: &str, protocol: u32) -> (String, String, Value) {
+  let claimed = app
+    .post(
+      "/runner/v1/claim",
+      runner,
+      json!({ "capacity": 1, "waitMs": 0, "version": "test", "protocol": protocol, "capabilities": {
+        "kinds": ["session"], "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
+        "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process", "plainScripts": true,
+        "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 4, "free": 4 } } } }),
+    )
+    .await;
+  assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
+  let offer = &claimed.body["offers"][0];
+  let job = offer["id"].as_str().unwrap().to_owned();
+  let token = offer["token"].as_str().unwrap().to_owned();
+  let started = app.post(&format!("/runner/v1/jobs/{job}/ack"), &token, json!({})).await;
+  assert_eq!(started.status, StatusCode::OK, "{}", started.body);
+  (job, token, started.body["task"].clone())
+}
+
+/// A person who belongs to `org` with `role`, and their cookie.
+async fn join(app: &TestApp, org: &str, email: &str, role: &str) -> String {
+  let (cookie, _) = app.signup(email, &format!("{email} own")).await;
+  sqlx::query(
+    "INSERT INTO memberships (org_id, user_id, role)
+     SELECT o.id, u.id, $3 FROM organizations o, users u WHERE o.slug = $1 AND u.email = $2",
+  )
+  .bind(org)
+  .bind(email)
+  .bind(role)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  cookie
+}
+
+async fn serve(app: &TestApp) -> std::net::SocketAddr {
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = listener.local_addr().unwrap();
+  let router = app.router.clone();
+  tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+  address
+}
+
+type Socket = tokio_tungstenite::WebSocketStream<reqwest::Upgraded>;
+
+async fn socket(url: String, auth: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder) -> Socket {
+  let client = reqwest::Client::builder().http1_only().build().unwrap();
+  ferricheck_core::recording::websocket(auth(client.get(url)))
+    .await
+    .unwrap()
+}
+
+/// The next text message on `socket` within a second, if any.
+async fn next_text(socket: &mut Socket) -> Option<String> {
+  use futures::StreamExt as _;
+  let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
+  loop {
+    match tokio::time::timeout_at(deadline, socket.next()).await {
+      Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Text(text)))) => return Some(text.to_string()),
+      Ok(Some(Ok(_))) => {},
+      Ok(_) | Err(_) => return None,
+    }
+  }
+}
+
+/// The commands the runner's socket receives, skipping the stream controls.
+async fn runner_heard(runner: &mut Socket) -> Option<Value> {
+  while let Some(text) = next_text(runner).await {
+    let value: Value = serde_json::from_str(&text).unwrap();
+    if value.get("stream").is_none() && value["type"] != "touch" {
+      return Some(value);
+    }
+  }
+  None
+}
+
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn a_recording_is_written_in_the_style_its_runner_records(pool: PgPool) {
-  let app = TestApp::new(pool);
+async fn one_person_drives_at_a_time(pool: PgPool) {
+  use futures::SinkExt as _;
+  let app = TestApp::new(pool.clone());
+  ferricheck_server::engine::spawn_hub(&app.state);
   let acme = org(&app, "salama@example.com", "Acme").await;
-  let recordings = format!("/api/v1/orgs/{}/projects/web/recordings", acme.slug);
-  let mut styles = Vec::new();
-  for plain_scripts in [false, true] {
-    advertise(&app, &acme.runner, 4).await;
-    let created = app
+  let jordan = join(&app, &acme.slug, "jordan@example.com", "member").await;
+  let other = join(&app, &acme.slug, "casey@example.com", "member").await;
+  advertise(&app, &acme.runner, 4).await;
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
+  let created = app.post(&base, &jordan, input(&acme, "ferridriver")).await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let id = created.body["id"].as_str().unwrap().to_owned();
+  assert!(may(&created.body, "drive"), "its starter drives it");
+
+  // A member who did not start it may watch, not drive; the owner, an
+  // admin of every project, may take control from anyone.
+  let watched = app.get(&format!("{base}/{id}"), &other).await;
+  assert!(!may(&watched.body, "drive"), "{}", watched.body);
+  assert!(!may(&watched.body, "end"));
+  let owned = app.get(&format!("{base}/{id}"), &acme.cookie).await;
+  assert!(may(&owned.body, "drive"));
+  assert!(may(&owned.body, "take_over"));
+  assert!(!may(&created.body, "take_over"), "a member cannot take it from anyone");
+  let refused = app.post(&format!("{base}/{id}/control"), &other, json!({})).await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+  let early = app.post(&format!("{base}/{id}/control"), &jordan, json!({})).await;
+  assert_eq!(early.status, StatusCode::CONFLICT, "nothing to drive before it is live");
+
+  // A runner holds it.
+  let address = serve(&app).await;
+  let (job, token, _) = host(&app, &acme.runner, 5).await;
+  let mut runner = socket(format!("http://{address}/runner/v1/sessions/{job}/socket"), |request| {
+    request.bearer_auth(&token)
+  })
+  .await;
+  let mut events = app.state.hub.subscribe();
+  let live = app.get(&format!("{base}/{id}?waitSeconds=5"), &jordan).await;
+  assert_eq!(live.body["status"], "live", "{}", live.body);
+  let viewer = |cookie: String| {
+    let url = format!(
+      "http://{address}/api/v1/orgs/{}/projects/web/sessions/{id}/socket",
+      acme.slug
+    );
+    async move {
+      socket(url, |request| {
+        request
+          .header("cookie", cookie)
+          .header("origin", "http://localhost:3000")
+      })
+      .await
+    }
+  };
+  let mut theirs = viewer(acme.cookie.clone()).await;
+  let mut mine = viewer(jordan.clone()).await;
+  next_text(&mut theirs).await;
+  next_text(&mut mine).await;
+  let click = |key: &str| {
+    tokio_tungstenite::tungstenite::Message::Text(json!({ "type": "key_down", "key": key }).to_string().into())
+  };
+
+  // Nobody's input counts before someone takes control.
+  mine.send(click("a")).await.unwrap();
+  let notice: Value = serde_json::from_str(&next_text(&mut mine).await.unwrap()).unwrap();
+  assert!(notice["message"].as_str().unwrap().contains("take control"), "{notice}");
+  assert!(runner_heard(&mut runner).await.is_none());
+
+  let taken = app.post(&format!("{base}/{id}/control"), &jordan, json!({})).await;
+  assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+  assert_eq!(taken.body["driver"]["name"], "Salama");
+  let published = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    loop {
+      let event = events.recv().await.unwrap();
+      if event.kind == "session.updated" && event.data.get("driver").is_some() {
+        return event;
+      }
+    }
+  })
+  .await
+  .expect("taking control is published");
+  assert_eq!(published.data["sessionId"], id.as_str());
+  tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+
+  // The admin's input is refused while Jordan holds control; Jordan's goes.
+  theirs.send(click("b")).await.unwrap();
+  let notice: Value = serde_json::from_str(&next_text(&mut theirs).await.unwrap()).unwrap();
+  assert!(notice["message"].as_str().unwrap().contains("someone else"), "{notice}");
+  mine.send(click("c")).await.unwrap();
+  assert_eq!(runner_heard(&mut runner).await.unwrap()["key"], "c");
+
+  // Released, it is the admin's to take, and their input goes then.
+  let released = app
+    .request(Method::DELETE, &format!("{base}/{id}/control"), Some(&jordan), None)
+    .await;
+  assert_eq!(released.status, StatusCode::OK, "{}", released.body);
+  assert!(released.body["driver"].is_null());
+  let theirs_now = app.post(&format!("{base}/{id}/control"), &acme.cookie, json!({})).await;
+  assert_eq!(theirs_now.status, StatusCode::OK, "{}", theirs_now.body);
+  tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+  theirs.send(click("d")).await.unwrap();
+  assert_eq!(runner_heard(&mut runner).await.unwrap()["key"], "d");
+  mine.send(click("e")).await.unwrap();
+  assert!(runner_heard(&mut runner).await.is_none(), "Jordan let go of it");
+
+  // Jordan cannot take it back from an admin; an admin takes it from
+  // anyone, and the timeline says so.
+  let back = app.post(&format!("{base}/{id}/control"), &jordan, json!({})).await;
+  assert_eq!(back.status, StatusCode::CONFLICT, "{}", back.body);
+  app
+    .request(
+      Method::DELETE,
+      &format!("{base}/{id}/control"),
+      Some(&acme.cookie),
+      None,
+    )
+    .await;
+  app.post(&format!("{base}/{id}/control"), &jordan, json!({})).await;
+  let over = app.post(&format!("{base}/{id}/control"), &acme.cookie, json!({})).await;
+  assert_eq!(over.status, StatusCode::OK, "{}", over.body);
+  let timeline = app.get(&format!("{base}/{id}/timeline"), &other).await;
+  let kinds: Vec<&str> = timeline.body["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|item| item["kind"].as_str().unwrap())
+    .collect();
+  assert!(kinds.contains(&"control_taken_over"), "{kinds:?}");
+  let over = timeline.body["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|item| item["kind"] == "control_taken_over")
+    .unwrap();
+  assert_eq!(over["data"]["from"], "Salama", "{over}");
+  assert_eq!(kinds.first(), Some(&"opened"));
+  assert!(kinds.contains(&"started"), "{kinds:?}");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn time_stays_within_the_plan(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  advertise(&app, &acme.runner, 4).await;
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
+
+  // An idle timeout at or above the time limit would never apply.
+  for idle in [600, 900] {
+    let refused = app
       .post(
-        &recordings,
+        &base,
         &acme.cookie,
-        json!({ "locationId": acme.location, "url": "https://example.com/" }),
+        json!({ "locationId": acme.location, "kind": "cdp", "maxSeconds": 600, "idleSeconds": idle }),
       )
       .await;
-    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
-    assert_eq!(created.body["style"], "script", "{}", created.body);
-    let id = created.body["id"].as_str().unwrap().to_owned();
-    let claimed = app
-      .post(
-        "/runner/v1/claim",
-        &acme.runner,
-        json!({ "capacity": 1, "waitMs": 0, "version": "test", "protocol": 2, "capabilities": {
-          "kinds": ["session"], "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
-          "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process", "plainScripts": plain_scripts,
-          "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 4, "free": 4 } } } }),
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+    assert_eq!(refused.body["error"]["field"], "idleSeconds");
+  }
+  let created = app
+    .post(
+      &base,
+      &acme.cookie,
+      json!({ "locationId": acme.location, "kind": "cdp", "maxSeconds": 600, "idleSeconds": 120 }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let id = created.body["id"].as_str().unwrap().to_owned();
+
+  // A connect URL never outlives the session, started or not.
+  let created_at: chrono::DateTime<chrono::Utc> = serde_json::from_value(created.body["createdAt"].clone()).unwrap();
+  let expires: chrono::DateTime<chrono::Utc> =
+    serde_json::from_value(created.body["connect"]["expiresAt"].clone()).unwrap();
+  assert!(
+    expires <= created_at + chrono::Duration::seconds(30 + 600),
+    "{expires} is past the latest it can end"
+  );
+  sqlx::query(
+    "UPDATE browser_sessions SET status = 'active', started_at = now() - interval '9 minutes' WHERE id = $1::uuid",
+  )
+  .bind(&id)
+  .execute(&pool)
+  .await
+  .unwrap();
+  let fresh = app
+    .post(
+      &format!("{base}/{id}/connect"),
+      &acme.cookie,
+      json!({ "ttlSeconds": 3600 }),
+    )
+    .await;
+  assert_eq!(fresh.status, StatusCode::OK, "{}", fresh.body);
+  let expires: chrono::DateTime<chrono::Utc> = serde_json::from_value(fresh.body["expiresAt"].clone()).unwrap();
+  assert!(
+    expires <= chrono::Utc::now() + chrono::Duration::seconds(61),
+    "a minute was left, not an hour: {expires}"
+  );
+
+  // Extending stays within the plan's longest session (an hour on this plan).
+  let extended = app
+    .post(&format!("{base}/{id}/extend"), &acme.cookie, json!({ "seconds": 600 }))
+    .await;
+  assert_eq!(extended.status, StatusCode::OK, "{}", extended.body);
+  assert_eq!(extended.body["maxSeconds"], 1200);
+  let past = app
+    .post(
+      &format!("{base}/{id}/extend"),
+      &acme.cookie,
+      json!({ "seconds": 86_400 }),
+    )
+    .await;
+  assert_eq!(past.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", past.body);
+  assert_eq!(past.body["error"]["field"], "seconds");
+  assert!(
+    past.body["error"]["message"].as_str().unwrap().contains("more"),
+    "it says what is left: {}",
+    past.body
+  );
+  let timeline = app.get(&format!("{base}/{id}/timeline"), &acme.cookie).await;
+  assert!(
+    timeline.body["items"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .any(|item| item["kind"] == "extended" && item["data"]["seconds"] == 600),
+    "{}",
+    timeline.body
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn sessions_are_found_and_ended_by_what_they_carry(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  advertise(&app, &acme.runner, 8).await;
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
+  let ci = key(&app, &acme, "ci", &["sessions:run"]).await;
+  let other = key(&app, &acme, "other", &["sessions:run"]).await;
+  let open = |auth: String, body: Value| {
+    let (app, base) = (&app, &base);
+    async move {
+      let created = app.post(base, &auth, body).await;
+      assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+      created.body["id"].as_str().unwrap().to_owned()
+    }
+  };
+  let labelled = |kind: &str, run: &str| json!({ "locationId": acme.location, "kind": kind, "labels": { "ci_run": run, "branch": "main" } });
+  let ours = open(ci.clone(), labelled("cdp", "1234")).await;
+  let ours_mcp = open(ci.clone(), labelled("mcp", "1234")).await;
+  let theirs = open(other.clone(), labelled("cdp", "1234")).await;
+  let elsewhere = open(ci.clone(), labelled("cdp", "5678")).await;
+  let recording = open(
+    acme.cookie.clone(),
+    json!({ "locationId": acme.location, "recorder": true, "url": "https://example.com/" }),
+  )
+  .await;
+
+  let ids = |page: &Value| -> Vec<String> {
+    page["items"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|item| item["id"].as_str().unwrap().to_owned())
+      .collect()
+  };
+  let listed = app.get(&format!("{base}?label=ci_run%3D1234"), &acme.cookie).await;
+  assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+  assert_eq!(ids(&listed.body), [theirs.clone(), ours_mcp.clone(), ours.clone()]);
+  assert_eq!(listed.body["items"][0]["labels"]["ci_run"], "1234");
+  let both = app
+    .get(
+      &format!("{base}?label=ci_run%3D1234&label=branch%3Dmain&kind=mcp"),
+      &acme.cookie,
+    )
+    .await;
+  assert_eq!(ids(&both.body), std::slice::from_ref(&ours_mcp));
+  let kinds = app.get(&format!("{base}?kind=cdp&kind=mcp"), &acme.cookie).await;
+  assert_eq!(ids(&kinds.body).len(), 4, "the recording is a live view");
+  let recordings = app.get(&format!("{base}?recorder=true"), &acme.cookie).await;
+  assert_eq!(ids(&recordings.body), std::slice::from_ref(&recording));
+  assert_eq!(recordings.body["items"][0]["recording"]["style"], "script");
+  let not = app.get(&format!("{base}?recorder=false"), &acme.cookie).await;
+  assert_eq!(ids(&not.body).len(), 4);
+  let mine = app.get(&format!("{base}?startedBy=me"), &other).await;
+  assert_eq!(ids(&mine.body), std::slice::from_ref(&theirs));
+  let by_me = app.get(&format!("{base}?startedBy=me"), &acme.cookie).await;
+  assert_eq!(ids(&by_me.body), std::slice::from_ref(&recording));
+  assert_eq!(by_me.body["counts"]["all"], 1);
+  assert_eq!(by_me.body["counts"]["live"], 1);
+  let location = app
+    .get(&format!("{base}?location={}&status=ended", acme.location), &acme.cookie)
+    .await;
+  assert_eq!(ids(&location.body), Vec::<String>::new());
+  assert_eq!(location.body["counts"]["live"], 5, "counts ignore the status filter");
+
+  // Ending by label ends only the caller's own open sessions carrying it.
+  let ended = app
+    .post(&format!("{base}/end"), &ci, json!({ "labels": { "ci_run": "1234" } }))
+    .await;
+  assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
+  let mut gone: Vec<String> = ended.body["ended"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|id| id.as_str().unwrap().to_owned())
+    .collect();
+  gone.sort();
+  let mut expected = vec![ours.clone(), ours_mcp.clone()];
+  expected.sort();
+  assert_eq!(gone, expected);
+  for (id, status) in [(&ours, "cancelled"), (&theirs, "queued"), (&elsewhere, "queued")] {
+    let session = app.get(&format!("{base}/{id}"), &acme.cookie).await;
+    assert_eq!(session.body["status"], status, "{id}: {}", session.body);
+  }
+  let none = app.post(&format!("{base}/end"), &ci, json!({ "labels": {} })).await;
+  assert_eq!(
+    none.status,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "never every session at once"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_retried_open_holds_one_place(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  advertise(&app, &acme.runner, 4).await;
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
+  let ci = key(&app, &acme, "ci", &["sessions:run"]).await;
+  let mut ids = Vec::new();
+  for _ in 0..2 {
+    let opened = app
+      .request_with(
+        Method::POST,
+        &base,
+        Some(&ci),
+        Some(input(&acme, "cdp")),
+        &[("idempotency-key", "open-1234")],
       )
       .await;
-    assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
-    let offer = &claimed.body["offers"][0];
-    let job = offer["id"].as_str().unwrap();
-    let token = offer["token"].as_str().unwrap();
-    let started = app.post(&format!("/runner/v1/jobs/{job}/ack"), token, json!({})).await;
-    assert_eq!(started.status, StatusCode::OK, "{}", started.body);
-    let recording = app.get(&format!("{recordings}/{id}"), &acme.cookie).await;
-    styles.push((started.body["task"]["style"].clone(), recording.body["style"].clone()));
-    sqlx::query("UPDATE browser_sessions SET status = 'cancelled' WHERE id = $1::uuid")
-      .bind(&id)
-      .execute(&app.state.db)
+    assert_eq!(opened.status, StatusCode::CREATED, "{}", opened.body);
+    ids.push(opened.body["id"].as_str().unwrap().to_owned());
+  }
+  assert_eq!(ids[0], ids[1], "the retry is answered with the first session");
+  let open: (i64,) = sqlx::query_as("SELECT count(*) FROM browser_sessions WHERE status = 'queued'")
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  assert_eq!(open.0, 1, "one place of the quota");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn recordings_are_sessions(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  advertise(&app, &acme.runner, 4).await;
+  for path in ["recordings", "recordings/0192a3b4-0000-7000-8000-000000000000"] {
+    let gone = app
+      .get(&format!("/api/v1/orgs/{}/projects/web/{path}", acme.slug), &acme.cookie)
+      .await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND, "{path}: {}", gone.body);
+  }
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
+  let without_url = app
+    .post(
+      &base,
+      &acme.cookie,
+      json!({ "locationId": acme.location, "recorder": true }),
+    )
+    .await;
+  assert_eq!(
+    without_url.status,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "{}",
+    without_url.body
+  );
+  assert_eq!(without_url.body["error"]["field"], "url");
+  let cdp = app
+    .post(
+      &base,
+      &acme.cookie,
+      json!({ "locationId": acme.location, "recorder": true, "kind": "cdp", "url": "https://example.com/" }),
+    )
+    .await;
+  assert_eq!(cdp.status, StatusCode::UNPROCESSABLE_ENTITY, "only a live view records");
+  // Recording is how a check is written: a key that runs sessions but
+  // cannot write checks cannot record.
+  let runs = key(&app, &acme, "runs", &["sessions:run"]).await;
+  let refused = app
+    .post(
+      &base,
+      &runs,
+      json!({ "locationId": acme.location, "recorder": true, "url": "https://example.com/" }),
+    )
+    .await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+
+  // A recording asks its runner for a plain script, the style a new check
+  // starts in, and says so.
+  let created = app
+    .post(
+      &base,
+      &acme.cookie,
+      json!({ "locationId": acme.location, "recorder": true, "url": "https://example.com/" }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  assert_eq!(created.body["recording"]["style"], "script", "{}", created.body);
+  let id = created.body["id"].as_str().unwrap().to_owned();
+  let (_, _, task) = host(&app, &acme.runner, 5).await;
+  assert_eq!(task["type"], "session");
+  assert_eq!(task["recorder"], true);
+  assert_eq!(task["style"], "script");
+  let recording = app.get(&format!("{base}/{id}"), &acme.cookie).await;
+  assert_eq!(recording.body["recording"]["style"], "script");
+  let discarded = app
+    .post(&format!("{base}/{id}/end"), &acme.cookie, json!({ "discard": true }))
+    .await;
+  assert_eq!(discarded.status, StatusCode::OK, "{}", discarded.body);
+  assert_eq!(discarded.body["status"], "cancelled");
+  assert!(
+    discarded.body["recording"]["spec"].is_null(),
+    "a discarded recording keeps nothing"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_older_runner_is_refused_a_session(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  advertise(&app, &acme.runner, 4).await;
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
+  let created = app.post(&base, &acme.cookie, input(&acme, "cdp")).await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let id = created.body["id"].as_str().unwrap();
+  let claimed = app
+    .post(
+      "/runner/v1/claim",
+      &acme.runner,
+      json!({ "capacity": 1, "waitMs": 0, "version": "test", "protocol": 4, "capabilities": {
+        "kinds": ["run", "trial", "explore", "suite", "session"],
+        "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
+        "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process", "plainScripts": true,
+        "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 4, "free": 4 } } } }),
+    )
+    .await;
+  assert_eq!(
+    claimed.status,
+    StatusCode::OK,
+    "an older runner's kinds still read: {}",
+    claimed.body
+  );
+  let offer = &claimed.body["offers"][0];
+  let started = app
+    .post(
+      &format!("/runner/v1/jobs/{}/ack", offer["id"].as_str().unwrap()),
+      offer["token"].as_str().unwrap(),
+      json!({}),
+    )
+    .await;
+  assert_ne!(started.status, StatusCode::OK, "it is not handed the session");
+  let ended = app.get(&format!("{base}/{id}"), &acme.cookie).await;
+  assert_eq!(ended.body["status"], "failed", "{}", ended.body);
+  let error = ended.body["error"].as_str().unwrap();
+  assert!(error.contains("runner protocol 4"), "{error}");
+  assert!(error.contains("Upgrade it"), "{error}");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_agent_asks_for_a_person(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  ferricheck_server::engine::spawn_hub(&app.state);
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  advertise(&app, &acme.runner, 4).await;
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
+  let ci = key(&app, &acme, "agent", &["sessions:run"]).await;
+  let created = app.post(&base, &ci, input(&acme, "mcp")).await;
+  let id = created.body["id"].as_str().unwrap().to_owned();
+  let asked = app
+    .post(
+      &format!("{base}/{id}/human"),
+      &ci,
+      json!({ "instructions": "Sign in with the code sent to the on-call phone" }),
+    )
+    .await;
+  assert_eq!(asked.status, StatusCode::CREATED, "{}", asked.body);
+  assert_eq!(asked.body["answer"], "pending");
+  assert!(
+    asked.body["liveUrl"]
+      .as_str()
+      .unwrap()
+      .ends_with(&format!("/web/sessions/{id}"))
+  );
+  let request = asked.body["id"].as_str().unwrap().to_owned();
+  let shown = app.get(&format!("{base}/{id}"), &acme.cookie).await;
+  assert_eq!(
+    shown.body["humanRequest"]["instructions"],
+    "Sign in with the code sent to the on-call phone"
+  );
+
+  // The agent waits; the owner presses Done.
+  let wait = {
+    let (app_router, path, ci) = (
+      app.router.clone(),
+      format!("{base}/{id}/human/{request}?waitSeconds=10"),
+      ci.clone(),
+    );
+    tokio::spawn(async move {
+      let request = axum::http::Request::builder()
+        .uri(path)
+        .header(header::AUTHORIZATION, format!("Bearer {ci}"))
+        .body(Body::empty())
+        .unwrap();
+      let response = app_router.oneshot(request).await.unwrap();
+      let bytes = http_body_util::BodyExt::collect(response.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+      serde_json::from_slice::<Value>(&bytes).unwrap()
+    })
+  };
+  tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+  let done = app
+    .post(
+      &format!("{base}/{id}/human/{request}/answer"),
+      &acme.cookie,
+      json!({ "answer": "done" }),
+    )
+    .await;
+  assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+  let answered = wait.await.unwrap();
+  assert_eq!(answered["answer"], "done", "{answered}");
+  assert_eq!(answered["answeredBy"], "Salama");
+  let cleared = app.get(&format!("{base}/{id}"), &acme.cookie).await;
+  assert!(cleared.body["humanRequest"].is_null());
+  let again = app
+    .post(
+      &format!("{base}/{id}/human/{request}/answer"),
+      &acme.cookie,
+      json!({ "answer": "gave_up" }),
+    )
+    .await;
+  assert_eq!(again.status, StatusCode::CONFLICT, "answered once");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn webhooks_hear_a_session_end_and_nothing_is_kept_unasked(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  advertise(&app, &acme.runner, 4).await;
+  let channel = app
+    .post(
+      &format!("/api/v1/orgs/{}/channels", acme.slug),
+      &acme.cookie,
+      json!({ "name": "hooks", "config": { "kind": "webhook", "url": "https://hooks.example.com/ferricheck" },
+              "events": ["session.started", "session.ended"] }),
+    )
+    .await;
+  assert_eq!(channel.status, StatusCode::CREATED, "{}", channel.body);
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
+  let created = app
+    .post(
+      &base,
+      &acme.cookie,
+      json!({ "locationId": acme.location, "kind": "cdp", "record": false, "labels": { "ci_run": "7" } }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  assert_eq!(created.body["record"], false);
+  let id = created.body["id"].as_str().unwrap();
+  let (_, _, task) = host(&app, &acme.runner, 5).await;
+  assert!(task.get("replay").is_none(), "nothing is kept: {task}");
+  app.post(&format!("{base}/{id}/end"), &acme.cookie, json!({})).await;
+  sqlx::query("UPDATE browser_sessions SET status = 'finished' WHERE id = $1::uuid")
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+  let fresh = app
+    .post(
+      &base,
+      &acme.cookie,
+      json!({ "locationId": acme.location, "kind": "cdp" }),
+    )
+    .await;
+  let fresh_id = fresh.body["id"].as_str().unwrap();
+  let ended = app
+    .post(&format!("{base}/{fresh_id}/end"), &acme.cookie, json!({}))
+    .await;
+  assert_eq!(ended.body["status"], "cancelled", "{}", ended.body);
+  let sent: Vec<(String, Value)> =
+    sqlx::query_as("SELECT event, payload FROM notifications WHERE event LIKE 'session.%' ORDER BY id")
+      .fetch_all(&pool)
       .await
       .unwrap();
+  let (event, payload) = sent.last().expect("the webhook is told");
+  assert_eq!(event, "session.ended");
+  assert_eq!(payload["data"]["sessionId"], fresh_id);
+  assert_eq!(payload["data"]["endedReason"], "cancelled");
+  assert_eq!(payload["data"]["stoppedBy"], "Salama");
+  for path in ["replay", "console", "network"] {
+    let none = app.get(&format!("{base}/{id}/{path}"), &acme.cookie).await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND, "{path}: {}", none.body);
   }
-  assert_eq!(
-    styles,
-    [(json!("test"), json!("test")), (json!("script"), json!("script"))],
-    "{styles:?}"
-  );
 }

@@ -13,8 +13,8 @@ use ferricheck_core::capture::{CaptureDirective, CaptureMode, CaptureState, Keep
 use ferricheck_core::protocol::{
   Artifact, ArtifactUpload, BrowserBuild, Capabilities, CheckSpec, ClaimRequest, ClaimResponse, EnvVar,
   HeartbeatRequest, HeartbeatResponse, Job, LiveStep, MAX_LABELS, MAX_LIVE_STEPS, Offer, PROTOCOL_VERSION,
-  RegisterRequest, RegisterResponse, Requirements, ResourceSlots, RunReport, Session, Slot, TUNNEL_PROTOCOL, Task,
-  UploadTarget, valid_label,
+  RegisterRequest, RegisterResponse, Requirements, ResourceSlots, RunReport, SESSION_PROTOCOL, Session, Slot,
+  TUNNEL_PROTOCOL, Task, UploadTarget, valid_label,
 };
 use ferricheck_core::session::SessionEnd;
 use ferricheck_core::tunnel::JobTunnel;
@@ -73,6 +73,10 @@ pub fn router() -> Router<AppState> {
     .route(
       "/runner/v1/sessions/{job}/finish",
       post(crate::api::sessions::finish).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
+    )
+    .route(
+      "/runner/v1/sessions/{job}/state",
+      post(crate::api::sessions::saved_state).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
     )
     .route("/runner/v1/jobs/{job}/manifest", get(suite_manifest))
     .route(
@@ -1282,22 +1286,19 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
       };
       (Task::Check { spec: Box::new(spec) }, values)
     },
-    JobKind::Explore => {
-      let payload = row
-        .payload
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("explore without payload"))?;
-      let url = payload["url"]
-        .as_str()
-        .ok_or_else(|| anyhow::anyhow!("explore without url"))?
-        .to_owned();
-      let browser: BrowserName = serde_json::from_value(payload["browser"].clone()).unwrap_or_default();
-      (Task::Explore { url, browser }, Values::default())
-    },
     JobKind::Session => {
       let session = row
         .browser_session_id
         .ok_or_else(|| anyhow::anyhow!("session job without a session"))?;
+      // Sessions are hosted on a served browser with a replay since this
+      // protocol; an older runner would host one without either.
+      if u32::try_from(row.runner_protocol).unwrap_or(0) < SESSION_PROTOCOL {
+        anyhow::bail!(
+          "the runner that took it speaks runner protocol {}, older than the {SESSION_PROTOCOL} a browser session needs. {}",
+          row.runner_protocol,
+          crate::engine::locations::UPGRADE
+        );
+      }
       let task = crate::api::sessions::task(state, session).await?;
       (Task::Session(task), Values::default())
     },
@@ -1454,7 +1455,7 @@ fn capture_for(kind: JobKind, task: &Task, row: &Claimed, attempt: u16) -> Captu
         since_baseline: seconds(row.since_baseline),
       })
     }),
-    Task::Explore { .. } | Task::Session(_) | Task::Suite(_) => None,
+    Task::Session(_) | Task::Suite(_) => None,
   };
   // Held to the organization's data controls as they stand now, tests
   // included: a check saved before they tightened keeps no more than they
@@ -1591,6 +1592,7 @@ struct LeasedJob {
   draft_id: Option<Uuid>,
   retry_of: Option<Uuid>,
   judged_location_id: Option<Uuid>,
+  browser_session_id: Option<Uuid>,
 }
 
 async fn leased_job(state: &AppState, caller: &Caller, job: Uuid) -> ApiResult<LeasedJob> {
@@ -1599,7 +1601,7 @@ async fn leased_job(state: &AppState, caller: &Caller, job: Uuid) -> ApiResult<L
     r#"SELECT j.org_id, j.check_id, j.suite_unit_id,
               (SELECT u.suite_run_id FROM suite_units u WHERE u.id = j.suite_unit_id) AS suite_run_id,
               j.location_id, j.runner_id, j.kind, j.trigger, j.attempt, j.delivery, j.draft_id, j.retry_of,
-              j.judged_location_id
+              j.judged_location_id, j.browser_session_id
        FROM jobs j
        WHERE j.id = $1 AND j.status = 'leased'
          AND ((j.runner_id = $2 AND j.token_hash IS NULL) OR j.token_hash = $3)"#,
@@ -1614,11 +1616,12 @@ async fn leased_job(state: &AppState, caller: &Caller, job: Uuid) -> ApiResult<L
 
 impl LeasedJob {
   /// Where the job's artifact `name` is stored: with its suite run, its
-  /// check, or the job itself.
+  /// session, its check, or the job itself.
   fn artifact_key(&self, job: Uuid, name: &str) -> String {
-    match self.suite_run_id {
-      Some(run) => Storage::suite_artifact_key(self.org_id, run, job, name),
-      None => Storage::artifact_key(self.org_id, self.check_id, job, name),
+    match (self.suite_run_id, self.browser_session_id) {
+      (Some(run), _) => Storage::suite_artifact_key(self.org_id, run, job, name),
+      (None, Some(session)) => Storage::session_artifact_key(self.org_id, session, name),
+      (None, None) => Storage::artifact_key(self.org_id, self.check_id, job, name),
     }
   }
 
@@ -1651,7 +1654,8 @@ async fn artifact_limit(
   org: Uuid,
   content_type: &str,
 ) -> ApiResult<(u64, fn(&str, u64) -> ApiError)> {
-  if !content_type.starts_with("video/") {
+  // A session's replay is its video, held to the same limit.
+  if !content_type.starts_with("video/") && content_type != ferricheck_core::session::REPLAY_CONTENT_TYPE {
     return Ok((MAX_ARTIFACT, |name, _| too_large(name)));
   }
   let limit = crate::api::data::effective(&state.db, org)
@@ -1858,7 +1862,7 @@ async fn report(
         "a suite unit reports how it ended through its outcome endpoint".to_owned(),
       ));
     },
-    JobKind::Trial | JobKind::Explore => {
+    JobKind::Trial => {
       let mut tx = state.db.begin().await?;
       let project = sqlx::query_scalar!(
         r#"UPDATE jobs SET status = 'done', lease_until = NULL, result = $2, payload = payload - $3::text WHERE id = $1

@@ -1,0 +1,392 @@
+//! A session's life on the runner's side: what the runner that claimed it
+//! is to do, how it ended and what it kept, and the storage state it read
+//! out of the browser; and ending sessions the control plane gave up on.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use ferricheck_core::ScriptStyle;
+use ferricheck_core::Viewport;
+use ferricheck_core::protocol::Artifact;
+use ferricheck_core::session::{
+  EVIDENCE_LOG, REPLAY_FRAMES, ReplayLimits, SavedState, SessionEnd, SessionEvidence, SessionOutcome, SessionTask,
+};
+use serde_json::json;
+use uuid::Uuid;
+
+use super::{OPEN, timeline};
+use crate::api::runner::Caller;
+use crate::error::{ApiError, ApiResult};
+use crate::events::publish;
+use crate::notify::channels::WebhookEvent;
+use crate::state::AppState;
+use crate::storage::Storage;
+
+/// The largest spec a runner may report.
+const MAX_SPEC: usize = 512 * 1024;
+/// The least time between two frames a replay keeps, unless input came
+/// between: about two frames a second, measured in `docs/design/sessions.md`.
+pub(crate) const FRAME_INTERVAL_MS: u32 = 500;
+/// The longest a draft's exploration may run.
+const EXPLORE_SECONDS: u32 = 120;
+
+/// The status a session takes when it ends this way.
+const fn status_for(end: SessionEnd) -> &'static str {
+  match end {
+    SessionEnd::Stopped | SessionEnd::TimeLimit | SessionEnd::Idle => "finished",
+    SessionEnd::Cancelled => "cancelled",
+    SessionEnd::Error | SessionEnd::RunnerLost | SessionEnd::NoRunner => "failed",
+  }
+}
+
+/// Ends a session still open, and its job with it, telling the webhooks
+/// subscribed to `session.ended`; `false` when it had already ended. The
+/// caller publishes the change.
+pub(crate) async fn finish_row(
+  tx: &mut sqlx::PgConnection,
+  id: Uuid,
+  end: SessionEnd,
+  error: Option<&str>,
+) -> sqlx::Result<bool> {
+  let ended = sqlx::query!(
+    "UPDATE browser_sessions SET status = $2, ended_reason = $3, error = $4, ended_at = now(),
+            relay_replica = NULL, relay_url = NULL, driver_id = NULL, driver_since = NULL, human_request = NULL,
+            idle_at = NULL, clients = '{}'
+     WHERE id = $1 AND status = ANY($5)
+     RETURNING org_id, project_id, kind, recorder, name, labels, stopped_by",
+    id,
+    status_for(end),
+    end.as_str(),
+    error,
+    &OPEN.map(str::to_owned),
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+  // A leased job the runner no longer finds renewed is one it stops.
+  sqlx::query!(
+    "UPDATE jobs SET status = 'cancelled', lease_until = NULL, platform_error = $2
+     WHERE browser_session_id = $1 AND status IN ('queued', 'offered', 'leased')",
+    id,
+    status_for(end) == "failed",
+  )
+  .execute(&mut *tx)
+  .await?;
+  let Some(row) = ended else {
+    return Ok(false);
+  };
+  timeline(
+    &mut *tx,
+    id,
+    "ended",
+    row.stopped_by.as_deref().map(|name| (None, Some(name))),
+    json!({ "reason": end.as_str(), "error": error }),
+  )
+  .await?;
+  let data = json!({ "sessionId": id, "projectId": row.project_id, "kind": row.kind, "recorder": row.recorder,
+                     "name": row.name, "labels": row.labels, "status": status_for(end),
+                     "endedReason": end.as_str(), "error": error, "stoppedBy": row.stopped_by });
+  crate::notify::emit(&mut *tx, row.org_id, WebhookEvent::SessionEnded, data).await?;
+  Ok(true)
+}
+
+/// Ends sessions the control plane gave up on, telling whoever watches.
+pub(crate) async fn end_all(state: &AppState, ended: &[(Uuid, SessionEnd, &str)]) -> anyhow::Result<()> {
+  for (id, how, error) in ended {
+    let mut tx = state.db.begin().await?;
+    let finished = finish_row(&mut tx, *id, *how, Some(error)).await?;
+    if finished
+      && let Some(session) = sqlx::query!("SELECT org_id, project_id FROM browser_sessions WHERE id = $1", id)
+        .fetch_optional(&mut *tx)
+        .await?
+    {
+      publish(
+        &mut *tx,
+        session.org_id,
+        Some(session.project_id),
+        "session.updated",
+        json!({ "sessionId": id, "status": status_for(*how) }),
+      )
+      .await?;
+    }
+    tx.commit().await?;
+    if finished {
+      crate::api::drafts::session_ended(state, *id, error).await;
+    }
+  }
+  Ok(())
+}
+
+/// What a runner that claimed a session's job is to do. Marks the session
+/// as starting.
+pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTask> {
+  let row = sqlx::query!(
+    r#"UPDATE browser_sessions s SET status = 'starting' WHERE id = $1 AND status IN ('queued', 'starting')
+       RETURNING org_id, project_id, kind, recorder, url, device, viewport, max_seconds, idle_seconds, script_style,
+                 record, browser_file_id,
+                 EXISTS (SELECT 1 FROM check_drafts d WHERE d.session_id = s.id) AS "explore!""#,
+    id,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or_else(|| anyhow::anyhow!("the session has ended"))?;
+  publish(
+    &state.db,
+    row.org_id,
+    Some(row.project_id),
+    "session.updated",
+    json!({ "sessionId": id, "status": "starting" }),
+  )
+  .await?;
+  let device = row.device.as_deref().and_then(crate::api::editor::device);
+  let viewport = row
+    .viewport
+    .and_then(|value| serde_json::from_value::<Viewport>(value).ok())
+    .or_else(|| {
+      device.map(|device| Viewport {
+        width: device.viewport.width,
+        height: device.viewport.height,
+      })
+    });
+  let host = row
+    .url
+    .as_deref()
+    .and_then(|url| url::Url::parse(url).ok())
+    .and_then(|url| url.host_str().map(str::to_owned))
+    .unwrap_or_else(|| "page".to_owned());
+  let limits = crate::api::data::effective(&state.db, row.org_id).await?;
+  let replay = row.record.then(|| ReplayLimits {
+    max_bytes: limits.max_video_bytes(),
+    frame_interval_ms: FRAME_INTERVAL_MS,
+  });
+  let storage_state = match row.browser_file_id {
+    Some(file) => {
+      let sealed = sqlx::query_scalar!(
+        "SELECT ciphertext FROM browser_files WHERE id = $1 AND project_id = $2",
+        file,
+        row.project_id
+      )
+      .fetch_optional(&state.db)
+      .await?
+      .ok_or_else(|| anyhow::anyhow!("the browser file it starts from was deleted"))?;
+      Some(serde_json::from_slice(&state.crypto.open(&sealed)?)?)
+    },
+    None => None,
+  };
+  Ok(SessionTask {
+    session_id: id,
+    kind: row.kind.parse()?,
+    url: row.url,
+    recorder: row.recorder,
+    title: format!("recorded on {host}"),
+    style: if row.script_style == "script" {
+      ScriptStyle::Script
+    } else {
+      ScriptStyle::Test
+    },
+    viewport,
+    user_agent: device
+      .map(|device| device.user_agent.clone())
+      .filter(|agent| !agent.is_empty()),
+    max_seconds: if row.explore {
+      EXPLORE_SECONDS
+    } else {
+      u32::try_from(row.max_seconds).unwrap_or(900)
+    },
+    idle_seconds: u32::try_from(row.idle_seconds).unwrap_or(300),
+    extendable_to: if row.explore {
+      EXPLORE_SECONDS
+    } else {
+      limits.max_session_seconds
+    },
+    replay,
+    storage_state,
+    explore: row.explore,
+  })
+}
+
+/// The session behind a job leased to the caller.
+pub(super) struct Leased {
+  pub org: Uuid,
+  pub project: Uuid,
+  pub session: Uuid,
+  pub kind: ferricheck_core::SessionKind,
+}
+
+pub(super) async fn leased_session(state: &AppState, caller: &Caller, job: Uuid) -> ApiResult<Leased> {
+  let row = sqlx::query!(
+    r#"SELECT j.org_id, j.project_id, j.browser_session_id AS "session_id!",
+              (SELECT s.kind FROM browser_sessions s WHERE s.id = j.browser_session_id) AS kind
+       FROM jobs j
+       WHERE j.id = $1 AND ((j.runner_id = $2 AND j.token_hash IS NULL) OR j.token_hash = $3)
+         AND j.status = 'leased' AND j.kind = 'session' AND j.browser_session_id IS NOT NULL"#,
+    job,
+    caller.runner(),
+    caller.token_hash(),
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::Conflict(
+    "the session's job is not leased to this runner".to_owned(),
+  ))?;
+  Ok(Leased {
+    org: row.org_id,
+    project: row.project_id,
+    session: row.session_id,
+    kind: row.kind.as_deref().unwrap_or_default().parse().unwrap_or_default(),
+  })
+}
+
+/// The evidence the runner reported, keeping only artifacts the store holds
+/// under the session's own prefix, at the size it holds them.
+async fn settle(state: &AppState, org: Uuid, id: Uuid, evidence: Option<SessionEvidence>) -> Option<SessionEvidence> {
+  let mut evidence = evidence?;
+  let prefix = Storage::session_prefix(org, id);
+  let mut kept: Vec<Artifact> = Vec::new();
+  for mut artifact in std::mem::take(&mut evidence.artifacts) {
+    let named = matches!(artifact.name.as_str(), REPLAY_FRAMES | EVIDENCE_LOG);
+    if !named || !artifact.key.starts_with(&prefix) {
+      continue;
+    }
+    if let Ok(size) = state.storage.size(&artifact.key).await {
+      artifact.size = size;
+      kept.push(artifact);
+    }
+  }
+  if !kept.iter().any(|artifact| artifact.name == EVIDENCE_LOG) {
+    return None;
+  }
+  evidence.artifacts = kept;
+  Some(evidence)
+}
+
+/// How the session ended, with a recording's spec, a draft's look at its
+/// page and the replay it kept. Ends the job too.
+pub async fn finish(
+  State(state): State<AppState>,
+  caller: Caller,
+  Path(job): Path<Uuid>,
+  Json(outcome): Json<SessionOutcome>,
+) -> ApiResult<StatusCode> {
+  let leased = leased_session(&state, &caller, job).await?;
+  let id = leased.session;
+  if outcome.spec.as_ref().is_some_and(|spec| spec.len() > MAX_SPEC) {
+    return Err(ApiError::BadRequest("the spec is too large".to_owned()));
+  }
+  let keeps = outcome.end.keeps_spec();
+  let evidence = settle(&state, leased.org, id, outcome.evidence).await;
+  let mut tx = state.db.begin().await?;
+  let ended = finish_row(&mut tx, id, outcome.end, outcome.error.as_deref()).await?;
+  if ended {
+    sqlx::query!(
+      "UPDATE browser_sessions SET spec = $2, actions = $3, evidence = $4 WHERE id = $1",
+      id,
+      outcome.spec.as_deref().filter(|_| keeps),
+      serde_json::Value::Array(if keeps { outcome.actions } else { Vec::new() }),
+      evidence
+        .as_ref()
+        .map(serde_json::to_value)
+        .transpose()
+        .map_err(anyhow::Error::from)?,
+    )
+    .execute(&mut *tx)
+    .await?;
+  }
+  sqlx::query!(
+    "UPDATE jobs SET status = 'done', lease_until = NULL, platform_error = $2 WHERE id = $1",
+    job,
+    status_for(outcome.end) == "failed",
+  )
+  .execute(&mut *tx)
+  .await?;
+  if ended {
+    publish(
+      &mut *tx,
+      leased.org,
+      Some(leased.project),
+      "session.updated",
+      json!({ "sessionId": id, "status": status_for(outcome.end) }),
+    )
+    .await?;
+  }
+  tx.commit().await?;
+  // On a task of its own: the runner's request may go before the draft
+  // has heard, since the job just ended.
+  if ended {
+    let end = outcome.end;
+    tokio::spawn(async move {
+      if let Some(snapshot) = outcome.snapshot {
+        crate::api::drafts::explored(&state, id, snapshot).await;
+      } else {
+        let why = outcome
+          .error
+          .unwrap_or_else(|| format!("the browser session ended ({}) before the page was read", end.as_str()));
+        crate::api::drafts::session_ended(&state, id, &why).await;
+      }
+    });
+  }
+  Ok(StatusCode::NO_CONTENT)
+}
+
+/// The storage state a runner read out of its session's browser for the
+/// request the session holds: saved as the project's browser file the
+/// request named, which the waiting request then answers with.
+pub async fn saved_state(
+  State(state): State<AppState>,
+  caller: Caller,
+  Path(job): Path<Uuid>,
+  Json(saved): Json<SavedState>,
+) -> ApiResult<StatusCode> {
+  let leased = leased_session(&state, &caller, job).await?;
+  let id = leased.session;
+  let request = sqlx::query_scalar!(
+    "SELECT state_request FROM browser_sessions WHERE id = $1 AND state_request->>'id' = $2",
+    id,
+    saved.request.to_string(),
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .flatten()
+  .ok_or_else(|| ApiError::Conflict("nobody is waiting for that state".to_owned()))?;
+  let outcome = match (saved.state, saved.error) {
+    (Some(content), _) => {
+      let name = request["name"].as_str().unwrap_or_default().to_owned();
+      let user = request["userId"].as_str().and_then(|user| user.parse::<Uuid>().ok());
+      let replace = request["replace"].as_bool().unwrap_or(false);
+      let file = crate::api::browser_files::StorageState {
+        org: leased.org,
+        project: leased.project,
+        name: &name,
+        content: &content,
+        by: user,
+        replace,
+      };
+      match crate::api::browser_files::save_storage_state(&state, file).await {
+        Ok(file) => json!({ "request": saved.request, "fileId": file }),
+        Err(error) => json!({ "request": saved.request, "error": error.to_string() }),
+      }
+    },
+    (None, error) => json!({ "request": saved.request,
+                             "error": error.unwrap_or_else(|| "the browser gave no state".to_owned()) }),
+  };
+  publish(
+    &state.db,
+    leased.org,
+    Some(leased.project),
+    "session.updated",
+    json!({ "sessionId": id, "stateSaved": outcome }),
+  )
+  .await?;
+  Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn sessions_end_in_the_status_their_reason_implies() {
+    assert_eq!(status_for(SessionEnd::Idle), "finished");
+    assert_eq!(status_for(SessionEnd::RunnerLost), "failed");
+    assert_eq!(status_for(SessionEnd::Cancelled), "cancelled");
+  }
+}

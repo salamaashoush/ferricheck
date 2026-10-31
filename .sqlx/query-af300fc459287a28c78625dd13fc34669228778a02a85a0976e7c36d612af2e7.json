@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE browser_sessions SET state_request = NULL WHERE id = $1 AND state_request->>'id' = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "af300fc459287a28c78625dd13fc34669228778a02a85a0976e7c36d612af2e7"
+}

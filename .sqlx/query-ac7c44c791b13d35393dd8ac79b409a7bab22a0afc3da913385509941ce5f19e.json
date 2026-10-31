@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE browser_sessions SET max_seconds = $2 WHERE id = $1 AND status = ANY($3) RETURNING max_seconds",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "max_seconds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "max_seconds"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ac7c44c791b13d35393dd8ac79b409a7bab22a0afc3da913385509941ce5f19e"
+}

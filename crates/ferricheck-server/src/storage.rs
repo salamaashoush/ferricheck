@@ -131,6 +131,18 @@ impl Storage {
     format!("orgs/{org}/suites/{run}/")
   }
 
+  /// `orgs/{org}/sessions/{session}/{name}`: a session's replay goes with
+  /// its row, which outlives the session's job.
+  #[must_use]
+  pub fn session_artifact_key(org: Uuid, session: Uuid, name: &str) -> String {
+    format!("orgs/{org}/sessions/{session}/{name}")
+  }
+
+  #[must_use]
+  pub fn session_prefix(org: Uuid, session: Uuid) -> String {
+    format!("orgs/{org}/sessions/{session}/")
+  }
+
   /// A file a suite run shipped, by its content's digest.
   #[must_use]
   pub fn blob_key(org: Uuid, digest: &str) -> String {

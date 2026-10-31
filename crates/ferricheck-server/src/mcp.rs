@@ -104,15 +104,64 @@ pub struct CreateSession {
   /// to reach hosts on the tunnel's network, such as an app behind a
   /// firewall.
   pub tunnel_id: Option<String>,
+  /// Your own key=value labels to find the session by later, such as
+  /// `{"task": "checkout-research"}`.
+  #[serde(default)]
+  pub labels: std::collections::BTreeMap<String, String>,
+  /// One of the project's storage states, from `list_browser_files`, for
+  /// the browser to start signed in.
+  pub browser_file: Option<String>,
+  /// Keep a replay of what the browser showed and logged (default true).
+  pub record: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListSessions {
   /// The project, by slug, from `list_projects`.
   pub project: String,
-  /// Only sessions still open (queued, starting or active).
-  #[serde(default)]
-  pub open: bool,
+  /// `live` (waiting for a runner, starting or live), `ended` or `failed`;
+  /// omit for all.
+  pub status: Option<String>,
+  /// Only sessions carrying this label, `key=value`.
+  pub label: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ConnectSession {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The session's id.
+  pub id: String,
+  /// How long the URL lets a client connect, in seconds (30 to 3600);
+  /// never past the session's own end.
+  pub ttl_seconds: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ExtendSession {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The session's id.
+  pub id: String,
+  /// Seconds to add to its time limit, within the plan's longest session.
+  pub seconds: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RequestHuman {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The session's id.
+  pub id: String,
+  /// What the person is to do, such as "Sign in with the code sent to the
+  /// on-call phone, then press Done".
+  pub instructions: Option<String>,
+  /// A request made earlier that is still pending, to keep waiting for it
+  /// rather than asking again.
+  pub request_id: Option<String>,
+  /// How long to wait for the answer (default 300 seconds, at most 900);
+  /// still pending then, call again with `request_id`.
+  pub timeout_seconds: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -711,6 +760,9 @@ pub struct WaitFor {
 
 const DEFAULT_WAIT_SECONDS: u32 = 30;
 const MAX_TOOL_WAIT_SECONDS: u32 = 120;
+/// How long `request_human` waits for a person by default, and at most.
+const DEFAULT_HUMAN_WAIT_SECONDS: u32 = 300;
+const MAX_HUMAN_WAIT_SECONDS: u32 = 900;
 
 /// Long text a run carries inline (a page snapshot, executor output) is cut
 /// to this many characters; the run's own URL has the rest.
@@ -1003,6 +1055,26 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/end",
   ),
   (
+    "get_session",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}",
+  ),
+  (
+    "connect_session",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/connect",
+  ),
+  (
+    "extend_session",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/extend",
+  ),
+  (
+    "request_human",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/human",
+  ),
+  (
     "list_visual_changes",
     Method::GET,
     "/api/v1/orgs/{org}/projects/{project}/visual/comparisons",
@@ -1261,6 +1333,17 @@ impl Mcp {
     let budget = timeout_seconds
       .unwrap_or(DEFAULT_WAIT_SECONDS)
       .clamp(1, MAX_TOOL_WAIT_SECONDS);
+    self.wait_for(parts, path, budget, settled).await
+  }
+
+  /// [`Self::wait`] for up to `budget` seconds.
+  async fn wait_for(
+    &self,
+    parts: &http::request::Parts,
+    path: &str,
+    budget: u32,
+    settled: impl Fn(&Value) -> bool,
+  ) -> Result<Value, Failure> {
     let deadline = Instant::now() + Duration::from_secs(u64::from(budget));
     loop {
       let left = deadline.saturating_duration_since(Instant::now()).as_secs();
@@ -2391,7 +2474,8 @@ impl Mcp {
         let base = self.in_project(&parts, &p.project).await?;
         let body = json!({ "kind": p.kind, "locationId": p.location_id, "url": p.url,
                            "name": p.name, "idleSeconds": p.idle_seconds, "maxSeconds": p.max_seconds,
-                           "tunnelId": p.tunnel_id });
+                           "tunnelId": p.tunnel_id, "labels": p.labels, "browserFile": p.browser_file,
+                           "record": p.record });
         let created = self
           .call(&parts, Method::POST, &format!("{base}/sessions"), Some(body))
           .await?;
@@ -2425,9 +2509,18 @@ impl Mcp {
     plain(
       async {
         let base = self.in_project(&parts, &p.project).await?;
-        let open = if p.open { "?open=true" } else { "" };
+        let query = {
+          let mut query = url::form_urlencoded::Serializer::new(String::new());
+          if let Some(status) = &p.status {
+            query.append_pair("status", status);
+          }
+          if let Some(label) = &p.label {
+            query.append_pair("label", label);
+          }
+          query.finish()
+        };
         let page = self
-          .call(&parts, Method::GET, &format!("{base}/sessions{open}"), None)
+          .call(&parts, Method::GET, &format!("{base}/sessions?{query}"), None)
           .await?;
         Ok(items(page["items"].clone()))
       }
@@ -2454,6 +2547,129 @@ impl Mcp {
             Method::POST,
             &format!("{base}/sessions/{}/end", p.id),
             Some(json!({})),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "A browser session: its status (`queued`, `starting`, `live`, `ended`, `cancelled`, `failed`, `no_runner`), who is connected and who holds control of its live view, when it ends by itself (`endsAt`), and once ended, why and what its replay kept.",
+    output_schema = output("BrowserSession"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn get_session(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(&parts, Method::GET, &format!("{base}/sessions/{}", p.id), None)
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "A fresh connect URL for a `cdp` or `mcp` session, when the one create_session returned has expired: its endpoint with a token good for this session alone until `expiresAt`, never past the session's end.",
+    output_schema = output("ConnectUrl"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn connect_session(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ConnectSession>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/sessions/{}/connect", p.id),
+            Some(json!({ "ttlSeconds": p.ttl_seconds })),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Move a browser session's time limit later by `seconds`, within the plan's longest session; refused past it with how much is left.",
+    output_schema = output("BrowserSession"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn extend_session(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ExtendSession>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/sessions/{}/extend", p.id),
+            Some(json!({ "seconds": p.seconds })),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Ask a person to do something in a browser session you cannot, such as a sign-in with a one-time code or a CAPTCHA, and wait for them. The instructions show on the session's page in the web app (`liveUrl`, give it to the person) with Done and Give up. Answers `done`, `gave_up`, `ended` (the session ended first) or, past `timeout_seconds`, `pending`: call again with `request_id` to keep waiting.",
+    output_schema = output("PersonRequest"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+  )]
+  async fn request_human(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<RequestHuman>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let request = match (&p.request_id, &p.instructions) {
+          (Some(request), _) => request.clone(),
+          (None, Some(instructions)) => {
+            let asked = self
+              .call(
+                &parts,
+                Method::POST,
+                &format!("{base}/sessions/{}/human", p.id),
+                Some(json!({ "instructions": instructions })),
+              )
+              .await?;
+            asked["id"].as_str().unwrap_or_default().to_owned()
+          },
+          (None, None) => {
+            return Err(Failure::new(
+              "invalid",
+              "say what the person is to do in `instructions`, or name a pending `request_id`",
+            ));
+          },
+        };
+        let budget = p
+          .timeout_seconds
+          .unwrap_or(DEFAULT_HUMAN_WAIT_SECONDS)
+          .clamp(1, MAX_HUMAN_WAIT_SECONDS);
+        self
+          .wait_for(
+            &parts,
+            &format!("{base}/sessions/{}/human/{request}", p.id),
+            budget,
+            |answer| answer["answer"] != "pending",
           )
           .await
       }
@@ -2974,6 +3190,14 @@ mod tests {
     assert!(tool_allowed("list_sessions", agent));
     assert!(!tool_allowed("create_session", Scopes::of(&[Scope::ChecksWrite])));
     assert!(tool_allowed("list_sessions", Scopes::of(&[Scope::ChecksRead])));
+    for drives in ["connect_session", "extend_session", "request_human"] {
+      assert!(tool_allowed(drives, agent), "{drives}");
+      assert!(
+        !tool_allowed(drives, Scopes::of(&[Scope::ChecksRead])),
+        "{drives} drives the browser"
+      );
+    }
+    assert!(tool_allowed("get_session", Scopes::of(&[Scope::ChecksRead])));
   }
 
   /// An agent debugging a failed check reads its tunnel with the scope it

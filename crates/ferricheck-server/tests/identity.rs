@@ -1659,8 +1659,8 @@ async fn opened_by_owner(app: &TestApp, owner: &str, base: &str, project: &str, 
     &created_id(
       app,
       owner,
-      &format!("{base}/projects/{project}/recordings"),
-      json!({ "locationId": location, "url": "https://example.com" }),
+      &format!("{base}/projects/{project}/sessions"),
+      json!({ "locationId": location, "url": "https://example.com", "recorder": true }),
     )
     .await,
   );
@@ -1886,19 +1886,20 @@ const ROWS: &[Row] = &[
     "/projects/{project}/drafts/{draft}/retry",
     None,
   ),
+  // A recording is ended by whoever may write checks.
   (
     Some("checks.edit"),
     "POST",
-    "/projects/{project}/recordings/{id}/stop",
-    "/projects/{project}/recordings/{recording}/stop",
+    "/projects/{project}/sessions/{id}/end",
+    "/projects/{project}/sessions/{recording}/end",
     None,
   ),
   (
     Some("checks.edit"),
     "POST",
-    "/projects/{project}/recordings/{id}/cancel",
-    "/projects/{project}/recordings/{recording}/cancel",
-    None,
+    "/projects/{project}/sessions/{id}/end",
+    "/projects/{project}/sessions/{recording}/end",
+    Some(r#"{"discard": true}"#),
   ),
   (
     Some("checks.run"),
@@ -2019,6 +2020,55 @@ const ROWS: &[Row] = &[
     "/projects/{project}/sessions/{id}/keepalive",
     "/projects/{project}/sessions/{session}/keepalive",
     None,
+  ),
+  (
+    Some("sessions.run"),
+    "POST",
+    "/projects/{project}/sessions/{id}/extend",
+    "/projects/{project}/sessions/{session}/extend",
+    Some(r#"{"seconds": 60}"#),
+  ),
+  (
+    Some("sessions.run"),
+    "POST",
+    "/projects/{project}/sessions/{id}/control",
+    "/projects/{project}/sessions/{session}/control",
+    None,
+  ),
+  (
+    Some("sessions.run"),
+    "DELETE",
+    "/projects/{project}/sessions/{id}/control",
+    "/projects/{project}/sessions/{session}/control",
+    None,
+  ),
+  (
+    Some("values.edit"),
+    "POST",
+    "/projects/{project}/sessions/{id}/state",
+    "/projects/{project}/sessions/{session}/state",
+    Some(r#"{"name": "signed-in"}"#),
+  ),
+  (
+    Some("sessions.run"),
+    "POST",
+    "/projects/{project}/sessions/{id}/human",
+    "/projects/{project}/sessions/{session}/human",
+    Some(r#"{"instructions": "Sign in with the code"}"#),
+  ),
+  (
+    Some("sessions.run"),
+    "POST",
+    "/projects/{project}/sessions/{id}/human/{request}/answer",
+    "/projects/{project}/sessions/{session}/human/0192a3b4-0000-7000-8000-000000000000/answer",
+    Some(r#"{"answer": "done"}"#),
+  ),
+  (
+    Some("sessions.run"),
+    "POST",
+    "/projects/{project}/sessions/end",
+    "/projects/{project}/sessions/end",
+    Some(r#"{"labels": {"ci_run": "1234"}}"#),
   ),
   (
     Some("sessions.run"),
@@ -2356,7 +2406,7 @@ fn fill(text: &str, fx: &Fixture, opened: &Opened) -> String {
 /// Routes no row above takes, and the row that shows the same check: they
 /// differ only in a body this test cannot send as JSON or in creating the
 /// session or recording the rows then act on.
-const ALSO: [(&str, &str, &str); 6] = [
+const ALSO: [(&str, &str, &str); 5] = [
   ("POST", "/blobs", "/blobs/missing"),
   // Revoking a key and dropping an agent ask for the right making a key
   // does, and each works once, so the key row shows them.
@@ -2374,11 +2424,6 @@ const ALSO: [(&str, &str, &str); 6] = [
     "POST",
     "/projects/{project}/sessions",
     "/projects/{project}/sessions/{id}/end",
-  ),
-  (
-    "POST",
-    "/projects/{project}/recordings",
-    "/projects/{project}/recordings/{id}/stop",
   ),
   (
     "POST",
@@ -2418,7 +2463,7 @@ async fn another_projects_object_is_not_found_under_this_one(pool: PgPool) {
     "tunnels/{tunnel}",
     "jobs/{job}",
     "sessions/{session}",
-    "recordings/{recording}",
+    "sessions/{recording}",
     "suite-runs/{suite_run}",
     "visual/comparisons/{comparison}",
     "maintenance/{window}",
@@ -2629,8 +2674,8 @@ async fn open(app: &TestApp, fx: &Fixture, subject: &str, can: &[String]) -> Ope
       &mut opened.session,
     ),
     (
-      "/recordings",
-      json!({ "locationId": fx.location, "url": "https://example.com" }),
+      "/sessions",
+      json!({ "locationId": fx.location, "url": "https://example.com", "recorder": true }),
       "checks.edit",
       &mut opened.recording,
     ),

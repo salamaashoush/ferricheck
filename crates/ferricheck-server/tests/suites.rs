@@ -148,7 +148,7 @@ fn run_body(manifest: &str, listing: &str, extra: &Value) -> Value {
 
 fn capabilities() -> Value {
   json!({
-    "kinds": ["run", "trial", "explore", "recording", "suite"],
+    "kinds": ["run", "trial", "recording", "suite"],
     "browsers": [{ "name": "chromium", "version": "1.0" }],
     "browsersProbed": true,
     "os": "linux",

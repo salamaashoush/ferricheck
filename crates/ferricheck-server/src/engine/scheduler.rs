@@ -285,8 +285,25 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
   .await?;
   sessions.extend(overdue.into_iter().map(|id| (id, SessionEnd::Error, OVERDUE_SESSION)));
   crate::api::sessions::end_all(state, &sessions).await?;
+  fail_stranded_drafts(state).await
+}
+
+/// A draft whose session ended without a word to it (the request saying
+/// how went with its replica) stops waiting.
+async fn fail_stranded_drafts(state: &AppState) -> anyhow::Result<()> {
+  let stranded = sqlx::query_scalar!(
+    "SELECT d.id FROM check_drafts d JOIN browser_sessions s ON s.id = d.session_id
+     WHERE d.status = 'exploring' AND s.ended_at < now() - interval '1 minute'"
+  )
+  .fetch_all(&state.db)
+  .await?;
+  for draft in stranded {
+    crate::api::drafts::fail(state, draft, STRANDED_DRAFT).await?;
+  }
   Ok(())
 }
+
+const STRANDED_DRAFT: &str = "could not explore the page: its browser session ended before it was read";
 
 /// How long a test or draft step waits for a runner before it is called off.
 const TRIAL_WAIT: Duration = Duration::from_secs(120);

@@ -573,9 +573,9 @@ async fn checks_sessions_and_runs_name_only_their_project_s_tunnels(pool: PgPool
   assert_eq!(refused.body["error"]["field"], "tunnelId");
   let recording = app
     .post(
-      &format!("/api/v1/orgs/{}/projects/web/recordings", acme.slug),
+      &sessions,
       &acme.cookie,
-      json!({ "locationId": location, "url": "https://intranet.example.com/",
+      json!({ "locationId": location, "url": "https://intranet.example.com/", "recorder": true,
               "tunnelId": elsewhere }),
     )
     .await;

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT data->>'instructions' AS \"instructions!\" FROM browser_session_events\n       WHERE session_id = $1 AND kind = 'person_asked' AND data->>'request' = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "instructions!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "748576fe07c5fe5fdc607c55f781aaf11c72233c2318916538e53d56f205750a"
+}

@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM browser_sessions\n     WHERE project_id = $1 AND status = ANY($2) AND labels @> $3\n       AND (($4::uuid IS NOT NULL AND created_by = $4) OR ($5::uuid IS NOT NULL AND api_key_id = $5))\n     ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray",
+        "Jsonb",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ddc6209f96cbfc89bdd9199c3ba720bf062ba9d7a206d3dc092929ad7d3f1788"
+}

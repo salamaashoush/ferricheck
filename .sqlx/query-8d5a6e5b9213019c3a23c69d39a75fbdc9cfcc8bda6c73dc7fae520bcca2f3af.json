@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE browser_sessions SET stopped_by = coalesce(stopped_by, $2) WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8d5a6e5b9213019c3a23c69d39a75fbdc9cfcc8bda6c73dc7fae520bcca2f3af"
+}

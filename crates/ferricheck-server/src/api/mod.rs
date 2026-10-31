@@ -39,7 +39,6 @@ pub mod orgs;
 pub mod owner;
 pub mod ping;
 pub mod projects;
-pub mod recordings;
 pub mod reports;
 pub mod runner;
 pub mod runs;
@@ -93,13 +92,14 @@ use crate::state::AppState;
     projects::ObjectKind,
     ferricheck_core::recording::RecorderCommand,
     ferricheck_core::recording::RecorderUpdate,
+    sessions::SessionFilter,
   )),
   tags(
     (name = "auth"), (name = "organizations"), (name = "projects"), (name = "checks"), (name = "runs"),
     (name = "incidents"), (name = "alerting"), (name = "reports"), (name = "maintenance"), (name = "secrets"), (name = "variables"),
     (name = "browser-files"),
     (name = "environments"), (name = "locations"),
-    (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "drafts"), (name = "recordings"), (name = "sessions"), (name = "tunnels"), (name = "suites"), (name = "visual"), (name = "audit"),
+    (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "drafts"), (name = "sessions"), (name = "tunnels"), (name = "suites"), (name = "visual"), (name = "audit"),
     (name = "sso"), (name = "scim")
   )
 )]
@@ -132,9 +132,7 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
 /// The documented routes that stay open as long as their client: live
 /// views, CDP sockets and MCP streams.
 fn socket_router() -> OpenApiRouter<AppState> {
-  recordings::sockets()
-    .merge(sessions::sockets())
-    .merge(sessions::endpoints())
+  sessions::sockets().merge(sessions::endpoints())
 }
 
 /// The documented routes that answer a request and are done, as opposed to
@@ -179,7 +177,6 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(agents::router())
     .merge(status_pages::router())
     .merge(drafts::router())
-    .merge(recordings::router())
     .merge(sessions::router())
     .merge(tunnels::router())
     .merge(editor::router())

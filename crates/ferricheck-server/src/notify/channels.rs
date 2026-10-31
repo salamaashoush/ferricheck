@@ -672,6 +672,12 @@ pub enum WebhookEvent {
   RunRecovered,
   #[serde(rename = "deploy.completed")]
   DeployCompleted,
+  /// A browser session's browser started.
+  #[serde(rename = "session.started")]
+  SessionStarted,
+  /// A browser session ended, with why.
+  #[serde(rename = "session.ended")]
+  SessionEnded,
   /// Every audit log entry: the audit stream.
   #[serde(rename = "audit.recorded")]
   AuditRecorded,
@@ -690,6 +696,8 @@ impl WebhookEvent {
       Self::RunFailed => "run.failed",
       Self::RunRecovered => "run.recovered",
       Self::DeployCompleted => "deploy.completed",
+      Self::SessionStarted => "session.started",
+      Self::SessionEnded => "session.ended",
       Self::AuditRecorded => "audit.recorded",
     }
   }

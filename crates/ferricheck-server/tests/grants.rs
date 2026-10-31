@@ -177,7 +177,7 @@ impl Place {
 
 fn capabilities() -> Value {
   json!({
-    "kinds": ["run", "trial", "explore", "session", "suite"],
+    "kinds": ["run", "trial", "session", "suite"],
     "browsers": [{ "name": "chromium", "version": "1.0" }],
     "browsersProbed": true,
     "os": "linux",

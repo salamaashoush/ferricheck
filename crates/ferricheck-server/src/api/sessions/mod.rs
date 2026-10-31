@@ -2,10 +2,11 @@
 //! organization's locations for someone elsewhere to drive. A session is a
 //! job of kind `session` that a runner claims; the runner opens the browser
 //! and connects back with a socket of its own, which every client of the
-//! session meets on the replica holding it (see `crate::relay`):
+//! session meets on the replica holding it (`live`, `crate::relay`):
 //!
-//! - the live view (`.../socket`): screencast frames down, input up, and
-//!   for a recording, the steps ferridriver's recorder writes;
+//! - the live view (`.../socket`): screencast frames down, input up from
+//!   the one person in control, and for a recording, the steps
+//!   ferridriver's recorder writes;
 //! - a `cdp` session's `DevTools` endpoint (`.../cdp`), a WebSocket relayed
 //!   message for message to the runner's `ferridriver browser serve`;
 //! - an `mcp` session's MCP endpoint (`.../mcp`), each request relayed to
@@ -14,115 +15,80 @@
 //! A session is refused (429) rather than queued when the organization has
 //! as many open as its plan allows or no runner at the location can take it
 //! within a few seconds. The runner ends it when it is released, goes
-//! unused for its idle timeout, or reaches its hard limit.
+//! unused for its idle timeout, or reaches its hard limit, and keeps a
+//! replay of it unless told not to (`evidence`). A recording is a session
+//! with the recorder on; an AI draft explores through a session of its own.
 
-use std::time::Duration;
+mod evidence;
+mod live;
+mod runner;
 
-use axum::body::Body;
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{FromRequestParts, Path, Query, RawPathParams, Request, State};
-use axum::http::request::Parts;
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse as _, Response};
-use axum::{Json, Router};
-use bytes::Bytes;
+use std::collections::BTreeMap;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::mux::{Chunk, Control, DataKind, HttpRequestHead, Incoming, StreamReceiver};
-use ferricheck_core::recording::{RecorderCommand, RecorderUpdate, RunnerEvent};
-use ferricheck_core::session::{
-  Binary, MAX_STREAM_MESSAGE, MCP_REQUEST_HEADERS, MCP_RESPONSE_HEADERS, SessionEnd, SessionOutcome, SessionTask,
-  decode_binary,
-};
 use ferricheck_core::{ProjectRole, ScriptStyle, SessionKind, Viewport};
-use futures::{SinkExt as _, StreamExt as _};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio_tungstenite::tungstenite::Message as Upstream;
-use tokio_tungstenite::tungstenite::protocol::CloseFrame as UpstreamClose;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::access::ProjectAction;
 use crate::api::audit;
-use crate::api::runner::Caller;
-use crate::api::types::Page;
 use crate::api::wait::{self, Wait};
-use crate::auth::{Actor, AgentAudience, ProjectAccess};
-use crate::crypto::{Crypto, hash_token, new_token};
+use crate::auth::{Actor, ProjectAccess};
+use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{publish, wake_location};
-use crate::relay::{RELAY_TOKEN_HEADER, Session as Held};
 use crate::state::AppState;
 
-/// How often an idle socket is pinged, inside the idle limits of the load
-/// balancers between it and its peer.
-const PING: Duration = Duration::from_secs(20);
-/// The largest spec a runner may report.
-const MAX_SPEC: usize = 512 * 1024;
+pub use live::{EndpointCaller, endpoints, sockets, streams};
+pub(crate) use runner::{end_all, finish, finish_row, saved_state, task};
+
 pub(crate) const OPEN: [&str; 3] = ["queued", "starting", "active"];
-/// The largest message a viewer's socket takes: a command, with room for
-/// pasted text.
-const MAX_COMMAND: usize = 64 * 1024;
 /// How long a request for a session waits for a runner with room before it
 /// is refused: long enough for a runner finishing a job to say so.
-const ADMISSION_WAIT: Duration = Duration::from_secs(5);
-const ADMISSION_POLL: Duration = Duration::from_millis(250);
+const ADMISSION_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+const ADMISSION_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 /// A runner must start a session this soon after it was asked for, or the
 /// session ends unstarted rather than waiting in the queue.
 const START_DEADLINE_SECONDS: f64 = 30.0;
-/// How long a client of a session that has not started yet waits for it.
-const READY_WAIT: Duration = Duration::from_mins(1);
-/// The longest an MCP request waits for the server's answer to begin.
-const MCP_ANSWER: Duration = Duration::from_mins(2);
-const MAX_MCP_BODY: usize = 4 * 1024 * 1024;
+const START_DEADLINE_MS: i64 = 30_000;
 /// A connect URL's life when the caller names none, and the longest it may
 /// ask for; never beyond the session's own end.
 const CONNECT_TTL: u32 = 3600;
 const MIN_CONNECT_TTL: u32 = 30;
 pub const CONNECT_TOKEN_PREFIX: &str = "fcb";
+/// The shortest hard limit a session may ask for.
+const MIN_SESSION_SECONDS: u32 = 10;
+const MIN_IDLE_SECONDS: u32 = 10;
+const MAX_LABELS: usize = 16;
+const MAX_LABEL_VALUE: usize = 256;
+/// How long saving a session's storage state waits for its runner.
+const SAVE_STATE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+const MAX_INSTRUCTIONS: usize = 2000;
 
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(list, create))
+    .routes(routes!(end_labelled))
     .routes(routes!(get_session))
     .routes(routes!(end))
     .routes(routes!(keepalive))
+    .routes(routes!(extend))
     .routes(routes!(connect))
+    .routes(routes!(take_control, release_control))
+    .routes(routes!(save_state))
+    .routes(routes!(ask_for_a_person))
+    .routes(routes!(person_asked))
+    .routes(routes!(answer_person))
+    .merge(evidence::router())
 }
 
-/// The live view, kept out of the request timeout and compression the other
-/// API routes go through.
-pub fn sockets() -> OpenApiRouter<AppState> {
-  OpenApiRouter::new().routes(routes!(socket))
-}
-
-/// The endpoints clients drive the browser through, which also take a
-/// connect URL's token and an MCP client's access token. Outside the
-/// request timeout: a CDP socket or an MCP event stream lasts as long as
-/// its client.
-pub fn endpoints() -> OpenApiRouter<AppState> {
-  OpenApiRouter::new()
-    .routes(routes!(cdp))
-    .routes(routes!(mcp_post, mcp_get, mcp_delete))
-    .layer(axum::middleware::from_fn(mark_agent_audience))
-}
-
-async fn mark_agent_audience(mut request: Request, next: axum::middleware::Next) -> Response {
-  request.extensions_mut().insert(AgentAudience);
-  next.run(request).await
-}
-
-/// The runner's socket and the ones replicas open to each other.
-pub fn streams() -> Router<AppState> {
-  Router::new()
-    .route("/runner/v1/sessions/{job}/socket", axum::routing::get(runner_socket))
-    .route("/internal/v1/sessions/{id}/socket", axum::routing::get(internal_socket))
-    .route("/internal/v1/sessions/{id}/cdp", axum::routing::get(internal_cdp))
-    .route("/internal/v1/sessions/{id}/mcp", axum::routing::any(internal_mcp))
-}
-
-// ── the API ──
+// ── the model ──
 
 /// Who started a session and with what.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -133,7 +99,7 @@ pub struct StartedBy {
   pub user_name: Option<String>,
   pub api_key_id: Option<Uuid>,
   pub api_key_name: Option<String>,
-  /// `session` (the web app), `api_key` or `mcp`.
+  /// `session` (the web app), `api_key`, `mcp` or `draft`.
   pub via: String,
   /// The MCP client's name, or the client's user agent.
   pub client: Option<String>,
@@ -150,6 +116,134 @@ pub struct ConnectUrl {
   pub expires_at: DateTime<Utc>,
 }
 
+/// What a session looks like to the people and tools around it, one word
+/// for every screen: waiting for a runner (`queued`), `starting`, `live`,
+/// `ended` (by someone, idle or at its limit), `cancelled` before it
+/// started, `failed` (the browser or its runner broke) or `no_runner` (no
+/// runner at its location took it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionStatus {
+  Queued,
+  Starting,
+  Live,
+  Ended,
+  Cancelled,
+  Failed,
+  NoRunner,
+}
+
+impl SessionStatus {
+  fn of(status: &str, reason: Option<&str>) -> Self {
+    match (status, reason) {
+      ("queued", _) => Self::Queued,
+      ("starting", _) => Self::Starting,
+      ("active", _) => Self::Live,
+      ("finished", _) => Self::Ended,
+      ("cancelled", _) => Self::Cancelled,
+      (_, Some("no_runner")) => Self::NoRunner,
+      _ => Self::Failed,
+    }
+  }
+
+  const fn open(self) -> bool {
+    matches!(self, Self::Queued | Self::Starting | Self::Live)
+  }
+
+  const fn as_str(self) -> &'static str {
+    match self {
+      Self::Queued => "queued",
+      Self::Starting => "starting",
+      Self::Live => "live",
+      Self::Ended => "ended",
+      Self::Cancelled => "cancelled",
+      Self::Failed => "failed",
+      Self::NoRunner => "no_runner",
+    }
+  }
+}
+
+/// What a caller may do with a session now, by the rules its routes
+/// enforce: `drive` (take control of the live view, connect a client),
+/// `take_over` (take control from whoever holds it, a project admin's),
+/// `end`, `connect` (mint a connect URL for its CDP or MCP endpoint) and
+/// `save_state` (save its storage state as a browser file).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionAction {
+  Drive,
+  TakeOver,
+  End,
+  Connect,
+  SaveState,
+}
+
+/// The one person whose input the live view takes.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Driver {
+  pub user_id: Uuid,
+  pub name: String,
+  pub since: DateTime<Utc>,
+}
+
+/// Who is connected to a session now, as the replica holding it counts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Clients {
+  /// Live views open.
+  #[serde(default)]
+  pub viewers: u32,
+  #[serde(default)]
+  pub cdp: u32,
+  #[serde(default)]
+  pub mcp: u32,
+}
+
+/// An agent asked for a person to do something in the browser, such as a
+/// sign-in with a one-time code.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HumanRequest {
+  pub id: Uuid,
+  pub instructions: String,
+  pub requested_at: DateTime<Utc>,
+  pub requested_by: Option<String>,
+}
+
+/// What a session's replay holds, once it ended.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaySummary {
+  pub frames: u32,
+  pub pages: u32,
+  pub console: u32,
+  pub requests: u32,
+  /// Frames stopped at the plan's size limit before it ended.
+  pub truncated: bool,
+  pub duration_ms: u64,
+}
+
+/// What a recording wrote, once it ended.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingOutput {
+  pub spec: Option<String>,
+  /// How `spec` is written, the style a check made from it takes.
+  pub style: ScriptStyle,
+  /// ferridriver's recorded actions.
+  #[schema(value_type = Vec<Object>)]
+  pub actions: serde_json::Value,
+}
+
+/// The AI draft a session explored for.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftRef {
+  pub id: Uuid,
+  pub goal: String,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserSession {
@@ -157,6 +251,7 @@ pub struct BrowserSession {
   pub project_id: Uuid,
   pub project_slug: String,
   pub location_id: Uuid,
+  pub location_name: String,
   /// The project's tunnel the browser's connections leave through.
   pub tunnel: Option<crate::api::tunnels::TunnelRef>,
   /// What the session offers: `ferridriver` (the live view, and the
@@ -169,12 +264,13 @@ pub struct BrowserSession {
   pub url: Option<String>,
   pub device: Option<String>,
   pub viewport: Option<Viewport>,
-  /// `queued`, `starting`, `active`, `finished`, `failed`, `cancelled`.
-  pub status: String,
+  pub status: SessionStatus,
   /// Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,
   /// `runner_lost` or `no_runner`.
   pub ended_reason: Option<String>,
   pub error: Option<String>,
+  /// Who ended it, for one that was ended.
+  pub stopped_by: Option<String>,
   /// The hard limit, from when it started.
   pub max_seconds: i32,
   /// How long it may go unused: no client connected, nothing sent to it.
@@ -187,19 +283,41 @@ pub struct BrowserSession {
   pub ended_at: Option<DateTime<Utc>>,
   /// When someone last asked to keep it alive.
   pub touched_at: Option<DateTime<Utc>>,
+  /// From its start to its end, or to now while it is live.
+  pub duration_seconds: Option<i64>,
+  /// While it is live, when it ends by itself: the earlier of its time
+  /// limit and its idle deadline.
+  pub ends_at: Option<DateTime<Utc>>,
+  /// While it is live, when it ends idle unless something happens; none
+  /// while a client keeps it busy.
+  pub idle_at: Option<DateTime<Utc>>,
+  /// The caller's own key=value pairs.
+  pub labels: BTreeMap<String, String>,
+  /// It keeps a replay.
+  pub record: bool,
+  /// The storage state it started from.
+  pub browser_file: Option<String>,
+  pub driver: Option<Driver>,
+  pub clients: Clients,
+  /// An agent is waiting for a person to do something in it.
+  pub human_request: Option<HumanRequest>,
+  /// What its replay holds, once it ended and kept one.
+  pub replay: Option<ReplaySummary>,
+  /// What it recorded, for a recording.
+  pub recording: Option<RecordingOutput>,
+  /// The AI draft it explored for.
+  pub draft: Option<DraftRef>,
   /// A connect URL minted with this answer, when a `cdp` or `mcp` session
   /// is created.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub connect: Option<ConnectUrl>,
-  /// The caller may drive and end it: whoever started it, or an admin of
-  /// its project, holding the right to run sessions there.
-  pub drivable: bool,
+  /// What the caller may do with it now.
+  pub can: Vec<SessionAction>,
 }
 
 impl BrowserSession {
-  fn for_caller(mut self, access: &ProjectAccess) -> Self {
-    self.drivable = access.allow(action(self.recorder)).is_ok() && may_drive(access, &self);
-    self
+  fn may(&self, action: SessionAction) -> bool {
+    self.can.contains(&action)
   }
 }
 
@@ -208,6 +326,7 @@ struct Row {
   project_id: Uuid,
   project_slug: String,
   location_id: Uuid,
+  location_name: String,
   tunnel_id: Option<Uuid>,
   tunnel_name: Option<String>,
   tunnel_ephemeral: Option<bool>,
@@ -220,6 +339,7 @@ struct Row {
   status: String,
   ended_reason: Option<String>,
   error: Option<String>,
+  stopped_by: Option<String>,
   max_seconds: i32,
   idle_seconds: i32,
   stop_requested_at: Option<DateTime<Utc>>,
@@ -233,63 +353,178 @@ struct Row {
   started_at: Option<DateTime<Utc>>,
   ended_at: Option<DateTime<Utc>>,
   touched_at: Option<DateTime<Utc>>,
+  idle_at: Option<DateTime<Utc>>,
+  labels: serde_json::Value,
+  record: bool,
+  browser_file_name: Option<String>,
+  driver_id: Option<Uuid>,
+  driver_name: Option<String>,
+  driver_since: Option<DateTime<Utc>>,
+  clients: serde_json::Value,
+  human_request: Option<serde_json::Value>,
+  evidence: Option<serde_json::Value>,
+  spec: Option<String>,
+  actions: serde_json::Value,
+  script_style: String,
+  draft_id: Option<Uuid>,
+  draft_goal: Option<String>,
 }
 
-impl From<Row> for BrowserSession {
-  fn from(row: Row) -> Self {
-    Self {
-      id: row.id,
-      project_id: row.project_id,
-      project_slug: row.project_slug,
-      location_id: row.location_id,
-      tunnel: row
+/// What a replay kept, from the evidence the row holds.
+fn replay_of(evidence: Option<serde_json::Value>) -> Option<ReplaySummary> {
+  let evidence: ferricheck_core::session::SessionEvidence = serde_json::from_value(evidence?).ok()?;
+  (!evidence.artifacts.is_empty()).then_some(ReplaySummary {
+    frames: evidence.frames,
+    pages: evidence.pages,
+    console: evidence.console,
+    requests: evidence.requests,
+    truncated: evidence.truncated,
+    duration_ms: evidence.duration_ms,
+  })
+}
+
+impl Row {
+  fn into_session(self, access: &ProjectAccess) -> BrowserSession {
+    let status = SessionStatus::of(&self.status, self.ended_reason.as_deref());
+    let now = Utc::now();
+    let live = status == SessionStatus::Live;
+    let limit_at = self
+      .started_at
+      .map(|started| started + chrono::Duration::seconds(i64::from(self.max_seconds)))
+      .filter(|_| live);
+    let idle_at = self.idle_at.filter(|_| live);
+    let ends_at = match (limit_at, idle_at) {
+      (Some(limit), Some(idle)) => Some(limit.min(idle)),
+      (limit, idle) => limit.or(idle),
+    };
+    let mut session = BrowserSession {
+      id: self.id,
+      project_id: self.project_id,
+      project_slug: self.project_slug,
+      location_id: self.location_id,
+      location_name: self.location_name,
+      tunnel: self
         .tunnel_id
-        .zip(row.tunnel_name)
+        .zip(self.tunnel_name)
         .map(|(id, name)| crate::api::tunnels::TunnelRef {
           id,
           name,
-          ephemeral: row.tunnel_ephemeral.unwrap_or(false),
+          ephemeral: self.tunnel_ephemeral.unwrap_or(false),
         }),
-      kind: row.kind.parse().unwrap_or_default(),
-      recorder: row.recorder,
-      name: row.name,
-      url: row.url,
-      device: row.device,
-      viewport: row.viewport.and_then(|value| serde_json::from_value(value).ok()),
-      status: row.status,
-      ended_reason: row.ended_reason,
-      error: row.error,
-      max_seconds: row.max_seconds,
-      idle_seconds: row.idle_seconds,
-      stop_requested: row.stop_requested_at.is_some(),
+      kind: self.kind.parse().unwrap_or_default(),
+      recorder: self.recorder,
+      name: self.name,
+      url: self.url,
+      device: self.device,
+      viewport: self.viewport.and_then(|value| serde_json::from_value(value).ok()),
+      status,
+      ended_reason: self.ended_reason,
+      error: self.error,
+      stopped_by: self.stopped_by,
+      max_seconds: self.max_seconds,
+      idle_seconds: self.idle_seconds,
+      stop_requested: self.stop_requested_at.is_some(),
       started_by: StartedBy {
-        user_id: row.created_by,
-        user_name: row.user_name,
-        api_key_id: row.api_key_id,
-        api_key_name: row.api_key_name,
-        via: row.started_via,
-        client: row.client,
+        user_id: self.created_by,
+        user_name: self.user_name,
+        api_key_id: self.api_key_id,
+        api_key_name: self.api_key_name,
+        via: self.started_via,
+        client: self.client,
       },
-      created_at: row.created_at,
-      started_at: row.started_at,
-      ended_at: row.ended_at,
-      touched_at: row.touched_at,
+      created_at: self.created_at,
+      started_at: self.started_at,
+      ended_at: self.ended_at,
+      touched_at: self.touched_at,
+      duration_seconds: self
+        .started_at
+        .map(|started| (self.ended_at.unwrap_or(now) - started).num_seconds().max(0)),
+      ends_at,
+      idle_at,
+      labels: serde_json::from_value(self.labels).unwrap_or_default(),
+      record: self.record,
+      browser_file: self.browser_file_name,
+      driver: match (self.driver_id, self.driver_since) {
+        (Some(user_id), Some(since)) if status.open() => Some(Driver {
+          user_id,
+          name: self.driver_name.unwrap_or_default(),
+          since,
+        }),
+        _ => None,
+      },
+      clients: if status.open() {
+        serde_json::from_value(self.clients).unwrap_or_default()
+      } else {
+        Clients::default()
+      },
+      human_request: self
+        .human_request
+        .filter(|_| status.open())
+        .and_then(|value| serde_json::from_value(value).ok()),
+      replay: replay_of(self.evidence),
+      recording: self.recorder.then(|| RecordingOutput {
+        spec: self.spec,
+        style: if self.script_style == "script" {
+          ScriptStyle::Script
+        } else {
+          ScriptStyle::Test
+        },
+        actions: self.actions,
+      }),
+      draft: self
+        .draft_id
+        .zip(self.draft_goal)
+        .map(|(id, goal)| DraftRef { id, goal }),
       connect: None,
-      drivable: false,
-    }
+      can: Vec::new(),
+    };
+    session.can = can(access, &session);
+    session
   }
+}
+
+/// What `access` may do with `session`.
+fn can(access: &ProjectAccess, session: &BrowserSession) -> Vec<SessionAction> {
+  let allowed = access.allow(action(session.recorder)).is_ok();
+  let own = started_by_caller(access, session.started_by.user_id, session.started_by.api_key_id);
+  let admin = access.role == ProjectRole::Admin;
+  let drive = allowed && (own || admin) && session.status.open();
+  let me = access.actor.user_id();
+  let driving = me.is_some() && session.driver.as_ref().map(|driver| driver.user_id) == me;
+  let save_state = allowed
+    && session.status == SessionStatus::Live
+    && access.allow(ProjectAction::ValuesEdit).is_ok()
+    && (own || driving);
+  [
+    (SessionAction::Drive, drive),
+    (SessionAction::TakeOver, drive && admin && me.is_some()),
+    (SessionAction::End, drive),
+    (
+      SessionAction::Connect,
+      drive && matches!(session.kind, SessionKind::Cdp | SessionKind::Mcp),
+    ),
+    (SessionAction::SaveState, save_state),
+  ]
+  .into_iter()
+  .filter_map(|(action, allowed)| allowed.then_some(action))
+  .collect()
 }
 
 pub(crate) async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<BrowserSession> {
   let row = sqlx::query_as!(
     Row,
-    r#"SELECT s.id, s.project_id, p.slug AS project_slug, s.location_id, s.tunnel_id, s.kind, s.recorder, s.name, s.url, s.device, s.viewport,
-              s.status, s.ended_reason, s.error, s.max_seconds, s.idle_seconds, s.stop_requested_at, s.created_by,
-              (SELECT u.name FROM users u WHERE u.id = s.created_by) AS user_name, s.api_key_id,
-              (SELECT k.name FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_name,
-              s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at,
-              t.name AS "tunnel_name?", t.ephemeral AS "tunnel_ephemeral?"
-       FROM browser_sessions s JOIN projects p ON p.id = s.project_id LEFT JOIN tunnels t ON t.id = s.tunnel_id
+    r#"SELECT s.id, s.project_id, p.slug AS project_slug, s.location_id, l.name AS location_name, s.tunnel_id,
+              t.name AS "tunnel_name?", t.ephemeral AS "tunnel_ephemeral?", s.kind, s.recorder, s.name, s.url,
+              s.device, s.viewport, s.status, s.ended_reason, s.error, s.stopped_by, s.max_seconds, s.idle_seconds,
+              s.stop_requested_at, s.created_by, (SELECT u.name FROM users u WHERE u.id = s.created_by) AS user_name,
+              s.api_key_id, (SELECT k.name FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_name,
+              s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at, s.idle_at, s.labels,
+              s.record, s.browser_file_name, s.driver_id,
+              (SELECT u.name FROM users u WHERE u.id = s.driver_id) AS driver_name, s.driver_since, s.clients,
+              s.human_request, s.evidence, s.spec, s.actions, s.script_style,
+              d.id AS "draft_id?", d.goal AS "draft_goal?"
+       FROM browser_sessions s JOIN projects p ON p.id = s.project_id JOIN locations l ON l.id = s.location_id
+       LEFT JOIN tunnels t ON t.id = s.tunnel_id LEFT JOIN check_drafts d ON d.session_id = s.id
        WHERE s.id = $1 AND s.project_id = $2"#,
     id,
     access.project_id,
@@ -297,7 +532,31 @@ pub(crate) async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> 
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("session"))?;
-  Ok(BrowserSession::from(row).for_caller(access))
+  Ok(row.into_session(access))
+}
+
+// ── the list ──
+
+/// Which sessions a list holds, by how they stand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionFilter {
+  /// Waiting for a runner, starting or live.
+  Live,
+  /// Ended or cancelled.
+  Ended,
+  /// Failed, or no runner took it.
+  Failed,
+}
+
+impl SessionFilter {
+  const fn as_str(self) -> &'static str {
+    match self {
+      Self::Live => "live",
+      Self::Ended => "ended",
+      Self::Failed => "failed",
+    }
+  }
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
@@ -306,49 +565,150 @@ pub(crate) async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> 
 pub struct SessionQuery {
   pub before: Option<Uuid>,
   pub limit: Option<u32>,
-  /// Only sessions still open: queued, starting or active.
+  pub status: Option<SessionFilter>,
+  /// `ferridriver`, `cdp` or `mcp`; repeat for more than one.
   #[serde(default)]
-  pub open: bool,
+  pub kind: Vec<SessionKind>,
+  /// Only recordings, or only sessions that are not.
+  pub recorder: Option<bool>,
+  /// Location ids; repeat for more than one.
+  #[serde(default)]
+  pub location: Vec<Uuid>,
+  /// `me`, or the id of a person or an API key.
+  pub started_by: Option<String>,
+  /// `key=value`; repeat to ask for every one.
+  #[serde(default)]
+  pub label: Vec<String>,
 }
 
-/// The project's recent sessions, newest first, recordings among them.
+/// How many sessions each status holds, under the list's other filters.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionCounts {
+  pub all: i64,
+  pub live: i64,
+  pub ended: i64,
+  pub failed: i64,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionPage {
+  pub items: Vec<BrowserSession>,
+  pub next_cursor: Option<Uuid>,
+  pub counts: SessionCounts,
+}
+
+/// `key=value` pairs as a JSON object, each checked.
+fn labels_of(pairs: &[String], field: &str) -> ApiResult<serde_json::Map<String, serde_json::Value>> {
+  let mut labels = serde_json::Map::new();
+  for pair in pairs {
+    let (key, value) = pair
+      .split_once('=')
+      .ok_or_else(|| ApiError::invalid(field, format!("{pair} is not key=value")))?;
+    labels.insert(key.trim().to_owned(), json!(value.trim()));
+  }
+  Ok(labels)
+}
+
+/// The id `startedBy` names: the caller's own for `me`.
+fn starter(access: &ProjectAccess, started_by: Option<&str>) -> ApiResult<Option<Uuid>> {
+  match started_by.map(str::trim).filter(|value| !value.is_empty()) {
+    None => Ok(None),
+    Some("me") => Ok(Some(access.actor.user_id().or(access.actor.key_id()).ok_or_else(
+      || ApiError::invalid("startedBy", "these credentials have no one to be"),
+    )?)),
+    Some(id) => id
+      .parse()
+      .map(Some)
+      .map_err(|_| ApiError::invalid("startedBy", "me, or the id of a person or an API key")),
+  }
+}
+
+/// The project's sessions, newest first, recordings and drafts' among them,
+/// with how many each status holds under the other filters.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions", tag = "sessions", params(("org" = String, Path), ("project" = String, Path), SessionQuery),
-  responses((status = 200, body = Page<BrowserSession>)))]
+  responses((status = 200, body = SessionPage)))]
 async fn list(
   State(state): State<AppState>,
   access: ProjectAccess,
-  Query(query): Query<SessionQuery>,
-) -> ApiResult<Json<Page<BrowserSession>>> {
+  axum_extra::extract::Query(query): axum_extra::extract::Query<SessionQuery>,
+) -> ApiResult<Json<SessionPage>> {
   let cursor = crate::api::types::Cursor {
     before: query.before,
     limit: query.limit,
   };
   let limit = cursor.limit();
+  let kinds: Vec<String> = query.kind.iter().map(|kind| kind.as_str().to_owned()).collect();
+  let starter = starter(&access, query.started_by.as_deref())?;
+  let labels = serde_json::Value::Object(labels_of(&query.label, "label")?);
+  let status = query.status.map(SessionFilter::as_str);
   let rows = sqlx::query_as!(
     Row,
-    r#"SELECT s.id, s.project_id, p.slug AS project_slug, s.location_id, s.tunnel_id, s.kind, s.recorder, s.name,
-              s.url, s.device, s.viewport,
-              s.status, s.ended_reason, s.error, s.max_seconds, s.idle_seconds, s.stop_requested_at, s.created_by,
-              (SELECT u.name FROM users u WHERE u.id = s.created_by) AS user_name, s.api_key_id,
-              (SELECT k.name FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_name,
-              s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at,
-              t.name AS "tunnel_name?", t.ephemeral AS "tunnel_ephemeral?"
-       FROM browser_sessions s JOIN projects p ON p.id = s.project_id LEFT JOIN tunnels t ON t.id = s.tunnel_id
-       WHERE s.project_id = $1 AND s.id < $2 AND (NOT $4 OR s.status = ANY($5))
+    r#"SELECT s.id, s.project_id, p.slug AS project_slug, s.location_id, l.name AS location_name, s.tunnel_id,
+              t.name AS "tunnel_name?", t.ephemeral AS "tunnel_ephemeral?", s.kind, s.recorder, s.name, s.url,
+              s.device, s.viewport, s.status, s.ended_reason, s.error, s.stopped_by, s.max_seconds, s.idle_seconds,
+              s.stop_requested_at, s.created_by, (SELECT u.name FROM users u WHERE u.id = s.created_by) AS user_name,
+              s.api_key_id, (SELECT k.name FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_name,
+              s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at, s.idle_at, s.labels,
+              s.record, s.browser_file_name, s.driver_id,
+              (SELECT u.name FROM users u WHERE u.id = s.driver_id) AS driver_name, s.driver_since, s.clients,
+              s.human_request, s.evidence, s.spec, s.actions, s.script_style,
+              d.id AS "draft_id?", d.goal AS "draft_goal?"
+       FROM browser_sessions s JOIN projects p ON p.id = s.project_id JOIN locations l ON l.id = s.location_id
+       LEFT JOIN tunnels t ON t.id = s.tunnel_id LEFT JOIN check_drafts d ON d.session_id = s.id
+       WHERE s.project_id = $1 AND s.id < $2
+         AND (cardinality($4::text[]) = 0 OR s.kind = ANY($4))
+         AND ($5::boolean IS NULL OR s.recorder = $5)
+         AND (cardinality($6::uuid[]) = 0 OR s.location_id = ANY($6))
+         AND ($7::uuid IS NULL OR s.created_by = $7 OR s.api_key_id = $7)
+         AND s.labels @> $8
+         AND CASE $9::text WHEN 'live' THEN s.status IN ('queued', 'starting', 'active')
+                           WHEN 'ended' THEN s.status IN ('finished', 'cancelled')
+                           WHEN 'failed' THEN s.status = 'failed'
+                           ELSE true END
        ORDER BY s.id DESC LIMIT $3"#,
     access.project_id,
     cursor.before(),
     limit + 1,
-    query.open,
-    &OPEN.map(str::to_owned),
+    &kinds,
+    query.recorder,
+    &query.location,
+    starter,
+    labels,
+    status,
   )
   .fetch_all(&state.db)
   .await?;
-  let rows: Vec<BrowserSession> = rows
-    .into_iter()
-    .map(|row| BrowserSession::from(row).for_caller(&access))
-    .collect();
-  Ok(Json(Page::from_overfetch(rows, limit, |row| row.id)))
+  let counts = sqlx::query_as!(
+    SessionCounts,
+    r#"SELECT count(*) AS "all!",
+              count(*) FILTER (WHERE status IN ('queued', 'starting', 'active')) AS "live!",
+              count(*) FILTER (WHERE status IN ('finished', 'cancelled')) AS "ended!",
+              count(*) FILTER (WHERE status = 'failed') AS "failed!"
+       FROM browser_sessions s
+       WHERE s.project_id = $1
+         AND (cardinality($2::text[]) = 0 OR s.kind = ANY($2))
+         AND ($3::boolean IS NULL OR s.recorder = $3)
+         AND (cardinality($4::uuid[]) = 0 OR s.location_id = ANY($4))
+         AND ($5::uuid IS NULL OR s.created_by = $5 OR s.api_key_id = $5)
+         AND s.labels @> $6"#,
+    access.project_id,
+    &kinds,
+    query.recorder,
+    &query.location,
+    starter,
+    labels,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  let rows: Vec<BrowserSession> = rows.into_iter().map(|row| row.into_session(&access)).collect();
+  let page = crate::api::types::Page::from_overfetch(rows, limit, |row| row.id);
+  Ok(Json(SessionPage {
+    items: page.items,
+    next_cursor: page.next_cursor,
+    counts,
+  }))
 }
 
 /// A session; with `waitSeconds`, held until it has started or ended.
@@ -366,12 +726,14 @@ async fn get_session(
     access.org_id,
     &wait,
     || load(&state, &access, id),
-    |session| !matches!(session.status.as_str(), "queued" | "starting"),
+    |session| !matches!(session.status, SessionStatus::Queued | SessionStatus::Starting),
     |event, _| names(event, id),
   )
   .await?;
   Ok(Json(session))
 }
+
+// ── opening ──
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -387,6 +749,11 @@ pub struct SessionInput {
   /// `ferridriver` for the live view alone.
   #[serde(default)]
   pub kind: SessionKind,
+  /// Run ferridriver's recorder: what is done in the live view becomes a
+  /// browser check. Only a `ferridriver` session with a starting URL
+  /// records, and it takes the right to edit checks.
+  #[serde(default)]
+  pub recorder: bool,
   /// The page the browser opens on.
   #[serde(default)]
   pub url: Option<String>,
@@ -400,15 +767,28 @@ pub struct SessionInput {
   /// What it is for, shown on the sessions page.
   #[serde(default)]
   pub name: Option<String>,
-  /// How long it may go unused before it ends, in seconds.
+  /// How long it may go unused before it ends, in seconds; shorter than
+  /// its time limit.
   #[serde(default)]
   pub idle_seconds: Option<u32>,
   /// The most it may run, in seconds, up to the plan's limit.
   #[serde(default)]
   pub max_seconds: Option<u32>,
+  /// The caller's own key=value pairs (`ci_run=1234`), at most 16, to find
+  /// and end it by.
+  #[serde(default)]
+  pub labels: BTreeMap<String, String>,
+  /// Keep a replay of it: frames, the pages it visited, console and
+  /// network, without bodies. On unless the organization keeps none.
+  #[serde(default)]
+  pub record: Option<bool>,
+  /// One of the project's storage states for the browser to start from,
+  /// by name.
+  #[serde(default)]
+  pub browser_file: Option<String>,
 }
 
-/// What opening a session needs, from the sessions or the recordings API.
+/// What opening a session needs, from the sessions API or a draft.
 pub(crate) struct NewSession {
   pub location_id: Uuid,
   pub tunnel_id: Option<Uuid>,
@@ -420,8 +800,12 @@ pub(crate) struct NewSession {
   pub name: Option<String>,
   pub idle_seconds: Option<u32>,
   pub max_seconds: Option<u32>,
-  /// The audit log's word for it: `session` or `recording`.
-  pub noun: &'static str,
+  pub labels: BTreeMap<String, String>,
+  pub record: Option<bool>,
+  pub browser_file: Option<String>,
+  /// The draft it explores for, which names it in the same transaction
+  /// so the session cannot end before the draft knows of it.
+  pub draft: Option<Uuid>,
 }
 
 /// The starting URL and the device, checked.
@@ -457,6 +841,41 @@ pub(crate) fn validate_page(
     ));
   }
   Ok((url, device.map(str::to_owned)))
+}
+
+/// The labels, checked: at most 16, keys of letters, digits, `_`, `-` and
+/// `.`, values of at most 256 characters.
+fn validate_labels(labels: &BTreeMap<String, String>) -> ApiResult<serde_json::Value> {
+  if labels.len() > MAX_LABELS {
+    return Err(ApiError::invalid(
+      "labels",
+      format!("a session takes at most {MAX_LABELS} labels"),
+    ));
+  }
+  let mut checked = serde_json::Map::new();
+  for (key, value) in labels {
+    let key = key.trim();
+    let valid_key = !key.is_empty()
+      && key.len() <= 64
+      && key
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    if !valid_key {
+      return Err(ApiError::invalid(
+        "labels",
+        format!("{key:?} is not a label name: letters, digits, _, - and ., at most 64"),
+      ));
+    }
+    let value = value.trim();
+    if value.chars().count() > MAX_LABEL_VALUE {
+      return Err(ApiError::invalid(
+        "labels",
+        format!("the label {key} is longer than {MAX_LABEL_VALUE} characters"),
+      ));
+    }
+    checked.insert(key.to_owned(), json!(value));
+  }
+  Ok(serde_json::Value::Object(checked))
 }
 
 fn busy(code: &'static str, message: String, retry_after: u64) -> ApiError {
@@ -506,22 +925,11 @@ fn over_quota(max: i64) -> ApiError {
   )
 }
 
-/// The organization's plan limits, once the project and location are known
-/// to be ones its session may use.
+/// The organization's plan narrowed by its data controls, once the
+/// location is known to be one the project's session may use.
 async fn plan_limits(state: &AppState, org: Uuid, project: Uuid, location: Uuid) -> ApiResult<crate::plans::Limits> {
-  let usable = sqlx::query!(
-    r#"SELECT o.plan, EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2) AS "project!"
-       FROM organizations o WHERE o.id = $2"#,
-    project,
-    org,
-  )
-  .fetch_one(&state.db)
-  .await?;
-  if !usable.project {
-    return Err(ApiError::Unprocessable("unknown project".to_owned()));
-  }
   crate::api::locations::refuse_unusable(&state.db, project, &[location], "locationId", true).await?;
-  Ok(crate::plans::limits(&usable.plan))
+  Ok(crate::api::data::effective(&state.db, org).await?)
 }
 
 /// Refuses a tunnel that is not one of `project`'s, or whose run ended.
@@ -540,8 +948,21 @@ async fn tunnel_of(state: &AppState, project: Uuid, tunnel: Uuid) -> ApiResult<(
   }
 }
 
+/// The project's storage state `name`, as its id.
+async fn browser_file_of(state: &AppState, project: Uuid, name: &str) -> ApiResult<Uuid> {
+  sqlx::query_scalar!(
+    "SELECT id FROM browser_files WHERE project_id = $1 AND kind = 'storage_state' AND name = $2",
+    project,
+    name,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or_else(|| ApiError::invalid("browserFile", format!("the project has no storage state called {name}")))
+}
+
 /// The hard limit and idle timeout a new session gets, in seconds: what it
-/// asked for within the plan, else the defaults.
+/// asked for within the plan, else the defaults. An idle timeout is
+/// shorter than the limit, or it would never apply.
 fn lifetime(state: &AppState, new: &NewSession, limits: &crate::plans::Limits) -> ApiResult<(u32, u32)> {
   let plan_max = limits.max_session_seconds;
   let max_seconds = match new.max_seconds {
@@ -551,7 +972,13 @@ fn lifetime(state: &AppState, new: &NewSession, limits: &crate::plans::Limits) -
         format!("your plan keeps a session at most {plan_max} seconds"),
       ));
     },
-    Some(seconds) => seconds.max(10),
+    Some(seconds) if seconds < MIN_SESSION_SECONDS => {
+      return Err(ApiError::invalid(
+        "maxSeconds",
+        format!("a session runs at least {MIN_SESSION_SECONDS} seconds"),
+      ));
+    },
+    Some(seconds) => seconds,
     None if new.recorder => state
       .config
       .recording_max_minutes
@@ -560,10 +987,26 @@ fn lifetime(state: &AppState, new: &NewSession, limits: &crate::plans::Limits) -
       .min(plan_max),
     None => plan_max.min(3600),
   };
-  let idle_seconds = new
-    .idle_seconds
-    .unwrap_or(state.config.recording_idle_seconds)
-    .clamp(10, max_seconds);
+  let idle_seconds = match new.idle_seconds {
+    Some(seconds) if seconds >= max_seconds => {
+      return Err(ApiError::invalid(
+        "idleSeconds",
+        format!("the idle timeout must be shorter than the time limit ({max_seconds} seconds)"),
+      ));
+    },
+    Some(seconds) if seconds < MIN_IDLE_SECONDS => {
+      return Err(ApiError::invalid(
+        "idleSeconds",
+        format!("the idle timeout is at least {MIN_IDLE_SECONDS} seconds"),
+      ));
+    },
+    Some(seconds) => seconds,
+    None => state
+      .config
+      .recording_idle_seconds
+      .min(max_seconds - 1)
+      .max(MIN_IDLE_SECONDS),
+  };
   Ok((max_seconds, idle_seconds))
 }
 
@@ -588,10 +1031,65 @@ async fn admit(state: &AppState, org: Uuid, location: Uuid, max_sessions: i64) -
   Ok(())
 }
 
-/// Opens a session: checks it, refuses it when the plan's quota is reached
-/// or no runner can take it soon, and queues its job. Returns its id.
-pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSession) -> ApiResult<Uuid> {
-  access.allow(action(new.recorder))?;
+/// The caller as a timeline and an audit name them: the person, or the key.
+async fn actor_name(state: &AppState, access: &ProjectAccess) -> sqlx::Result<Option<String>> {
+  sqlx::query_scalar!(
+    "SELECT coalesce((SELECT name FROM users WHERE id = $1), (SELECT name FROM api_keys WHERE id = $2))",
+    access.actor.user_id(),
+    access.actor.key_id(),
+  )
+  .fetch_one(&state.db)
+  .await
+}
+
+/// Adds `kind` to the session's timeline, by `actor` when there is one.
+pub(crate) async fn timeline(
+  executor: impl sqlx::PgExecutor<'_>,
+  session: Uuid,
+  kind: &str,
+  actor: Option<(Option<Uuid>, Option<&str>)>,
+  data: serde_json::Value,
+) -> sqlx::Result<()> {
+  let (actor_id, actor_name) = actor.unwrap_or((None, None));
+  sqlx::query!(
+    "INSERT INTO browser_session_events (session_id, kind, actor_id, actor_name, data) VALUES ($1, $2, $3, $4, $5)",
+    session,
+    kind,
+    actor_id,
+    actor_name,
+    data,
+  )
+  .execute(executor)
+  .await?;
+  Ok(())
+}
+
+/// A session to open, checked.
+struct Checked {
+  url: Option<url::Url>,
+  device: Option<String>,
+  name: Option<String>,
+  labels: serde_json::Value,
+  limits: crate::plans::Limits,
+  browser_file: Option<(Uuid, String)>,
+  max_seconds: u32,
+  idle_seconds: u32,
+  record: bool,
+}
+
+/// Checks a session to open against the caller's rights, the project and
+/// the plan.
+async fn check(state: &AppState, access: &ProjectAccess, new: &NewSession) -> ApiResult<Checked> {
+  // A draft's session is how the draft explores, which writing a check
+  // allows.
+  access.allow(if new.draft.is_some() {
+    ProjectAction::ChecksEdit
+  } else {
+    action(new.recorder)
+  })?;
+  if new.recorder && new.kind != SessionKind::Ferridriver {
+    return Err(ApiError::invalid("recorder", "only a live view session records"));
+  }
   let project = access.project_id;
   let (url, device) = validate_page(new.url.as_deref(), new.device.as_deref(), new.viewport, new.recorder)?;
   let name = new
@@ -600,61 +1098,58 @@ pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSessi
     .map(str::trim)
     .filter(|name| !name.is_empty())
     .map(|name| name.chars().take(200).collect::<String>());
+  let labels = validate_labels(&new.labels)?;
   let limits = plan_limits(state, access.org_id, project, new.location_id).await?;
   if let Some(tunnel) = new.tunnel_id {
     tunnel_of(state, project, tunnel).await?;
   }
-  let (max_seconds, idle_seconds) = lifetime(state, &new, &limits)?;
-  admit(state, access.org_id, new.location_id, limits.max_sessions).await?;
+  let browser_file = match new
+    .browser_file
+    .as_deref()
+    .map(str::trim)
+    .filter(|name| !name.is_empty())
+  {
+    Some(name) => Some((browser_file_of(state, project, name).await?, name.to_owned())),
+    None => None,
+  };
+  let (max_seconds, idle_seconds) = lifetime(state, new, &limits)?;
+  let record = new.record.unwrap_or(true) && limits.session_replays;
+  Ok(Checked {
+    url,
+    device,
+    name,
+    labels,
+    limits,
+    browser_file,
+    max_seconds,
+    idle_seconds,
+    record,
+  })
+}
+
+/// Opens a session: checks it, refuses it when the plan's quota is reached
+/// or no runner can take it soon, and queues its job. Returns its id.
+pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSession) -> ApiResult<Uuid> {
+  let checked = check(state, access, &new).await?;
+  let project = access.project_id;
+  let max_sessions = checked.limits.max_sessions;
+  admit(state, access.org_id, new.location_id, max_sessions).await?;
+  let starter_name = actor_name(state, access).await?;
 
   let mut tx = state.db.begin().await?;
   // Serializes concurrent opens in one organization, so the quota holds.
   sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", access.org_id)
     .fetch_one(&mut *tx)
     .await?;
-  if open_count(&mut *tx, access.org_id).await? >= limits.max_sessions {
-    return Err(over_quota(limits.max_sessions));
+  if open_count(&mut *tx, access.org_id).await? >= max_sessions {
+    return Err(over_quota(max_sessions));
   }
-  let client = access
-    .client
-    .mcp
-    .as_ref()
-    .and_then(|client| client.0.clone())
-    .or_else(|| access.client.user_agent.clone());
-  let grant = match &access.actor {
-    Actor::Agent { grant_id, .. } => Some(*grant_id),
-    Actor::User { .. } | Actor::ApiKey { .. } => None,
+  let via = if new.draft.is_some() {
+    "draft"
+  } else {
+    access.actor.auth_method(access.client.mcp.is_some())
   };
-  let id = sqlx::query_scalar!(
-    "INSERT INTO browser_sessions (org_id, project_id, location_id, kind, recorder, name, url, device, viewport,
-                                   max_seconds, idle_seconds, created_by, api_key_id, agent_grant_id, started_via,
-                                   client, tunnel_id, script_style)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
-     RETURNING id",
-    access.org_id,
-    project,
-    new.location_id,
-    new.kind.as_str(),
-    new.recorder,
-    name,
-    url.as_ref().map(url::Url::as_str),
-    device.as_deref(),
-    new
-      .viewport
-      .map(|viewport| json!({ "width": viewport.width, "height": viewport.height })),
-    i32::try_from(max_seconds).unwrap_or(i32::MAX),
-    i32::try_from(idle_seconds).unwrap_or(i32::MAX),
-    access.actor.user_id(),
-    access.actor.key_id(),
-    grant,
-    access.actor.auth_method(access.client.mcp.is_some()),
-    client,
-    new.tunnel_id,
-    // A recorder writes the steps alone, the style a new check starts in.
-    if new.recorder { "script" } else { "test" },
-  )
-  .fetch_one(&mut *tx)
-  .await?;
+  let id = insert_row(&mut tx, access, &new, &checked, via).await?;
   sqlx::query!(
     "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, browser_session_id, created_by, deadline)
      VALUES ($1, $3, $2, 'session', 'manual', $4, $5, now() + make_interval(secs => $6))",
@@ -666,6 +1161,27 @@ pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSessi
     START_DEADLINE_SECONDS,
   )
   .execute(&mut *tx)
+  .await?;
+  if let Some(draft) = new.draft {
+    sqlx::query!(
+      "UPDATE check_drafts SET session_id = $2,
+              transcript = jsonb_set(transcript, ARRAY[(jsonb_array_length(transcript) - 1)::text, 'sessionId'],
+                                     to_jsonb($2::uuid))
+       WHERE id = $1 AND project_id = $3",
+      draft,
+      id,
+      project,
+    )
+    .execute(&mut *tx)
+    .await?;
+  }
+  timeline(
+    &mut *tx,
+    id,
+    "opened",
+    Some((access.actor.user_id(), starter_name.as_deref())),
+    json!({ "via": via }),
+  )
   .await?;
   wake_location(&mut *tx, new.location_id).await?;
   publish(
@@ -679,20 +1195,82 @@ pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSessi
   audit::record(
     &mut *tx,
     access,
-    &format!("{}.created", new.noun),
+    if new.recorder {
+      "recording.created"
+    } else {
+      "session.created"
+    },
     id,
-    json!({ "kind": new.kind, "url": url.as_ref().map(url::Url::as_str), "locationId": new.location_id,
-            "device": device, "name": name, "tunnelId": new.tunnel_id }),
+    json!({ "kind": new.kind, "url": checked.url.as_ref().map(url::Url::as_str), "locationId": new.location_id,
+            "device": checked.device, "name": checked.name, "tunnelId": new.tunnel_id, "labels": new.labels,
+            "record": checked.record, "browserFile": checked.browser_file.as_ref().map(|(_, name)| name) }),
   )
   .await?;
   tx.commit().await?;
   Ok(id)
 }
 
+/// The session's row, as `access` opens it.
+async fn insert_row(
+  tx: &mut sqlx::PgConnection,
+  access: &ProjectAccess,
+  new: &NewSession,
+  checked: &Checked,
+  via: &str,
+) -> sqlx::Result<Uuid> {
+  let client = access
+    .client
+    .mcp
+    .as_ref()
+    .and_then(|client| client.0.clone())
+    .or_else(|| access.client.user_agent.clone());
+  let grant = match &access.actor {
+    Actor::Agent { grant_id, .. } => Some(*grant_id),
+    Actor::User { .. } | Actor::ApiKey { .. } => None,
+  };
+  sqlx::query_scalar!(
+    "INSERT INTO browser_sessions (org_id, project_id, location_id, kind, recorder, name, url, device, viewport,
+                                   max_seconds, idle_seconds, created_by, api_key_id, agent_grant_id, started_via,
+                                   client, tunnel_id, script_style, labels, record, browser_file_id,
+                                   browser_file_name)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+     RETURNING id",
+    access.org_id,
+    access.project_id,
+    new.location_id,
+    new.kind.as_str(),
+    new.recorder,
+    checked.name,
+    checked.url.as_ref().map(url::Url::as_str),
+    checked.device.as_deref(),
+    new
+      .viewport
+      .map(|viewport| json!({ "width": viewport.width, "height": viewport.height })),
+    i32::try_from(checked.max_seconds).unwrap_or(i32::MAX),
+    i32::try_from(checked.idle_seconds).unwrap_or(i32::MAX),
+    access.actor.user_id(),
+    access.actor.key_id(),
+    grant,
+    via,
+    client,
+    new.tunnel_id,
+    // A recorder writes the steps alone, the style a new check starts in.
+    if new.recorder { "script" } else { "test" },
+    checked.labels,
+    checked.record,
+    checked.browser_file.as_ref().map(|(id, _)| *id),
+    checked.browser_file.as_ref().map(|(_, name)| name.as_str()),
+  )
+  .fetch_one(&mut *tx)
+  .await
+}
+
 /// Opens a session: a runner at the location starts the browser, and the
 /// session's endpoint drives it. Refused with 429 when the plan's quota of
 /// open sessions is reached or no runner there can start it within a few
-/// seconds; a `cdp` or `mcp` session comes with a connect URL.
+/// seconds, with `Retry-After`; a `cdp` or `mcp` session comes with a
+/// connect URL. Takes `Idempotency-Key`, so a retried open holds one place
+/// of the quota.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions", tag = "sessions", params(("org" = String, Path), ("project" = String, Path)),
   request_body = SessionInput,
   responses((status = 201, body = BrowserSession), (status = 429, description = "Over the quota, or no runner has room")))]
@@ -709,14 +1287,17 @@ async fn create(
       location_id: input.location_id,
       tunnel_id: input.tunnel_id,
       kind,
-      recorder: false,
+      recorder: input.recorder,
       url: input.url,
       device: input.device,
       viewport: input.viewport,
       name: input.name,
       idle_seconds: input.idle_seconds,
       max_seconds: input.max_seconds,
-      noun: "session",
+      labels: input.labels,
+      record: input.record,
+      browser_file: input.browser_file,
+      draft: None,
     },
   )
   .await?;
@@ -727,23 +1308,12 @@ async fn create(
   Ok((StatusCode::CREATED, Json(session)))
 }
 
-/// Who may drive a session: whoever started it (the person, an agent of
-/// theirs, or the same API key) and the project's admins.
-fn may_drive(access: &ProjectAccess, session: &BrowserSession) -> bool {
-  started_by_caller(access, session.started_by.user_id, session.started_by.api_key_id)
-    || access.role == ProjectRole::Admin
-}
+// ── who may do what ──
 
 fn started_by_caller(access: &ProjectAccess, user: Option<Uuid>, key: Option<Uuid>) -> bool {
   let same_person = access.actor.user_id().is_some_and(|id| user == Some(id));
   let same_key = access.actor.key_id().is_some_and(|id| key == Some(id));
   same_person || same_key
-}
-
-/// Whether the caller may drive and end a session of its project that
-/// `user` or `key` started, as [`drivable`] decides it.
-pub(crate) fn may_drive_one(access: &ProjectAccess, recorder: bool, user: Option<Uuid>, key: Option<Uuid>) -> bool {
-  access.allow(action(recorder)).is_ok() && (started_by_caller(access, user, key) || access.role == ProjectRole::Admin)
 }
 
 /// What opening or driving a session takes: a recording is how a check is
@@ -756,11 +1326,14 @@ const fn action(recorder: bool) -> ProjectAction {
   }
 }
 
-/// The session, for a caller about to drive or end it.
+/// The session, for a caller about to drive or end it: whoever started it
+/// (the person, an agent of theirs, or the same API key) or a project
+/// admin, holding the right to run sessions there.
 pub(crate) async fn drivable(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<BrowserSession> {
   let session = load(state, access, id).await?;
   access.allow(action(session.recorder))?;
-  if !may_drive(access, &session) {
+  let own = started_by_caller(access, session.started_by.user_id, session.started_by.api_key_id);
+  if !(own || access.role == ProjectRole::Admin) {
     return Err(ApiError::Forbidden(
       "only whoever started this session, or a project admin, can drive or end it",
     ));
@@ -768,40 +1341,75 @@ pub(crate) async fn drivable(state: &AppState, access: &ProjectAccess, id: Uuid)
   Ok(session)
 }
 
-/// Ends a session: the runner closes the browser (a recording reports its
-/// spec first). One no runner has started yet is cancelled instead.
+fn ended(session: &BrowserSession) -> ApiError {
+  ApiError::Conflict(format!("the session has already ended ({})", session.status.as_str()))
+}
+
+// ── ending ──
+
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EndInput {
+  /// For a recording: keep nothing it recorded.
+  #[serde(default)]
+  pub discard: bool,
+}
+
+/// Ends a session: the runner closes the browser, keeping its replay (a
+/// recording reports its spec first, unless `discard`). One no runner has
+/// started yet is cancelled instead.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/end", tag = "sessions",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = BrowserSession), (status = 409)))]
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = EndInput,
+  responses((status = 200, body = BrowserSession), (status = 409)))]
 async fn end(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
+  input: Option<Json<EndInput>>,
 ) -> ApiResult<Json<BrowserSession>> {
   let (_, _, id) = path;
+  let discard = input.is_some_and(|Json(input)| input.discard);
   let session = drivable(&state, &access, id).await?;
-  stop(&state, &access, &session, "session.ended").await?;
+  if discard {
+    let action = if session.recorder {
+      "recording.cancelled"
+    } else {
+      "session.cancelled"
+    };
+    cancel(&state, &access, &session, action).await?;
+  } else {
+    stop(&state, &access, &session).await?;
+  }
   Ok(Json(load(&state, &access, id).await?))
 }
 
 /// Asks the runner to end a session it started, or cancels one it has not.
-pub(crate) async fn stop(
-  state: &AppState,
-  access: &ProjectAccess,
-  session: &BrowserSession,
-  action: &str,
-) -> ApiResult<()> {
-  if session.status == "queued" {
-    return cancel(state, access, session.id, action).await;
+pub(crate) async fn stop(state: &AppState, access: &ProjectAccess, session: &BrowserSession) -> ApiResult<()> {
+  if session.status == SessionStatus::Queued {
+    let action = if session.recorder {
+      "recording.cancelled"
+    } else {
+      "session.ended"
+    };
+    return cancel(state, access, session, action).await;
   }
+  let action = if session.recorder {
+    "recording.stopped"
+  } else {
+    "session.ended"
+  };
+  let by = actor_name(state, access).await?;
   let mut tx = state.db.begin().await?;
   let stopped = sqlx::query_scalar!(
-    "UPDATE browser_sessions SET stop_requested_at = coalesce(stop_requested_at, now())
+    "UPDATE browser_sessions SET stop_requested_at = coalesce(stop_requested_at, now()),
+            stopped_by = coalesce(stopped_by, $2)
      WHERE id = $1 AND status IN ('starting', 'active') RETURNING status",
     session.id,
+    by,
   )
   .fetch_optional(&mut *tx)
   .await?
-  .ok_or_else(|| ApiError::Conflict(format!("the session has already ended ({})", session.status)))?;
+  .ok_or_else(|| ended(session))?;
   publish(
     &mut *tx,
     access.org_id,
@@ -815,24 +1423,109 @@ pub(crate) async fn stop(
   Ok(())
 }
 
-/// Ends a session at once, keeping nothing it recorded.
-pub(crate) async fn cancel(state: &AppState, access: &ProjectAccess, id: Uuid, action: &str) -> ApiResult<()> {
+/// Ends a session at once, keeping nothing it recorded, audited as
+/// `action`.
+pub(crate) async fn cancel(
+  state: &AppState,
+  access: &ProjectAccess,
+  session: &BrowserSession,
+  action: &str,
+) -> ApiResult<()> {
+  let by = actor_name(state, access).await?;
   let mut tx = state.db.begin().await?;
-  if !finish_row(&mut tx, id, SessionEnd::Cancelled, None).await? {
-    return Err(ApiError::Conflict("the session has already ended".to_owned()));
+  sqlx::query!(
+    "UPDATE browser_sessions SET stopped_by = coalesce(stopped_by, $2) WHERE id = $1",
+    session.id,
+    by,
+  )
+  .execute(&mut *tx)
+  .await?;
+  if !finish_row(
+    &mut tx,
+    session.id,
+    ferricheck_core::session::SessionEnd::Cancelled,
+    None,
+  )
+  .await?
+  {
+    return Err(ended(session));
   }
   publish(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
     "session.updated",
-    json!({ "sessionId": id, "status": "cancelled" }),
+    json!({ "sessionId": session.id, "status": "cancelled" }),
   )
   .await?;
-  audit::record(&mut *tx, access, action, id, json!({})).await?;
+  audit::record(&mut *tx, access, action, session.id, json!({})).await?;
   tx.commit().await?;
+  crate::api::drafts::session_ended(state, session.id, "the draft's browser session was cancelled").await;
   Ok(())
 }
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EndLabelled {
+  /// Every label a session must carry to be ended.
+  pub labels: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EndedSessions {
+  pub ended: Vec<Uuid>,
+}
+
+/// Ends every open session of the caller's own (started by the same
+/// person, an agent of theirs, or the same API key) that carries all of
+/// `labels`: the clean-up after a pipeline that was killed.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/end", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path)), request_body = EndLabelled,
+  responses((status = 200, body = EndedSessions)))]
+async fn end_labelled(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Json(input): Json<EndLabelled>,
+) -> ApiResult<Json<EndedSessions>> {
+  access.allow(ProjectAction::SessionsRun)?;
+  if input.labels.is_empty() {
+    return Err(ApiError::invalid(
+      "labels",
+      "name at least one label to end sessions by",
+    ));
+  }
+  let labels = validate_labels(&input.labels)?;
+  let ids = sqlx::query_scalar!(
+    "SELECT id FROM browser_sessions
+     WHERE project_id = $1 AND status = ANY($2) AND labels @> $3
+       AND (($4::uuid IS NOT NULL AND created_by = $4) OR ($5::uuid IS NOT NULL AND api_key_id = $5))
+     ORDER BY id",
+    access.project_id,
+    &OPEN.map(str::to_owned),
+    labels,
+    access.actor.user_id(),
+    access.actor.key_id(),
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let mut ended = Vec::with_capacity(ids.len());
+  for id in ids {
+    let session = load(&state, &access, id).await?;
+    if !session.may(SessionAction::End) {
+      continue;
+    }
+    match stop(&state, &access, &session).await {
+      Ok(()) => ended.push(id),
+      // It ended by itself meanwhile.
+      Err(ApiError::Conflict(_)) => {},
+      Err(error) => return Err(error),
+    }
+  }
+  Ok(Json(EndedSessions { ended }))
+}
+
+// ── keeping it alive ──
 
 /// Keeps a session from ending idle while nothing is connected to it, for
 /// a client between connections (`ferricheck session open` does it while it
@@ -845,7 +1538,7 @@ async fn keepalive(
   Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<BrowserSession>> {
   let (_, _, id) = path;
-  drivable(&state, &access, id).await?;
+  let session = drivable(&state, &access, id).await?;
   let mut tx = state.db.begin().await?;
   sqlx::query_scalar!(
     "UPDATE browser_sessions SET touched_at = now() WHERE id = $1 AND status = ANY($2) RETURNING id",
@@ -854,7 +1547,7 @@ async fn keepalive(
   )
   .fetch_optional(&mut *tx)
   .await?
-  .ok_or_else(|| ApiError::Conflict("the session has ended".to_owned()))?;
+  .ok_or_else(|| ended(&session))?;
   publish(
     &mut *tx,
     access.org_id,
@@ -866,6 +1559,248 @@ async fn keepalive(
   tx.commit().await?;
   Ok(Json(load(&state, &access, id).await?))
 }
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtendInput {
+  /// Seconds to add to its time limit, which stays within the plan's.
+  pub seconds: u32,
+}
+
+/// Moves a session's time limit later, within the plan's longest session.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/extend", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = ExtendInput,
+  responses((status = 200, body = BrowserSession), (status = 409), (status = 422)))]
+async fn extend(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Json(input): Json<ExtendInput>,
+) -> ApiResult<Json<BrowserSession>> {
+  let (_, _, id) = path;
+  let session = drivable(&state, &access, id).await?;
+  if !session.status.open() {
+    return Err(ended(&session));
+  }
+  if input.seconds == 0 {
+    return Err(ApiError::invalid("seconds", "add at least a second"));
+  }
+  let plan = crate::api::data::effective(&state.db, access.org_id)
+    .await?
+    .max_session_seconds;
+  let current = u32::try_from(session.max_seconds).unwrap_or(0);
+  let wanted = current.saturating_add(input.seconds);
+  if wanted > plan {
+    return Err(ApiError::invalid(
+      "seconds",
+      format!(
+        "your plan keeps a session at most {} minutes; this one can run {} seconds more",
+        plan / 60,
+        plan.saturating_sub(current)
+      ),
+    ));
+  }
+  let by = actor_name(&state, &access).await?;
+  let mut tx = state.db.begin().await?;
+  let max = sqlx::query_scalar!(
+    "UPDATE browser_sessions SET max_seconds = $2 WHERE id = $1 AND status = ANY($3) RETURNING max_seconds",
+    id,
+    i32::try_from(wanted).unwrap_or(i32::MAX),
+    &OPEN.map(str::to_owned),
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or_else(|| ended(&session))?;
+  timeline(
+    &mut *tx,
+    id,
+    "extended",
+    Some((access.actor.user_id(), by.as_deref())),
+    json!({ "seconds": input.seconds, "maxSeconds": max }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    "session.updated",
+    json!({ "sessionId": id, "maxSeconds": max }),
+  )
+  .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "session.extended",
+    id,
+    json!({ "seconds": input.seconds, "maxSeconds": max }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(Json(load(&state, &access, id).await?))
+}
+
+// ── control of the live view ──
+
+/// Takes control of the live view, so the caller's input reaches the page
+/// and nobody else's does. Free control goes to whoever may drive; a
+/// project admin also takes it from someone else, which the timeline
+/// records.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/control", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  responses((status = 200, body = BrowserSession), (status = 403), (status = 409)))]
+async fn take_control(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+) -> ApiResult<Json<BrowserSession>> {
+  let (_, _, id) = path;
+  let session = drivable(&state, &access, id).await?;
+  let Some(me) = access.actor.user_id() else {
+    return Err(ApiError::Forbidden("control of the live view is a person's"));
+  };
+  if session.status != SessionStatus::Live {
+    return Err(ApiError::Conflict("the session is not live".to_owned()));
+  }
+  let name = actor_name(&state, &access).await?;
+  let mut tx = state.db.begin().await?;
+  let current = sqlx::query!(
+    r#"SELECT s.driver_id, (SELECT u.name FROM users u WHERE u.id = s.driver_id) AS driver_name
+       FROM browser_sessions s WHERE s.id = $1 AND s.status = 'active' FOR UPDATE"#,
+    id,
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or_else(|| ApiError::Conflict("the session is not live".to_owned()))?;
+  if current.driver_id == Some(me) {
+    tx.rollback().await?;
+    return Ok(Json(session));
+  }
+  let taken_from = match current.driver_id {
+    None => None,
+    Some(_) if access.role == ProjectRole::Admin => Some(current.driver_name.clone().unwrap_or_default()),
+    Some(_) => {
+      return Err(ApiError::Conflict(format!(
+        "{} is in control; they can release it, or a project admin can take it",
+        current.driver_name.as_deref().unwrap_or("someone else")
+      )));
+    },
+  };
+  sqlx::query!(
+    "UPDATE browser_sessions SET driver_id = $2, driver_since = now() WHERE id = $1",
+    id,
+    me,
+  )
+  .execute(&mut *tx)
+  .await?;
+  let kind = if taken_from.is_some() {
+    "control_taken_over"
+  } else {
+    "control_taken"
+  };
+  timeline(
+    &mut *tx,
+    id,
+    kind,
+    Some((Some(me), name.as_deref())),
+    json!({ "from": taken_from }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    "session.updated",
+    json!({ "sessionId": id, "driver": me }),
+  )
+  .await?;
+  if taken_from.is_some() {
+    audit::record(
+      &mut *tx,
+      &access,
+      "session.control_taken",
+      id,
+      json!({ "from": taken_from }),
+    )
+    .await?;
+  }
+  tx.commit().await?;
+  Ok(Json(load(&state, &access, id).await?))
+}
+
+/// Releases control of the live view, so someone else may take it.
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/control", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  responses((status = 200, body = BrowserSession), (status = 409)))]
+async fn release_control(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+) -> ApiResult<Json<BrowserSession>> {
+  let (_, _, id) = path;
+  let session = load(&state, &access, id).await?;
+  access.allow(action(session.recorder))?;
+  let me = access.actor.user_id();
+  if me.is_none() || session.driver.as_ref().map(|driver| driver.user_id) != me {
+    return Err(ApiError::Conflict("you are not in control of this session".to_owned()));
+  }
+  let name = actor_name(&state, &access).await?;
+  let mut tx = state.db.begin().await?;
+  release(
+    &mut tx,
+    access.org_id,
+    access.project_id,
+    id,
+    me,
+    name.as_deref(),
+    "released",
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(Json(load(&state, &access, id).await?))
+}
+
+/// Releases `driver`'s control of session `id`, saying `how` on the
+/// timeline; nothing when someone else holds it now.
+pub(crate) async fn release(
+  tx: &mut sqlx::PgConnection,
+  org: Uuid,
+  project: Uuid,
+  id: Uuid,
+  driver: Option<Uuid>,
+  name: Option<&str>,
+  how: &str,
+) -> sqlx::Result<bool> {
+  let released = sqlx::query_scalar!(
+    "UPDATE browser_sessions SET driver_id = NULL, driver_since = NULL
+     WHERE id = $1 AND driver_id = $2 RETURNING id",
+    id,
+    driver,
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .is_some();
+  if released {
+    timeline(
+      &mut *tx,
+      id,
+      "control_released",
+      Some((driver, name)),
+      json!({ "how": how }),
+    )
+    .await?;
+    publish(
+      &mut *tx,
+      org,
+      Some(project),
+      "session.updated",
+      json!({ "sessionId": id, "driver": null }),
+    )
+    .await?;
+  }
+  Ok(released)
+}
+
+// ── connect URLs ──
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -893,7 +1828,17 @@ async fn connect(
   Ok(Json(mint(&state, &access, &session, input.ttl_seconds).await?))
 }
 
-/// Mints a connect URL for `session`'s endpoint, stored by its hash.
+/// The latest a session can still be open: its time limit counted from
+/// its start, or from the latest it may start.
+fn latest_end(session: &BrowserSession) -> DateTime<Utc> {
+  let start = session
+    .started_at
+    .unwrap_or_else(|| session.created_at + chrono::Duration::milliseconds(START_DEADLINE_MS));
+  start + chrono::Duration::seconds(i64::from(session.max_seconds))
+}
+
+/// Mints a connect URL for `session`'s endpoint, stored by its hash, that
+/// expires with the session at the latest.
 async fn mint(
   state: &AppState,
   access: &ProjectAccess,
@@ -905,24 +1850,22 @@ async fn mint(
       "only a cdp or mcp session has an endpoint to connect to".to_owned(),
     ));
   }
-  if !OPEN.contains(&session.status.as_str()) {
-    return Err(ApiError::Conflict("the session has ended".to_owned()));
+  if !session.status.open() {
+    return Err(ended(session));
   }
-  let ttl = ttl
-    .unwrap_or(CONNECT_TTL)
-    .clamp(MIN_CONNECT_TTL, CONNECT_TTL)
-    .min(u32::try_from(session.max_seconds).unwrap_or(CONNECT_TTL));
+  let ttl = ttl.unwrap_or(CONNECT_TTL).clamp(MIN_CONNECT_TTL, CONNECT_TTL);
   let token = new_token(CONNECT_TOKEN_PREFIX);
   let mut tx = state.db.begin().await?;
   let expires_at = sqlx::query_scalar!(
-    "INSERT INTO browser_session_tokens (session_id, endpoint, token_hash, expires_at, created_by, api_key_id)
-     VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5, $6) RETURNING expires_at",
+    r#"INSERT INTO browser_session_tokens (session_id, endpoint, token_hash, expires_at, created_by, api_key_id)
+       VALUES ($1, $2, $3, least(now() + make_interval(secs => $4), $7), $5, $6) RETURNING expires_at"#,
     session.id,
     session.kind.as_str(),
     hash_token(&token),
     f64::from(ttl),
     access.actor.user_id(),
     access.actor.key_id(),
+    latest_end(session),
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -975,1387 +1918,423 @@ fn connect_url(
   Ok(url.into())
 }
 
-// ── the session's life, for the runner and the reaper ──
+// ── saving the browser's state ──
 
-/// The status a session takes when it ends this way.
-const fn status_for(end: SessionEnd) -> &'static str {
-  match end {
-    SessionEnd::Stopped | SessionEnd::TimeLimit | SessionEnd::Idle => "finished",
-    SessionEnd::Cancelled => "cancelled",
-    SessionEnd::Error | SessionEnd::RunnerLost | SessionEnd::NoRunner => "failed",
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveStateInput {
+  /// The browser file's name: letters, digits, `-`, `_` and `.`.
+  pub name: String,
+  /// Replace the project's storage state of that name, if it has one.
+  #[serde(default)]
+  pub replace: bool,
+}
+
+/// Saves the browser's storage state (its cookies and local storage) as one
+/// of the project's browser files, so a check starts signed in as the
+/// session is. Taken by whoever started the session or holds control, who
+/// may also manage the project's values.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/state", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = SaveStateInput,
+  responses((status = 201, body = crate::api::browser_files::BrowserFile), (status = 409), (status = 503)))]
+async fn save_state(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Json(input): Json<SaveStateInput>,
+) -> ApiResult<(StatusCode, Json<crate::api::browser_files::BrowserFile>)> {
+  let (_, _, id) = path;
+  let session = load(&state, &access, id).await?;
+  access.allow(ProjectAction::ValuesEdit)?;
+  if session.status != SessionStatus::Live {
+    return Err(ApiError::Conflict("the session is not live".to_owned()));
+  }
+  if !session.may(SessionAction::SaveState) {
+    return Err(ApiError::Forbidden(
+      "only whoever started this live session or holds control of it can save its state",
+    ));
+  }
+  let name = input.name.trim().to_owned();
+  if !crate::api::browser_files::valid_file_name(&name) {
+    return Err(ApiError::invalid(
+      "name",
+      "a name of letters, digits, -, _ and . such as signed-in",
+    ));
+  }
+  if !input.replace {
+    let taken = sqlx::query_scalar!(
+      r#"SELECT EXISTS (SELECT 1 FROM browser_files WHERE project_id = $1 AND kind = 'storage_state' AND name = $2) AS "e!""#,
+      access.project_id,
+      name,
+    )
+    .fetch_one(&state.db)
+    .await?;
+    if taken {
+      return Err(ApiError::conflict_on(
+        "name",
+        format!("the project has a storage state called {name} already; replace it, or pick another name"),
+      ));
+    }
+  }
+  let request = Uuid::now_v7();
+  let mut events = state.hub.subscribe();
+  let mut tx = state.db.begin().await?;
+  let asked = sqlx::query_scalar!(
+    "UPDATE browser_sessions SET state_request = $2 WHERE id = $1 AND status = 'active' RETURNING id",
+    id,
+    json!({ "id": request, "name": name, "replace": input.replace, "userId": access.actor.user_id() }),
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+  if asked.is_none() {
+    return Err(ApiError::Conflict("the session is not live".to_owned()));
+  }
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    "session.updated",
+    json!({ "sessionId": id, "saveState": request }),
+  )
+  .await?;
+  tx.commit().await?;
+  let outcome = state_answer(&mut events, id, request).await;
+  sqlx::query!(
+    "UPDATE browser_sessions SET state_request = NULL WHERE id = $1 AND state_request->>'id' = $2",
+    id,
+    request.to_string(),
+  )
+  .execute(&state.db)
+  .await?;
+  if let Some(error) = outcome["error"].as_str() {
+    return Err(ApiError::Unavailable(format!(
+      "could not save the session's state: {error}"
+    )));
+  }
+  let file = outcome["fileId"]
+    .as_str()
+    .and_then(|file| file.parse::<Uuid>().ok())
+    .ok_or_else(|| ApiError::Unavailable("could not save the session's state".to_owned()))?;
+  let saved = crate::api::browser_files::one(&state, &access, file).await?;
+  let by = actor_name(&state, &access).await?;
+  let mut tx = state.db.begin().await?;
+  timeline(
+    &mut *tx,
+    id,
+    "state_saved",
+    Some((access.actor.user_id(), by.as_deref())),
+    json!({ "browserFile": saved.name }),
+  )
+  .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "session.state_saved",
+    id,
+    json!({ "browserFile": saved.name, "replaced": input.replace }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok((StatusCode::CREATED, Json(saved)))
+}
+
+/// What the runner answered a request for the session's state with: the
+/// browser file it became, or why there is none.
+async fn state_answer(
+  events: &mut tokio::sync::broadcast::Receiver<std::sync::Arc<crate::events::Event>>,
+  id: Uuid,
+  request: Uuid,
+) -> serde_json::Value {
+  let deadline = tokio::time::Instant::now() + SAVE_STATE_WAIT;
+  loop {
+    tokio::select! {
+      event = events.recv() => match event {
+        Ok(event) if names(&event, id) && event.data["stateSaved"]["request"] == json!(request) => {
+          return event.data["stateSaved"].clone();
+        },
+        Ok(event) if names(&event, id) && event.data["status"].as_str().is_some_and(|s| s != "active") => {
+          return json!({ "error": "the session ended before its state was saved" });
+        },
+        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {},
+        Err(tokio::sync::broadcast::error::RecvError::Closed) => return json!({ "error": "the server is stopping" }),
+      },
+      () = tokio::time::sleep_until(deadline) => {
+        return json!({ "error": "the session's runner did not answer in time" });
+      },
+    }
   }
 }
 
-/// Ends a session still open, and its job with it; `false` when it had
-/// already ended. The caller publishes the change.
-pub(crate) async fn finish_row(
-  tx: &mut sqlx::PgConnection,
-  id: Uuid,
-  end: SessionEnd,
-  error: Option<&str>,
-) -> sqlx::Result<bool> {
-  let ended = sqlx::query_scalar!(
-    "UPDATE browser_sessions SET status = $2, ended_reason = $3, error = $4, ended_at = now(),
-            relay_replica = NULL, relay_url = NULL
-     WHERE id = $1 AND status = ANY($5) RETURNING id",
-    id,
-    status_for(end),
-    end.as_str(),
-    error,
-    &OPEN.map(str::to_owned),
-  )
-  .fetch_optional(&mut *tx)
-  .await?
-  .is_some();
-  // A leased job the runner no longer finds renewed is one it stops.
+// ── an agent asking for a person ──
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AskInput {
+  /// What the person is to do, shown on the session's page.
+  pub instructions: String,
+}
+
+/// Where a request for a person stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PersonAnswer {
+  /// Nobody answered yet.
+  Pending,
+  /// The person did what was asked.
+  Done,
+  /// The person could not, or would not.
+  GaveUp,
+  /// The session ended first.
+  Ended,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonRequest {
+  pub id: Uuid,
+  pub instructions: String,
+  pub answer: PersonAnswer,
+  /// Who answered.
+  pub answered_by: Option<String>,
+  /// The session's page in the web app, for the person.
+  pub live_url: String,
+}
+
+fn live_url(state: &AppState, access: &ProjectAccess, id: Uuid) -> String {
+  state
+    .config
+    .public_url
+    .join(&format!("{}/{}/sessions/{id}", access.slug, access.project_slug))
+    .map(String::from)
+    .unwrap_or_default()
+}
+
+/// Asks for a person to do something in the browser (a sign-in with a
+/// one-time code, a CAPTCHA): the instructions show on the session's page
+/// with Done and Give up until someone answers or the session ends. A new
+/// request replaces one still open.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/human", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = AskInput,
+  responses((status = 201, body = PersonRequest), (status = 409)))]
+async fn ask_for_a_person(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Json(input): Json<AskInput>,
+) -> ApiResult<(StatusCode, Json<PersonRequest>)> {
+  let (_, _, id) = path;
+  let session = drivable(&state, &access, id).await?;
+  if !session.status.open() {
+    return Err(ended(&session));
+  }
+  let instructions = crate::api::types::non_empty("instructions", &input.instructions, MAX_INSTRUCTIONS)?;
+  let by = actor_name(&state, &access).await?;
+  let request = HumanRequest {
+    id: Uuid::now_v7(),
+    instructions: instructions.clone(),
+    requested_at: Utc::now(),
+    requested_by: by.clone(),
+  };
+  let mut tx = state.db.begin().await?;
   sqlx::query!(
-    "UPDATE jobs SET status = 'cancelled', lease_until = NULL, platform_error = $2
-     WHERE browser_session_id = $1 AND status IN ('queued', 'offered', 'leased')",
+    "UPDATE browser_sessions SET human_request = $2 WHERE id = $1",
     id,
-    status_for(end) == "failed",
+    serde_json::to_value(&request).map_err(anyhow::Error::from)?,
   )
   .execute(&mut *tx)
   .await?;
-  Ok(ended)
-}
-
-/// Ends sessions the control plane gave up on, telling whoever watches.
-pub(crate) async fn end_all(state: &AppState, ended: &[(Uuid, SessionEnd, &str)]) -> anyhow::Result<()> {
-  for (id, how, error) in ended {
-    let mut tx = state.db.begin().await?;
-    if finish_row(&mut tx, *id, *how, Some(error)).await?
-      && let Some(session) = sqlx::query!("SELECT org_id, project_id FROM browser_sessions WHERE id = $1", id)
-        .fetch_optional(&mut *tx)
-        .await?
-    {
-      publish(
-        &mut *tx,
-        session.org_id,
-        Some(session.project_id),
-        "session.updated",
-        json!({ "sessionId": id, "status": status_for(*how) }),
-      )
-      .await?;
-    }
-    tx.commit().await?;
-  }
-  Ok(())
-}
-
-/// What a runner that claimed a session's job is to do. Marks the session
-/// as starting.
-pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTask> {
-  let row = sqlx::query!(
-    "UPDATE browser_sessions SET status = 'starting' WHERE id = $1 AND status IN ('queued', 'starting')
-     RETURNING org_id, project_id, kind, recorder, url, device, viewport, max_seconds, idle_seconds, script_style",
+  timeline(
+    &mut *tx,
     id,
+    "person_asked",
+    Some((access.actor.user_id(), by.as_deref())),
+    json!({ "request": request.id, "instructions": instructions }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    "session.updated",
+    json!({ "sessionId": id, "humanRequest": request.id }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok((
+    StatusCode::CREATED,
+    Json(PersonRequest {
+      id: request.id,
+      instructions,
+      answer: PersonAnswer::Pending,
+      answered_by: None,
+      live_url: live_url(&state, &access, id),
+    }),
+  ))
+}
+
+async fn person_request(state: &AppState, access: &ProjectAccess, id: Uuid, request: Uuid) -> ApiResult<PersonRequest> {
+  let session = load(state, access, id).await?;
+  let asked = sqlx::query_scalar!(
+    r#"SELECT data->>'instructions' AS "instructions!" FROM browser_session_events
+       WHERE session_id = $1 AND kind = 'person_asked' AND data->>'request' = $2"#,
+    id,
+    request.to_string(),
   )
   .fetch_optional(&state.db)
   .await?
-  .ok_or_else(|| anyhow::anyhow!("the session has ended"))?;
-  publish(
-    &state.db,
-    row.org_id,
-    Some(row.project_id),
-    "session.updated",
-    json!({ "sessionId": id, "status": "starting" }),
+  .ok_or(ApiError::NotFound("request"))?;
+  let answered = sqlx::query!(
+    r#"SELECT data->>'answer' AS "answer!", actor_name FROM browser_session_events
+       WHERE session_id = $1 AND kind = 'person_answered' AND data->>'request' = $2"#,
+    id,
+    request.to_string(),
   )
+  .fetch_optional(&state.db)
   .await?;
-  let device = row.device.as_deref().and_then(crate::api::editor::device);
-  let viewport = row
-    .viewport
-    .and_then(|value| serde_json::from_value::<Viewport>(value).ok())
-    .or_else(|| {
-      device.map(|device| Viewport {
-        width: device.viewport.width,
-        height: device.viewport.height,
-      })
-    });
-  let host = row
-    .url
-    .as_deref()
-    .and_then(|url| url::Url::parse(url).ok())
-    .and_then(|url| url.host_str().map(str::to_owned))
-    .unwrap_or_else(|| "page".to_owned());
-  Ok(SessionTask {
-    session_id: id,
-    kind: row.kind.parse()?,
-    url: row.url,
-    recorder: row.recorder,
-    title: format!("recorded on {host}"),
-    style: if row.script_style == "script" {
-      ScriptStyle::Script
-    } else {
-      ScriptStyle::Test
-    },
-    viewport,
-    user_agent: device
-      .map(|device| device.user_agent.clone())
-      .filter(|agent| !agent.is_empty()),
-    max_seconds: u32::try_from(row.max_seconds).unwrap_or(900),
-    idle_seconds: u32::try_from(row.idle_seconds).unwrap_or(300),
+  let (answer, answered_by) = match answered {
+    Some(row) => (
+      if row.answer == "done" {
+        PersonAnswer::Done
+      } else {
+        PersonAnswer::GaveUp
+      },
+      row.actor_name,
+    ),
+    None if !session.status.open() => (PersonAnswer::Ended, None),
+    None => (PersonAnswer::Pending, None),
+  };
+  Ok(PersonRequest {
+    id: request,
+    instructions: asked,
+    answer,
+    answered_by,
+    live_url: live_url(state, access, id),
   })
 }
 
-/// The session behind a job leased to the caller, with its kind.
-async fn leased_session(state: &AppState, caller: &Caller, job: Uuid) -> ApiResult<(Uuid, Uuid, SessionKind)> {
-  let row = sqlx::query!(
-    r#"SELECT j.org_id, j.browser_session_id AS "session_id!",
-              (SELECT s.kind FROM browser_sessions s WHERE s.id = j.browser_session_id) AS kind
-       FROM jobs j
-       WHERE j.id = $1 AND ((j.runner_id = $2 AND j.token_hash IS NULL) OR j.token_hash = $3)
-         AND j.status = 'leased' AND j.kind = 'session' AND j.browser_session_id IS NOT NULL"#,
-    job,
-    caller.runner(),
-    caller.token_hash(),
+/// A request for a person; with `waitSeconds`, held until someone answers
+/// it or the session ends.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/human/{request}", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("request" = Uuid, Path), Wait),
+  responses((status = 200, body = PersonRequest)))]
+async fn person_asked(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid, Uuid)>,
+  Query(wait): Query<Wait>,
+) -> ApiResult<Json<PersonRequest>> {
+  let (_, _, id, request) = path;
+  let answer = wait::until(
+    &state,
+    access.org_id,
+    &wait,
+    || person_request(&state, &access, id, request),
+    |request| request.answer != PersonAnswer::Pending,
+    |event, _| names(event, id),
   )
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or(ApiError::Conflict(
-    "the session's job is not leased to this runner".to_owned(),
-  ))?;
-  let kind = row.kind.as_deref().unwrap_or_default().parse().unwrap_or_default();
-  Ok((row.org_id, row.session_id, kind))
+  .await?;
+  Ok(Json(answer))
 }
 
-/// How the session ended, with a recording's spec. Ends the job too.
-pub async fn finish(
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerInput {
+  /// `done` or `gave_up`.
+  pub answer: PersonAnswer,
+}
+
+/// Answers an agent's request for a person: Done, or Give up.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/human/{request}/answer", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("request" = Uuid, Path)),
+  request_body = AnswerInput, responses((status = 200, body = PersonRequest), (status = 409)))]
+async fn answer_person(
   State(state): State<AppState>,
-  caller: Caller,
-  Path(job): Path<Uuid>,
-  Json(outcome): Json<SessionOutcome>,
-) -> ApiResult<StatusCode> {
-  let (org, id, _) = leased_session(&state, &caller, job).await?;
-  if outcome.spec.as_ref().is_some_and(|spec| spec.len() > MAX_SPEC) {
-    return Err(ApiError::BadRequest("the spec is too large".to_owned()));
-  }
-  let keeps = outcome.end.keeps_spec();
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid, Uuid)>,
+  Json(input): Json<AnswerInput>,
+) -> ApiResult<Json<PersonRequest>> {
+  let (_, _, id, request) = path;
+  drivable(&state, &access, id).await?;
+  let answer = match input.answer {
+    PersonAnswer::Done => "done",
+    PersonAnswer::GaveUp => "gave_up",
+    PersonAnswer::Pending | PersonAnswer::Ended => {
+      return Err(ApiError::invalid("answer", "answer done or gave_up"));
+    },
+  };
+  let by = actor_name(&state, &access).await?;
   let mut tx = state.db.begin().await?;
-  let ended = sqlx::query!(
-    "UPDATE browser_sessions SET status = $2, ended_reason = $3, error = $4, spec = $5, actions = $6,
-            ended_at = now(), relay_replica = NULL, relay_url = NULL
-     WHERE id = $1 AND status = ANY($7) RETURNING status, project_id",
+  let cleared = sqlx::query_scalar!(
+    "UPDATE browser_sessions SET human_request = NULL
+     WHERE id = $1 AND human_request->>'id' = $2 AND status = ANY($3) RETURNING id",
     id,
-    status_for(outcome.end),
-    outcome.end.as_str(),
-    outcome.error.as_deref(),
-    outcome.spec.as_deref().filter(|_| keeps),
-    serde_json::Value::Array(if keeps { outcome.actions } else { Vec::new() }),
+    request.to_string(),
     &OPEN.map(str::to_owned),
   )
   .fetch_optional(&mut *tx)
   .await?;
-  sqlx::query!(
-    "UPDATE jobs SET status = 'done', lease_until = NULL, platform_error = $2 WHERE id = $1",
-    job,
-    status_for(outcome.end) == "failed",
-  )
-  .execute(&mut *tx)
-  .await?;
-  if let Some(ended) = ended {
-    publish(
-      &mut *tx,
-      org,
-      Some(ended.project_id),
-      "session.updated",
-      json!({ "sessionId": id, "status": ended.status }),
-    )
-    .await?;
+  if cleared.is_none() {
+    return Err(ApiError::Conflict(
+      "that request was answered already, or the session ended".to_owned(),
+    ));
   }
-  tx.commit().await?;
-  Ok(StatusCode::NO_CONTENT)
-}
-
-// ── the runner's socket ──
-
-/// The runner's socket: frames, recorded steps and stream data up;
-/// commands and stream data down. The replica it lands on holds the
-/// session and says so on the row, so every client can find it.
-async fn runner_socket(
-  State(state): State<AppState>,
-  caller: Caller,
-  Path(job): Path<Uuid>,
-  upgrade: WebSocketUpgrade,
-) -> ApiResult<Response> {
-  let (org, id, kind) = leased_session(&state, &caller, job).await?;
-  Ok(
-    upgrade
-      .max_message_size(MAX_STREAM_MESSAGE + 64)
-      .on_upgrade(move |socket| async move {
-        if let Err(error) = serve_runner(&state, org, id, kind, socket).await {
-          tracing::warn!(session = %id, error = %format!("{error:#}"), "session relay failed");
-        }
-      }),
-  )
-}
-
-async fn serve_runner(
-  state: &AppState,
-  org: Uuid,
-  id: Uuid,
-  kind: SessionKind,
-  socket: WebSocket,
-) -> anyhow::Result<()> {
-  let mut events = state.hub.subscribe();
-  let (session, outbox) = state.relay.open(id, kind);
-  match hold(state, org, id).await? {
-    None => {
-      session.command(RecorderCommand::Cancel).await;
-    },
-    Some(true) => {
-      session.command(RecorderCommand::Stop).await;
-    },
-    Some(false) => {},
-  }
-  let (sink, mut stream) = socket.split();
-  let writer = tokio::spawn(write_runner(sink, outbox, session.ended.clone()));
-  loop {
-    tokio::select! {
-      message = stream.next() => match message {
-        Some(Ok(Message::Binary(message))) => take_binary(&session, &message),
-        Some(Ok(Message::Text(text))) => match Control::parse(&text) {
-          Some(control) => {
-            session.streams.control(&control);
-          },
-          None => match serde_json::from_str::<RunnerEvent>(&text) {
-            Ok(event) => session.runner_event(event),
-            Err(error) => tracing::debug!(%error, "unreadable message from a runner"),
-          },
-        },
-        Some(Ok(Message::Close(_)) | Err(_)) | None => break,
-        Some(Ok(_)) => {},
-      },
-      event = events.recv() => match event.ok().and_then(|event| control(&event, id)) {
-        Some(Signal::Command(command)) => {
-          session.command(command).await;
-        },
-        Some(Signal::Touch) => session.touch(),
-        None => {},
-      },
-      () = session.ended.cancelled() => break,
-      () = state.shutdown.cancelled() => break,
-    }
-  }
-  state.relay.close(&session);
-  writer.abort();
-  // The runner came back on this replica, and the row names it already.
-  if state.relay.get(id).is_some() {
-    return Ok(());
-  }
-  release(state, org, id).await
-}
-
-/// A frame for viewers, or a stream's data for its client.
-fn take_binary(session: &Held, message: &Bytes) {
-  match decode_binary(message) {
-    Some(Binary::Frame(frame)) => session.frame(message.slice(message.len() - frame.len()..)),
-    Some(Binary::Data { stream, kind, payload }) => session.streams.deliver(
-      stream,
-      Chunk {
-        kind,
-        payload: message.slice(message.len() - payload.len()..),
-      },
-    ),
-    None => tracing::debug!("unreadable binary message from a runner"),
-  }
-}
-
-/// Names this replica as the session's relay, so its clients find it.
-/// `None` when the session has ended, else whether an end was already
-/// asked for.
-async fn hold(state: &AppState, org: Uuid, id: Uuid) -> anyhow::Result<Option<bool>> {
-  let mut tx = state.db.begin().await?;
-  let row = sqlx::query!(
-    "UPDATE browser_sessions SET relay_replica = $2, relay_url = $3, status = 'active',
-            started_at = coalesce(started_at, now())
-     WHERE id = $1 AND status IN ('starting', 'active')
-     RETURNING stop_requested_at, project_id",
+  timeline(
+    &mut *tx,
     id,
-    state.relay.replica,
-    state.config.internal_url.as_ref().map(url::Url::as_str),
+    "person_answered",
+    Some((access.actor.user_id(), by.as_deref())),
+    json!({ "request": request, "answer": answer }),
   )
-  .fetch_optional(&mut *tx)
   .await?;
-  if let Some(row) = &row {
-    publish(
-      &mut *tx,
-      org,
-      Some(row.project_id),
-      "session.updated",
-      json!({ "sessionId": id, "status": "active" }),
-    )
-    .await?;
-  }
-  tx.commit().await?;
-  Ok(row.map(|row| row.stop_requested_at.is_some()))
-}
-
-/// Stops naming this replica as the relay, unless another took over.
-async fn release(state: &AppState, org: Uuid, id: Uuid) -> anyhow::Result<()> {
-  let mut tx = state.db.begin().await?;
-  let left = sqlx::query!(
-    "UPDATE browser_sessions SET relay_replica = NULL, relay_url = NULL
-     WHERE id = $1 AND relay_replica = $2 RETURNING status, project_id",
-    id,
-    state.relay.replica,
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    "session.updated",
+    json!({ "sessionId": id, "humanAnswer": request }),
   )
-  .fetch_optional(&mut *tx)
   .await?;
-  if let Some(left) = left {
-    publish(
-      &mut *tx,
-      org,
-      Some(left.project_id),
-      "session.updated",
-      json!({ "sessionId": id, "status": left.status }),
-    )
-    .await?;
-  }
   tx.commit().await?;
-  Ok(())
-}
-
-/// Sends the runner its commands and the streams' messages, and a ping when
-/// there are none.
-async fn write_runner(
-  mut sink: futures::stream::SplitSink<WebSocket, Message>,
-  mut outbox: crate::relay::Outbox,
-  ended: tokio_util::sync::CancellationToken,
-) {
-  let mut ping = tokio::time::interval(PING);
-  loop {
-    let message = tokio::select! {
-      command = outbox.commands.recv() => match command {
-        Some(command) => Message::Text(serde_json::to_string(&command).unwrap_or_default().into()),
-        None => break,
-      },
-      outgoing = outbox.streams.recv() => match outgoing {
-        Some(ferricheck_core::mux::Outgoing::Control(control)) => {
-          Message::Text(serde_json::to_string(&control).unwrap_or_default().into())
-        },
-        Some(ferricheck_core::mux::Outgoing::Data(data)) => Message::Binary(data.into()),
-        None => break,
-      },
-      _ = ping.tick() => Message::Ping(Bytes::new()),
-      () = ended.cancelled() => break,
-    };
-    if sink.send(message).await.is_err() {
-      break;
-    }
-  }
-  let _ = sink.close().await;
-}
-
-/// What a change to the session asks of its runner.
-#[derive(Debug, PartialEq)]
-enum Signal {
-  Command(RecorderCommand),
-  Touch,
-}
-
-/// To stop when someone ended the session, to give up when it was
-/// cancelled, to reset its idle timer when someone asked to keep it.
-fn control(event: &crate::events::Event, id: Uuid) -> Option<Signal> {
-  if !names(event, id) {
-    return None;
-  }
-  match event.data["status"].as_str() {
-    Some("cancelled" | "failed") => Some(Signal::Command(RecorderCommand::Cancel)),
-    _ if event.data["stopRequested"] == true => Some(Signal::Command(RecorderCommand::Stop)),
-    _ if event.data["touched"] == true => Some(Signal::Touch),
-    _ => None,
-  }
+  Ok(Json(person_request(&state, &access, id, request).await?))
 }
 
 pub(crate) fn names(event: &crate::events::Event, id: Uuid) -> bool {
   event.kind == "session.updated" && event.data["sessionId"].as_str() == Some(id.to_string().as_str())
 }
 
-// ── finding the session ──
-
-/// Where a client finds the session.
-enum Hub {
-  Ended,
-  Here(std::sync::Arc<Held>),
-  There(url::Url),
-  /// Held by a replica with no internal address to reach it by.
-  Unreachable,
-  Waiting,
-}
-
-async fn hub(state: &AppState, id: Uuid) -> Hub {
-  let row = sqlx::query!(
-    "SELECT status, relay_replica, relay_url FROM browser_sessions WHERE id = $1",
-    id
-  )
-  .fetch_optional(&state.db)
-  .await;
-  let row = match row {
-    Ok(Some(row)) => row,
-    Ok(None) => return Hub::Ended,
-    // The next look decides; a database hiccup ends nothing.
-    Err(_) => return Hub::Waiting,
-  };
-  if !OPEN.contains(&row.status.as_str()) {
-    return Hub::Ended;
-  }
-  match (row.relay_replica, row.relay_url) {
-    (Some(replica), _) if replica == state.relay.replica => state.relay.get(id).map_or(Hub::Waiting, Hub::Here),
-    (Some(_), Some(address)) => address.parse().map_or(Hub::Unreachable, Hub::There),
-    (Some(_), None) => Hub::Unreachable,
-    (None, _) => Hub::Waiting,
-  }
-}
-
-/// Resolves when the session changes, or when events were missed.
-async fn changed(events: &mut tokio::sync::broadcast::Receiver<std::sync::Arc<crate::events::Event>>, id: Uuid) {
-  loop {
-    match events.recv().await {
-      Ok(event) if names(&event, id) => return,
-      Ok(_) => {},
-      Err(_) => return,
-    }
-  }
-}
-
-const UNREACHABLE: &str = "Another server replica holds this session, and this one has no FERRICHECK_INTERNAL_URL \
-                           to reach it by. Ask your administrator to set it on every replica.";
-
-/// Where an endpoint's client meets the session.
-enum Found {
-  Here(std::sync::Arc<Held>),
-  There(url::Url),
-  /// Why there is nothing to connect to.
-  Gone(&'static str),
-}
-
-/// Waits up to `patience` for the session's runner to connect somewhere.
-async fn find(state: &AppState, id: Uuid, patience: Duration) -> Found {
-  let mut events = state.hub.subscribe();
-  let deadline = tokio::time::Instant::now() + patience;
-  loop {
-    match hub(state, id).await {
-      Hub::Ended => return Found::Gone("the session has ended"),
-      Hub::Here(session) => return Found::Here(session),
-      Hub::There(address) => return Found::There(address),
-      Hub::Unreachable => return Found::Gone(UNREACHABLE),
-      Hub::Waiting => {},
-    }
-    tokio::select! {
-      () = changed(&mut events, id) => {},
-      () = tokio::time::sleep(Duration::from_secs(5)) => {},
-      () = tokio::time::sleep_until(deadline) => return Found::Gone("the session's browser did not start in time"),
-      () = state.shutdown.cancelled() => return Found::Gone("the server is shutting down"),
-    }
-  }
-}
-
-// ── the live view ──
-
-/// What a viewer's input may do.
-#[derive(Debug, Clone, Copy)]
-struct Rights {
-  /// Drive the page: whoever started the session, or a project admin.
-  drive: bool,
-  /// Use the recorder's controls: the session records.
-  record: bool,
-}
-
-/// A session's live view: binary messages are screencast frames (an 8-byte
-/// header holding the viewport's width and height as big-endian `u32`s,
-/// then a JPEG), text messages are `RecorderUpdate`s. Whoever started the
-/// session, or a project admin, takes control by sending
-/// `RecorderCommand`s as text; anyone else in the project watches.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/socket", tag = "sessions",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
-  responses((status = 101, description = "Switches to a WebSocket")))]
-async fn socket(
-  State(state): State<AppState>,
-  access: ProjectAccess,
-  Path(path): Path<(String, String, Uuid)>,
-  headers: HeaderMap,
-  upgrade: WebSocketUpgrade,
-) -> ApiResult<Response> {
-  let (_, _, id) = path;
-  live_view(state, access, id, &headers, upgrade).await
-}
-
-/// The live view's socket, for the sessions and the recordings routes.
-pub(crate) async fn live_view(
-  state: AppState,
-  access: ProjectAccess,
-  id: Uuid,
-  headers: &HeaderMap,
-  upgrade: WebSocketUpgrade,
-) -> ApiResult<Response> {
-  same_origin(&state, &access, headers)?;
-  let session = load(&state, &access, id).await?;
-  access.allow(action(session.recorder))?;
-  let rights = Rights {
-    drive: may_drive(&access, &session),
-    record: session.recorder,
-  };
-  Ok(
-    upgrade
-      .max_message_size(MAX_COMMAND)
-      .on_upgrade(move |socket| serve_client(state, id, rights, socket)),
-  )
-}
-
-/// A browser sends cookies with a cross-site WebSocket too, and the
-/// handshake is a GET, which the cookie check lets through.
-fn same_origin(state: &AppState, access: &ProjectAccess, headers: &HeaderMap) -> ApiResult<()> {
-  if matches!(access.actor, Actor::User { .. }) {
-    let origin = headers.get(header::ORIGIN).and_then(|value| value.to_str().ok());
-    if origin != Some(state.config.public_origin().as_str()) {
-      return Err(ApiError::Forbidden("cross-origin request refused"));
-    }
-  }
-  Ok(())
-}
-
-/// Why a viewer stopped.
-enum Left {
-  /// The person hung up.
-  Client,
-  /// The runner's side went; look for it again.
-  Runner,
-}
-
-async fn send(socket: &mut WebSocket, update: &RecorderUpdate) -> bool {
-  let text = serde_json::to_string(update).unwrap_or_default();
-  socket.send(Message::Text(text.into())).await.is_ok()
-}
-
-async fn serve_client(state: AppState, id: Uuid, rights: Rights, mut socket: WebSocket) {
-  let mut events = state.hub.subscribe();
-  let mut told_waiting = false;
-  let mut told_unreachable = false;
-  loop {
-    let wait = match hub(&state, id).await {
-      Hub::Ended => {
-        let _ = socket
-          .send(Message::Close(Some(CloseFrame {
-            code: 1000,
-            reason: "the session ended".into(),
-          })))
-          .await;
-        return;
-      },
-      Hub::Here(session) => {
-        told_waiting = false;
-        if matches!(serve_viewer(&mut socket, &session, &state, rights).await, Left::Client) {
-          return;
-        }
-        false
-      },
-      Hub::There(address) => match upstream(&state, &address, id, Purpose::Socket).await {
-        Ok(upstream) => {
-          told_waiting = false;
-          if matches!(proxy(&mut socket, upstream, &state, rights).await, Left::Client) {
-            return;
-          }
-          false
-        },
-        Err(error) => {
-          tracing::warn!(session = %id, %address, error = %format!("{error:#}"), "could not reach the replica relaying a session");
-          true
-        },
-      },
-      Hub::Unreachable => {
-        if !told_unreachable {
-          told_unreachable = true;
-          let notice = RecorderUpdate::Notice {
-            message: UNREACHABLE.to_owned(),
-          };
-          if !send(&mut socket, &notice).await {
-            return;
-          }
-        }
-        true
-      },
-      Hub::Waiting => true,
-    };
-    // The runner's side just went: look again at once, since the session
-    // may have ended or moved rather than be waiting.
-    if !wait {
-      continue;
-    }
-    if !told_waiting {
-      told_waiting = true;
-      if !send(&mut socket, &RecorderUpdate::Waiting).await {
-        return;
-      }
-    }
-    tokio::select! {
-      () = changed(&mut events, id) => {},
-      message = socket.recv() => {
-        // Input with nobody to take it is dropped; a hang-up ends it all.
-        if matches!(message, None | Some(Err(_) | Ok(Message::Close(_)))) {
-          return;
-        }
-      },
-      () = tokio::time::sleep(Duration::from_secs(5)) => {},
-      () = state.shutdown.cancelled() => return,
-    }
-  }
-}
-
-fn command(text: &str, rights: Rights) -> Result<RecorderCommand, String> {
-  let command: RecorderCommand =
-    serde_json::from_str(text).map_err(|error| format!("could not read the message: {error}"))?;
-  command.validate()?;
-  if !rights.drive {
-    return Err("only whoever started this session, or a project admin, can take control of it".to_owned());
-  }
-  let recorder_only = matches!(
-    command,
-    RecorderCommand::Mode { .. } | RecorderCommand::Assert { .. } | RecorderCommand::Stop
-  );
-  if recorder_only && !rights.record {
-    return Err("this session does not record; end it from the sessions page or the API".to_owned());
-  }
-  Ok(command)
-}
-
-/// Relays between a viewer's socket and the session held here: the newest
-/// frame whenever the socket can take one, every update, and its input.
-async fn serve_viewer(socket: &mut WebSocket, session: &Held, state: &AppState, rights: Rights) -> Left {
-  let (mut frames, mut updates) = session.watch();
-  if !send(socket, &session.snapshot()).await {
-    return Left::Client;
-  }
-  let mut ping = tokio::time::interval(PING);
-  loop {
-    tokio::select! {
-      () = session.ended.cancelled() => return Left::Runner,
-      () = state.shutdown.cancelled() => return Left::Client,
-      message = socket.recv() => match message {
-        Some(Ok(Message::Text(text))) => match command(&text, rights) {
-          Ok(command) => {
-            if !session.command(command).await {
-              return Left::Runner;
-            }
-          },
-          Err(message) => {
-            if !send(socket, &RecorderUpdate::Notice { message }).await {
-              return Left::Client;
-            }
-          },
-        },
-        Some(Ok(Message::Close(_)) | Err(_)) | None => return Left::Client,
-        Some(Ok(_)) => {},
-      },
-      update = updates.recv() => {
-        let update = match update {
-          Ok(update) => update,
-          Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => session.snapshot(),
-          Err(tokio::sync::broadcast::error::RecvError::Closed) => return Left::Runner,
-        };
-        if !send(socket, &update).await {
-          return Left::Client;
-        }
-      },
-      changed = frames.changed() => {
-        if changed.is_err() {
-          return Left::Runner;
-        }
-        let frame = frames.borrow_and_update().clone();
-        if let Some(frame) = frame
-          && socket.send(Message::Binary(frame)).await.is_err()
-        {
-          return Left::Client;
-        }
-      },
-      _ = ping.tick() => {
-        if socket.send(Message::Ping(Bytes::new())).await.is_err() {
-          return Left::Client;
-        }
-      },
-    }
-  }
-}
-
-/// What a replica asks another replica's socket or request for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Purpose {
-  Socket,
-  Cdp,
-  Mcp,
-}
-
-impl Purpose {
-  const fn as_str(self) -> &'static str {
-    match self {
-      Self::Socket => "socket",
-      Self::Cdp => "cdp",
-      Self::Mcp => "mcp",
-    }
-  }
-}
-
-/// A token another replica presents to reach `purpose` of session `id`
-/// here, sealed with the key every replica shares.
-fn relay_token(crypto: &Crypto, id: Uuid, purpose: Purpose) -> anyhow::Result<String> {
-  crate::relay::relay_token(crypto, id, purpose.as_str())
-}
-
-fn relay_token_valid(crypto: &Crypto, token: &str, id: Uuid, purpose: Purpose) -> bool {
-  crate::relay::relay_token_valid(crypto, token, id, purpose.as_str())
-}
-
-fn relayed(state: &AppState, headers: &HeaderMap, id: Uuid, purpose: Purpose) -> ApiResult<std::sync::Arc<Held>> {
-  let token = headers
-    .get(RELAY_TOKEN_HEADER)
-    .and_then(|value| value.to_str().ok())
-    .ok_or(ApiError::Unauthenticated)?;
-  if !relay_token_valid(&state.crypto, token, id, purpose) {
-    return Err(ApiError::Unauthenticated);
-  }
-  state.relay.get(id).ok_or(ApiError::NotFound("session"))
-}
-
-async fn upstream(
-  state: &AppState,
-  address: &url::Url,
-  id: Uuid,
-  purpose: Purpose,
-) -> anyhow::Result<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>> {
-  let url = address.join(&format!("internal/v1/sessions/{id}/{}", purpose.as_str()))?;
-  let request = state
-    .relay
-    .http
-    .get(url)
-    .header(RELAY_TOKEN_HEADER, relay_token(&state.crypto, id, purpose)?);
-  ferricheck_core::recording::websocket(request).await
-}
-
-/// Relays between a viewer's socket here and the session on another
-/// replica. The input is checked here as well as there, so nothing
-/// malformed or unpermitted crosses between replicas.
-async fn proxy(
-  socket: &mut WebSocket,
-  upstream: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>,
-  state: &AppState,
-  rights: Rights,
-) -> Left {
-  let (mut up, mut down) = upstream.split();
-  let mut ping = tokio::time::interval(PING);
-  loop {
-    tokio::select! {
-      () = state.shutdown.cancelled() => return Left::Client,
-      message = socket.recv() => match message {
-        Some(Ok(Message::Text(text))) => match command(&text, rights) {
-          Ok(_) => {
-            if up.send(Upstream::Text(text.as_str().into())).await.is_err() {
-              return Left::Runner;
-            }
-          },
-          Err(message) => {
-            if !send(socket, &RecorderUpdate::Notice { message }).await {
-              return Left::Client;
-            }
-          },
-        },
-        Some(Ok(Message::Close(_)) | Err(_)) | None => {
-          let _ = up.close().await;
-          return Left::Client;
-        },
-        Some(Ok(_)) => {},
-      },
-      message = down.next() => {
-        let relayed = match message {
-          Some(Ok(Upstream::Text(text))) => Message::Text(text.as_str().into()),
-          Some(Ok(Upstream::Binary(frame))) => Message::Binary(frame),
-          Some(Ok(Upstream::Close(_)) | Err(_)) | None => return Left::Runner,
-          Some(Ok(_)) => continue,
-        };
-        if socket.send(relayed).await.is_err() {
-          let _ = up.close().await;
-          return Left::Client;
-        }
-      },
-      _ = ping.tick() => {
-        if socket.send(Message::Ping(Bytes::new())).await.is_err() {
-          return Left::Client;
-        }
-      },
-    }
-  }
-}
-
-/// The live view another replica opens to relay a viewer of a session held
-/// here; that replica checked what the viewer may do.
-async fn internal_socket(
-  State(state): State<AppState>,
-  Path(id): Path<Uuid>,
-  headers: HeaderMap,
-  upgrade: WebSocketUpgrade,
-) -> ApiResult<Response> {
-  let session = relayed(&state, &headers, id, Purpose::Socket)?;
-  let rights = Rights {
-    drive: true,
-    record: true,
-  };
-  Ok(
-    upgrade
-      .max_message_size(MAX_COMMAND)
-      .on_upgrade(move |mut socket| async move {
-        serve_viewer(&mut socket, &session, &state, rights).await;
-        let _ = socket.send(Message::Close(None)).await;
-      }),
-  )
-}
-
-// ── the endpoints ──
-
-/// Who connects to a session's endpoint: the holder of a connect URL's
-/// token, or a caller of the API.
-pub enum EndpointCaller {
-  Token { session: Uuid, endpoint: SessionKind },
-  Access(Box<ProjectAccess>),
-}
-
-fn query_token(parts: &Parts) -> Option<String> {
-  let query = parts.uri.query()?;
-  url::form_urlencoded::parse(query.as_bytes())
-    .find(|(name, _)| name == "token")
-    .map(|(_, value)| value.into_owned())
-}
-
-impl FromRequestParts<AppState> for EndpointCaller {
-  type Rejection = ApiError;
-
-  async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-    let bearer = crate::auth::bearer(parts)
-      .filter(|token| {
-        token
-          .strip_prefix(CONNECT_TOKEN_PREFIX)
-          .is_some_and(|rest| rest.starts_with('_'))
-      })
-      .map(str::to_owned);
-    let Some(token) = query_token(parts).or(bearer) else {
-      return Ok(Self::Access(Box::new(
-        ProjectAccess::from_request_parts(parts, state).await?,
-      )));
-    };
-    let params = RawPathParams::from_request_parts(parts, state)
-      .await
-      .map_err(|_| ApiError::Unauthenticated)?;
-    let param = |name: &str| {
-      params
-        .iter()
-        .find(|(key, _)| *key == name)
-        .map(|(_, value)| value.to_owned())
-    };
-    let (slug, project, id) = (
-      param("org"),
-      param("project"),
-      param("id").and_then(|id| id.parse::<Uuid>().ok()),
-    );
-    let row = sqlx::query!(
-      r#"SELECT t.session_id, t.endpoint, o.slug, p.slug AS project_slug, p.id AS project_id
-         FROM browser_session_tokens t
-         JOIN browser_sessions s ON s.id = t.session_id
-         JOIN organizations o ON o.id = s.org_id AND o.deletion_requested_at IS NULL
-         JOIN projects p ON p.id = s.project_id
-         WHERE t.token_hash = $1 AND t.expires_at > now()"#,
-      hash_token(&token),
-    )
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or(ApiError::Unauthenticated)?;
-    // A token opens its own session's endpoint and nothing else; any other
-    // answers as no credential at all.
-    let own_project = project
-      .as_deref()
-      .is_some_and(|named| named == row.project_slug || named == row.project_id.to_string());
-    if slug.as_deref() != Some(row.slug.as_str()) || !own_project || id != Some(row.session_id) {
-      return Err(ApiError::Unauthenticated);
-    }
-    Ok(Self::Token {
-      session: row.session_id,
-      endpoint: row.endpoint.parse()?,
-    })
-  }
-}
-
-/// Checks that `caller` may use `endpoint` of session `id` now.
-async fn authorize(
-  state: &AppState,
-  caller: EndpointCaller,
-  id: Uuid,
-  endpoint: SessionKind,
-  headers: &HeaderMap,
-) -> ApiResult<()> {
-  match caller {
-    EndpointCaller::Token {
-      session,
-      endpoint: granted,
-    } => {
-      if session != id || granted != endpoint {
-        return Err(ApiError::Unauthenticated);
-      }
-      let open = sqlx::query_scalar!(
-        r#"SELECT status = ANY($2) AS "open!" FROM browser_sessions WHERE id = $1"#,
-        id,
-        &OPEN.map(str::to_owned),
-      )
-      .fetch_optional(&state.db)
-      .await?
-      .unwrap_or(false);
-      if !open {
-        return Err(ApiError::Gone("the session has ended".to_owned()));
-      }
-    },
-    EndpointCaller::Access(access) => {
-      same_origin(state, &access, headers)?;
-      let session = drivable(state, &access, id).await?;
-      if session.kind != endpoint {
-        return Err(ApiError::NotFound("endpoint"));
-      }
-      if !OPEN.contains(&session.status.as_str()) {
-        return Err(ApiError::Gone("the session has ended".to_owned()));
-      }
-    },
-  }
-  Ok(())
-}
-
-/// A `cdp` session's `DevTools` endpoint: a WebSocket a CDP client
-/// (`connectOverCDP`, `ferridriver test --connect`) dials, relayed message
-/// for message to the browser. Takes the token of a connect URL as
-/// `?token=`, an API key or an MCP client's access token with
-/// `sessions:run`. A session not started yet is waited for.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/cdp", tag = "sessions",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
-  responses((status = 101, description = "Switches to a WebSocket")))]
-async fn cdp(
-  State(state): State<AppState>,
-  caller: EndpointCaller,
-  Path(path): Path<(String, String, Uuid)>,
-  headers: HeaderMap,
-  upgrade: WebSocketUpgrade,
-) -> ApiResult<Response> {
-  let (_, _, id) = path;
-  authorize(&state, caller, id, SessionKind::Cdp, &headers).await?;
-  tracing::info!(session = %id, "CDP client connected");
-  Ok(
-    upgrade
-      .max_message_size(MAX_STREAM_MESSAGE)
-      .on_upgrade(move |socket| serve_cdp(state, id, socket)),
-  )
-}
-
-async fn close_socket(mut socket: WebSocket, code: u16, reason: &str) {
-  let _ = socket
-    .send(Message::Close(Some(CloseFrame {
-      code,
-      reason: reason.to_owned().into(),
-    })))
-    .await;
-}
-
-async fn serve_cdp(state: AppState, id: Uuid, socket: WebSocket) {
-  match find(&state, id, READY_WAIT).await {
-    Found::Here(session) => cdp_local(socket, &session).await,
-    Found::There(address) => match upstream(&state, &address, id, Purpose::Cdp).await {
-      Ok(upstream) => pipe(socket, upstream).await,
-      Err(error) => {
-        tracing::warn!(session = %id, %address, error = %format!("{error:#}"), "could not reach the replica relaying a session");
-        close_socket(socket, 1011, "the replica holding the session could not be reached").await;
-      },
-    },
-    Found::Gone(reason) => close_socket(socket, 1011, reason).await,
-  }
-}
-
-fn to_upstream(message: Message) -> Option<Upstream> {
-  match message {
-    Message::Text(text) => Some(Upstream::Text(text.as_str().into())),
-    Message::Binary(data) => Some(Upstream::Binary(data)),
-    _ => None,
-  }
-}
-
-/// A CDP client's socket bridged to a stream on the runner's socket held
-/// here. Each direction runs on its own, so a client slow to read never
-/// stops its own requests from going out, nor the other way round.
-async fn cdp_local(socket: WebSocket, session: &Held) {
-  let Some((sender, mut receiver)) = session.open_stream(None).await else {
-    close_socket(socket, 1013, "the session has as many connections as it takes").await;
-    return;
-  };
-  let (mut sink, mut stream) = socket.split();
-  let up = async move {
-    while let Some(Ok(message)) = stream.next().await {
-      let sent = match &message {
-        Message::Text(text) => sender.send(DataKind::Text, text.as_bytes()).await,
-        Message::Binary(data) => sender.send(DataKind::Binary, data).await,
-        Message::Close(_) => break,
-        Message::Ping(_) | Message::Pong(_) => Ok(()),
-      };
-      if sent.is_err() {
-        return;
-      }
-    }
-    let _ = sender.finish().await;
-  };
-  let down = async move {
-    let mut ping = tokio::time::interval(PING);
-    let close = loop {
-      let message = tokio::select! {
-        incoming = receiver.recv() => match incoming {
-          Some(Incoming::Data(chunk)) => match chunk.kind {
-            DataKind::Text => match String::from_utf8(chunk.payload.to_vec()) {
-              Ok(text) => Message::Text(text.into()),
-              Err(_) => break Some((1007, "the browser sent text that is not UTF-8".to_owned())),
-            },
-            DataKind::Binary | DataKind::Bytes => Message::Binary(chunk.payload),
-          },
-          Some(Incoming::Response { .. }) => continue,
-          Some(Incoming::End(None)) => break Some((1000, "the browser closed the connection".to_owned())),
-          Some(Incoming::End(Some(error))) => break Some((1011, error)),
-          None => break Some((1011, "the runner's connection to the session dropped".to_owned())),
-        },
-        _ = ping.tick() => Message::Ping(Bytes::new()),
-      };
-      if sink.send(message).await.is_err() {
-        break None;
-      }
-    };
-    if let Some((code, reason)) = close {
-      let reason: String = reason.chars().take(120).collect();
-      let _ = sink
-        .send(Message::Close(Some(CloseFrame {
-          code,
-          reason: reason.into(),
-        })))
-        .await;
-    }
-  };
-  tokio::select! {
-    () = up => {},
-    () = down => {},
-  }
-}
-
-/// A client's socket here and the holding replica's socket for it, joined
-/// message for message, each direction on its own.
-async fn pipe(socket: WebSocket, upstream: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>) {
-  let (mut sink, mut stream) = socket.split();
-  let (mut to_holder, mut from_holder) = upstream.split();
-  let up = async move {
-    while let Some(Ok(message)) = stream.next().await {
-      if matches!(message, Message::Close(_)) {
-        break;
-      }
-      if let Some(message) = to_upstream(message)
-        && to_holder.send(message).await.is_err()
-      {
-        return;
-      }
-    }
-    let _ = to_holder.close().await;
-  };
-  let down = async move {
-    let mut ping = tokio::time::interval(PING);
-    loop {
-      let message = tokio::select! {
-        message = from_holder.next() => match message {
-          Some(Ok(Upstream::Text(text))) => Message::Text(text.as_str().into()),
-          Some(Ok(Upstream::Binary(data))) => Message::Binary(data),
-          Some(Ok(Upstream::Close(frame))) => {
-            let frame = frame.map(|UpstreamClose { code, reason }| CloseFrame {
-              code: code.into(),
-              reason: reason.as_str().into(),
-            });
-            let _ = sink.send(Message::Close(frame)).await;
-            return;
-          },
-          Some(Ok(_)) => continue,
-          Some(Err(_)) | None => {
-            let _ = sink
-              .send(Message::Close(Some(CloseFrame {
-                code: 1011,
-                reason: "the replica holding the session went away".into(),
-              })))
-              .await;
-            return;
-          },
-        },
-        _ = ping.tick() => Message::Ping(Bytes::new()),
-      };
-      if sink.send(message).await.is_err() {
-        return;
-      }
-    }
-  };
-  tokio::select! {
-    () = up => {},
-    () = down => {},
-  }
-}
-
-/// The CDP socket another replica opens to relay a client of a session held
-/// here; that replica checked the client.
-async fn internal_cdp(
-  State(state): State<AppState>,
-  Path(id): Path<Uuid>,
-  headers: HeaderMap,
-  upgrade: WebSocketUpgrade,
-) -> ApiResult<Response> {
-  let session = relayed(&state, &headers, id, Purpose::Cdp)?;
-  Ok(
-    upgrade
-      .max_message_size(MAX_STREAM_MESSAGE)
-      .on_upgrade(move |socket| async move { cdp_local(socket, &session).await }),
-  )
-}
-
-/// An `mcp` session's MCP endpoint (streamable HTTP): each request is
-/// relayed to ferridriver's MCP server for the session's browser, its
-/// answer streamed back. Takes the token of a connect URL as `?token=`, an
-/// API key or an MCP client's access token with `sessions:run`.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp", tag = "sessions",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
-  responses((status = 200, description = "The MCP server's answer, JSON or an event stream")))]
-async fn mcp_post(
-  State(state): State<AppState>,
-  caller: EndpointCaller,
-  Path(path): Path<(String, String, Uuid)>,
-  request: Request,
-) -> ApiResult<Response> {
-  mcp(state, caller, path.2, request).await
-}
-
-/// The MCP endpoint's event stream for messages the server starts.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp", tag = "sessions",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
-  responses((status = 200, description = "An event stream")))]
-async fn mcp_get(
-  State(state): State<AppState>,
-  caller: EndpointCaller,
-  Path(path): Path<(String, String, Uuid)>,
-  request: Request,
-) -> ApiResult<Response> {
-  mcp(state, caller, path.2, request).await
-}
-
-/// Ends the client's MCP session on the server; the browser session stays.
-#[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp", tag = "sessions",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
-  responses((status = 200, description = "The MCP server's answer")))]
-async fn mcp_delete(
-  State(state): State<AppState>,
-  caller: EndpointCaller,
-  Path(path): Path<(String, String, Uuid)>,
-  request: Request,
-) -> ApiResult<Response> {
-  mcp(state, caller, path.2, request).await
-}
-
-async fn mcp(state: AppState, caller: EndpointCaller, id: Uuid, request: Request) -> ApiResult<Response> {
-  authorize(&state, caller, id, SessionKind::Mcp, request.headers()).await?;
-  match find(&state, id, READY_WAIT).await {
-    Found::Here(session) => mcp_local(&session, request).await,
-    Found::There(address) => mcp_remote(&state, &address, id, request).await,
-    Found::Gone(reason) => Err(ApiError::Unavailable(reason.to_owned())),
-  }
-}
-
-fn kept_headers(headers: &HeaderMap, allowed: &[&str]) -> Vec<(String, String)> {
-  headers
-    .iter()
-    .filter(|(name, _)| allowed.contains(&name.as_str()))
-    .filter_map(|(name, value)| Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned())))
-    .collect()
-}
-
-fn header_map(headers: &[(String, String)], allowed: &[&str]) -> HeaderMap {
-  let mut map = HeaderMap::new();
-  for (name, value) in headers {
-    let name = name.to_ascii_lowercase();
-    if !allowed.contains(&name.as_str()) {
-      continue;
-    }
-    if let (Ok(name), Ok(value)) = (HeaderName::try_from(name), HeaderValue::from_str(value)) {
-      map.append(name, value);
-    }
-  }
-  map
-}
-
-/// One MCP request as a stream on the runner's socket held here: the
-/// request's head and body up, the answer's head and body down as the
-/// server writes them, an event stream included.
-async fn mcp_local(session: &Held, request: Request) -> ApiResult<Response> {
-  let (parts, body) = request.into_parts();
-  let head = HttpRequestHead {
-    method: parts.method.to_string(),
-    headers: kept_headers(&parts.headers, MCP_REQUEST_HEADERS),
-  };
-  let Some((sender, mut receiver)) = session.open_stream(Some(head)).await else {
-    return Err(ApiError::Unavailable(
-      "the session has as many connections as it takes".to_owned(),
-    ));
-  };
-  tokio::spawn(async move {
-    let mut body = body.into_data_stream();
-    let mut size = 0;
-    while let Some(Ok(chunk)) = body.next().await {
-      size += chunk.len();
-      if size > MAX_MCP_BODY || sender.send(DataKind::Binary, &chunk).await.is_err() {
-        return;
-      }
-    }
-    let _ = sender.finish().await;
-  });
-  let (status, headers) = match tokio::time::timeout(MCP_ANSWER, receiver.recv()).await {
-    Ok(Some(Incoming::Response { status, headers })) => (status, headers),
-    Ok(Some(Incoming::End(Some(error)))) => return Err(ApiError::Unavailable(error)),
-    Ok(_) => {
-      return Err(ApiError::Unavailable(
-        "the session's MCP server did not answer".to_owned(),
-      ));
-    },
-    Err(_) => {
-      return Err(ApiError::Unavailable(
-        "the session's MCP server took too long to answer".to_owned(),
-      ));
-    },
-  };
-  let mut response = Body::from_stream(answer(receiver)).into_response();
-  *response.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
-  *response.headers_mut() = header_map(&headers, MCP_RESPONSE_HEADERS);
-  Ok(response)
-}
-
-/// The body of an MCP answer as it arrives.
-fn answer(receiver: StreamReceiver) -> impl futures::Stream<Item = std::io::Result<Bytes>> {
-  futures::stream::unfold(receiver, |mut receiver| async move {
-    loop {
-      match receiver.recv().await? {
-        Incoming::Data(chunk) => return Some((Ok(chunk.payload), receiver)),
-        Incoming::Response { .. } => {},
-        Incoming::End(None) => return None,
-        Incoming::End(Some(error)) => return Some((Err(std::io::Error::other(error)), receiver)),
-      }
-    }
-  })
-}
-
-/// One MCP request relayed to the replica holding the session.
-async fn mcp_remote(state: &AppState, address: &url::Url, id: Uuid, request: Request) -> ApiResult<Response> {
-  let (parts, body) = request.into_parts();
-  let url = address
-    .join(&format!("internal/v1/sessions/{id}/mcp"))
-    .map_err(anyhow::Error::from)?;
-  let mut forwarded = state
-    .relay
-    .http
-    .request(parts.method.clone(), url)
-    .header(RELAY_TOKEN_HEADER, relay_token(&state.crypto, id, Purpose::Mcp)?)
-    .body(reqwest::Body::wrap_stream(body.into_data_stream()));
-  for (name, value) in kept_headers(&parts.headers, MCP_REQUEST_HEADERS) {
-    forwarded = forwarded.header(name, value);
-  }
-  let answer = forwarded
-    .send()
-    .await
-    .map_err(|error| ApiError::Unavailable(format!("the replica holding the session could not be reached: {error}")))?;
-  let status = answer.status();
-  let headers = kept_headers(answer.headers(), MCP_RESPONSE_HEADERS);
-  let mut response = Body::from_stream(answer.bytes_stream()).into_response();
-  *response.status_mut() = status;
-  *response.headers_mut() = header_map(&headers, MCP_RESPONSE_HEADERS);
-  Ok(response)
-}
-
-/// An MCP request another replica relays for a client of a session held
-/// here; that replica checked the client.
-async fn internal_mcp(State(state): State<AppState>, Path(id): Path<Uuid>, request: Request) -> ApiResult<Response> {
-  let session = relayed(&state, request.headers(), id, Purpose::Mcp)?;
-  mcp_local(&session, request).await
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
 
-  fn event(data: serde_json::Value) -> crate::events::Event {
-    crate::events::Event {
-      org_id: Uuid::nil(),
-      project_id: None,
-      kind: "session.updated".to_owned(),
-      data,
-    }
+  #[test]
+  fn sessions_read_in_one_vocabulary() {
+    assert_eq!(SessionStatus::of("active", None), SessionStatus::Live);
+    assert_eq!(SessionStatus::of("finished", Some("idle")), SessionStatus::Ended);
+    assert_eq!(SessionStatus::of("failed", Some("no_runner")), SessionStatus::NoRunner);
+    assert_eq!(SessionStatus::of("failed", Some("runner_lost")), SessionStatus::Failed);
+    assert_eq!(
+      SessionStatus::of("cancelled", Some("cancelled")),
+      SessionStatus::Cancelled
+    );
   }
 
   #[test]
-  fn changes_to_the_session_become_signals_for_its_runner() {
-    let id = Uuid::now_v7();
-    let stop = event(json!({ "sessionId": id, "status": "active", "stopRequested": true }));
-    assert_eq!(control(&stop, id), Some(Signal::Command(RecorderCommand::Stop)));
-    let cancelled = event(json!({ "sessionId": id, "status": "cancelled" }));
-    assert_eq!(control(&cancelled, id), Some(Signal::Command(RecorderCommand::Cancel)));
-    let touched = event(json!({ "sessionId": id, "touched": true }));
-    assert_eq!(control(&touched, id), Some(Signal::Touch));
-    let started = event(json!({ "sessionId": id, "status": "active" }));
-    assert_eq!(control(&started, id), None);
-    assert_eq!(control(&stop, Uuid::now_v7()), None, "another session's stop");
-  }
-
-  #[test]
-  fn the_socket_takes_only_well_formed_permitted_commands() {
-    let all = Rights {
-      drive: true,
-      record: true,
+  fn labels_are_checked() {
+    let labels = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+      pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
     };
     assert_eq!(
-      command(r#"{"type":"insert_text","text":"salama@example.com"}"#, all),
-      Ok(RecorderCommand::InsertText {
-        text: "salama@example.com".into()
-      })
+      validate_labels(&labels(&[("ci_run", "1234")])).unwrap(),
+      json!({ "ci_run": "1234" })
     );
-    assert!(command(r#"{"type":"cancel"}"#, all).is_err());
-    assert!(command(r#"{"type":"run","code":"process.exit()"}"#, all).is_err());
-    assert!(command("not json", all).is_err());
-    let watching = Rights {
-      drive: false,
-      record: true,
-    };
-    assert!(command(r#"{"type":"mouse_move","x":1,"y":2}"#, watching).is_err());
-    let browsing = Rights {
-      drive: true,
-      record: false,
-    };
-    assert!(command(r#"{"type":"mouse_move","x":1,"y":2}"#, browsing).is_ok());
-    assert!(command(r#"{"type":"mode","mode":"assertingText"}"#, browsing).is_err());
-    assert!(command(r#"{"type":"stop"}"#, browsing).is_err());
-  }
-
-  #[test]
-  fn a_relay_token_opens_only_its_session_and_purpose() {
-    let crypto = Crypto::from_base64("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=").unwrap();
-    let id = Uuid::now_v7();
-    let token = relay_token(&crypto, id, Purpose::Cdp).unwrap();
-    assert!(relay_token_valid(&crypto, &token, id, Purpose::Cdp));
-    assert!(!relay_token_valid(&crypto, &token, id, Purpose::Mcp));
-    assert!(!relay_token_valid(&crypto, &token, Uuid::now_v7(), Purpose::Cdp));
-    let other = Crypto::from_base64("HxwdHh8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRo=").unwrap();
-    assert!(
-      !relay_token_valid(&other, &token, id, Purpose::Cdp),
-      "sealed with another key"
+    assert!(validate_labels(&labels(&[("has space", "x")])).is_err());
+    let many: BTreeMap<String, String> = (0..17).map(|n| (format!("k{n}"), "v".to_owned())).collect();
+    assert!(validate_labels(&many).is_err());
+    assert_eq!(
+      serde_json::Value::Object(labels_of(&["ci_run=1234".to_owned(), "branch = main".to_owned()], "label").unwrap()),
+      json!({ "ci_run": "1234", "branch": "main" })
     );
-    assert!(!relay_token_valid(&crypto, "not-a-token", id, Purpose::Cdp));
-  }
-
-  #[test]
-  fn sessions_end_in_the_status_their_reason_implies() {
-    assert_eq!(status_for(SessionEnd::Idle), "finished");
-    assert_eq!(status_for(SessionEnd::RunnerLost), "failed");
-    assert_eq!(status_for(SessionEnd::Cancelled), "cancelled");
+    assert!(labels_of(&["nothing".to_owned()], "label").is_err());
   }
 
   #[test]
@@ -2379,26 +2358,5 @@ mod tests {
         .unwrap()
         .starts_with("ws://localhost:3000/")
     );
-  }
-
-  #[test]
-  fn mcp_requests_carry_only_the_protocol_s_headers() {
-    let mut headers = HeaderMap::new();
-    headers.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer fck_secret"));
-    headers.insert(header::COOKIE, HeaderValue::from_static("fc_session=x"));
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    headers.insert("mcp-session-id", HeaderValue::from_static("abc"));
-    let kept = kept_headers(&headers, MCP_REQUEST_HEADERS);
-    assert_eq!(kept.len(), 2, "{kept:?}");
-    assert!(kept.iter().all(|(name, _)| name != "authorization" && name != "cookie"));
-    let back = header_map(
-      &[
-        ("Content-Type".into(), "text/event-stream".into()),
-        ("set-cookie".into(), "x=y".into()),
-      ],
-      MCP_RESPONSE_HEADERS,
-    );
-    assert_eq!(back.len(), 1);
-    assert_eq!(back[header::CONTENT_TYPE], "text/event-stream");
   }
 }

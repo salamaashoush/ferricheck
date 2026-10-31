@@ -112,6 +112,9 @@ impl Relay {
       frames: watch::channel(None).0,
       updates: broadcast::channel(UPDATE_QUEUE).0,
       state: Mutex::default(),
+      viewers: Mutex::default(),
+      next_viewer: std::sync::atomic::AtomicU64::new(0),
+      clients_changed: tokio::sync::Notify::new(),
       ended: CancellationToken::new(),
     });
     if let Some(previous) = self.sessions.lock().insert(id, session.clone()) {
@@ -163,11 +166,49 @@ pub struct Session {
   frames: watch::Sender<Option<Bytes>>,
   updates: broadcast::Sender<RecorderUpdate>,
   state: Mutex<Steps>,
+  /// The live views open here, each by the person watching when there is
+  /// one, for the session's count of who is connected.
+  viewers: Mutex<Vec<(u64, Option<Uuid>)>>,
+  next_viewer: std::sync::atomic::AtomicU64,
+  /// Woken when a viewer comes or goes.
+  pub clients_changed: tokio::sync::Notify,
   /// Cancelled when the runner's connection ends.
   pub ended: CancellationToken,
 }
 
+/// A live view counted among a session's viewers until it is dropped.
+pub struct Viewer {
+  session: Arc<Session>,
+  id: u64,
+}
+
+impl Drop for Viewer {
+  fn drop(&mut self) {
+    self.session.viewers.lock().retain(|(id, _)| *id != self.id);
+    self.session.clients_changed.notify_one();
+  }
+}
+
 impl Session {
+  /// Counts a live view, by `person` when one is watching, until the
+  /// returned guard is dropped.
+  #[must_use]
+  pub fn viewer(self: &Arc<Self>, person: Option<Uuid>) -> Viewer {
+    let id = self.next_viewer.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    self.viewers.lock().push((id, person));
+    self.clients_changed.notify_one();
+    Viewer {
+      session: self.clone(),
+      id,
+    }
+  }
+
+  /// The people watching, one entry per live view.
+  #[must_use]
+  pub fn watching(&self) -> Vec<Option<Uuid>> {
+    self.viewers.lock().iter().map(|(_, person)| *person).collect()
+  }
+
   pub fn frame(&self, message: Bytes) {
     self.frames.send_replace(Some(message));
   }
@@ -197,6 +238,8 @@ impl Session {
           RecorderUpdate::Mode { mode }
         },
         RunnerEvent::Notice { message } => RecorderUpdate::Notice { message },
+        // Deadlines go to the session's row, not to its viewers.
+        RunnerEvent::Deadlines { .. } => return,
       }
     };
     // No viewer is not an error.

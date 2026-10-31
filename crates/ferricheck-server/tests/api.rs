@@ -2142,7 +2142,19 @@ async fn status_pages_take_a_domain_and_can_be_deleted(pool: PgPool) {
 async fn failed_drafts_retry_from_the_page(pool: PgPool) {
   let app = TestApp::with(pool, |config| config.anthropic_api_key = Some("test-key".to_owned()));
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-  let (location, _) = app.location(&cookie, &org).await;
+  let (location, runner) = app.location(&cookie, &org).await;
+  // A draft explores through a session, which a runner must have room for.
+  let advertised = app
+    .post(
+      "/runner/v1/heartbeat",
+      &runner,
+      json!({ "running": [], "waitMs": 0, "version": "test", "capabilities": {
+        "kinds": ["session"], "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
+        "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process",
+        "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 4, "free": 4 } } } }),
+    )
+    .await;
+  assert_eq!(advertised.status, StatusCode::OK, "{}", advertised.body);
   let draft = app
     .post(
       &format!("/api/v1/orgs/{org}/projects/web/drafts"),
@@ -2181,16 +2193,36 @@ async fn failed_drafts_retry_from_the_page(pool: PgPool) {
     .collect();
   assert_eq!(steps, ["explore", "explore"]);
 
-  let jobs: Vec<(String, serde_json::Value)> = sqlx::query_as(
-    "SELECT location_id::text, payload FROM jobs WHERE draft_id = $1::uuid AND kind = 'explore' ORDER BY id",
+  let explorations: Vec<&serde_json::Value> = retried.body["transcript"].as_array().unwrap().iter().collect();
+  let sessions: Vec<(String, String)> = sqlx::query_as(
+    "SELECT s.id::text, s.location_id::text FROM browser_sessions s
+     JOIN jobs j ON j.browser_session_id = s.id AND j.kind = 'session'
+     WHERE s.id = ANY($1::uuid[]) ORDER BY s.id",
   )
-  .bind(id)
+  .bind(
+    explorations
+      .iter()
+      .map(|step| step["sessionId"].as_str().unwrap().parse::<uuid::Uuid>().unwrap())
+      .collect::<Vec<_>>(),
+  )
   .fetch_all(&app.state.db)
   .await
   .unwrap();
-  assert_eq!(jobs.len(), 2, "the retry explores again");
-  assert_eq!(jobs[1].0, location, "at the same location");
-  assert_eq!(jobs[1].1["browser"], "firefox", "in the same browser");
+  assert_eq!(
+    sessions.len(),
+    2,
+    "the retry explores again, through a session of its own"
+  );
+  assert_eq!(sessions[1].1, location, "at the same location");
+  assert_eq!(
+    retried.body["sessionId"],
+    sessions[1].0.as_str(),
+    "the draft names its latest"
+  );
+  assert_eq!(
+    explorations[1]["browser"], "firefox",
+    "its test runs in the same browser"
+  );
 
   assert_eq!(
     app.post(&retry, &cookie, json!({})).await.status,
@@ -2569,9 +2601,9 @@ async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
     )
     .await;
   assert_eq!(advertised.status, StatusCode::OK, "{}", advertised.body);
-  let base = format!("/api/v1/orgs/{org}/projects/web/recordings");
+  let base = format!("/api/v1/orgs/{org}/projects/web/sessions");
   let input = |extra: serde_json::Value| {
-    let mut body = json!({ "locationId": location, "url": "https://shop.example.com/" });
+    let mut body = json!({ "locationId": location, "url": "https://shop.example.com/", "recorder": true });
     body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
     body
   };
@@ -2615,13 +2647,13 @@ async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
     )
     .await;
   let reader = reader.body["token"].as_str().unwrap().to_owned();
-  let listed = app.get(&base, &reader).await;
+  let listed = app.get(&format!("{base}?recorder=true"), &reader).await;
   assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
   assert_eq!(listed.body["items"][0]["id"], id.as_str());
   for (method, path) in [
     (Method::POST, base.clone()),
     (Method::GET, format!("{base}/{id}/socket")),
-    (Method::POST, format!("{base}/{id}/stop")),
+    (Method::POST, format!("{base}/{id}/end")),
   ] {
     let response = app
       .request(method.clone(), &path, Some(&reader), Some(input(json!({}))))
@@ -2647,7 +2679,7 @@ async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
     .post(
       &format!("/api/v1/orgs/{org}/api-keys"),
       &cookie,
-      json!({ "name": "elsewhere", "role": "guest", "scopes": ["checks:write"],
+      json!({ "name": "elsewhere", "role": "guest", "scopes": ["checks:write", "sessions:run"],
               "projects": [{ "projectId": other.body["id"], "role": "member" }] }),
     )
     .await;
@@ -2674,11 +2706,13 @@ async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
   assert_eq!(sixth.body["error"]["code"], "quota_exceeded");
 
   // Stopping one no runner has started cancels it.
-  let stopped = app.post(&format!("{base}/{id}/stop"), &cookie, json!({})).await;
+  let stopped = app.post(&format!("{base}/{id}/end"), &cookie, json!({})).await;
   assert_eq!(stopped.status, StatusCode::OK, "{}", stopped.body);
   assert_eq!(stopped.body["status"], "cancelled");
   assert_eq!(stopped.body["endedReason"], "cancelled");
-  let again = app.post(&format!("{base}/{id}/cancel"), &cookie, json!({})).await;
+  let again = app
+    .post(&format!("{base}/{id}/end"), &cookie, json!({ "discard": true }))
+    .await;
   assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.body);
   let job: (String,) = sqlx::query_as("SELECT status FROM jobs WHERE browser_session_id = $1::uuid")
     .bind(&id)
@@ -2697,7 +2731,7 @@ async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
     .unwrap();
   ferricheck_server::engine::scheduler::reap(&app.state).await.unwrap();
   let unclaimed = app.get(&format!("{base}/{waiting}"), &cookie).await;
-  assert_eq!(unclaimed.body["status"], "failed", "{}", unclaimed.body);
+  assert_eq!(unclaimed.body["status"], "no_runner", "{}", unclaimed.body);
   assert_eq!(unclaimed.body["endedReason"], "no_runner");
   assert!(unclaimed.body["error"].as_str().unwrap().contains("No runner"));
 
@@ -3196,4 +3230,125 @@ async fn invitation_lookups_are_rate_limited(pool: PgPool) {
     .request(Method::GET, "/api/v1/invitations/lookup?token=fci_guess", None, None)
     .await;
   assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS, "{}", refused.body);
+}
+
+/// An agent drives a session over MCP: it reads it, mints a fresh connect
+/// URL, extends it within the plan, and asks for a person, waiting until
+/// one presses Done on the session's page.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn agents_drive_sessions_and_ask_for_a_person_over_mcp(pool: PgPool) {
+  let app = TestApp::new(pool);
+  ferricheck_server::engine::spawn_hub(&app.state);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let (location, runner) = app.location(&cookie, &org).await;
+  let advertised = app
+    .post(
+      "/runner/v1/heartbeat",
+      &runner,
+      json!({ "running": [], "waitMs": 0, "version": "test", "capabilities": {
+        "kinds": ["session"], "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
+        "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process",
+        "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 4, "free": 4 } } } }),
+    )
+    .await;
+  assert_eq!(advertised.status, StatusCode::OK, "{}", advertised.body);
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &cookie,
+      json!({ "name": "agent", "scopes": ["sessions:run"] }),
+    )
+    .await;
+  let token = key.body["token"].as_str().unwrap().to_owned();
+  let session = app
+    .post(
+      &format!("/api/v1/orgs/{org}/projects/web/sessions"),
+      &token,
+      json!({ "locationId": location, "kind": "mcp", "labels": { "task": "checkout" }, "maxSeconds": 600 }),
+    )
+    .await;
+  assert_eq!(session.status, StatusCode::CREATED, "{}", session.body);
+  let id = session.body["id"].as_str().unwrap().to_owned();
+  let (_, listed) = mcp_on(
+    &app.router,
+    &token,
+    None,
+    json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+  )
+  .await;
+  let tools = listed["result"]["tools"].as_array().unwrap().clone();
+  let names: Vec<&str> = tools.iter().filter_map(|tool| tool["name"].as_str()).collect();
+  for tool in ["get_session", "connect_session", "extend_session", "request_human"] {
+    assert!(
+      names.contains(&tool),
+      "{tool} is offered to a key that runs sessions: {names:?}"
+    );
+  }
+  let agent = Agent::open(&app, &token, &tools).await;
+  let read = agent
+    .call("get_session", json!({ "project": "web", "id": id }))
+    .await
+    .unwrap();
+  assert_eq!(read["labels"]["task"], "checkout", "{read}");
+  let url = agent
+    .call(
+      "connect_session",
+      json!({ "project": "web", "id": id, "ttl_seconds": 60 }),
+    )
+    .await
+    .unwrap();
+  assert!(url["url"].as_str().unwrap().contains("/mcp?token=fcb_"), "{url}");
+  let extended = agent
+    .call("extend_session", json!({ "project": "web", "id": id, "seconds": 120 }))
+    .await
+    .unwrap();
+  assert_eq!(
+    extended["maxSeconds"].as_i64().unwrap(),
+    session.body["maxSeconds"].as_i64().unwrap() + 120
+  );
+  let refused = agent
+    .call(
+      "extend_session",
+      json!({ "project": "web", "id": id, "seconds": 86_400 }),
+    )
+    .await
+    .unwrap_err();
+  assert!(refused.contains("more"), "{refused}");
+
+  let press = async {
+    let request = loop {
+      let shown = app
+        .get(&format!("/api/v1/orgs/{org}/projects/web/sessions/{id}"), &cookie)
+        .await;
+      if let Some(request) = shown.body["humanRequest"]["id"].as_str() {
+        break request.to_owned();
+      }
+      tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+    let done = app
+      .post(
+        &format!("/api/v1/orgs/{org}/projects/web/sessions/{id}/human/{request}/answer"),
+        &cookie,
+        json!({ "answer": "done" }),
+      )
+      .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+  };
+  let (answered, ()) = tokio::join!(
+    agent.call(
+      "request_human",
+      json!({ "project": "web", "id": id, "instructions": "Solve the CAPTCHA, then press Done",
+              "timeout_seconds": 30 }),
+    ),
+    press,
+  );
+  let answered = answered.unwrap();
+  assert_eq!(answered["answer"], "done", "{answered}");
+  assert_eq!(answered["answeredBy"], "Salama");
+  assert!(
+    answered["liveUrl"]
+      .as_str()
+      .unwrap()
+      .ends_with(&format!("/sessions/{id}"))
+  );
 }

@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO browser_files (org_id, project_id, kind, name, ciphertext, size, summary, created_by)\n       VALUES ($1, $2, 'storage_state', $3, $4, $5, $6, $7)\n       ON CONFLICT (project_id, kind, name) DO UPDATE\n         SET ciphertext = EXCLUDED.ciphertext, size = EXCLUDED.size, summary = EXCLUDED.summary, updated_at = now()\n       RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "browser_files",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Int4",
+        "Jsonb",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "91a67108757d21a96169967ec505060d33a796d4523eb7562860ae855c158fc8"
+}

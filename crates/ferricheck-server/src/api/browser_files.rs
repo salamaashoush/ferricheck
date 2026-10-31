@@ -9,7 +9,8 @@ use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::CheckConfig;
-use ferricheck_core::browser::{BrowserFileKind, BrowserFileSummary, JobFile, valid_file_name};
+pub(crate) use ferricheck_core::browser::valid_file_name;
+use ferricheck_core::browser::{BrowserFileKind, BrowserFileSummary, JobFile};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
@@ -123,7 +124,7 @@ async fn list(State(state): State<AppState>, access: ProjectAccess) -> ApiResult
   rows(&state, access.project_id, None).await.map(Json)
 }
 
-async fn one(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<BrowserFile> {
+pub(crate) async fn one(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<BrowserFile> {
   rows(state, access.project_id, Some(id))
     .await?
     .pop()
@@ -200,6 +201,65 @@ async fn create(
   .await?;
   tx.commit().await?;
   Ok((StatusCode::CREATED, Json(one(&state, &access, id).await?)))
+}
+
+/// A storage state read out of a session's browser, to keep as one of its
+/// project's files.
+pub(crate) struct StorageState<'a> {
+  pub org: Uuid,
+  pub project: Uuid,
+  pub name: &'a str,
+  pub content: &'a serde_json::Value,
+  /// Whoever asked for it.
+  pub by: Option<Uuid>,
+  /// Over the project's state of that name; otherwise a name taken is
+  /// refused.
+  pub replace: bool,
+}
+
+/// Keeps a session's storage state as a browser file, sealed like any
+/// other, and answers its id. The caller audits it.
+pub(crate) async fn save_storage_state(state: &AppState, file: StorageState<'_>) -> ApiResult<Uuid> {
+  let content = serde_json::to_string(file.content).map_err(anyhow::Error::from)?;
+  let summary = summarize(BrowserFileKind::StorageState, &content)?;
+  let sealed = state.crypto.seal(content.as_bytes())?;
+  let mut tx = state.db.begin().await?;
+  let id = if file.replace {
+    sqlx::query_scalar!(
+      "INSERT INTO browser_files (org_id, project_id, kind, name, ciphertext, size, summary, created_by)
+       VALUES ($1, $2, 'storage_state', $3, $4, $5, $6, $7)
+       ON CONFLICT (project_id, kind, name) DO UPDATE
+         SET ciphertext = EXCLUDED.ciphertext, size = EXCLUDED.size, summary = EXCLUDED.summary, updated_at = now()
+       RETURNING id",
+      file.org,
+      file.project,
+      file.name,
+      sealed,
+      i32::try_from(content.len()).unwrap_or(i32::MAX),
+      serde_json::to_value(&summary).map_err(anyhow::Error::from)?,
+      file.by,
+    )
+    .fetch_one(&mut *tx)
+    .await?
+  } else {
+    sqlx::query_scalar!(
+      "INSERT INTO browser_files (org_id, project_id, kind, name, ciphertext, size, summary, created_by)
+       VALUES ($1, $2, 'storage_state', $3, $4, $5, $6, $7)
+       RETURNING id",
+      file.org,
+      file.project,
+      file.name,
+      sealed,
+      i32::try_from(content.len()).unwrap_or(i32::MAX),
+      serde_json::to_value(&summary).map_err(anyhow::Error::from)?,
+      file.by,
+    )
+    .fetch_one(&mut *tx)
+    .await?
+  };
+  publish(&mut *tx, file.org, Some(file.project), "config.updated", json!({})).await?;
+  tx.commit().await?;
+  Ok(id)
 }
 
 /// The project, kind and name of one of the project's files, once the

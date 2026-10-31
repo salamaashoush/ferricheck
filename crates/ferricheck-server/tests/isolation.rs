@@ -15,7 +15,7 @@ use uuid::Uuid;
 /// What a current runner isolating as `isolation` says about itself.
 fn capabilities(isolation: &str) -> Value {
   json!({
-    "kinds": ["run", "trial", "explore", "suite", "session"],
+    "kinds": ["run", "trial", "suite", "session"],
     "browsers": [{ "name": "chromium", "version": "1.0" }],
     "browsersProbed": true,
     "os": "linux",
@@ -132,8 +132,8 @@ async fn every_kind(app: &TestApp, org: Uuid, location: Uuid) -> (Uuid, Vec<Uuid
       app,
       org,
       location,
-      "explore",
-      json!({ "url": "https://example.com", "browser": "chromium" }),
+      "trial",
+      trial("performance", &json!({ "url": "https://example.com" })),
     )
     .await,
     queue(app, org, location, "suite", json!({ "browser": "chromium" })).await,

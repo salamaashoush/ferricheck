@@ -68,10 +68,19 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
       tracing::warn!(%error, prefix, "deleting a test's artifacts failed");
     }
   }
-  // What a recording made is kept in the check saved from it.
-  sqlx::query!("DELETE FROM browser_sessions WHERE ended_at < now() - interval '30 days'")
-    .execute(&state.db)
-    .await?;
+  // What a recording made is kept in the check saved from it; a replay goes
+  // with its session.
+  let sessions = sqlx::query!(
+    "DELETE FROM browser_sessions WHERE ended_at < now() - interval '30 days' RETURNING org_id, id, evidence"
+  )
+  .fetch_all(&state.db)
+  .await?;
+  for session in sessions.iter().filter(|session| session.evidence.is_some()) {
+    let prefix = crate::storage::Storage::session_prefix(session.org_id, session.id);
+    if let Err(error) = state.storage.delete_prefix(&prefix).await {
+      tracing::warn!(%error, prefix, "deleting a session's replay failed");
+    }
+  }
   sqlx::query!("DELETE FROM browser_session_tokens WHERE expires_at < now()")
     .execute(&state.db)
     .await?;
@@ -341,7 +350,8 @@ pub async fn run_purges(state: AppState) {
 }
 
 /// Removes projects deleted longer ago than they can be restored: the
-/// artifacts of their checks, suite runs and tests from storage first, then
+/// artifacts of their checks, suite runs, tests and session replays from
+/// storage first, then
 /// their rows. Storage that cannot be cleared leaves the project for the
 /// next pass. Shipped files and screenshots are the organization's, shared
 /// by digest, and go once nothing names them (`sweep_blobs`).
@@ -366,6 +376,12 @@ pub async fn purge_deleted_projects(state: &AppState) -> anyhow::Result<usize> {
     let suite_runs = sqlx::query_scalar!("SELECT id FROM suite_runs WHERE project_id = $1", id)
       .fetch_all(&mut *tx)
       .await?;
+    let sessions = sqlx::query_scalar!(
+      "SELECT id FROM browser_sessions WHERE project_id = $1 AND evidence IS NOT NULL",
+      id
+    )
+    .fetch_all(&mut *tx)
+    .await?;
     let trials = sqlx::query_scalar!(
       "SELECT j.id FROM jobs j WHERE j.org_id = $1 AND j.check_id IS NULL AND j.kind <> 'suite' AND j.project_id = $2",
       org,
@@ -377,6 +393,7 @@ pub async fn purge_deleted_projects(state: &AppState) -> anyhow::Result<usize> {
       .iter()
       .map(|check| Storage::check_prefix(org, *check))
       .chain(suite_runs.iter().map(|run| Storage::suite_prefix(org, *run)))
+      .chain(sessions.iter().map(|session| Storage::session_prefix(org, *session)))
       .chain(trials.iter().map(|job| Storage::artifact_key(org, None, *job, "")))
       .collect();
     for prefix in &prefixes {

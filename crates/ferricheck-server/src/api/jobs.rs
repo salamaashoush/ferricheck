@@ -45,7 +45,7 @@ pub struct JobView {
   pub location_id: Uuid,
   pub scheduled_at: DateTime<Utc>,
   pub leased_at: Option<DateTime<Utc>>,
-  /// Trial and explore jobs: the runner's report, or why the job never ran.
+  /// Trial jobs: the runner's report, or why the job never ran.
   pub result: Option<RunReport>,
   /// Run jobs: the run they produced.
   pub run_id: Option<Uuid>,
