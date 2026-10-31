@@ -263,4 +263,21 @@ async fn incidents_are_worked_by_number_from_the_cli(_: PgPoolOptions, connect: 
   let missing = cli.run(&["incidents", "get", "INC-9", "--output", "json"]).await;
   assert_ne!(missing.code, 0);
   assert!(missing.stdout.contains("no incident INC-9"), "{}", missing.stdout);
+
+  cli
+    .json(&["incidents", "open", "Card acquirer is down", "--project", "web"])
+    .await;
+  cli
+    .json(&["incidents", "open", "Refunds are failing", "--project", "web"])
+    .await;
+  let attached = cli.json(&["incidents", "attach", "INC-3", "--to", "2"]).await;
+  assert_eq!(attached["parentNumber"], 2, "{attached}");
+  let shown = cli.run(&["incidents", "get", "2"]).await;
+  assert!(
+    shown.stdout.contains("Attached: INC-3 Refunds are failing"),
+    "{}",
+    shown.stdout
+  );
+  let detached = cli.json(&["incidents", "attach", "3", "--detach"]).await;
+  assert_eq!(detached["parentId"], Value::Null, "{detached}");
 }

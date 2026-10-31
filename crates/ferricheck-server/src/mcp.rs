@@ -276,6 +276,13 @@ pub struct UpdateIncident {
   /// Leave it without an owner.
   #[serde(default)]
   pub unassign: bool,
+  /// Attach it to this open incident (its id, from `list_incidents`, in
+  /// any project): it stops paging and is told and written up as part of
+  /// that one.
+  pub parent_id: Option<String>,
+  /// Detach it from the incident it is attached to.
+  #[serde(default)]
+  pub detach: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1932,7 +1939,8 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Rename an incident, or change its severity or assignee. Each change lands on its timeline.",
+    description = "Rename an incident, change its severity or assignee, or attach it to another open incident (one outage, \
+                   several failing checks). Each change lands on its timeline.",
     output_schema = output("IncidentDetail"),
     annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
   )]
@@ -1955,6 +1963,11 @@ impl Mcp {
           body.insert("assigneeId".to_owned(), Value::Null);
         } else if let Some(assignee) = p.assignee_id {
           body.insert("assigneeId".to_owned(), json!(assignee));
+        }
+        if p.detach {
+          body.insert("parentId".to_owned(), Value::Null);
+        } else if let Some(parent) = p.parent_id {
+          body.insert("parentId".to_owned(), json!(parent));
         }
         let path = format!("{base}/incidents/{}", p.id);
         self.call(&parts, Method::PATCH, &path, Some(Value::Object(body))).await
@@ -3641,7 +3654,8 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   is failing; get_check and get_run give detail, and diagnose_run explains a failed run. Everything a project \
   holds is reached through it: every such tool takes `project`, a slug from list_projects. Work an incident with \
   acknowledge_incident, comment_on_incident, update_incident and resolve_incident (not_an_incident for a false \
-  alarm), or open one by hand with open_incident; list_org_incidents reads every project's, and both lists take \
+  alarm), or open one by hand with open_incident; when several are one outage, update_incident attaches each to \
+  the one the team works (parent_id), which stops their paging. list_org_incidents reads every project's, and both lists take \
   INC numbers in search. Tell customers with publish_incident (a status report on a page from list_status_pages, \
   components from get_status_page) and post_status_update; comments stay internal. After an incident, \
   get_postmortem and write_postmortem draft what was learned and add_follow_up records what changes. A \

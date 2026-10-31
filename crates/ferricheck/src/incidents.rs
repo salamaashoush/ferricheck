@@ -48,6 +48,13 @@ enum IncidentsCommand {
   ferricheck incidents update 42 --severity critical --assignee salama@example.com
   ferricheck incidents update 42 --unassign")]
   Update(UpdateArgs),
+  /// Attach it to another open incident, in any project, when both are one
+  /// outage: it stops paging and is told and written up as part of that
+  /// one, but still resolves on its own.
+  #[command(after_help = "Examples:
+  ferricheck incidents attach 42 --to 43
+  ferricheck incidents attach 42 --detach")]
+  Attach(AttachArgs),
   /// Close it by hand. If its check still fails, its next failures open a
   /// new incident.
   #[command(after_help = "Examples:
@@ -235,6 +242,22 @@ struct UpdateArgs {
 }
 
 #[derive(Debug, clap::Args)]
+struct AttachArgs {
+  /// The incident's number (`42`, `INC-42`), or its id with `--project`.
+  incident: String,
+  /// The incident to attach it to, by number or id.
+  #[arg(long, required_unless_present = "detach")]
+  to: Option<String>,
+  /// Detach it from the incident it is attached to.
+  #[arg(long, conflicts_with = "to")]
+  detach: bool,
+  #[command(flatten)]
+  project: ProjectArg,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
 struct ResolveArgs {
   /// The incident's number (`42`, `INC-42`), or its id with `--project`.
   incident: String,
@@ -281,6 +304,7 @@ pub async fn run(args: IncidentsArgs, out: Output) -> anyhow::Result<Value> {
       Ok(event)
     },
     IncidentsCommand::Update(args) => update(args, out).await,
+    IncidentsCommand::Attach(args) => attach(args, out).await,
     IncidentsCommand::Publish(args) => publish(args, out).await,
     IncidentsCommand::StatusUpdate(args) => status_update(args, out).await,
     IncidentsCommand::Postmortem(args) => postmortem(args, out).await,
@@ -320,6 +344,7 @@ fn encode(value: &str) -> String {
 
 /// Where an incident lives in the API, and how to name it.
 struct Located {
+  id: String,
   path: String,
   label: String,
 }
@@ -344,6 +369,7 @@ async fn locate(remote: &Remote, project: &ProjectArg, wanted: &str) -> anyhow::
       .find(|incident| incident["number"].as_i64() == Some(number))
       .ok_or_else(|| Failure::new("not_found", format!("no incident INC-{number} in a project you reach")))?;
     return Ok(Located {
+      id: text(&incident["id"]),
       path: path(
         &text(&incident["projectSlug"]),
         &format!("incidents/{}", text(&incident["id"])),
@@ -353,6 +379,7 @@ async fn locate(remote: &Remote, project: &ProjectArg, wanted: &str) -> anyhow::
   }
   let project = project.resolve(remote).await?;
   Ok(Located {
+    id: wanted.to_owned(),
     path: path(&project, &format!("incidents/{wanted}")),
     label: wanted.to_owned(),
   })
@@ -428,6 +455,20 @@ async fn get(args: OneIncident, out: Output) -> anyhow::Result<Value> {
   ));
   if let Some(check) = incident["checkName"].as_str() {
     out.line(format!("Check: {check}"));
+  }
+  if let Some(parent) = incident["parent"].as_object() {
+    out.line(format!("Attached to {}", name(&Value::Object(parent.clone()))));
+  } else if incident["parentId"].is_string() {
+    out.line("Attached to an incident in another project");
+  }
+  let attached: Vec<String> = incident["attached"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .map(name)
+    .collect();
+  if !attached.is_empty() {
+    out.line(format!("Attached: {}", attached.join(", ")));
   }
   let rows: Vec<Vec<String>> = incident["events"]
     .as_array()
@@ -528,6 +569,21 @@ async fn update(args: UpdateArgs, out: Output) -> anyhow::Result<Value> {
     .send(Method::PATCH, &at.path, Some(&Value::Object(body)))
     .await?;
   out.line(format!("Updated {}.", name(&incident)));
+  Ok(incident)
+}
+
+async fn attach(args: AttachArgs, out: Output) -> anyhow::Result<Value> {
+  let at = locate(&args.remote, &args.project, &args.incident).await?;
+  let parent = match &args.to {
+    Some(to) => Some(locate(&args.remote, &args.project, to).await?),
+    None => None,
+  };
+  let body = json!({ "parentId": parent.as_ref().map(|parent| &parent.id) });
+  let incident = args.remote.send(Method::PATCH, &at.path, Some(&body)).await?;
+  out.line(match parent {
+    Some(parent) => format!("Attached {} to {}; it stops paging.", at.label, parent.label),
+    None => format!("Detached {}.", at.label),
+  });
   Ok(incident)
 }
 
