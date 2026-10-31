@@ -738,12 +738,17 @@ async fn agents_follow_their_tunnel_and_survive_a_rename(_: PgPoolOptions, conne
       .await;
     assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
     // Its socket drops, as after a network blip, and it dials again with
-    // the name it was started with.
+    // the name it was started with. The old socket closes asynchronously,
+    // so being back means a connection newer than the one dropped.
+    let before = get_tunnel(&app, &acme, &id).await["lastConnectedAt"].clone();
     app
       .state
       .tunnels
       .disconnect(tunnel, ferricheck_server::tunnel::Only::All, None);
-    let back = tunnel_until(&app, &acme, &id, |tunnel| tunnel["status"] == "online").await;
+    let back = tunnel_until(&app, &acme, &id, |tunnel| {
+      tunnel["status"] == "online" && tunnel["lastConnectedAt"] != before
+    })
+    .await;
     assert_eq!(back["name"], "office-hq");
     let agents = agents_of(&app, &acme, &id, false).await;
     assert_eq!(agents.len(), 1, "{agents:?}");
