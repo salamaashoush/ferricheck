@@ -36,9 +36,10 @@ use sha2::{Digest, Sha256};
 use tower_http::cors::{Any, CorsLayer};
 use uuid::Uuid;
 
+use crate::agent_policy;
 use crate::api::agents::{MCP_SCOPES, redirect_with, revoke_grant};
 use crate::api::audit;
-use crate::auth::{AGENT_TOKEN_PREFIX, Client, McpClient};
+use crate::auth::{AGENT_TOKEN_PREFIX, Bearer, Client, McpClient};
 use crate::crypto::{hash_token, new_token};
 use crate::error::ApiError;
 use crate::limiter::{self, Quota};
@@ -146,8 +147,16 @@ pub async fn protect_mcp(State(state): State<AppState>, request: Request, next: 
     None => None,
     // A database hiccup is not a reason to send the client through sign-in.
     Some(token) => match crate::auth::bearer_live(&state, token).await {
-      Ok(true) | Err(_) => return next.run(request).await,
-      Ok(false) => Some("the token is unknown, expired or revoked"),
+      Ok(Bearer::Live) | Err(_) => return next.run(request).await,
+      // Signing in again would change nothing until an admin does.
+      Ok(Bearer::Refused(reason)) => {
+        return (
+          StatusCode::FORBIDDEN,
+          Json(json!({ "error": { "code": "forbidden", "message": reason } })),
+        )
+          .into_response();
+      },
+      Ok(Bearer::Dead) => Some("the token is unknown, expired or revoked"),
     },
   };
   let resource = state.config.mcp_resource();
@@ -548,6 +557,9 @@ async fn redeem_code(
       "the code_verifier does not match the challenge",
     ));
   }
+  if let Some(refusal) = agent_policy::grant_refusal(&mut *tx, row.grant_id).await? {
+    return Err(OAuthError::new("invalid_grant", refusal));
+  }
   sqlx::query!(
     "UPDATE oauth_codes SET used_at = now() WHERE code_hash = $1",
     hash_token(code)
@@ -605,6 +617,9 @@ async fn refresh(
   }
   if !row.live {
     return Err(OAuthError::new("invalid_grant", "the refresh token has expired"));
+  }
+  if let Some(refusal) = agent_policy::grant_refusal(&mut *tx, row.grant_id).await? {
+    return Err(OAuthError::new("invalid_grant", refusal));
   }
   let granted: Vec<Scope> = row.scopes.iter().filter_map(|name| name.parse().ok()).collect();
   let access_scopes = match form.get("scope") {

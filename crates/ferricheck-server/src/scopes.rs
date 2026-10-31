@@ -294,8 +294,9 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     ["status-pages" | "notices", ..] => pick(StatusPagesRead, StatusPagesWrite),
     []
     | [
-      "members" | "invitations" | "api-keys" | "agents" | "billing" | "sso" | "domains" | "group-roles" | "scim-tokens"
-      | "audit" | "data-controls" | "data-export" | "observability" | "deleted-projects" | "leave",
+      "members" | "invitations" | "api-keys" | "agents" | "agent-policy" | "billing" | "sso" | "domains"
+      | "group-roles" | "scim-tokens" | "audit" | "data-controls" | "data-export" | "observability"
+      | "deleted-projects" | "leave",
       ..,
     ] => Need::Scope(Admin),
     _ => return None,

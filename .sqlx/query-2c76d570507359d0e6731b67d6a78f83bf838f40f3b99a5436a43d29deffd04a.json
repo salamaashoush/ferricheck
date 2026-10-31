@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT user_id FROM oauth_grants WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL",
+  "query": "SELECT id FROM oauth_grants WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL FOR UPDATE",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "user_id",
+        "name": "id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "oauth_grants",
-            "name": "user_id"
+            "name": "id"
           }
         }
       }
@@ -25,5 +25,5 @@
       false
     ]
   },
-  "hash": "f406edf401119778610323f59f417085d228996da0aa8bc46ea145542655878b"
+  "hash": "2c76d570507359d0e6731b67d6a78f83bf838f40f3b99a5436a43d29deffd04a"
 }

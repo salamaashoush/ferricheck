@@ -1027,9 +1027,13 @@ async fn members_manage_their_own_agents_and_admins_everyone(pool: PgPool) {
   connect(&app, &owner, &org, &["checks:read"]).await;
   connect(&app, &member, &org, &["checks:read"]).await;
 
-  let mine = app.get(&format!("/api/v1/orgs/{org}/agents"), &member).await;
+  // A member's own agents are on their account; the organization's list
+  // of everyone's is the admins'.
+  let mine = app.get("/api/v1/me/agents", &member).await;
   assert_eq!(mine.body.as_array().unwrap().len(), 1, "{}", mine.body);
   assert_eq!(mine.body[0]["user"]["email"], "member@example.com");
+  let listed = app.get(&format!("/api/v1/orgs/{org}/agents"), &member).await;
+  assert_eq!(listed.status, StatusCode::FORBIDDEN, "{}", listed.body);
   let everyone = app.get(&format!("/api/v1/orgs/{org}/agents"), &owner).await;
   assert_eq!(everyone.body.as_array().unwrap().len(), 2);
   let owners = everyone
@@ -1065,6 +1069,261 @@ async fn members_manage_their_own_agents_and_admins_everyone(pool: PgPool) {
   let entry = entries.iter().find(|entry| entry["action"] == "agent.revoked").unwrap();
   assert_eq!(entry["actorEmail"], "salama@example.com");
   assert_eq!(entry["target"], members);
+  let left = app.get("/api/v1/me/agents", &member).await;
+  assert_eq!(left.body, json!([]), "the admin's disconnect is the member's too");
+}
+
+async fn set_policy(app: &TestApp, cookie: &str, org: &str, policy: Value) -> Reply {
+  send(
+    app,
+    Method::PUT,
+    &format!("/api/v1/orgs/{org}/agent-policy"),
+    &[("cookie", cookie), ("origin", ORIGIN)],
+    Some(("application/json", policy.to_string())),
+  )
+  .await
+}
+
+async fn consent_for(app: &TestApp, cookie: &str, request: &str, org: &str) -> Value {
+  let consent = send(
+    app,
+    Method::GET,
+    &format!("/api/v1/oauth/requests/{request}"),
+    &[("cookie", cookie)],
+    None,
+  )
+  .await;
+  assert_eq!(consent.status, StatusCode::OK, "{}", consent.body);
+  consent.body["organizations"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|o| o["slug"] == org)
+    .unwrap()
+    .clone()
+}
+
+/// An admin's agent policy holds at consent and at every use of a token,
+/// the way the person's role does, and turning it back reopens the grants.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_agent_policy_holds_at_consent_and_at_every_use(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let (member, _) = join(&app, &org, "member@example.com", "member").await;
+  let agent = connect(&app, &owner, &org, &["checks:read", "incidents:write"]).await;
+  assert!(
+    tools(&app, &agent.access)
+      .await
+      .contains(&"acknowledge_incident".to_owned())
+  );
+
+  let refused = set_policy(
+    &app,
+    &member,
+    &org,
+    json!({ "allowed": false, "scopes": null, "clients": null }),
+  )
+  .await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+  let read = app.get(&format!("/api/v1/orgs/{org}/agent-policy"), &member).await;
+  assert_eq!(read.status, StatusCode::FORBIDDEN);
+
+  // A cap narrows the grant at once, and consent offers no more than it.
+  let capped = set_policy(
+    &app,
+    &owner,
+    &org,
+    json!({ "allowed": true, "scopes": ["checks:read", "incidents:read"], "clients": null }),
+  )
+  .await;
+  assert_eq!(capped.status, StatusCode::OK, "{}", capped.body);
+  assert_eq!(
+    capped.body["policy"]["scopes"],
+    json!(["checks:read", "incidents:read"])
+  );
+  let names = tools(&app, &agent.access).await;
+  assert!(names.contains(&"list_incidents".to_owned()), "{names:?}");
+  assert!(!names.contains(&"acknowledge_incident".to_owned()), "{names:?}");
+  let client_id = register(&app).await;
+  let request = request_id(&app, &client_id).await;
+  let offered = consent_for(&app, &owner, &request, &org).await;
+  assert_eq!(offered["allowed"], json!(["checks:read", "incidents:read"]));
+  assert!(offered["blocked"].is_null());
+  let beyond = approve(&app, &owner, &request, &org, &["incidents:write"]).await;
+  assert_eq!(beyond.status, StatusCode::FORBIDDEN, "{}", beyond.body);
+  assert!(
+    beyond.body["error"]["message"].as_str().unwrap().contains("at most"),
+    "{}",
+    beyond.body
+  );
+
+  // Off: every grant stops, consent says why, and refreshing is refused.
+  let off = set_policy(
+    &app,
+    &owner,
+    &org,
+    json!({ "allowed": false, "scopes": null, "clients": null }),
+  )
+  .await;
+  assert_eq!(off.status, StatusCode::OK, "{}", off.body);
+  let stopped = mcp(
+    &app,
+    &agent.access,
+    json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+  )
+  .await;
+  assert_eq!(stopped.status, StatusCode::FORBIDDEN);
+  assert_eq!(stopped.body["error"]["message"], "Acme has turned off connected agents");
+  let blocked = consent_for(&app, &owner, &request, &org).await;
+  assert_eq!(blocked["blocked"], "Acme has turned off connected agents");
+  let denied = approve(&app, &owner, &request, &org, &["checks:read"]).await;
+  assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.body);
+  let refreshed = refresh(&app, &agent.client_id, &agent.refresh, None).await;
+  assert_eq!(refreshed.body["error"], "invalid_grant", "{}", refreshed.body);
+  let mine = app.get("/api/v1/me/agents", &owner).await;
+  assert_eq!(mine.body[0]["blocked"], "Acme has turned off connected agents");
+
+  // A list of clients: one off it stops, one on it works.
+  let listed = set_policy(
+    &app,
+    &owner,
+    &org,
+    json!({ "allowed": true, "scopes": null, "clients": { "hosts": ["Claude.AI"], "ids": ["fcoc_someone"] } }),
+  )
+  .await;
+  assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+  assert_eq!(listed.body["policy"]["clients"]["hosts"], json!(["claude.ai"]));
+  assert!(
+    listed.body["clients"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .any(|known| known["kind"] == "client"
+        && known["value"] == agent.client_id.as_str()
+        && known["name"] == "Test agent"),
+    "a client that connected is offered: {}",
+    listed.body
+  );
+  let outside = mcp(
+    &app,
+    &agent.access,
+    json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+  )
+  .await;
+  assert_eq!(outside.status, StatusCode::FORBIDDEN);
+  assert_eq!(
+    outside.body["error"]["message"],
+    "Acme does not allow Test agent to connect"
+  );
+  let allowed = set_policy(
+    &app,
+    &owner,
+    &org,
+    json!({ "allowed": true, "scopes": null, "clients": { "hosts": [], "ids": [agent.client_id] } }),
+  )
+  .await;
+  assert_eq!(allowed.status, StatusCode::OK, "{}", allowed.body);
+  assert!(
+    tools(&app, &agent.access)
+      .await
+      .contains(&"acknowledge_incident".to_owned())
+  );
+  let empty = set_policy(
+    &app,
+    &owner,
+    &org,
+    json!({ "allowed": true, "scopes": [], "clients": null }),
+  )
+  .await;
+  assert_eq!(empty.status, StatusCode::UNPROCESSABLE_ENTITY);
+  assert_eq!(empty.body["error"]["field"], "scopes");
+  let nobody = set_policy(
+    &app,
+    &owner,
+    &org,
+    json!({ "allowed": true, "scopes": null, "clients": { "hosts": [], "ids": [] } }),
+  )
+  .await;
+  assert_eq!(nobody.body["error"]["field"], "clients", "{}", nobody.body);
+
+  let entries = audit_actions(&app, &owner, &org).await;
+  let changes = entries
+    .iter()
+    .filter(|entry| entry["action"] == "agent.policy_updated")
+    .count();
+  assert_eq!(changes, 4, "each change is audited once");
+}
+
+/// A person's agents, in every organization they belong to, from their
+/// account; they disconnect their own and nobody else's there.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn people_see_their_own_agents_in_every_organization(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let (member, _) = join(&app, &org, "member@example.com", "member").await;
+  let member_org: String = sqlx::query_scalar(
+    "SELECT o.slug FROM organizations o JOIN memberships m ON m.org_id = o.id JOIN users u ON u.id = m.user_id
+     WHERE u.email = 'member@example.com' AND o.slug <> $1",
+  )
+  .bind(&org)
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap();
+  connect(&app, &member, &org, &["checks:read"]).await;
+  connect(&app, &member, &member_org, &["incidents:read"]).await;
+  connect(&app, &owner, &org, &["checks:read"]).await;
+
+  let mine = app.get("/api/v1/me/agents", &member).await;
+  assert_eq!(mine.status, StatusCode::OK, "{}", mine.body);
+  let mine = mine.body.as_array().unwrap().clone();
+  assert_eq!(mine.len(), 2, "{mine:?}");
+  let mut orgs: Vec<&str> = mine
+    .iter()
+    .map(|a| a["organization"]["slug"].as_str().unwrap())
+    .collect();
+  orgs.sort_unstable();
+  let mut expected = vec![org.as_str(), member_org.as_str()];
+  expected.sort_unstable();
+  assert_eq!(orgs, expected);
+  assert!(
+    mine
+      .iter()
+      .all(|agent| agent["mine"] == true && agent["blocked"].is_null())
+  );
+  assert!(mine.iter().any(|agent| agent["organization"]["name"] == "Acme"));
+
+  let owners = app.get("/api/v1/me/agents", &owner).await.body[0]["id"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let theirs = app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/me/agents/{owners}"),
+      Some(&member),
+      None,
+    )
+    .await;
+  assert_eq!(theirs.status, StatusCode::NOT_FOUND);
+  let one = mine[0]["id"].as_str().unwrap();
+  let gone = app
+    .request(Method::DELETE, &format!("/api/v1/me/agents/{one}"), Some(&member), None)
+    .await;
+  assert_eq!(gone.status, StatusCode::NO_CONTENT);
+  assert_eq!(
+    app
+      .get("/api/v1/me/agents", &member)
+      .await
+      .body
+      .as_array()
+      .unwrap()
+      .len(),
+    1
+  );
+  let again = app
+    .request(Method::DELETE, &format!("/api/v1/me/agents/{one}"), Some(&member), None)
+    .await;
+  assert_eq!(again.status, StatusCode::NOT_FOUND);
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
