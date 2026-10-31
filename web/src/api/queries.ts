@@ -53,6 +53,21 @@ export const projectsQuery = (org: string) =>
     staleTime: 30_000,
   });
 
+/** Deleted projects the caller may restore, waiting for their purge. */
+export const deletedProjectsQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "projects", "deleted"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/deleted-projects", { params: { path: { org } } })),
+  });
+
+/** What deleting a project takes with it. */
+export const projectImpactQuery = (org: string, project: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "projects", project, "impact"],
+    queryFn: () =>
+      load(api.GET("/api/v1/orgs/{org}/projects/{project}/impact", { params: { path: { org, project } } })),
+  });
+
 /** Who reaches a project, in what role and why. */
 export const projectAccessQuery = (org: string, project: string) =>
   queryOptions({

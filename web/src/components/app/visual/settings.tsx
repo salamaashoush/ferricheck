@@ -39,7 +39,18 @@ function Choice({ value, id, title, description }: { value: string; id: string; 
  * fall back to and merge into, and what a screenshot without a baseline
  * does to its test.
  */
-export function VisualSettingsSection({ org, project, admin }: { org: string; project: string; admin: boolean }) {
+export function VisualSettingsSection({
+  org,
+  project,
+  admin,
+  readOnlyHint = "Only this project's admins can change this.",
+}: {
+  org: string;
+  project: string;
+  admin: boolean;
+  /** Why the card reads only, for someone who may not change it. */
+  readOnlyHint?: string;
+}) {
   const { data: saved } = useSuspenseQuery(visualSettingsQuery(org, project));
   const [settings, setSettings] = useState<Settings>(saved);
   const [branchError, setBranchError] = useState<string>();
@@ -66,7 +77,7 @@ export function VisualSettingsSection({ org, project, admin }: { org: string; pr
       id="visual"
       title="Visual testing"
       description="How toHaveScreenshot comparisons in this project's suites are judged and approved. Browser checks always keep their baselines here."
-      hint={admin ? undefined : "Only this project's admins can change this."}
+      hint={admin ? undefined : readOnlyHint}
       readOnly={!admin}
       save={{
         dirty: changed,

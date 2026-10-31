@@ -3,6 +3,7 @@ import type { Schemas } from "#/api/client";
 import { DataTable, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { PROJECT_STATUS_ORDER, StatusBadge } from "#/components/app/status";
+import { Badge } from "#/components/ui/badge";
 import { count } from "#/lib/format";
 
 type Project = Schemas["Project"];
@@ -48,6 +49,11 @@ export function projectColumns(org: string, { role = true }: { role?: boolean } 
             {p.name}
           </Link>
           <span className="hidden truncate font-mono type-meta text-faint sm:inline">{p.slug}</span>
+          {p.archivedAt && (
+            <Badge variant="outline" className="self-center">
+              Archived
+            </Badge>
+          )}
         </span>
       ),
     },

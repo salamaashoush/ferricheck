@@ -16,6 +16,7 @@ import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
+import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
@@ -32,6 +33,7 @@ export const Route = createFileRoute("/_app/$org/$project/recordings/")({
 
 function Recordings() {
   const { org, project } = Route.useParams();
+  const edit = useRights(org).project(project, "checks.edit");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
@@ -76,9 +78,11 @@ function Recordings() {
         title="Recordings"
         description="Use the site in a browser running at one of your locations. Every click, entry and assertion becomes a step of a browser check."
         actions={
-          <Button onClick={() => setCreating(true)}>
-            <CircleDot /> New recording
-          </Button>
+          edit && (
+            <Button onClick={() => setCreating(true)}>
+              <CircleDot /> New recording
+            </Button>
+          )
         }
       />
       <FormDialog
@@ -154,9 +158,11 @@ function Recordings() {
             title="No recordings yet"
             description="Record one to turn what you do on a page into a browser check."
             action={
-              <Button size="sm" onClick={() => setCreating(true)}>
-                New recording
-              </Button>
+              edit && (
+                <Button size="sm" onClick={() => setCreating(true)}>
+                  New recording
+                </Button>
+              )
             }
           />
         }

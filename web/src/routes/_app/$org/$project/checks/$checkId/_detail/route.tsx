@@ -167,6 +167,9 @@ function CheckDetail() {
               org={org}
               check={check}
               onDeleted={() => void navigate({ to: "/$org/$project/checks", params: { org, project } })}
+              onMoved={(to) =>
+                void navigate({ to: "/$org/$project/checks/$checkId", params: { org, project: to, checkId } })
+              }
             />
           </>
         }

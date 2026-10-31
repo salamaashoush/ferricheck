@@ -61,7 +61,11 @@ function Overview() {
           <EmptyState
             icon={Plus}
             title="No checks yet"
-            description="Nothing is monitored in this project yet, and only its members can add checks."
+            description={
+              current?.archivedAt
+                ? "Nothing was monitored in this project before it was archived."
+                : "Nothing is monitored in this project yet, and only its members can add checks."
+            }
           />
         </Panel>
       </Page>
@@ -158,6 +162,12 @@ function Overview() {
               .join(", ")}
             {attention.length > 3 && ` and ${attention.length - 3} more`}
           </span>
+        </InlineAlert>
+      ) : counts.total > 0 && counts.paused === counts.total ? (
+        <InlineAlert tone="neutral" title="Every check is paused">
+          {current?.archivedAt
+            ? "Archiving paused them; restoring the project resumes them."
+            : `${plural(counts.paused, "check")} run nowhere until resumed.`}
         </InlineAlert>
       ) : (
         <InlineAlert tone="ok" title={`All ${plural(counts.total - counts.paused, "check")} passing`}>

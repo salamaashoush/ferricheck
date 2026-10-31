@@ -1,15 +1,21 @@
-import { Outlet, createFileRoute, notFound } from "@tanstack/react-router";
+import { Outlet, createFileRoute, notFound, redirect } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { api } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { projectsQuery } from "#/api/queries";
+import { findProject } from "#/lib/projects";
 
 export const Route = createFileRoute("/_app/$org/$project")({
-  loader: async ({ context, params }) => {
+  loader: async ({ context, params, location }) => {
     const projects = await context.queryClient.ensureQueryData(projectsQuery(params.org));
-    const project = projects.find((p) => p.slug === params.project);
+    const project = findProject(projects, params.project);
     if (!project) throw notFound();
+    if (project.slug !== params.project) {
+      // A slug the project had before: the same page under the one it has now.
+      const rest = location.href.slice(`/${params.org}/${params.project}`.length);
+      throw redirect({ href: `/${params.org}/${project.slug}${rest}`, replace: true });
+    }
     return { crumb: project.name };
   },
   component: ProjectLayout,

@@ -7,6 +7,7 @@ import { meQuery, sessionsQuery } from "#/api/queries";
 import { DataTable, Truncate } from "#/components/app/data-table";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { PageHeader } from "#/components/app/page";
+import { LeaveOrganization } from "#/components/app/project-lifecycle";
 import { RadioCards } from "#/components/app/radio-cards";
 import { SettingsCard, SettingsShell, useDraft } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -227,7 +228,9 @@ function Sessions() {
 }
 
 function AccountSettings() {
+  const { org } = Route.useParams();
   const { data: me } = useSuspenseQuery(meQuery);
+  const organization = me.organizations.find((o) => o.slug === org);
   const digest = useAction((weeklyDigest: boolean) => unwrap(api.PATCH("/api/v1/me", { body: { weeklyDigest } })), {
     success: (updated) => (updated.user.preferences.weeklyDigest ? "Weekly digest on" : "Weekly digest off"),
     invalidates: [meQuery.queryKey],
@@ -277,6 +280,7 @@ function AccountSettings() {
         </Field>
       </SettingsCard>
       <Sessions />
+      {organization && <LeaveOrganization org={organization.slug} name={organization.name} />}
     </>
   );
 }

@@ -15,6 +15,7 @@ import type { CheckKind } from "#/components/app/status";
 import { KIND_GROUPS } from "#/components/app/check-form/kind-picker";
 import { FacetFilter, FilterBar } from "#/components/app/filter-bar";
 import { SearchField, SegmentedControl } from "#/components/app/toolbar";
+import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
 
 const STATUSES = ["all", "failing", "degraded", "passing", "paused", "pending"] as const;
@@ -47,6 +48,7 @@ function Checks() {
   const { data: checks } = useSuspenseQuery(checksQuery(org, project));
   const [query, setQuery] = useState(filters.q ?? "");
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const can = useRights(org);
   const environments = useQuery(environmentsQuery(org, project)).data;
   const environmentName = useMemo(() => new Map((environments ?? []).map((e) => [e.id, e.name])), [environments]);
 
@@ -63,7 +65,7 @@ function Checks() {
   }, [checks, filters]);
 
   // Only what is on screen stays selected, so a filter never hides a target.
-  const chosen = useMemo(() => visible.map((check) => check.id).filter((id) => selected.has(id)), [visible, selected]);
+  const chosen = useMemo(() => visible.filter((check) => selected.has(check.id)), [visible, selected]);
 
   const counts = useMemo(() => {
     const result: Record<string, number> = { all: checks.length };
@@ -90,11 +92,13 @@ function Checks() {
         title="Checks"
         description="Everything ferricheck runs for you, worst first."
         actions={
-          <Button asChild>
-            <Link to="/$org/$project/checks/new" params={{ org, project }}>
-              <Plus /> New check
-            </Link>
-          </Button>
+          can.project(project, "checks.edit") && (
+            <Button asChild>
+              <Link to="/$org/$project/checks/new" params={{ org, project }}>
+                <Plus /> New check
+              </Link>
+            </Button>
+          )
         }
       />
 
@@ -145,7 +149,11 @@ function Checks() {
 
       <DataTable
         label="Checks"
-        selection={{ selected, onChange: setSelected }}
+        selection={
+          can.project(project, "checks.edit") || can.project(project, "checks.run")
+            ? { selected, onChange: setSelected }
+            : undefined
+        }
         rows={visible}
         rowKey={(check) => check.id}
         columns={checkColumns({
@@ -162,11 +170,13 @@ function Checks() {
               title="No checks yet"
               description="Create one to start monitoring a URL, an API, a port or a sign-in flow."
               action={
-                <Button asChild>
-                  <Link to="/$org/$project/checks/new" params={{ org, project }}>
-                    <Plus /> New check
-                  </Link>
-                </Button>
+                can.project(project, "checks.edit") && (
+                  <Button asChild>
+                    <Link to="/$org/$project/checks/new" params={{ org, project }}>
+                      <Plus /> New check
+                    </Link>
+                  </Button>
+                )
               }
             />
           ) : (
@@ -185,7 +195,7 @@ function Checks() {
           )
         }
       />
-      <CheckBulkBar org={org} project={project} ids={chosen} onClear={() => setSelected(new Set())} />
+      <CheckBulkBar org={org} project={project} checks={chosen} onClear={() => setSelected(new Set())} />
     </Page>
   );
 }

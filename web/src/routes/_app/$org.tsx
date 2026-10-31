@@ -5,10 +5,12 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { orgQuery, projectsQuery } from "#/api/queries";
 import { useLiveEvents } from "#/hooks/use-live-events";
 import { AppSidebar } from "#/components/app/app-sidebar";
+import { ArchivedBanner } from "#/components/app/project-lifecycle";
 import { settingsOf } from "#/components/app/settings-nav";
 import { ThemeSync } from "#/components/app/theme";
 import { TopBar } from "#/components/app/top-bar";
 import { SidebarInset, SidebarProvider } from "#/components/ui/sidebar";
+import { findProject } from "#/lib/projects";
 import { cookie, rememberPath } from "#/lib/session";
 
 export const Route = createFileRoute("/_app/$org")({
@@ -47,7 +49,7 @@ function useBackPath(org: string, user: string) {
 function useCurrentProject(org: string) {
   const slug = useParams({ strict: false, select: (params) => params.project });
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  return slug ? projects.find((p) => p.slug === slug) : undefined;
+  return findProject(projects, slug);
 }
 
 function OrgLayout() {
@@ -68,6 +70,7 @@ function OrgLayout() {
       <AppSidebar me={me} org={org} project={project} back={back} />
       <SidebarInset className="min-w-0">
         <TopBar org={org} project={project?.slug} live={live} />
+        {project?.archivedAt && <ArchivedBanner org={org} project={project} />}
         <div id="main" tabIndex={-1} className="flex-1 outline-none">
           <Outlet />
         </div>

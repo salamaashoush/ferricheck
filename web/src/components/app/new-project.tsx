@@ -45,13 +45,14 @@ export const EMPTY_PROJECT: ProjectDraft = { name: "", description: "", defaultA
 
 /**
  * A new project's fields and how to create it. The slug follows the name
- * until edited, stepping past the slugs of projects the caller can see; the
- * server names the next free one for a slug a private project holds.
+ * until edited, stepping past the slugs projects the caller can see hold,
+ * old ones included; the server names the next free one for a slug a
+ * private project holds.
  */
 export function useNewProject(org: string, onCreated: (project: Schemas["Project"]) => unknown) {
   const [draft, setDraft] = useState<ProjectDraft>(EMPTY_PROJECT);
   const projects = useQuery(projectsQuery(org));
-  const taken = new Set((projects.data ?? []).map((p) => p.slug));
+  const taken = new Set((projects.data ?? []).flatMap((p) => [p.slug, ...p.aliases.map((a) => a.slug)]));
   const derived = freeSlug(slugOf(draft.name), taken);
   const slug = draft.slug ?? derived;
   const create = useAction(

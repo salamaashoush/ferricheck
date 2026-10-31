@@ -1,11 +1,12 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { BellOff, Copy, MoreHorizontal, Pause, Pencil, Play, Trash2, Zap } from "lucide-react";
+import { BellOff, Copy, FolderInput, MoreHorizontal, Pause, Pencil, Play, Trash2, Zap } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import { keys } from "#/api/queries";
 import type { Check } from "#/api/queries";
 import { useAction } from "#/hooks/use-action";
 import { useRights } from "#/hooks/use-rights";
+import { MoveChecksDialog } from "#/components/app/check-move";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { Button } from "#/components/ui/button";
 import {
@@ -54,10 +55,22 @@ export function useCheckActions(org: string, check: Check) {
   return { runNow, toggle, mute, muteFromDialog, remove, duplicate };
 }
 
-export function CheckMenu({ org, check, onDeleted }: { org: string; check: Check; onDeleted?: () => void }) {
+export function CheckMenu({
+  org,
+  check,
+  onDeleted,
+  onMoved,
+}: {
+  org: string;
+  check: Check;
+  onDeleted?: () => void;
+  /** After it moved, with the slug of the project it is in now. */
+  onMoved?: (project: string) => void;
+}) {
   const { runNow, muteFromDialog, remove } = useCheckActions(org, check);
   const [confirm, setConfirm] = useState(false);
   const [muting, setMuting] = useState(false);
+  const [moving, setMoving] = useState(false);
   const muted = check.mutedUntil && new Date(check.mutedUntil) > new Date();
   const can = useRights(org);
   const run = check.kind !== "heartbeat" && can.project(check.projectId, "checks.run");
@@ -83,6 +96,7 @@ export function CheckMenu({ org, check, onDeleted }: { org: string; check: Check
               check={check}
               muted={Boolean(muted)}
               onMute={() => setMuting(true)}
+              onMove={() => setMoving(true)}
               onDelete={() => setConfirm(true)}
             />
           )}
@@ -93,6 +107,14 @@ export function CheckMenu({ org, check, onDeleted }: { org: string; check: Check
         onOpenChange={setMuting}
         subject={check.name}
         onMute={(body) => muteFromDialog.mutateAsync(body)}
+      />
+      <MoveChecksDialog
+        org={org}
+        project={check.projectSlug}
+        checks={[check]}
+        open={moving}
+        onOpenChange={setMoving}
+        onMoved={(plan) => onMoved?.(plan.to)}
       />
       <ConfirmDialog
         open={confirm}
@@ -115,12 +137,14 @@ function CheckEditItems({
   check,
   muted,
   onMute,
+  onMove,
   onDelete,
 }: {
   org: string;
   check: Check;
   muted: boolean;
   onMute: () => void;
+  onMove: () => void;
   onDelete: () => void;
 }) {
   const navigate = useNavigate();
@@ -157,6 +181,9 @@ function CheckEditItems({
           <BellOff /> Mute alerts…
         </DropdownMenuItem>
       )}
+      <DropdownMenuItem onSelect={onMove}>
+        <FolderInput /> Move to project…
+      </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem variant="destructive" onSelect={onDelete}>
         <Trash2 /> Delete

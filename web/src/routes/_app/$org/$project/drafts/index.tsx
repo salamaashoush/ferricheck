@@ -15,6 +15,7 @@ import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
+import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
@@ -29,6 +30,7 @@ export const Route = createFileRoute("/_app/$org/$project/drafts/")({
 
 function Drafts() {
   const { org, project } = Route.useParams();
+  const edit = useRights(org).project(project, "checks.edit");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
@@ -65,9 +67,11 @@ function Drafts() {
         title="AI drafts"
         description="Describe what a user should be able to do. ferricheck opens the page, writes a browser check, and runs it until it passes."
         actions={
-          <Button onClick={() => setCreating(true)}>
-            <Sparkles /> New draft
-          </Button>
+          edit && (
+            <Button onClick={() => setCreating(true)}>
+              <Sparkles /> New draft
+            </Button>
+          )
         }
       />
       <FormDialog
@@ -154,9 +158,11 @@ function Drafts() {
             title="No drafts yet"
             description="Describe a journey and ferricheck writes a browser check for it."
             action={
-              <Button size="sm" onClick={() => setCreating(true)}>
-                New draft
-              </Button>
+              edit && (
+                <Button size="sm" onClick={() => setCreating(true)}>
+                  New draft
+                </Button>
+              )
             }
           />
         }

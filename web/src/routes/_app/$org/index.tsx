@@ -140,14 +140,16 @@ function Overview() {
 
   if (projects.length === 0) return <NoProject org={org} organization={organization} />;
 
-  const sorted = sortProjects(projects);
+  // Archived projects are retired and run nothing; All projects lists them.
+  const live = projects.filter((p) => !p.archivedAt);
+  const sorted = sortProjects(live);
   const failing = sorted.filter((p) => p.status === "failing");
   const degraded = sorted.filter((p) => p.status === "degraded");
-  const monitored = projects.filter((p) => p.status !== "empty").length;
+  const monitored = live.filter((p) => p.status !== "empty").length;
   const open = incidents.data?.pages.flatMap((page) => page.items).slice(0, 10);
   const create = organization.can.includes("projects.create");
   const { checks, last7d } = overview;
-  const reach = plural(projects.length, "project");
+  const reach = plural(live.length, "project");
 
   return (
     <Page>
@@ -168,7 +170,7 @@ function Overview() {
           tone="ok"
           title={monitored > 0 ? `All ${plural(monitored, "project")} passing` : "Nothing is monitored yet"}
         >
-          {monitored < projects.length && `${projects.length - monitored} with nothing to monitor yet.`}
+          {monitored < live.length && `${live.length - monitored} with nothing to monitor yet.`}
         </InlineAlert>
       )}
 
@@ -177,7 +179,7 @@ function Overview() {
           items={[
             {
               label: "Projects failing",
-              value: `${count(failing.length)} of ${count(projects.length)}`,
+              value: `${count(failing.length)} of ${count(live.length)}`,
               tone: failing.length > 0 ? "bad" : undefined,
               sub: degraded.length > 0 ? `${count(degraded.length)} degraded` : "none degraded",
             },
@@ -214,7 +216,18 @@ function Overview() {
           </>
         }
       >
-        <ProjectsTable org={org} projects={projects} role={false} empty={null} />
+        <ProjectsTable
+          org={org}
+          projects={live}
+          role={false}
+          empty={
+            <EmptyState
+              variant="inline"
+              title="Every project is archived"
+              description="All projects lists them under Archived."
+            />
+          }
+        />
       </Section>
 
       <Section
