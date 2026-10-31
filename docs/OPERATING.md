@@ -705,9 +705,14 @@ signature with each secret. A channel can also subscribe to events beyond
 its routes: incidents for every check, checks created, updated and
 deleted, runs failing and recovering, deploys and audit entries.
 
-The delivery log on the Alerts page shows each attempt's status code,
-latency and response, and sends one again under the same `webhook-id`. An
-endpoint answering `410 Gone` is switched off, with the reason shown.
+Alerts, Deliveries (at organization level, inside each project, and on
+each channel's page) lists what was sent where, each attempt's status
+code, latency and response, and the message as sent without credentials,
+and sends one again under the same `webhook-id`. A delivery retries with
+backoff for about two hours; one that gives up marks its channel Failing
+until a delivery arrives, and the organization's owners and admins are
+emailed once, never through the failing channel. An endpoint answering
+`410 Gone` is switched off, with the reason shown.
 
 ## Incident tools
 

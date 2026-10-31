@@ -69,8 +69,9 @@ and Rootly were read from their own docs.
 1. **Integrity** (built): runs with copied plans, held pages, recipients,
    refusing deletes, soft-deleted channels, unique names, relative delays,
    repeat and acknowledgement timeout, `alerts.read`, events published.
-2. **Channels and deliveries**: the channel page, health, a delivery per
-   attempt at both levels, the incident's Paging section.
+2. **Channels and deliveries** (built): the channel page, health, a
+   delivery per attempt at both levels, the incident's Paging section,
+   admins told once when a channel starts failing.
 3. **Routing and escalation**: severities, infrastructure routes replacing
    the Observability card, the fallback route, the policy page, the check's
    Alerts tab.

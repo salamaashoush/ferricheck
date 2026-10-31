@@ -1371,6 +1371,16 @@ never overtakes the open it closes. Each delivery records the status code,
 latency and the start of the body; an endpoint answering `410 Gone` is
 switched off with the reason.
 
+The outbox is the delivery log too: `notification_attempts` keeps every
+attempt and what it got back, the row keeps the message as sent without
+credentials, and a generated `kind` (incident, infrastructure, test,
+event, span) lets the log leave run spans out. A channel's
+`failing_since` is set when a delivery gives up and cleared when one
+arrives; setting it emails the owners and admins once
+(`channel.failing`, never through a channel). A page that gives up is an
+incident event (`page_failed`), as each step paged is (`paged`,
+`escalated`, `reminded`).
+
 Webhooks are signed as Standard Webhooks (`webhook-id` is the outbox row,
 the same on every retry and replay) and with the original
 `X-Ferricheck-Signature`. Rotating a secret keeps the previous one signing

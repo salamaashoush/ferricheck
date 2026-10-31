@@ -461,12 +461,24 @@ projects the person reaches and take `?project=` repeated.
   Locations, the locations it may use; Status pages, the pages that show
   its checks; Reports, its checks; Usage, its share of the organization's.
 - **Alerts** is how people get told. Routes (the default tab), Channels,
-  Escalation policies and, at organization level, Deliveries. At
-  organization level Routes lists the organization's own (Project "Every
-  project", in muted text) and every reached project's; inside a project,
-  its own, then "From Acme" read-only. Channels and policies are the
-  organization's: editable at organization level, read-only inside a
-  project with a sentence linking to them.
+  Escalation policies and Deliveries, the last three for anyone above a
+  guest (`alerts.read`). At organization level Routes lists the
+  organization's own (Project "Every project", in muted text) and every
+  reached project's; inside a project, its own, then "From Acme"
+  read-only. Channels and policies are the organization's: editable at
+  organization level, read-only inside a project, which lists only the
+  ones its routes reach, with a sentence linking to them. Deliveries is
+  the log at both levels: every reached project's and the alerts about
+  none, or the project's own. The tabs sit under a pathless `_tabs`
+  layout so a channel's own page (`/$org/alerts/channels/$channelId`)
+  has a header of its own under the same section.
+- **A channel's page** is a detail page: its health as the lead, kind,
+  summary and use in the meta row, Send test, Edit and an overflow (Turn
+  off, Delete…) as actions; the one condition (Failing since, Switched
+  off, Deleted, Nothing sent yet); a StatStrip of the last 7 days
+  (Delivered, Failed, Success rate, p95 latency); then the tabs Deliveries
+  (that channel's log) and Used by (routes, policy steps and open
+  incidents, which are what refuses its delete).
 - **Variables** is what checks and suites read. Variables (the default
   tab), Secrets, Environments and Files. At organization level Variables
   and Secrets are the organization's shared values, Environments and Files
@@ -1639,6 +1651,11 @@ current specifications.
 - Errors say what happened and what to do, in that order, without "Oops",
   exclamation marks or blame, and never "Something went wrong" when the
   server said more. Include the request ID in mono when there is one.
+- Deliveries are Queued (`info`), Retrying (`warn`: failed, more attempts
+  to come), Delivered (`ok`), Failed (`bad`: gave up) and Not sent
+  (`neutral`: on purpose, such as a channel switched off). Channels are
+  Healthy (`ok`), Failing (`bad`, from the delivery that gave up until one
+  arrives), Untested (`info`) and Off (`neutral`).
 - Status words: locations and runners are Online, Never connected,
   Paused; locations also Offline, runners Draining, Disconnected, Lost and
   Removed; checks are Passing, Degraded, Failing, Paused; runs Passed,
