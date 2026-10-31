@@ -1115,6 +1115,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/encryption": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The organization's data key, which seals its secret variables, browser
+         *     files, channel settings and other credentials.
+         */
+        get: operations["organizations_encryption"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/encryption/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Starts a new data key: everything sealed from now on uses it, and what
+         *     the old one sealed moves to it in the background. Refused while an
+         *     earlier rotation is still moving values.
+         */
+        post: operations["organizations_rotate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/environments": {
         parameters: {
             query?: never;
@@ -6256,6 +6297,14 @@ export interface components {
              */
             globals: components["schemas"]["EditorGlobals"];
         };
+        Encryption: {
+            /**
+             * Format: date-time
+             * @description When the current data key was made; absent until something was sealed.
+             */
+            keyCreatedAt?: string | null;
+            rotation?: components["schemas"]["KeyRotation"] | null;
+        };
         EndInput: {
             /** @description For a recording: keep nothing it recorded. */
             discard?: boolean;
@@ -6933,6 +6982,15 @@ export interface components {
             projects?: components["schemas"]["ProjectGrant"][];
             /** Format: date-time */
             expiresAt?: string | null;
+        };
+        KeyRotation: {
+            /** Format: date-time */
+            startedAt: string;
+            /**
+             * Format: int64
+             * @description Values still sealed with the retired key.
+             */
+            valuesLeft: number;
         };
         KindUsage: {
             kind: string;
@@ -13246,6 +13304,55 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Page_Draft"];
                 };
+            };
+        };
+    };
+    organizations_encryption: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Encryption"];
+                };
+            };
+        };
+    };
+    organizations_rotate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Encryption"];
+                };
+            };
+            /** @description A rotation is still moving values */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

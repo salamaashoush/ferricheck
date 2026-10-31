@@ -274,3 +274,26 @@ test("a run says which value of each name it read, and the check what its next r
     page.getByRole("dialog", { name: "API_TOKEN" }).getByRole("link", { name: "Sign-in page" }),
   ).toBeVisible();
 });
+
+test("an admin rotates the organization's encryption key and its secrets move to the new one", async ({ page }) => {
+  const org = await signUp(page, "Keys");
+  const created = await page.request.post(`/api/v1/orgs/${org}/variables`, {
+    headers: origin(page),
+    data: { kind: "secret", name: "API_TOKEN", value: "t0k3n-value" },
+  });
+  expect(created.status()).toBe(201);
+  await open(page, `/${org}/settings/data`);
+  await expect(page.getByText(/The current key was made/)).toBeVisible();
+  await page.getByRole("button", { name: "Rotate key" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Rotate key" }).click();
+  await expect(page.getByText("A new key seals from now on")).toBeVisible();
+  // The background loop moves the secret and its version, then the card says so.
+  await expect
+    .poll(
+      async () =>
+        ((await (await page.request.get(`/api/v1/orgs/${org}/encryption`)).json()) as { rotation: unknown }).rotation,
+      { timeout: 60_000 },
+    )
+    .toBeNull();
+  await expect(page.getByRole("button", { name: "Rotate key" })).toBeEnabled();
+});

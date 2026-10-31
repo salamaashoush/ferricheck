@@ -1358,3 +1358,12 @@ export const checkValuesQuery = (org: string, project: string, id: string) =>
         }),
       ),
   });
+
+/** The organization's data key, and a rotation still moving values. */
+export const encryptionQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "encryption"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/encryption", { params: { path: { org } } })),
+    // A rotation in progress is followed until it finishes.
+    refetchInterval: (query) => (query.state.data?.rotation ? 5000 : false),
+  });

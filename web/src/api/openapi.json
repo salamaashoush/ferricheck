@@ -2631,6 +2631,69 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/encryption": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "The organization's data key, which seals its secret variables, browser\nfiles, channel settings and other credentials.",
+        "operationId": "organizations_encryption",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Encryption"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/encryption/rotate": {
+      "post": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Starts a new data key: everything sealed from now on uses it, and what\nthe old one sealed moves to it in the background. Refused while an\nearlier rotation is still moving values.",
+        "operationId": "organizations_rotate",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Encryption"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A rotation is still moving values"
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/environments": {
       "get": {
         "tags": [
@@ -19816,6 +19879,30 @@
           }
         }
       },
+      "Encryption": {
+        "type": "object",
+        "properties": {
+          "keyCreatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the current data key was made; absent until something was sealed."
+          },
+          "rotation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KeyRotation",
+                "description": "A rotation still moving values off the retired key."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "EndInput": {
         "type": "object",
         "properties": {
@@ -21744,6 +21831,24 @@
           }
         },
         "additionalProperties": false
+      },
+      "KeyRotation": {
+        "type": "object",
+        "required": [
+          "startedAt",
+          "valuesLeft"
+        ],
+        "properties": {
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "valuesLeft": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Values still sealed with the retired key."
+          }
+        }
       },
       "KindUsage": {
         "type": "object",
