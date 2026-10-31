@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE status_pages SET title = coalesce($2, title), slug = coalesce($3, slug),\n              description = coalesce($4, description),\n              custom_domain = CASE WHEN $5 THEN $6 ELSE custom_domain END,\n              published = coalesce($7, published),\n              email_subscriptions = coalesce($8, email_subscriptions),\n              webhook_subscriptions = coalesce($9, webhook_subscriptions),\n              feeds = coalesce($10, feeds)\n       WHERE id = $1\n       RETURNING slug, custom_domain, published",
+  "query": "UPDATE status_pages SET title = coalesce($2, title), slug = coalesce($3, slug),\n              description = coalesce($4, description),\n              custom_domain = CASE WHEN $5 THEN $6 ELSE custom_domain END,\n              domain_verified_at = CASE WHEN $5 AND $6 IS DISTINCT FROM custom_domain THEN NULL\n                                        ELSE domain_verified_at END,\n              published = coalesce($7, published),\n              email_subscriptions = coalesce($8, email_subscriptions),\n              webhook_subscriptions = coalesce($9, webhook_subscriptions),\n              feeds = coalesce($10, feeds),\n              accent = CASE WHEN $11 THEN $12 ELSE accent END,\n              timezone = coalesce($13, timezone)\n       WHERE id = $1\n       RETURNING slug, custom_domain, published",
   "describe": {
     "columns": [
       {
@@ -48,7 +48,10 @@
         "Bool",
         "Bool",
         "Bool",
-        "Bool"
+        "Bool",
+        "Bool",
+        "Text",
+        "Text"
       ]
     },
     "nullable": [
@@ -57,5 +60,5 @@
       false
     ]
   },
-  "hash": "9c10c7efb6e6e8b5d34531b1fd344509f9936733b6f01d72f6c4539abd450498"
+  "hash": "858579a347ecb4088c3627903a4bc73a12347f18bdeb91ec33f46ea5f1cc1a1d"
 }

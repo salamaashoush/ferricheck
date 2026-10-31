@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.email, s.webhook_url, s.webhook_secret, s.token_sealed, s.disabled_at,\n              p.id AS page_id, p.title, p.slug, p.published\n       FROM status_subscribers s JOIN status_pages p ON p.id = s.page_id WHERE s.id = $1",
+  "query": "SELECT s.email, s.webhook_url, s.webhook_secret, s.token_sealed, s.disabled_at,\n              p.id AS page_id, p.title, p.slug, p.published,\n              CASE WHEN p.domain_verified_at IS NOT NULL THEN p.custom_domain END AS page_domain\n       FROM status_subscribers s JOIN status_pages p ON p.id = s.page_id WHERE s.id = $1",
   "describe": {
     "columns": [
       {
@@ -101,6 +101,12 @@
             "name": "published"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "page_domain",
+        "type_info": "Text",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -117,8 +123,9 @@
       false,
       false,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "4ff4c1a320a0ecc27774d11f4c07077e773832fc16fdbb99c1ff7945d7718d38"
+  "hash": "6dfaa30dfed7c7a9a9b8496f930659bd01e150390aeaf61563577f37d6e76a9f"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, org_id, published FROM status_pages WHERE slug = $1",
+  "query": "SELECT id, org_id, published FROM status_pages\n       WHERE CASE WHEN $2::text IS NULL THEN slug = $1\n                  ELSE custom_domain = $2 AND domain_verified_at IS NOT NULL END",
   "describe": {
     "columns": [
       {
@@ -39,6 +39,7 @@
     ],
     "parameters": {
       "Left": [
+        "Text",
         "Text"
       ]
     },
@@ -48,5 +49,5 @@
       false
     ]
   },
-  "hash": "e4c38428822406dcddecf5880962176b2990c77f1c00c40e32ea9872adb35e51"
+  "hash": "a010a640fa9f562d984a480e846abe60a1d37bd8ba1e427b1edd2e7ca9ccc6a2"
 }

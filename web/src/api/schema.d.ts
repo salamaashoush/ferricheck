@@ -4319,6 +4319,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/status-pages/{id}/domain/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Looks the page's custom domain up and records it as verified when its
+         *     CNAME names this server, or its addresses are this server's (for an apex
+         *     domain behind a flattening DNS host).
+         */
+        post: operations["status_pages_verify_domain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/status-pages/{id}/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replaces the page's logo with the image in the body: PNG, JPEG, WebP or
+         *     SVG, up to 512 KiB.
+         */
+        put: operations["status_pages_put_logo"];
+        post?: never;
+        delete: operations["status_pages_delete_logo"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/status-pages/{id}/reports": {
         parameters: {
             query?: never;
@@ -4607,6 +4648,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/domains/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 200 when `domain` is the verified custom domain of a published page,
+         *     404 otherwise: what a TLS proxy issuing certificates on demand (Caddy's
+         *     `ask`) calls before it requests one.
+         */
+        get: operations["status_pages_domain_check"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/status/{slug}": {
         parameters: {
             query?: never;
@@ -4670,6 +4732,26 @@ export interface paths {
         };
         /** The page's closed reports, newest first, a page at a time. */
         get: operations["status_pages_public_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/status/{slug}/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The page's logo. Its address changes with the logo, so it is cached for
+         *     good; an SVG is sandboxed so it can never run as a document here.
+         */
+        get: operations["status_pages_public_logo"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8392,6 +8474,13 @@ export interface components {
             /** @description An empty string removes the domain. */
             customDomain?: string | null;
             published?: boolean | null;
+            /**
+             * @description `#rrggbb`, dark enough for white text; an empty string restores the
+             *     default.
+             */
+            accent?: string | null;
+            /** @description An IANA time zone such as `Europe/Berlin`. */
+            timezone?: string | null;
             emailSubscriptions?: boolean | null;
             webhookSubscriptions?: boolean | null;
             feeds?: boolean | null;
@@ -9302,6 +9391,13 @@ export interface components {
             slug: string;
             title: string;
             description: string;
+            logoUrl?: string | null;
+            /** @description The colour of its buttons, `#rrggbb`. */
+            accent?: string | null;
+            /** @description The time zone its days and times are shown in. */
+            timezone: string;
+            /** @description Its verified custom domain, where readers' links point. */
+            domain?: string | null;
             /** @description The worst component status. */
             status: components["schemas"]["ComponentStatus"];
             components: components["schemas"]["PublicComponent"][];
@@ -10646,6 +10742,18 @@ export interface components {
             title: string;
             description: string;
             customDomain?: string | null;
+            /**
+             * Format: date-time
+             * @description When its DNS was last found pointing here; only then does the domain
+             *     answer.
+             */
+            domainVerifiedAt?: string | null;
+            /** @description Where its logo is served, when it has one. */
+            logoUrl?: string | null;
+            /** @description The colour of its buttons, `#rrggbb`. */
+            accent?: string | null;
+            /** @description The time zone its days and times are shown in. */
+            timezone: string;
             published: boolean;
             /** Format: date-time */
             createdAt: string;
@@ -20263,6 +20371,76 @@ export interface operations {
             };
         };
     };
+    status_pages_verify_domain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusPageDetail"];
+                };
+            };
+        };
+    };
+    status_pages_put_logo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": number[];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusPageDetail"];
+                };
+            };
+        };
+    };
+    status_pages_delete_logo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusPageDetail"];
+                };
+            };
+        };
+    };
     status_pages_list_reports: {
         parameters: {
             query?: {
@@ -20798,6 +20976,31 @@ export interface operations {
             };
         };
     };
+    status_pages_domain_check: {
+        parameters: {
+            query: {
+                domain: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     status_pages_public_page: {
         parameters: {
             query?: {
@@ -20892,6 +21095,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_PublicReport"];
+                };
+            };
+        };
+    };
+    status_pages_public_logo: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Show the page as it would be published, published or not. Only for
+                 *     people and keys of the page's organization; never cached.
+                 */
+                preview?: boolean;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": unknown;
                 };
             };
         };

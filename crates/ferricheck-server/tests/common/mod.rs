@@ -262,6 +262,29 @@ impl TestApp {
     )
   }
 
+  /// A request whose body is bytes of `content_type`, such as an upload.
+  pub async fn send_bytes(
+    &self,
+    method: Method,
+    path: &str,
+    auth: &str,
+    content_type: &str,
+    bytes: Vec<u8>,
+  ) -> (StatusCode, Value) {
+    let request = Request::builder()
+      .method(method)
+      .uri(path)
+      .header(header::ORIGIN, ORIGIN)
+      .header(header::COOKIE, auth)
+      .header(header::CONTENT_TYPE, content_type)
+      .body(Body::from(bytes))
+      .unwrap();
+    let response = self.router.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+  }
+
   pub async fn get(&self, path: &str, auth: &str) -> Response {
     self.request(Method::GET, path, Some(auth), None).await
   }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT slug, title, description, email_subscriptions, webhook_subscriptions, feeds FROM status_pages WHERE id = $1",
+  "query": "SELECT slug, title, description, email_subscriptions, webhook_subscriptions, feeds, logo_updated_at, accent,\n              timezone, CASE WHEN domain_verified_at IS NOT NULL THEN custom_domain END AS domain\n       FROM status_pages WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,45 @@
             "name": "feeds"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "logo_updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "logo_updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "accent",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "accent"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "timezone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "timezone"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "domain",
+        "type_info": "Text",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -81,8 +120,12 @@
       false,
       false,
       false,
-      false
+      false,
+      true,
+      true,
+      false,
+      null
     ]
   },
-  "hash": "980066933b8dbda1c0bff10004404eb6af91dcf16cebbd3e5346b64dff050b4b"
+  "hash": "41569cf3473a7f201f48fadc0a322b61e0355bde85606f0066cccf647cfbe57b"
 }

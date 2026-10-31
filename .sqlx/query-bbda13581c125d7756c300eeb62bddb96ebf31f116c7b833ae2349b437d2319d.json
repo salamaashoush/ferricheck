@@ -1,28 +1,29 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE status_pages SET published = false, custom_domain = NULL WHERE org_id = $1 RETURNING id",
+  "query": "SELECT custom_domain FROM status_pages WHERE id = $1 AND org_id = $2",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
-        "type_info": "Uuid",
+        "name": "custom_domain",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "status_pages",
-            "name": "id"
+            "name": "custom_domain"
           }
         }
       }
     ],
     "parameters": {
       "Left": [
+        "Uuid",
         "Uuid"
       ]
     },
     "nullable": [
-      false
+      true
     ]
   },
-  "hash": "f2834d56c39dcab99f95ce4e8831cb859068a9d95658eaf5ef0eb5abe8c50615"
+  "hash": "bbda13581c125d7756c300eeb62bddb96ebf31f116c7b833ae2349b437d2319d"
 }

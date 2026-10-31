@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE status_pages SET logo = $2, logo_type = $3, logo_updated_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4e0677ed36160e6248ebff8a38ddf43e2af80ab673fc1b07753bf700c7e67bb7"
+}

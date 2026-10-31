@@ -53,7 +53,8 @@ fn label(state: &str) -> String {
 /// The last 50 updates of a published page that offers feeds.
 async fn feed(state: &AppState, slug: &str) -> ApiResult<Feed> {
   let page = sqlx::query!(
-    "SELECT id, title FROM status_pages WHERE slug = $1 AND published AND feeds",
+    r#"SELECT id, title, CASE WHEN domain_verified_at IS NOT NULL THEN custom_domain END AS domain
+       FROM status_pages WHERE slug = $1 AND published AND feeds"#,
     slug
   )
   .fetch_optional(&state.db)
@@ -79,7 +80,7 @@ async fn feed(state: &AppState, slug: &str) -> ApiResult<Feed> {
   .collect();
   Ok(Feed {
     title: page.title,
-    link: state.config.link(&format!("/status/{slug}")),
+    link: super::link(state, slug, page.domain.as_deref(), ""),
     entries,
   })
 }
@@ -110,7 +111,7 @@ async fn atom(State(state): State<AppState>, Path(slug): Path<String>) -> ApiRes
     updated.to_rfc3339(),
   );
   for entry in &feed.entries {
-    let link = format!("{}/incidents/{}", feed.link, entry.report);
+    let link = format!("{}/incidents/{}", feed.link.trim_end_matches('/'), entry.report);
     let _ = write!(
       body,
       "<entry>\n<title>{}: {}</title>\n<link href=\"{}\"/>\n<id>urn:uuid:{}</id>\n<updated>{}</updated>\n\
@@ -140,7 +141,7 @@ async fn rss(State(state): State<AppState>, Path(slug): Path<String>) -> ApiResu
     escape(&format!("Incidents and maintenance on {}", feed.title)),
   );
   for entry in &feed.entries {
-    let link = format!("{}/incidents/{}", feed.link, entry.report);
+    let link = format!("{}/incidents/{}", feed.link.trim_end_matches('/'), entry.report);
     let _ = write!(
       body,
       "<item>\n<title>{}: {}</title>\n<link>{}</link>\n<guid isPermaLink=\"false\">{}</guid>\n\

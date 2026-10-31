@@ -1011,3 +1011,202 @@ async fn attaching_needs_respond_rights_in_the_parents_project(pool: PgPool) {
     .await;
   assert_eq!(viewer.status, StatusCode::FORBIDDEN, "{}", viewer.body);
 }
+
+async fn by_host(org: &Org, host: &str) -> common::Response {
+  org.app.state.status_cache.lock().clear();
+  org
+    .app
+    .request(Method::GET, &format!("/api/v1/public/status/~{host}"), None, None)
+    .await
+}
+
+async fn domain_check(org: &Org, host: &str) -> StatusCode {
+  org
+    .app
+    .request(
+      Method::GET,
+      &format!("/api/v1/public/domains/check?domain={host}"),
+      None,
+      None,
+    )
+    .await
+    .status
+}
+
+async fn upload(org: &Org, path: &str, content: Vec<u8>) -> (StatusCode, Value) {
+  org
+    .app
+    .send_bytes(Method::PUT, path, &org.owner, "application/octet-stream", content)
+    .await
+}
+
+/// A nameserver answering CNAME queries from a table, and nothing else.
+async fn cname_server(
+  records: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
+) -> std::net::SocketAddr {
+  use hickory_resolver::proto::op::Message;
+  use hickory_resolver::proto::rr::rdata::CNAME;
+  use hickory_resolver::proto::rr::{Name, RData, Record, RecordType};
+
+  let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+  let address = socket.local_addr().unwrap();
+  tokio::spawn(async move {
+    let mut buffer = [0_u8; 4096];
+    loop {
+      let Ok((len, peer)) = socket.recv_from(&mut buffer).await else {
+        break;
+      };
+      let Ok(request) = Message::from_vec(&buffer[..len]) else {
+        continue;
+      };
+      let mut response = Message::response(request.metadata.id, request.metadata.op_code);
+      response.metadata.recursion_desired = request.metadata.recursion_desired;
+      response.metadata.recursion_available = true;
+      response.metadata.authoritative = true;
+      for query in &request.queries {
+        response.add_query(query.clone());
+        let name = query.name().to_ascii().trim_end_matches('.').to_lowercase();
+        let target = records.lock().unwrap().get(&name).cloned();
+        if let (RecordType::CNAME, Some(target)) = (query.query_type(), target) {
+          response.add_answer(Record::from_rdata(
+            query.name().clone(),
+            60,
+            RData::CNAME(CNAME(Name::from_ascii(format!("{target}.")).unwrap())),
+          ));
+        }
+      }
+      let _ = socket.send_to(&response.to_vec().unwrap(), peer).await;
+    }
+  });
+  address
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_custom_domain_answers_once_its_dns_points_here(pool: PgPool) {
+  let records = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+  let resolver = cname_server(records.clone()).await;
+  let app = TestApp::with(pool, |config| config.dns_resolver = Some(resolver.to_string()));
+  let (owner, slug) = app.signup("salama@example.com", "Acme").await;
+  let id = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
+    .bind(&slug)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  let org = Org { app, owner, slug, id };
+  let page = org.created("status-pages", json!({ "title": "Acme status" })).await;
+  let path = format!("status-pages/{}", page["id"].as_str().unwrap());
+  let set = org
+    .send(
+      &org.owner,
+      Method::PATCH,
+      &path,
+      Some(json!({ "customDomain": "Status.Acme.test", "published": true })),
+    )
+    .await;
+  assert_eq!(set.body["customDomain"], "status.acme.test");
+  assert_eq!(set.body["domainVerifiedAt"], Value::Null);
+  assert_eq!(
+    by_host(&org, "status.acme.test").await.status,
+    StatusCode::NOT_FOUND,
+    "an unverified domain answers nothing"
+  );
+  assert_eq!(domain_check(&org, "status.acme.test").await, StatusCode::NOT_FOUND);
+
+  let verify = format!("{path}/domain/verify");
+  let missing = org.send(&org.owner, Method::POST, &verify, None).await;
+  assert_eq!(missing.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", missing.body);
+  assert!(
+    missing.body["error"]["message"]
+      .as_str()
+      .unwrap()
+      .contains("add a CNAME record"),
+    "{}",
+    missing.body
+  );
+  records
+    .lock()
+    .unwrap()
+    .insert("status.acme.test".to_owned(), "elsewhere.example.com".to_owned());
+  let elsewhere = org.send(&org.owner, Method::POST, &verify, None).await;
+  assert!(
+    elsewhere.body["error"]["message"]
+      .as_str()
+      .unwrap()
+      .contains("CNAME for elsewhere.example.com"),
+    "{}",
+    elsewhere.body
+  );
+  records
+    .lock()
+    .unwrap()
+    .insert("status.acme.test".to_owned(), "localhost".to_owned());
+  let verified = org.send(&org.owner, Method::POST, &verify, None).await;
+  assert_eq!(verified.status, StatusCode::OK, "{}", verified.body);
+  assert!(verified.body["domainVerifiedAt"].is_string());
+  assert_eq!(verified.body["url"], "https://status.acme.test/");
+  let served = by_host(&org, "status.acme.test").await;
+  assert_eq!(served.status, StatusCode::OK, "{}", served.body);
+  assert_eq!(served.body["domain"], "status.acme.test");
+  assert_eq!(domain_check(&org, "status.acme.test").await, StatusCode::OK);
+
+  let moved = org
+    .send(
+      &org.owner,
+      Method::PATCH,
+      &path,
+      Some(json!({ "customDomain": "status.acme.example" })),
+    )
+    .await;
+  assert_eq!(
+    moved.body["domainVerifiedAt"],
+    Value::Null,
+    "a new domain is verified afresh"
+  );
+  assert_eq!(by_host(&org, "status.acme.test").await.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_page_carries_its_logo_accent_and_time_zone(pool: PgPool) {
+  let org = Org::new(pool).await;
+  let page = org.created("status-pages", json!({ "title": "Acme status" })).await;
+  let path = format!("status-pages/{}", page["id"].as_str().unwrap());
+  let slug = page["slug"].as_str().unwrap().to_owned();
+  let patch = |body: Value| org.send(&org.owner, Method::PATCH, &path, Some(body));
+  let pale = patch(json!({ "accent": "#ffcc00" })).await;
+  assert_eq!(pale.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", pale.body);
+  assert_eq!(pale.body["error"]["field"], "accent");
+  let zone = patch(json!({ "timezone": "Mars/Olympus" })).await;
+  assert_eq!(zone.body["error"]["field"], "timezone");
+  let set = patch(json!({ "accent": "#1D4ED8", "timezone": "Europe/Berlin", "published": true })).await;
+  assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+  assert_eq!(set.body["accent"], "#1d4ed8");
+  assert_eq!(set.body["timezone"], "Europe/Berlin");
+
+  let logo_path = org.path(&format!("{path}/logo"));
+  let (status, body) = upload(&org, &logo_path, b"not an image".to_vec()).await;
+  assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+  let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"><rect width=\"1\" height=\"1\"/></svg>";
+  let (status, body) = upload(&org, &logo_path, svg.to_vec()).await;
+  assert_eq!(status, StatusCode::OK, "{body}");
+  let logo = body["logoUrl"].as_str().unwrap().to_owned();
+  assert!(
+    logo.starts_with(&format!("/api/v1/public/status/{slug}/logo?v=")),
+    "{logo}"
+  );
+
+  let shown = public(&org, &slug).await;
+  assert_eq!(shown["logoUrl"], json!(logo));
+  assert_eq!(shown["accent"], "#1d4ed8");
+  assert_eq!(shown["timezone"], "Europe/Berlin");
+  assert_eq!(shown["domain"], Value::Null);
+  let (status, headers, bytes) = org.app.raw(&logo, "", None).await;
+  assert_eq!(status, StatusCode::OK);
+  assert_eq!(headers["content-type"], "image/svg+xml");
+  assert!(headers["content-security-policy"].to_str().unwrap().contains("sandbox"));
+  assert_eq!(&bytes[..], &svg[..]);
+
+  let removed = org
+    .send(&org.owner, Method::DELETE, &format!("{path}/logo"), None)
+    .await;
+  assert_eq!(removed.body["logoUrl"], Value::Null);
+}

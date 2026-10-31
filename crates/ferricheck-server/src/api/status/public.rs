@@ -10,7 +10,7 @@ use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::header;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Days, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,8 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(public_page))
     .routes(routes!(public_history))
     .routes(routes!(public_report))
+    .routes(routes!(public_logo))
+    .routes(routes!(domain_check))
 }
 
 const DAYS: u64 = 90;
@@ -145,6 +147,13 @@ pub struct PublicStatus {
   pub slug: String,
   pub title: String,
   pub description: String,
+  pub logo_url: Option<String>,
+  /// The colour of its buttons, `#rrggbb`.
+  pub accent: Option<String>,
+  /// The time zone its days and times are shown in.
+  pub timezone: String,
+  /// Its verified custom domain, where readers' links point.
+  pub domain: Option<String>,
   /// The worst component status.
   pub status: ComponentStatus,
   pub components: Vec<PublicComponent>,
@@ -201,13 +210,27 @@ async fn member_of(state: &AppState, actor: &Actor, org: Uuid) -> ApiResult<bool
   })
 }
 
-/// The page `slug` names: published, or with `preview` any page of the
-/// caller's organization.
-async fn page_for(state: &AppState, slug: &str, preview: bool, parts: &mut Parts) -> ApiResult<Uuid> {
-  let page = sqlx::query!("SELECT id, org_id, published FROM status_pages WHERE slug = $1", slug)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or(ApiError::NotFound("status page"))?;
+/// Where a page's logo is served, changing whenever the logo does so it
+/// can be cached for good.
+pub(crate) fn logo_path(slug: &str, updated: DateTime<Utc>) -> String {
+  format!("/api/v1/public/status/{slug}/logo?v={}", updated.timestamp_millis())
+}
+
+/// The page `key` names, by slug or as `~` and its verified custom domain
+/// (`~status.example.com`, how the web app asks by host): published, or
+/// with `preview` any page of the caller's organization.
+async fn page_for(state: &AppState, key: &str, preview: bool, parts: &mut Parts) -> ApiResult<Uuid> {
+  let domain = key.strip_prefix('~').map(str::to_ascii_lowercase);
+  let page = sqlx::query!(
+    r#"SELECT id, org_id, published FROM status_pages
+       WHERE CASE WHEN $2::text IS NULL THEN slug = $1
+                  ELSE custom_domain = $2 AND domain_verified_at IS NOT NULL END"#,
+    key,
+    domain,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("status page"))?;
   if !preview {
     return if page.published {
       Ok(page.id)
@@ -313,6 +336,76 @@ async fn public_report(
   Ok(cached(&report, query.preview))
 }
 
+/// The page's logo. Its address changes with the logo, so it is cached for
+/// good; an SVG is sandboxed so it can never run as a document here.
+#[utoipa::path(get, path = "/api/v1/public/status/{slug}/logo", tag = "status-pages",
+  params(("slug" = String, Path), PreviewQuery), responses((status = 200, content_type = "image/*")))]
+async fn public_logo(
+  State(state): State<AppState>,
+  Path(slug): Path<String>,
+  Query(query): Query<PreviewQuery>,
+  mut parts: Parts,
+) -> ApiResult<Response> {
+  let page = page_for(&state, &slug, query.preview, &mut parts).await?;
+  let logo = sqlx::query!(
+    r#"SELECT logo AS "logo!", logo_type AS "logo_type!" FROM status_pages WHERE id = $1 AND logo IS NOT NULL"#,
+    page
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("logo"))?;
+  let control = if query.preview {
+    "private, no-store"
+  } else {
+    "public, max-age=31536000, immutable"
+  };
+  Ok(
+    (
+      [
+        (header::CONTENT_TYPE, logo.logo_type),
+        (header::CACHE_CONTROL, control.to_owned()),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
+        (
+          header::CONTENT_SECURITY_POLICY,
+          "default-src 'none'; style-src 'unsafe-inline'; sandbox".to_owned(),
+        ),
+      ],
+      logo.logo,
+    )
+      .into_response(),
+  )
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DomainQuery {
+  pub domain: String,
+}
+
+/// 200 when `domain` is the verified custom domain of a published page,
+/// 404 otherwise: what a TLS proxy issuing certificates on demand (Caddy's
+/// `ask`) calls before it requests one.
+#[utoipa::path(get, path = "/api/v1/public/domains/check", tag = "status-pages", params(DomainQuery),
+  responses((status = 200), (status = 404)))]
+async fn domain_check(
+  State(state): State<AppState>,
+  Query(query): Query<DomainQuery>,
+) -> ApiResult<axum::http::StatusCode> {
+  let domain = query.domain.trim().trim_end_matches('.').to_ascii_lowercase();
+  let served = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM status_pages
+                      WHERE custom_domain = $1 AND domain_verified_at IS NOT NULL AND published) AS "e!""#,
+    domain
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if served {
+    Ok(axum::http::StatusCode::OK)
+  } else {
+    Err(ApiError::NotFound("domain"))
+  }
+}
+
 fn parse<T: serde::de::DeserializeOwned>(text: &str) -> ApiResult<T> {
   serde_json::from_value(serde_json::Value::String(text.to_owned()))
     .map_err(|error| ApiError::Internal(anyhow::anyhow!("unreadable value {text}: {error}")))
@@ -410,13 +503,15 @@ struct Phase {
 
 async fn build(state: &AppState, page: Uuid, preview: bool) -> ApiResult<PublicStatus> {
   let row = sqlx::query!(
-    "SELECT slug, title, description, email_subscriptions, webhook_subscriptions, feeds FROM status_pages WHERE id = $1",
+    r#"SELECT slug, title, description, email_subscriptions, webhook_subscriptions, feeds, logo_updated_at, accent,
+              timezone, CASE WHEN domain_verified_at IS NOT NULL THEN custom_domain END AS domain
+       FROM status_pages WHERE id = $1"#,
     page
   )
-    .fetch_one(&state.db)
-    .await?;
+  .fetch_one(&state.db)
+  .await?;
   let now = Utc::now();
-  let components = components(state, page, now).await?;
+  let components = components(state, page, &row.timezone, now).await?;
   let status = components
     .iter()
     .map(|c| c.status)
@@ -444,9 +539,13 @@ async fn build(state: &AppState, page: Uuid, preview: bool) -> ApiResult<PublicS
   .fetch_all(&state.db)
   .await?;
   Ok(PublicStatus {
+    logo_url: row.logo_updated_at.map(|at| logo_path(&row.slug, at)),
     slug: row.slug,
     title: row.title,
     description: row.description,
+    accent: row.accent,
+    timezone: row.timezone,
+    domain: row.domain,
     status,
     components,
     reports: public_reports(state, &open).await?,
@@ -462,9 +561,35 @@ async fn build(state: &AppState, page: Uuid, preview: bool) -> ApiResult<PublicS
   })
 }
 
+/// The last 90 days in `timezone`, oldest first, each with the instant it
+/// starts, and the instant the next one would: days around a change of
+/// clocks are 23 or 25 hours long.
+async fn local_days(state: &AppState, timezone: &str) -> ApiResult<Vec<(NaiveDate, DateTime<Utc>)>> {
+  let back = i32::try_from(DAYS).unwrap_or(90) - 1;
+  Ok(
+    sqlx::query!(
+      r#"SELECT d::date AS "day!", (d::date::timestamp AT TIME ZONE $1) AS "start!"
+         FROM generate_series((now() AT TIME ZONE $1)::date - $2::int, (now() AT TIME ZONE $1)::date + 1, '1 day') d"#,
+      timezone,
+      back,
+    )
+    .fetch_all(&state.db)
+    .await?
+    .into_iter()
+    .map(|row| (row.day, row.start))
+    .collect(),
+  )
+}
+
 /// The page's components with their status now and their 90 days.
-async fn components(state: &AppState, page: Uuid, now: DateTime<Utc>) -> ApiResult<Vec<PublicComponent>> {
-  let since = now - chrono::Duration::days(i64::try_from(DAYS).unwrap_or(90));
+async fn components(
+  state: &AppState,
+  page: Uuid,
+  timezone: &str,
+  now: DateTime<Utc>,
+) -> ApiResult<Vec<PublicComponent>> {
+  let calendar = local_days(state, timezone).await?;
+  let since = calendar.first().map_or(now, |(_, start)| *start);
   let components = sqlx::query!(
     r#"SELECT sc.id, sc.name, sc.description, sc.group_name, sc.created_at
        FROM status_components sc
@@ -508,7 +633,7 @@ async fn components(state: &AppState, page: Uuid, now: DateTime<Utc>) -> ApiResu
         .filter(|p| p.end.is_none())
         .map(|p| p.impact)
         .max_by_key(|impact| impact.rank());
-      let (days, uptime_90d) = history(&mine, component.created_at, now);
+      let (days, uptime_90d) = history(&mine, component.created_at, now, &calendar);
       PublicComponent {
         id: component.id,
         name: component.name,
@@ -523,19 +648,23 @@ async fn components(state: &AppState, page: Uuid, now: DateTime<Utc>) -> ApiResu
   Ok(components)
 }
 
-/// A component's last 90 UTC days, oldest first, and its uptime over them:
+/// A component's days in `calendar` (each day with when it starts, and one
+/// more for when the last ends), oldest first, and its uptime over them:
 /// each instant counts against it by the worst impact any report gave it
 /// then (a major outage fully, a partial outage 30%), and days before it
 /// existed have no uptime.
-fn history(phases: &[&Phase], created: DateTime<Utc>, now: DateTime<Utc>) -> (Vec<DayUptime>, Option<f64>) {
-  let today = now.date_naive();
+fn history(
+  phases: &[&Phase],
+  created: DateTime<Utc>,
+  now: DateTime<Utc>,
+  calendar: &[(NaiveDate, DateTime<Utc>)],
+) -> (Vec<DayUptime>, Option<f64>) {
   let (mut total, mut down) = (0.0_f64, 0.0_f64);
-  let days = (0..DAYS)
-    .rev()
-    .map(|back| {
-      let day = today - Days::new(back);
-      let midnight = Utc.from_utc_datetime(&day.and_hms_opt(0, 0, 0).unwrap_or_default());
-      let end = (midnight + chrono::Duration::days(1)).min(now);
+  let days = calendar
+    .windows(2)
+    .map(|pair| {
+      let ((day, midnight), (_, next)) = (pair[0], pair[1]);
+      let end = next.min(now);
       let start = midnight.max(created);
       if end <= start {
         return DayUptime {
@@ -605,6 +734,8 @@ fn downtime(phases: &[&Phase], start: DateTime<Utc>, end: DateTime<Utc>, now: Da
 
 #[cfg(test)]
 mod tests {
+  use chrono::TimeZone;
+
   use super::*;
 
   fn at(hour: u32) -> DateTime<Utc> {

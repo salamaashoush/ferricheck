@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, title FROM status_pages WHERE slug = $1 AND published AND feeds",
+  "query": "SELECT id, title, CASE WHEN domain_verified_at IS NOT NULL THEN custom_domain END AS domain\n       FROM status_pages WHERE slug = $1 AND published AND feeds",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,12 @@
             "name": "title"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "domain",
+        "type_info": "Text",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -33,8 +39,9 @@
     },
     "nullable": [
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "b017722898a8fbf3aa1d86a9a1c1ebb9d6a163c3b98794dc2a13d52a0e65b1de"
+  "hash": "09c0dd3c352014b4520cc02319d4f30df30231fff063714de3389ae2e9704c75"
 }

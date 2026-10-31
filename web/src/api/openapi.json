@@ -14437,6 +14437,135 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/status-pages/{id}/domain/verify": {
+      "post": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "Looks the page's custom domain up and records it as verified when its\nCNAME names this server, or its addresses are this server's (for an apex\ndomain behind a flattening DNS host).",
+        "operationId": "status_pages_verify_domain",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusPageDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/status-pages/{id}/logo": {
+      "put": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "Replaces the page's logo with the image in the body: PNG, JPEG, WebP or\nSVG, up to 512 KiB.",
+        "operationId": "status_pages_put_logo",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusPageDetail"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "status-pages"
+        ],
+        "operationId": "status_pages_delete_logo",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusPageDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/status-pages/{id}/reports": {
       "get": {
         "tags": [
@@ -15504,6 +15633,29 @@
         }
       }
     },
+    "/api/v1/public/domains/check": {
+      "get": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "200 when `domain` is the verified custom domain of a published page,\n404 otherwise: what a TLS proxy issuing certificates on demand (Caddy's\n`ask`) calls before it requests one.",
+        "operationId": "status_pages_domain_check",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {},
+          "404": {}
+        }
+      }
+    },
     "/api/v1/public/status/{slug}": {
       "get": {
         "tags": [
@@ -15656,6 +15808,41 @@
                   "$ref": "#/components/schemas/Page_PublicReport"
                 }
               }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/status/{slug}/logo": {
+      "get": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "The page's logo. Its address changes with the logo, so it is cached for\ngood; an SVG is sandboxed so it can never run as a document here.",
+        "operationId": "status_pages_public_logo",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "description": "Show the page as it would be published, published or not. Only for\npeople and keys of the page's organization; never cached.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {}
             }
           }
         }
@@ -26017,6 +26204,20 @@
               "null"
             ]
           },
+          "accent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`#rrggbb`, dark enough for white text; an empty string restores the\ndefault."
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An IANA time zone such as `Europe/Berlin`."
+          },
           "emailSubscriptions": {
             "type": [
               "boolean",
@@ -28577,6 +28778,7 @@
           "slug",
           "title",
           "description",
+          "timezone",
           "status",
           "components",
           "reports",
@@ -28595,6 +28797,30 @@
           },
           "description": {
             "type": "string"
+          },
+          "logoUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The colour of its buttons, `#rrggbb`."
+          },
+          "timezone": {
+            "type": "string",
+            "description": "The time zone its days and times are shown in."
+          },
+          "domain": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its verified custom domain, where readers' links point."
           },
           "status": {
             "$ref": "#/components/schemas/ComponentStatus",
@@ -32360,6 +32586,7 @@
           "slug",
           "title",
           "description",
+          "timezone",
           "published",
           "createdAt",
           "components",
@@ -32389,6 +32616,32 @@
               "string",
               "null"
             ]
+          },
+          "domainVerifiedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When its DNS was last found pointing here; only then does the domain\nanswer."
+          },
+          "logoUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where its logo is served, when it has one."
+          },
+          "accent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The colour of its buttons, `#rrggbb`."
+          },
+          "timezone": {
+            "type": "string",
+            "description": "The time zone its days and times are shown in."
           },
           "published": {
             "type": "boolean"

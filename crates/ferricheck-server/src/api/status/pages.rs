@@ -27,6 +27,8 @@ pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(list, create))
     .routes(routes!(get_page, update, delete))
+    .routes(routes!(verify_domain))
+    .routes(routes!(put_logo, delete_logo))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -37,6 +39,15 @@ pub struct StatusPage {
   pub title: String,
   pub description: String,
   pub custom_domain: Option<String>,
+  /// When its DNS was last found pointing here; only then does the domain
+  /// answer.
+  pub domain_verified_at: Option<DateTime<Utc>>,
+  /// Where its logo is served, when it has one.
+  pub logo_url: Option<String>,
+  /// The colour of its buttons, `#rrggbb`.
+  pub accent: Option<String>,
+  /// The time zone its days and times are shown in.
+  pub timezone: String,
   pub published: bool,
   pub created_at: DateTime<Utc>,
   /// Its components the caller sees.
@@ -133,7 +144,8 @@ async fn pages(
               (SELECT count(*) FROM status_reports r WHERE r.page_id = p.id AND r.draft) AS "drafts!",
               (SELECT count(*) FROM status_subscribers s WHERE s.page_id = p.id AND s.confirmed_at IS NOT NULL)
                 AS "subscribers!",
-              p.email_subscriptions, p.webhook_subscriptions, p.feeds
+              p.email_subscriptions, p.webhook_subscriptions, p.feeds,
+              p.domain_verified_at, p.logo_updated_at, p.accent, p.timezone
        FROM status_pages p
        WHERE p.org_id = $1 AND ($2::uuid IS NULL OR p.id = $2)
          AND ($3::uuid[] IS NULL OR $4 OR EXISTS (
@@ -157,10 +169,14 @@ async fn pages(
       Ok(StatusPage {
         status: ComponentStatus::of(row.impact.as_deref().map(str::parse).transpose()?),
         id: row.id,
+        logo_url: row.logo_updated_at.map(|at| super::public::logo_path(&row.slug, at)),
         slug: row.slug,
         title: row.title,
         description: row.description,
         custom_domain: row.custom_domain,
+        domain_verified_at: row.domain_verified_at,
+        accent: row.accent,
+        timezone: row.timezone,
         published: row.published,
         created_at: row.created_at,
         components: row.components,
@@ -305,7 +321,12 @@ pub(crate) async fn detail(state: &AppState, access: &OrgAccess, id: Uuid) -> Ap
     .await?
     .pop()
     .ok_or(ApiError::NotFound("status page"))?;
-  let url = state.config.link(&format!("/status/{}", page.slug));
+  let url = super::link(
+    state,
+    &page.slug,
+    page.domain_verified_at.and(page.custom_domain.as_deref()),
+    "",
+  );
   let dns_target = state.config.public_url.host_str().unwrap_or_default().to_owned();
   Ok(StatusPageDetail { page, url, dns_target })
 }
@@ -331,6 +352,11 @@ pub struct PageUpdate {
   /// An empty string removes the domain.
   pub custom_domain: Option<String>,
   pub published: Option<bool>,
+  /// `#rrggbb`, dark enough for white text; an empty string restores the
+  /// default.
+  pub accent: Option<String>,
+  /// An IANA time zone such as `Europe/Berlin`.
+  pub timezone: Option<String>,
   pub email_subscriptions: Option<bool>,
   pub webhook_subscriptions: Option<bool>,
   pub feeds: Option<bool>,
@@ -357,16 +383,30 @@ async fn update(
     Some(given) => Some(custom_domain(&state, id, given).await?),
     None => None,
   };
+  let accent = input.accent.as_deref().map(accent).transpose()?;
+  let timezone = input.timezone.as_deref().map(str::trim);
+  if let Some(zone) = timezone
+    && !crate::api::types::known_time_zone(&state.db, zone).await?
+  {
+    return Err(ApiError::invalid(
+      "timezone",
+      "an IANA time zone such as Europe/Berlin or UTC",
+    ));
+  }
   let mut tx = state.db.begin().await?;
   lock(&mut tx, access.org_id, id).await?;
   let page = sqlx::query!(
     r#"UPDATE status_pages SET title = coalesce($2, title), slug = coalesce($3, slug),
               description = coalesce($4, description),
               custom_domain = CASE WHEN $5 THEN $6 ELSE custom_domain END,
+              domain_verified_at = CASE WHEN $5 AND $6 IS DISTINCT FROM custom_domain THEN NULL
+                                        ELSE domain_verified_at END,
               published = coalesce($7, published),
               email_subscriptions = coalesce($8, email_subscriptions),
               webhook_subscriptions = coalesce($9, webhook_subscriptions),
-              feeds = coalesce($10, feeds)
+              feeds = coalesce($10, feeds),
+              accent = CASE WHEN $11 THEN $12 ELSE accent END,
+              timezone = coalesce($13, timezone)
        WHERE id = $1
        RETURNING slug, custom_domain, published"#,
     id,
@@ -379,6 +419,9 @@ async fn update(
     input.email_subscriptions,
     input.webhook_subscriptions,
     input.feeds,
+    accent.is_some(),
+    accent.flatten(),
+    timezone,
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -390,6 +433,215 @@ async fn update(
     json!({ "slug": page.slug, "customDomain": page.custom_domain, "published": page.published }),
   )
   .await?;
+  changed(&mut tx, access.org_id, id).await?;
+  tx.commit().await?;
+  Ok(Json(detail(&state, &access, id).await?))
+}
+
+/// `given` as a stored accent: lowercase `#rrggbb` dark enough for white
+/// text on it, the way buttons show it, or `None` for the default.
+fn accent(given: &str) -> ApiResult<Option<String>> {
+  let colour = given.trim().to_ascii_lowercase();
+  if colour.is_empty() {
+    return Ok(None);
+  }
+  let channels = colour
+    .strip_prefix('#')
+    .filter(|hex| hex.len() == 6)
+    .and_then(|hex| {
+      (0..3)
+        .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok())
+        .collect::<Option<Vec<u8>>>()
+    })
+    .ok_or_else(|| ApiError::invalid("accent", "enter a colour as #rrggbb, such as #1d4ed8"))?;
+  let linear = |channel: u8| {
+    let c = f64::from(channel) / 255.0;
+    if c <= 0.039_28 {
+      c / 12.92
+    } else {
+      ((c + 0.055) / 1.055).powf(2.4)
+    }
+  };
+  let luminance = 0.0722_f64.mul_add(
+    linear(channels[2]),
+    0.2126_f64.mul_add(linear(channels[0]), 0.7152 * linear(channels[1])),
+  );
+  let contrast = 1.05 / (luminance + 0.05);
+  if contrast < 4.5 {
+    return Err(ApiError::invalid(
+      "accent",
+      format!("white text on {colour} has a contrast of {contrast:.1}:1, under 4.5:1; pick a darker colour"),
+    ));
+  }
+  Ok(Some(colour))
+}
+
+/// Looks the page's custom domain up and records it as verified when its
+/// CNAME names this server, or its addresses are this server's (for an apex
+/// domain behind a flattening DNS host).
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/status-pages/{id}/domain/verify", tag = "status-pages",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = StatusPageDetail)))]
+async fn verify_domain(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<StatusPageDetail>> {
+  let (_, id) = path;
+  access.require(OrgAction::StatusPagesEdit)?;
+  let domain = sqlx::query_scalar!(
+    "SELECT custom_domain FROM status_pages WHERE id = $1 AND org_id = $2",
+    id,
+    access.org_id
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("status page"))?
+  .ok_or_else(|| ApiError::invalid("customDomain", "enter a domain first"))?;
+  let target = state.config.public_url.host_str().unwrap_or_default().to_owned();
+  points_here(&state, &domain, &target).await?;
+  let mut tx = state.db.begin().await?;
+  lock(&mut tx, access.org_id, id).await?;
+  let verified = sqlx::query_scalar!(
+    "UPDATE status_pages SET domain_verified_at = now() WHERE id = $1 AND custom_domain = $2 RETURNING id",
+    id,
+    domain,
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+  if verified.is_none() {
+    return Err(ApiError::Conflict(
+      "the domain changed while it was checked; verify again".to_owned(),
+    ));
+  }
+  audit::record(
+    &mut *tx,
+    &access,
+    "status_page.domain_verified",
+    id,
+    json!({ "customDomain": domain }),
+  )
+  .await?;
+  changed(&mut tx, access.org_id, id).await?;
+  tx.commit().await?;
+  Ok(Json(detail(&state, &access, id).await?))
+}
+
+/// Whether `domain` resolves to `target`, saying what it found when not.
+async fn points_here(state: &AppState, domain: &str, target: &str) -> ApiResult<()> {
+  use hickory_resolver::proto::rr::{RData, RecordType};
+  let unreadable = |error: String| ApiError::invalid("customDomain", format!("could not look {domain} up: {error}"));
+  let names: Vec<String> = crate::dns::records(state, domain, RecordType::CNAME)
+    .await
+    .map_err(unreadable)?
+    .into_iter()
+    .filter_map(|data| match data {
+      RData::CNAME(name) => Some(name.0.to_ascii().trim_end_matches('.').to_ascii_lowercase()),
+      _ => None,
+    })
+    .collect();
+  if names.iter().any(|name| name == target) {
+    return Ok(());
+  }
+  if let Some(other) = names.first() {
+    return Err(ApiError::invalid(
+      "customDomain",
+      format!("{domain} is a CNAME for {other}; point it at {target}"),
+    ));
+  }
+  let addresses = |name: String| async move {
+    let mut found = Vec::new();
+    for kind in [RecordType::A, RecordType::AAAA] {
+      for data in crate::dns::records(state, &name, kind).await? {
+        match data {
+          RData::A(a) => found.push(std::net::IpAddr::V4(a.0)),
+          RData::AAAA(aaaa) => found.push(std::net::IpAddr::V6(aaaa.0)),
+          _ => {},
+        }
+      }
+    }
+    Ok::<_, String>(found)
+  };
+  let theirs = addresses(domain.to_owned()).await.map_err(unreadable)?;
+  let ours = addresses(target.to_owned()).await.map_err(unreadable)?;
+  if !theirs.is_empty() && theirs.iter().all(|address| ours.contains(address)) {
+    return Ok(());
+  }
+  Err(ApiError::invalid(
+    "customDomain",
+    format!("{domain} does not point here yet; add a CNAME record for it naming {target}, then verify again"),
+  ))
+}
+
+const LOGO_BYTES: usize = 512 * 1024;
+
+/// What an uploaded logo is, from its first bytes rather than what the
+/// upload claims.
+fn logo_type(bytes: &[u8]) -> Option<&'static str> {
+  if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+    Some("image/png")
+  } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+    Some("image/jpeg")
+  } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+    Some("image/webp")
+  } else {
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]).to_ascii_lowercase();
+    let head = head.trim_start_matches('\u{feff}').trim_start();
+    (head.starts_with("<svg") || (head.starts_with("<?xml") && head.contains("<svg"))).then_some("image/svg+xml")
+  }
+}
+
+/// Replaces the page's logo with the image in the body: PNG, JPEG, WebP or
+/// SVG, up to 512 KiB.
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/status-pages/{id}/logo", tag = "status-pages",
+  params(("org" = String, Path), ("id" = Uuid, Path)),
+  request_body(content = Vec<u8>, content_type = "application/octet-stream"),
+  responses((status = 200, body = StatusPageDetail)))]
+async fn put_logo(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+  body: axum::body::Bytes,
+) -> ApiResult<Json<StatusPageDetail>> {
+  let (_, id) = path;
+  access.require(OrgAction::StatusPagesEdit)?;
+  if body.len() > LOGO_BYTES {
+    return Err(ApiError::invalid("logo", "the logo can be 512 KiB at most"));
+  }
+  let kind = logo_type(&body).ok_or_else(|| ApiError::invalid("logo", "upload a PNG, JPEG, WebP or SVG image"))?;
+  let mut tx = state.db.begin().await?;
+  lock(&mut tx, access.org_id, id).await?;
+  sqlx::query!(
+    "UPDATE status_pages SET logo = $2, logo_type = $3, logo_updated_at = now() WHERE id = $1",
+    id,
+    &body[..],
+    kind,
+  )
+  .execute(&mut *tx)
+  .await?;
+  audit::record(&mut *tx, &access, "status_page.logo_set", id, json!({ "type": kind })).await?;
+  changed(&mut tx, access.org_id, id).await?;
+  tx.commit().await?;
+  Ok(Json(detail(&state, &access, id).await?))
+}
+
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/status-pages/{id}/logo", tag = "status-pages",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = StatusPageDetail)))]
+async fn delete_logo(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<StatusPageDetail>> {
+  let (_, id) = path;
+  access.require(OrgAction::StatusPagesEdit)?;
+  let mut tx = state.db.begin().await?;
+  lock(&mut tx, access.org_id, id).await?;
+  sqlx::query!(
+    "UPDATE status_pages SET logo = NULL, logo_type = NULL, logo_updated_at = NULL WHERE id = $1",
+    id
+  )
+  .execute(&mut *tx)
+  .await?;
+  audit::record(&mut *tx, &access, "status_page.logo_removed", id, json!({})).await?;
   changed(&mut tx, access.org_id, id).await?;
   tx.commit().await?;
   Ok(Json(detail(&state, &access, id).await?))

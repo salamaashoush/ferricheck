@@ -131,12 +131,21 @@ struct Target {
   page_id: Uuid,
   page_title: String,
   page_slug: String,
+  page_domain: Option<String>,
+}
+
+impl Target {
+  /// Where readers find `path` of the page.
+  fn link(&self, state: &AppState, path: &str) -> String {
+    super::link(state, &self.page_slug, self.page_domain.as_deref(), path)
+  }
 }
 
 async fn target(state: &AppState, subscriber: Uuid) -> anyhow::Result<Option<Target>> {
   let Some(row) = sqlx::query!(
     r#"SELECT s.email, s.webhook_url, s.webhook_secret, s.token_sealed, s.disabled_at,
-              p.id AS page_id, p.title, p.slug, p.published
+              p.id AS page_id, p.title, p.slug, p.published,
+              CASE WHEN p.domain_verified_at IS NOT NULL THEN p.custom_domain END AS page_domain
        FROM status_subscribers s JOIN status_pages p ON p.id = s.page_id WHERE s.id = $1"#,
     subscriber
   )
@@ -161,6 +170,7 @@ async fn target(state: &AppState, subscriber: Uuid) -> anyhow::Result<Option<Tar
     page_id: row.page_id,
     page_title: row.title,
     page_slug: row.slug,
+    page_domain: row.page_domain,
   }))
 }
 
@@ -178,14 +188,11 @@ async fn send(state: &AppState, delivery: &Claimed) -> anyhow::Result<()> {
     return Ok(());
   };
   let links = Links {
-    manage: state.config.link(&format!(
-      "/status/{}/subscription?token={}",
-      target.page_slug, target.token
-    )),
+    manage: target.link(state, &format!("/subscription?token={}", target.token)),
     unsubscribe: state
       .config
       .link(&format!("/api/v1/public/subscriptions/{}/unsubscribe", target.token)),
-    page: state.config.link(&format!("/status/{}", target.page_slug)),
+    page: target.link(state, ""),
   };
   match (delivery.kind.as_str(), delivery.update, delivery.report) {
     ("confirm", _, _) => confirm(state, &target, &links, delivery.id).await,
@@ -231,9 +238,7 @@ async fn update_message(
   let Some(report) = report_of(state, update).await? else {
     return Ok(());
   };
-  let link = state
-    .config
-    .link(&format!("/status/{}/incidents/{}", target.page_slug, report.id));
+  let link = target.link(state, &format!("/incidents/{}", report.id));
   if let Some(email) = &target.email {
     let affected = if report.components.is_empty() {
       String::new()
@@ -287,9 +292,7 @@ async fn postmortem(state: &AppState, target: &Target, links: &Links, id: Uuid, 
   else {
     return Ok(());
   };
-  let link = state
-    .config
-    .link(&format!("/status/{}/incidents/{report}", target.page_slug));
+  let link = target.link(state, &format!("/incidents/{report}"));
   if let Some(email) = &target.email {
     return state
       .mailer

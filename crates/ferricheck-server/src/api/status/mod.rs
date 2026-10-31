@@ -37,6 +37,15 @@ pub(crate) async fn changed(tx: &mut Transaction<'_, Postgres>, org: Uuid, page:
   publish(&mut **tx, org, None, "status_page.updated", json!({ "pageId": page })).await
 }
 
+/// Where readers find `path` (`""`, `/history`, ...) of the page: at its
+/// verified custom domain's root, or under /status on this server.
+pub(crate) fn link(state: &AppState, slug: &str, domain: Option<&str>, path: &str) -> String {
+  match domain {
+    Some(domain) => format!("https://{domain}{}", if path.is_empty() { "/" } else { path }),
+    None => state.config.link(&format!("/status/{slug}{path}")),
+  }
+}
+
 /// Drops this replica's cached public pages whenever something they show
 /// may have changed: a page itself, an incident, or a project (whose
 /// deletion hides its checks).

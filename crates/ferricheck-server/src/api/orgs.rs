@@ -314,7 +314,7 @@ async fn delete_org(State(state): State<AppState>, access: OrgAccess) -> ApiResu
   .execute(&mut *tx)
   .await?;
   let pages = sqlx::query_scalar!(
-    "UPDATE status_pages SET published = false, custom_domain = NULL WHERE org_id = $1 RETURNING id",
+    "UPDATE status_pages SET published = false, custom_domain = NULL, domain_verified_at = NULL WHERE org_id = $1 RETURNING id",
     access.org_id
   )
   .fetch_all(&mut *tx)
