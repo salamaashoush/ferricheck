@@ -412,3 +412,42 @@ test("a postmortem gathers key events and follow-ups and publishes under the rep
   await page.getByRole("option", { name: "Done" }).click();
   await expect(table.getByText("Alert on the acquirer's error rate")).toHaveCount(0);
 });
+
+test("a status page takes a logo, an accent and a time zone, and a custom domain is told how to point here", async ({
+  page,
+  baseURL,
+}) => {
+  const org = await signUp(page, "Look");
+  const created = await send<{ id: string; slug: string }>(page, "post", `/api/v1/orgs/${org}/status-pages`, {
+    title: "Look status",
+  });
+  await send(page, "patch", `/api/v1/orgs/${org}/status-pages/${created.id}`, { published: true });
+  await open(page, `/${org}/status-pages/${created.id}/settings`);
+  const appearance = page.getByRole("form", { name: "Appearance" });
+  await appearance.getByLabel("Logo to upload").setInputFiles({
+    name: "logo.svg",
+    mimeType: "image/svg+xml",
+    buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 1"><rect width="4" height="1"/></svg>'),
+  });
+  await expect(appearance.getByRole("img", { name: "The page's logo" })).toBeVisible();
+  await appearance.getByLabel("Accent colour").fill("#ffcc00");
+  await expect(appearance.getByText(/it needs 4.5:1/)).toBeVisible();
+  await appearance.getByLabel("Accent colour").fill("#1d4ed8");
+  await appearance.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved")).toBeVisible();
+
+  const domain = page.getByRole("form", { name: "Custom domain" });
+  await domain.getByLabel("Domain").fill(`status.${created.slug}.invalid`);
+  await domain.getByRole("button", { name: "Save" }).click();
+  await expect(domain.getByText("CNAME", { exact: true })).toBeVisible();
+  await domain.getByRole("button", { name: "Verify" }).click();
+  await expect(domain.getByText("Not verified")).toBeVisible();
+
+  await open(page, `/status/${created.slug}`);
+  await expect(page.locator("header img")).toBeVisible();
+
+  // An unverified domain is routed to the status page by host, and answers that it has none.
+  const byHost = await page.request.get(`${baseURL}/`, { headers: { host: `status.${created.slug}.invalid` } });
+  expect(byHost.status()).toBe(404);
+  expect(await byHost.text()).toContain("This status page does not exist");
+});

@@ -1,17 +1,20 @@
 import { Link } from "@tanstack/react-router";
 import { SubscribeDialog } from "#/components/app/subscribe";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { CircleAlert, CircleCheck, TriangleAlert, Wrench } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Schemas } from "#/api/client";
 import { Logo } from "#/components/app/brand";
 import { Hydrated } from "#/components/app/hydrated";
 import { StatusBadge, statusLabel } from "#/components/app/status";
-import { Timestamp } from "#/components/app/time";
+import { TimeZone, Timestamp } from "#/components/app/time";
 import { cn } from "cn";
 
 export type PublicReport = Schemas["PublicReport"];
 type Status = Schemas["ComponentStatus"];
+
+/** How the page looks: its logo, the colour of its buttons, the clock its times follow. */
+export type PageLook = Pick<Schemas["PublicStatus"], "logoUrl" | "accent" | "timezone">;
 
 /** The one column every public page sits in: no app chrome, the page's title over its content, the footer under it. */
 export function PublicFrame({
@@ -21,6 +24,7 @@ export function PublicFrame({
   preview,
   generatedAt,
   subscriptions,
+  look,
   children,
 }: {
   slug: string;
@@ -30,49 +34,58 @@ export function PublicFrame({
   generatedAt?: string;
   /** What readers may subscribe with; the Subscribe button shows when any is on. */
   subscriptions?: Schemas["PublicSubscriptions"];
+  look?: PageLook;
   children: ReactNode;
 }) {
   const canSubscribe = subscriptions && (subscriptions.email || subscriptions.webhook || subscriptions.feeds);
   const search = preview ? { preview: true } : {};
+  // The API refuses an accent white text cannot be read on, in either theme.
+  const accent = look?.accent
+    ? ({ "--primary": look.accent, "--primary-foreground": "#ffffff", "--ring": look.accent } as CSSProperties)
+    : undefined;
+  const logo = look?.logoUrl && (preview ? `${look.logoUrl}&preview=1` : look.logoUrl);
   return (
-    <div className="min-h-svh bg-background">
-      <div className="mx-auto flex max-w-[720px] flex-col px-4 py-12 md:py-16">
-        {preview && (
-          <p role="note" className="mb-6 rounded-lg bg-info-subtle px-4 py-3 text-info-foreground">
-            A preview for your organization. This page is not published, so nobody else can see it.
-          </p>
-        )}
-        <header className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="type-stat">
-              <Link to="/status/$slug" params={{ slug }} search={search} className="hover:underline">
-                {title}
-              </Link>
-            </h1>
-            {description && <p className="mt-1 type-prose text-muted-foreground">{description}</p>}
-          </div>
-          {canSubscribe && <SubscribeDialog slug={slug} subscriptions={subscriptions} preview={preview} />}
-          <Hydrated />
-        </header>
-        {children}
-        <footer className="mt-12 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 type-meta text-faint">
-          <Link to="/status/$slug/history" params={{ slug }} search={search} className="hover:text-foreground">
-            Incident history
-          </Link>
-          <span className="flex items-center gap-2">
-            <Logo className="size-4" />
-            <span>
-              Monitored by ferricheck
-              {generatedAt && (
-                <>
-                  , updated <Timestamp iso={generatedAt} />
-                </>
-              )}
+    <TimeZone.Provider value={look?.timezone}>
+      <div className="min-h-svh bg-background" style={accent}>
+        <div className="mx-auto flex max-w-[720px] flex-col px-4 py-12 md:py-16">
+          {preview && (
+            <p role="note" className="mb-6 rounded-lg bg-info-subtle px-4 py-3 text-info-foreground">
+              A preview for your organization. This page is not published, so nobody else can see it.
+            </p>
+          )}
+          <header className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              {logo && <img src={logo} alt="" className="mb-4 h-8 w-auto max-w-60 object-contain object-left" />}
+              <h1 className="type-stat">
+                <Link to="/status/$slug" params={{ slug }} search={search} className="hover:underline">
+                  {title}
+                </Link>
+              </h1>
+              {description && <p className="mt-1 type-prose text-muted-foreground">{description}</p>}
+            </div>
+            {canSubscribe && <SubscribeDialog slug={slug} subscriptions={subscriptions} preview={preview} />}
+            <Hydrated />
+          </header>
+          {children}
+          <footer className="mt-12 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 type-meta text-faint">
+            <Link to="/status/$slug/history" params={{ slug }} search={search} className="hover:text-foreground">
+              Incident history
+            </Link>
+            <span className="flex items-center gap-2">
+              <Logo className="size-4" />
+              <span>
+                Monitored by ferricheck
+                {generatedAt && (
+                  <>
+                    , updated <Timestamp iso={generatedAt} />
+                  </>
+                )}
+              </span>
             </span>
-          </span>
-        </footer>
+          </footer>
+        </div>
       </div>
-    </div>
+    </TimeZone.Provider>
   );
 }
 

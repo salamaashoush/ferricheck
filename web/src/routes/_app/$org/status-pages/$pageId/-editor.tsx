@@ -2,12 +2,15 @@ import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useStore } from "@tanstack/react-form";
 import { useRef, useState } from "react";
-import { ExternalLink, MoreHorizontal, Trash2 } from "lucide-react";
+import { CircleCheck, ExternalLink, ImageUp, MoreHorizontal, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys, statusPageQuery } from "#/api/queries";
 import { ConfirmDialog } from "#/components/app/dialog";
+import { Errors } from "#/components/app/check-form/shared";
+import { TimeZonePicker } from "#/components/app/maintenance-form";
+import { Timestamp } from "#/components/app/time";
 import { clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
 import { SettingsCard } from "#/components/app/settings";
 import { LeaveGuard } from "#/components/app/form-page";
@@ -21,7 +24,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
-import { FieldGroup } from "#/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
 
 export function Settings({ org, page }: { org: string; page: Schemas["StatusPageDetail"] }) {
   const edit = useRights(org).org("status_pages.edit");
@@ -33,7 +36,6 @@ export function Settings({ org, page }: { org: string; page: Schemas["StatusPage
       title: page.title,
       slug: page.slug,
       description: page.description,
-      customDomain: page.customDomain ?? "",
       published: page.published,
     },
     listeners: { onChange: retireServerError },
@@ -44,11 +46,11 @@ export function Settings({ org, page }: { org: string; page: Schemas["StatusPage
         const next = await unwrap(
           api.PATCH("/api/v1/orgs/{org}/status-pages/{id}", {
             params: { path: { org, id: page.id } },
-            body: { ...value, customDomain: value.customDomain.trim() },
+            body: value,
           }),
         );
         await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "status-pages"] });
-        form.reset({ ...value, slug: next.slug, customDomain: next.customDomain ?? "" });
+        form.reset({ ...value, slug: next.slug });
         toast.success("Saved");
       } catch (cause) {
         setError(placeError(form, cause));
@@ -90,32 +92,6 @@ export function Settings({ org, page }: { org: string; page: Schemas["StatusPage
             )}
           </form.Subscribe>
           <form.AppField name="description">{(field) => <field.TextareaField label="Description" />}</form.AppField>
-          <form.Subscribe selector={(state) => state.values.customDomain.trim().toLowerCase()}>
-            {(domain) => (
-              <form.AppField name="customDomain">
-                {(field) => (
-                  <field.TextField
-                    label="Custom domain"
-                    placeholder="status.example.com"
-                    autoComplete="off"
-                    spellCheck={false}
-                    description={
-                      domain ? (
-                        <>
-                          Add a CNAME record for <code className="font-mono">{domain}</code> pointing at{" "}
-                          <code className="font-mono">{page.dnsTarget}</code>. ferricheck does not issue a certificate
-                          for it: serve HTTPS for the domain from your proxy or CDN, forwarding to{" "}
-                          <code className="font-mono">/status/{page.slug}</code>.
-                        </>
-                      ) : (
-                        "Optional. Your own hostname for this page, such as status.example.com."
-                      )
-                    }
-                  />
-                )}
-              </form.AppField>
-            )}
-          </form.Subscribe>
           <form.AppField name="published">
             {(field) => (
               <field.SwitchField label="Published" description="Anyone with the address can see a published page." />
@@ -123,12 +99,306 @@ export function Settings({ org, page }: { org: string; page: Schemas["StatusPage
           </form.AppField>
         </FieldGroup>
       </SettingsCard>
+      <AppearanceCard org={org} page={page} edit={edit} />
+      <DomainCard org={org} page={page} edit={edit} />
       <SubscriptionsCard org={org} page={page} edit={edit} />
       <LeaveGuard
         shouldBlock={() => dirty && !saved.current}
         description="The changes to this page's settings are lost if you leave now."
       />
     </>
+  );
+}
+
+/** WCAG's contrast of white text on `hex`, or undefined for anything but #rrggbb. */
+function contrastWithWhite(hex: string): number | undefined {
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
+  if (!match) return undefined;
+  const [r, g, b] = match.slice(1).map((part) => {
+    const c = Number.parseInt(part, 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05);
+}
+
+/** The page's logo, button colour and the clock its days and times follow. */
+function AppearanceCard({ org, page, edit }: { org: string; page: Schemas["StatusPageDetail"]; edit: boolean }) {
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string>();
+  const picker = useRef<HTMLInputElement>(null);
+  const refresh = () => queryClient.invalidateQueries({ queryKey: [...keys.org(org), "status-pages"] });
+  const form = useAppForm({
+    defaultValues: { accent: page.accent ?? "", timezone: page.timezone },
+    listeners: { onChange: retireServerError },
+    onSubmit: async ({ value }) => {
+      setError(undefined);
+      try {
+        const next = await unwrap(
+          api.PATCH("/api/v1/orgs/{org}/status-pages/{id}", {
+            params: { path: { org, id: page.id } },
+            body: { accent: value.accent.trim(), timezone: value.timezone },
+          }),
+        );
+        await refresh();
+        form.reset({ accent: next.accent ?? "", timezone: next.timezone });
+        toast.success("Saved");
+      } catch (cause) {
+        setError(placeError(form, cause));
+      }
+    },
+  });
+  const upload = useAction(
+    // A file goes up as it is; openapi-fetch would encode it as JSON.
+    async (file: File) => {
+      const response = await fetch(`/api/v1/orgs/${org}/status-pages/${page.id}/logo`, {
+        method: "PUT",
+        headers: { "content-type": "application/octet-stream" },
+        body: file,
+      });
+      const body: unknown = await response.json().catch(() => undefined);
+      return unwrap<Schemas["StatusPageDetail"]>(
+        Promise.resolve(
+          response.ok ? { data: body as Schemas["StatusPageDetail"], response } : { error: body, response },
+        ),
+      );
+    },
+    { success: "Logo uploaded", invalidates: [[...keys.org(org), "status-pages"]], inline: true },
+  );
+  const removeLogo = useAction(
+    () => unwrap(api.DELETE("/api/v1/orgs/{org}/status-pages/{id}/logo", { params: { path: { org, id: page.id } } })),
+    { success: "Logo removed", invalidates: [[...keys.org(org), "status-pages"]] },
+  );
+  const dirty = useStore(form.store, (state) => state.isDirty);
+  const submitting = useStore(form.store, (state) => state.isSubmitting);
+  return (
+    <SettingsCard
+      title="Appearance"
+      description="What makes the page recognisably yours, and the clock its days and times follow."
+      hint={dirty ? "Unsaved changes" : undefined}
+      readOnly={!edit}
+      error={upload.error}
+      errorTitle="Logo not uploaded"
+      save={{ dirty, pending: submitting, onSave: () => form.handleSubmit() }}
+    >
+      {error && (
+        <InlineAlert tone="bad" title="Not saved">
+          {error}
+        </InlineAlert>
+      )}
+      <FieldGroup className="max-w-[720px]">
+        <Field>
+          <FieldLabel>Logo</FieldLabel>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex h-12 w-40 items-center justify-center rounded-md border bg-background px-3">
+              {page.logoUrl ? (
+                <img
+                  src={`${page.logoUrl}&preview=1`}
+                  alt="The page's logo"
+                  className="max-h-8 max-w-full object-contain"
+                />
+              ) : (
+                <span className="type-meta text-faint">No logo</span>
+              )}
+            </div>
+            <input
+              ref={picker}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/svg+xml"
+              className="sr-only"
+              tabIndex={-1}
+              aria-label="Logo to upload"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) upload.mutate(file);
+                event.target.value = "";
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => picker.current?.click()}
+              disabled={upload.isPending}
+            >
+              <ImageUp /> {page.logoUrl ? "Replace logo" : "Upload logo"}
+            </Button>
+            {page.logoUrl && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => removeLogo.mutate(undefined)}
+                disabled={removeLogo.isPending}
+              >
+                Remove
+              </Button>
+            )}
+          </div>
+          <FieldDescription>
+            PNG, JPEG, WebP or SVG, up to 512 KiB, shown 32 pixels tall above the title.
+          </FieldDescription>
+        </Field>
+        <form.Subscribe selector={(state) => state.values.accent}>
+          {(accent) => {
+            const contrast = contrastWithWhite(accent);
+            return (
+              <div className="flex items-start gap-3">
+                <div
+                  aria-hidden
+                  className="mt-7 size-9 shrink-0 rounded-md border"
+                  style={{ background: contrast ? accent : "var(--primary)" }}
+                />
+                <form.AppField name="accent">
+                  {(field) => (
+                    <field.TextField
+                      label="Accent colour"
+                      placeholder="#1d4ed8"
+                      autoComplete="off"
+                      spellCheck={false}
+                      description={
+                        contrast === undefined
+                          ? "Optional. The colour of the page's buttons, as #rrggbb."
+                          : contrast < 4.5
+                            ? `White text on it has a contrast of ${contrast.toFixed(1)}:1; it needs 4.5:1, so pick a darker colour.`
+                            : `White text on it has a contrast of ${contrast.toFixed(1)}:1.`
+                      }
+                    />
+                  )}
+                </form.AppField>
+              </div>
+            );
+          }}
+        </form.Subscribe>
+        <form.Field name="timezone">
+          {(field) => (
+            <Field data-invalid={field.state.meta.errors.length > 0 || undefined}>
+              <FieldLabel>Time zone</FieldLabel>
+              <TimeZonePicker
+                value={field.state.value}
+                onChange={field.handleChange}
+                invalid={field.state.meta.errors.length > 0}
+              />
+              {field.state.meta.errors.length > 0 ? (
+                <Errors meta={field.state.meta} />
+              ) : (
+                <FieldDescription>
+                  Days on the uptime bars and every time on the page follow this clock.
+                </FieldDescription>
+              )}
+            </Field>
+          )}
+        </form.Field>
+      </FieldGroup>
+    </SettingsCard>
+  );
+}
+
+/** Serving the page at a domain of the organization's, once its DNS is verified to point here. */
+function DomainCard({ org, page, edit }: { org: string; page: Schemas["StatusPageDetail"]; edit: boolean }) {
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string>();
+  const form = useAppForm({
+    defaultValues: { customDomain: page.customDomain ?? "" },
+    listeners: { onChange: retireServerError },
+    onSubmit: async ({ value }) => {
+      setError(undefined);
+      try {
+        const next = await unwrap(
+          api.PATCH("/api/v1/orgs/{org}/status-pages/{id}", {
+            params: { path: { org, id: page.id } },
+            body: { customDomain: value.customDomain.trim() },
+          }),
+        );
+        await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "status-pages"] });
+        form.reset({ customDomain: next.customDomain ?? "" });
+        toast.success(next.customDomain ? "Saved; verify it once its DNS record is in place" : "Domain removed");
+      } catch (cause) {
+        setError(placeError(form, cause));
+      }
+    },
+  });
+  const verify = useAction(
+    () =>
+      unwrap(
+        api.POST("/api/v1/orgs/{org}/status-pages/{id}/domain/verify", { params: { path: { org, id: page.id } } }),
+      ),
+    {
+      success: (next) => `Verified; the page answers at ${next.customDomain}`,
+      invalidates: [[...keys.org(org), "status-pages"]],
+      inline: true,
+    },
+  );
+  const dirty = useStore(form.store, (state) => state.isDirty);
+  const submitting = useStore(form.store, (state) => state.isSubmitting);
+  const domain = page.customDomain;
+  return (
+    <SettingsCard
+      title="Custom domain"
+      description="Serve the page at a hostname of yours, such as status.example.com, instead of under /status here."
+      hint={dirty ? "Unsaved changes" : undefined}
+      readOnly={!edit}
+      error={verify.error}
+      errorTitle="Not verified"
+      actions={
+        domain && !dirty && edit ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => verify.mutate(undefined)}
+            disabled={verify.isPending}
+          >
+            {page.domainVerifiedAt ? "Verify again" : "Verify"}
+          </Button>
+        ) : undefined
+      }
+      save={{ dirty, pending: submitting, onSave: () => form.handleSubmit() }}
+    >
+      {error && (
+        <InlineAlert tone="bad" title="Not saved">
+          {error}
+        </InlineAlert>
+      )}
+      <FieldGroup className="max-w-[720px]">
+        <form.AppField name="customDomain">
+          {(field) => (
+            <field.TextField label="Domain" placeholder="status.example.com" autoComplete="off" spellCheck={false} />
+          )}
+        </form.AppField>
+      </FieldGroup>
+      {domain &&
+        (page.domainVerifiedAt ? (
+          <p className="flex items-center gap-2 text-ok-foreground">
+            <CircleCheck className="size-4" aria-hidden />
+            <span>
+              Verified <Timestamp iso={page.domainVerifiedAt} />. The page answers at{" "}
+              <a href={page.url} className="font-medium text-link hover:underline">
+                {domain}
+              </a>
+              .
+            </span>
+          </p>
+        ) : (
+          <div className="flex max-w-[72ch] flex-col gap-2 type-prose">
+            <p>Add this record at your DNS host, then verify. Until then the domain answers nothing.</p>
+            <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 rounded-md border bg-sunken px-4 py-3 font-mono type-meta">
+              <dt className="text-muted-foreground">Type</dt>
+              <dd>CNAME</dd>
+              <dt className="text-muted-foreground">Name</dt>
+              <dd className="break-all">{domain}</dd>
+              <dt className="text-muted-foreground">Target</dt>
+              <dd className="break-all">{page.dnsTarget}</dd>
+            </dl>
+          </div>
+        ))}
+      {domain && (
+        <p className="max-w-[72ch] type-meta text-muted-foreground">
+          The certificate comes from the proxy in front of ferricheck. With Caddy's on-demand TLS, point its{" "}
+          <code className="font-mono">ask</code> at <code className="font-mono">/api/v1/public/domains/check</code> so
+          it issues one only for verified domains.
+        </p>
+      )}
+    </SettingsCard>
   );
 }
 

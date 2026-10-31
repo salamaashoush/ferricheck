@@ -27,7 +27,7 @@ function Report() {
   const { data: report } = useSuspenseQuery(publicReportQuery(slug, reportId, preview));
   const names = report.components.length ? report.components.map((c) => c.name) : report.affected;
   return (
-    <PublicFrame slug={slug} title={page.title} preview={page.preview}>
+    <PublicFrame slug={slug} title={page.title} preview={page.preview} look={page}>
       <article className="mt-8" aria-label={report.title}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="type-label text-faint">{report.kind === "maintenance" ? "Maintenance" : "Incident"}</span>

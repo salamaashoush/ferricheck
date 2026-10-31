@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { cn } from "cn";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { ago, duration, ms, when } from "#/lib/format";
@@ -14,16 +14,23 @@ function useNow(ms = 30_000) {
 }
 
 /**
+ * The time zone absolute times below it are shown in, naming it: a status
+ * page's, so every reader sees the same clock. Unset, the reader's own.
+ */
+export const TimeZone = createContext<string | undefined>(undefined);
+
+/**
  * A relative time ("3 minutes ago") with the absolute time on hover. The
  * server and the browser render it a moment apart, so only this text node
  * is allowed to differ at hydration.
  */
 export function Timestamp({ iso, className, absolute }: { iso: string; className?: string; absolute?: boolean }) {
   const now = useNow();
+  const zone = useContext(TimeZone);
   if (absolute) {
     return (
       <time dateTime={iso} className={cn("tabular-nums", className)} suppressHydrationWarning>
-        {when(iso)}
+        {when(iso, zone)}
       </time>
     );
   }
@@ -34,7 +41,7 @@ export function Timestamp({ iso, className, absolute }: { iso: string; className
           {ago(iso, now)}
         </time>
       </TooltipTrigger>
-      <TooltipContent>{when(iso)}</TooltipContent>
+      <TooltipContent>{when(iso, zone)}</TooltipContent>
     </Tooltip>
   );
 }

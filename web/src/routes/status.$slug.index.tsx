@@ -63,6 +63,7 @@ function PublicStatus() {
       preview={data.preview}
       generatedAt={data.generatedAt}
       subscriptions={data.subscriptions}
+      look={data}
     >
       <StatusBanner status={data.status} components={data.components} />
       {data.reports.map((report) => (

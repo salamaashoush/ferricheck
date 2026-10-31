@@ -71,7 +71,9 @@ export default {
         url: `${webUrl}/login`,
         reuseExistingServer: true,
         timeout: 300000,
-        env: { PORT: webPort, FERRICHECK_API_URL: apiUrl },
+        // The public URL tells the app's own address from a status page's
+        // custom domain.
+        env: { PORT: webPort, FERRICHECK_API_URL: apiUrl, FERRICHECK_PUBLIC_URL: webUrl },
       },
     ],
   },

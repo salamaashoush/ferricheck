@@ -4,6 +4,30 @@ import { routeTree } from "./routeTree.gen";
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
 import { getContext } from "./integrations/tanstack-query/root-provider";
 import { NotFound, RouteError } from "./components/app/route-states";
+import { customHost, customPrefix } from "./lib/custom-host";
+
+/**
+ * On a status page's own domain the page answers at the root: `/history`
+ * there is the app's `/status/~<host>/history`, and links map back. The API
+ * resolves `~<host>` to the page, so nothing is looked up here.
+ */
+function hostRewrite() {
+  const host = customHost();
+  if (!host) return undefined;
+  const prefix = customPrefix(host);
+  return {
+    input: ({ url }: { url: URL }) => {
+      if (url.pathname.startsWith(prefix)) return undefined;
+      url.pathname = url.pathname === "/" ? prefix : `${prefix}${url.pathname}`;
+      return url;
+    },
+    output: ({ url }: { url: URL }) => {
+      if (!url.pathname.startsWith(prefix)) return undefined;
+      url.pathname = url.pathname.slice(prefix.length) || "/";
+      return url;
+    },
+  };
+}
 
 export function getRouter() {
   const context = getContext();
@@ -18,6 +42,7 @@ export function getRouter() {
     defaultPendingMs: 200,
     defaultPendingMinMs: 300,
     defaultErrorComponent: RouteError,
+    rewrite: hostRewrite(),
   });
 
   setupRouterSsrQueryIntegration({ router, queryClient: context.queryClient });

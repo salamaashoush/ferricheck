@@ -19,8 +19,12 @@ export const Route = createFileRoute("/status/$slug/history")({
   component: History,
 });
 
-const month = (report: PublicReport) =>
-  new Date(report.resolvedAt ?? report.publishedAt).toLocaleDateString("en", { month: "long", year: "numeric" });
+const month = (report: PublicReport, timeZone: string) =>
+  new Date(report.resolvedAt ?? report.publishedAt).toLocaleDateString("en", {
+    month: "long",
+    year: "numeric",
+    timeZone,
+  });
 
 function History() {
   const { slug } = Route.useParams();
@@ -30,11 +34,11 @@ function History() {
   const reports = history.data.pages.flatMap((result) => result.items);
   const months = new Map<string, PublicReport[]>();
   for (const report of reports) {
-    const key = month(report);
+    const key = month(report, page.timezone);
     months.set(key, [...(months.get(key) ?? []), report]);
   }
   return (
-    <PublicFrame slug={slug} title={page.title} preview={page.preview}>
+    <PublicFrame slug={slug} title={page.title} preview={page.preview} look={page}>
       <h2 className="mt-8 type-heading">Incident history</h2>
       {reports.length === 0 && (
         <p className="mt-3 rounded-lg border bg-card px-4 py-3 text-muted-foreground">Nothing has been reported yet.</p>

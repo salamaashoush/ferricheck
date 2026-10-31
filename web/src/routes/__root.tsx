@@ -4,6 +4,7 @@ import { ThemeProvider } from "next-themes";
 import type { QueryClient } from "@tanstack/react-query";
 import { Toaster } from "#/components/ui/sonner";
 import { TooltipProvider } from "#/components/ui/tooltip";
+import { customHost } from "#/lib/custom-host";
 import appCss from "../styles.css?url";
 
 interface RouterContext {
@@ -50,7 +51,7 @@ const Devtools = import.meta.env.DEV
 
 function RootDocument({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning data-status-host={customHost()}>
       <head>
         <HeadContent />
       </head>

@@ -29,8 +29,29 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
   return dateTime.format(new Date(iso));
 }
 
-export function when(iso: string | null | undefined): string {
-  return iso ? dateTime.format(new Date(iso)) : "—";
+const zoned = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * "Oct 29, 2026, 1:35 PM", in the reader's time zone, or with `timeZone`
+ * in that one and naming it ("1:35 PM CET"), as a status page shows times.
+ */
+export function when(iso: string | null | undefined, timeZone?: string): string {
+  if (!iso) return "—";
+  if (!timeZone) return dateTime.format(new Date(iso));
+  let format = zoned.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone,
+      timeZoneName: "short",
+    });
+    zoned.set(timeZone, format);
+  }
+  return format.format(new Date(iso));
 }
 
 /** "Oct 29, 2026": a day, for what is decided to the day, such as an expiry. */
