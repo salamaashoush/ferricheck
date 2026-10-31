@@ -3,7 +3,7 @@ import { open, signUp, unique } from "./support";
 
 test("an alert channel is edited without its secret leaving the server", async ({ page }) => {
   const org = await signUp(page, "Channels");
-  await open(page, `/${org}/settings/alerts`);
+  await open(page, `/${org}/alerts/channels`);
   await page.getByRole("button", { name: "Add channel" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("combobox", { name: "Kind" }).click();
@@ -136,19 +136,19 @@ test("a status page takes a custom domain and can be deleted", async ({ page }) 
 
 test("a dialog puts a server error that names a field under that field", async ({ page }) => {
   const org = await signUp(page, "Field errors");
-  await open(page, `/${org}/web/settings/browser-files`);
-  await page.getByRole("button", { name: "Add file" }).first().click();
+  await open(page, `/${org}/web/variables/files`);
+  await page.getByRole("button", { name: "Upload file" }).first().click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill("signed-in");
   await dialog.getByLabel("Content").fill("not a storage state");
-  await dialog.getByRole("button", { name: "Add file" }).click();
+  await dialog.getByRole("button", { name: "Upload file" }).click();
 
   const content = dialog.getByLabel("Content");
   await expect(content).toHaveAttribute("aria-invalid", "true");
   await expect(content).toBeFocused();
-  // On the field, not in the dialog's own "File not added" alert.
+  // On the field, not in the dialog's own "File not uploaded" alert.
   await expect(dialog.getByRole("alert")).toHaveCount(1);
-  await expect(dialog.getByText("File not added")).toHaveCount(0);
+  await expect(dialog.getByText("File not uploaded")).toHaveCount(0);
   await expect(dialog.getByLabel("Name")).not.toHaveAttribute("aria-invalid", "true");
   // Editing the field retires its error.
   await content.fill('{"cookies": [], "origins": []}');

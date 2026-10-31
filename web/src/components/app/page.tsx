@@ -9,7 +9,11 @@ import { Hydrated } from "#/components/app/hydrated";
  * class name or size, so a route cannot invent another width.
  */
 export function Page({ children }: { children: ReactNode }) {
-  return <div className="w-full px-4 pt-8 pb-16 md:px-8">{children}</div>;
+  return (
+    <div data-page className="w-full px-4 pt-8 pb-16 md:px-8">
+      {children}
+    </div>
+  );
 }
 
 export function PageHeader({

@@ -29,7 +29,8 @@ test("an incident opened by hand is owned, raised and resolved with a note", asy
 
 test("an escalation policy pages a second line for checks with a tag", async ({ page }) => {
   const org = await signUp(page, "Escalation");
-  await open(page, `/${org}/settings/alerts`);
+  await open(page, `/${org}/alerts/channels`);
+  const tabs = page.getByRole("navigation", { name: "Alerts" });
   const dialog = page.getByRole("dialog");
   for (const name of ["First line", "Second line"]) {
     await page.getByRole("button", { name: "Add channel" }).click();
@@ -43,6 +44,7 @@ test("an escalation policy pages a second line for checks with a tag", async ({ 
     await expect(dialog).toHaveCount(0);
   }
 
+  await tabs.getByRole("link", { name: "Escalation policies" }).click();
   await page.getByRole("button", { name: "Add policy" }).click();
   await dialog.getByLabel("Name").fill("Payments on call");
   await dialog.getByRole("button", { name: "Step", exact: true }).click();
@@ -52,6 +54,7 @@ test("an escalation policy pages a second line for checks with a tag", async ({ 
   const policies = page.getByRole("table", { name: "Escalation policies" });
   await expect(policies.getByText("First line at once, then Second line after 20 min")).toBeVisible();
 
+  await tabs.getByRole("link", { name: "Routes" }).click();
   await page.getByRole("button", { name: "Add route" }).click();
   await dialog.getByRole("combobox", { name: "Send to" }).click();
   await page.getByRole("option", { name: "Escalation: Payments on call" }).click();

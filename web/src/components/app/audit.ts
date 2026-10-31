@@ -243,7 +243,15 @@ function targetRoute(entry: AuditEntry): TargetRoute | undefined {
     case "maintenance":
       return { to: "/$org/maintenance/$windowId", params: { windowId: id } };
     case "alert_route":
-      return { to: "/$org/settings/alerts", params: {} };
+      return { to: "/$org/alerts", params: {} };
+    case "channel":
+      return { to: "/$org/alerts/channels", params: {} };
+    case "escalation_policy":
+      return { to: "/$org/alerts/escalation", params: {} };
+    case "variable":
+      return { to: "/$org/variables", params: {} };
+    case "secret":
+      return { to: "/$org/variables/secrets", params: {} };
     case "location":
       return { to: "/$org/locations/$locationId", params: { locationId: id } };
     default:
@@ -261,7 +269,15 @@ function projectRoute(prefix: string, id: string): { to: string; params: Record<
     case "maintenance":
       return { to: "/$org/$project/maintenance/$windowId", params: { windowId: id } };
     case "alert_route":
-      return { to: "/$org/$project/settings/alert-routes", params: {} };
+      return { to: "/$org/$project/alerts", params: {} };
+    case "environment":
+      return { to: "/$org/$project/variables/environments", params: {} };
+    case "browser_file":
+      return { to: "/$org/$project/variables/files", params: {} };
+    case "variable":
+      return { to: "/$org/$project/variables", params: {} };
+    case "secret":
+      return { to: "/$org/$project/variables/secrets", params: {} };
     case "draft":
       return { to: "/$org/$project/drafts/$draftId", params: { draftId: id } };
     case "run":

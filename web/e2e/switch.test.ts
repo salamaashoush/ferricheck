@@ -18,6 +18,17 @@ test("from a detail page it lands on the section's list", () => {
   expect(switchedPath("/acme/status-pages/0193-abc", "acme", undefined, "web")).toBe("/acme/web/status-pages");
 });
 
+test("a section's tab stays the same tab where the other level has it", () => {
+  expect(switchedPath("/acme/web/alerts/channels", "acme", "web", "payments")).toBe("/acme/payments/alerts/channels");
+  expect(switchedPath("/acme/web/variables/files", "acme", "web", null)).toBe("/acme/variables/files");
+  expect(switchedPath("/acme/variables/environments", "acme", undefined, "web")).toBe(
+    "/acme/web/variables/environments",
+  );
+  expect(switchedPath("/acme/alerts/deliveries", "acme", undefined, "web")).toBe("/acme/web/alerts");
+  expect(switchedPath("/acme/web/alerts/nope", "acme", "web", "payments")).toBe("/acme/payments/alerts");
+  expect(switchedPath("/acme/usage", "acme", undefined, "web")).toBe("/acme/web/usage");
+});
+
 test("the overview goes to the other overview", () => {
   expect(switchedPath("/acme/web", "acme", "web", "payments")).toBe("/acme/payments");
   expect(switchedPath("/acme", "acme", undefined, "web")).toBe("/acme/web");
@@ -25,9 +36,7 @@ test("the overview goes to the other overview", () => {
 });
 
 test("settings stay on the same settings page where the other level has it", () => {
-  expect(switchedPath("/acme/web/settings/variables", "acme", "web", "payments")).toBe(
-    "/acme/payments/settings/variables",
-  );
+  expect(switchedPath("/acme/web/settings/audit", "acme", "web", "payments")).toBe("/acme/payments/settings/audit");
   expect(switchedPath("/acme/web/settings", "acme", "web", "payments")).toBe("/acme/payments/settings");
   expect(switchedPath("/acme/web/settings/ci/0193-abc", "acme", "web", "payments")).toBe("/acme/payments/settings/ci");
   expect(switchedPath("/acme/settings/audit", "acme", undefined, "web")).toBe("/acme/web/settings/audit");

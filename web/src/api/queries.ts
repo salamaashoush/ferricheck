@@ -623,10 +623,14 @@ export const channelQuery = (org: string, id: string) =>
       ),
   });
 
-/** The organization's own routes, or with `project` that project's followed by the organization's it inherits. */
-export const routesQuery = (org: string, project: string | null = null) =>
+/**
+ * A project's routes followed by the organization's it inherits, or with
+ * `project` null the organization's own then every reached project's (or
+ * those of `projects`).
+ */
+export const routesQuery = (org: string, project: string | null = null, projects: readonly string[] = []) =>
   queryOptions({
-    queryKey: [...keys.org(org), "alert-routes", project ?? "org"],
+    queryKey: [...keys.org(org), "alert-routes", project ?? "org", projects],
     queryFn: () =>
       project
         ? load(
@@ -636,7 +640,7 @@ export const routesQuery = (org: string, project: string | null = null) =>
           )
         : load(
             api.GET("/api/v1/orgs/{org}/alert-routes", {
-              params: { path: { org } },
+              params: { path: { org }, query: { project: [...projects] } },
             }),
           ),
   });
@@ -689,7 +693,6 @@ export const deliveriesQuery = (org: string, channel?: string) =>
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
-/** The organization's own windows, or with `project` that project's and the organization's after them. */
 /** A project's windows then the organization's, or with `project` null the organization's then every reached project's. */
 export const maintenanceQuery = (org: string, project: string | null, projects: readonly string[] = []) =>
   queryOptions({
@@ -782,6 +785,34 @@ export const variablesQuery = (org: string, project: string | null) =>
               params: { path: { org } },
             }),
           ),
+  });
+
+/** The environments of every project the caller reaches, or of `projects`, newest first. */
+export const orgEnvironmentsQuery = (org: string, projects: readonly string[] = []) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.org(org), "environments", "all", projects],
+    queryFn: ({ pageParam }) =>
+      load(
+        api.GET("/api/v1/orgs/{org}/environments", {
+          params: { path: { org }, query: { before: pageParam, limit: 50, project: [...projects] } },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+
+/** The browser files of every project the caller reaches, or of `projects`, newest first. */
+export const orgBrowserFilesQuery = (org: string, projects: readonly string[] = []) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.org(org), "browser-files", "all", projects],
+    queryFn: ({ pageParam }) =>
+      load(
+        api.GET("/api/v1/orgs/{org}/browser-files", {
+          params: { path: { org }, query: { before: pageParam, limit: 50, project: [...projects] } },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
 export const environmentsQuery = (org: string, project: string) =>
@@ -894,6 +925,30 @@ export const meteredUsageQuery = (org: string) =>
       load(
         api.GET("/api/v1/orgs/{org}/usage/metered", {
           params: { path: { org } },
+        }),
+      ),
+  });
+
+/** This month's usage of every project the caller reaches, or of `projects`, the busiest first. */
+export const projectsUsageQuery = (org: string, projects: readonly string[] = []) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "usage", "projects", projects],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/usage/projects", {
+          params: { path: { org }, query: { project: [...projects] } },
+        }),
+      ),
+  });
+
+/** One project's usage this month, beside the organization's whole. */
+export const projectUsageQuery = (org: string, project: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "usage", "project", project],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/usage", {
+          params: { path: { org, project } },
         }),
       ),
   });

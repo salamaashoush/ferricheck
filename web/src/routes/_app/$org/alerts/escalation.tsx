@@ -1,0 +1,22 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
+import { channelsQuery, escalationPoliciesQuery } from "#/api/queries";
+import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
+import { EscalationPanel } from "#/components/app/escalation-policies";
+
+export const Route = createFileRoute("/_app/$org/alerts/escalation")({
+  validateSearch: z.object({ create: z.boolean().optional() }),
+  loader: ({ context, params }) =>
+    Promise.all([
+      context.queryClient.ensureQueryData(channelsQuery(params.org)),
+      context.queryClient.ensureQueryData(escalationPoliciesQuery(params.org)),
+    ]),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Escalation policies") }] }),
+  pendingComponent: () => <PanelSkeleton />,
+  component: Escalation,
+});
+
+function Escalation() {
+  const { org } = Route.useParams();
+  return <EscalationPanel org={org} project={null} />;
+}

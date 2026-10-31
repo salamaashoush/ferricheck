@@ -3,7 +3,7 @@ import { apiUrl, open, signUp } from "./support";
 
 test("a Jira channel is added and the audit log finds it by what changed", async ({ page }) => {
   const org = await signUp(page, "Audit");
-  await open(page, `/${org}/settings/alerts`);
+  await open(page, `/${org}/alerts/channels`);
   await page.getByRole("button", { name: "Add channel" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("combobox", { name: "Kind" }).click();
@@ -39,7 +39,7 @@ test("a Jira channel is added and the audit log finds it by what changed", async
 
 test("a webhook subscribes to events and rotates its signing secret", async ({ page }) => {
   const org = await signUp(page, "Webhooks");
-  await open(page, `/${org}/settings/alerts`);
+  await open(page, `/${org}/alerts/channels`);
   await page.getByRole("button", { name: "Add channel" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("combobox", { name: "Kind" }).click();

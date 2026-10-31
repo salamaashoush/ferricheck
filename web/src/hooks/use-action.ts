@@ -12,7 +12,8 @@ import { errorMessage } from "#/api/client";
 export function useAction<TInput, TOutput>(
   run: (input: TInput) => Promise<TOutput>,
   options: {
-    success?: string | ((output: TOutput) => string);
+    /** The toast, from what the action returned and what it was given ("STRIPE_KEY deleted"). */
+    success?: string | ((output: TOutput, input: TInput) => string);
     invalidates?: QueryKey[];
     onSuccess?: (output: TOutput) => void;
     inline?: boolean;
@@ -21,9 +22,9 @@ export function useAction<TInput, TOutput>(
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: run,
-    onSuccess: async (output) => {
+    onSuccess: async (output, input) => {
       if (options.success)
-        toast.success(typeof options.success === "function" ? options.success(output) : options.success);
+        toast.success(typeof options.success === "function" ? options.success(output, input) : options.success);
       await Promise.all((options.invalidates ?? []).map((queryKey) => queryClient.invalidateQueries({ queryKey })));
       options.onSuccess?.(output);
     },

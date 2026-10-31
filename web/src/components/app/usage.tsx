@@ -1,0 +1,313 @@
+import { Link } from "@tanstack/react-router";
+import { useSuspenseQuery } from "@tanstack/react-query";
+import { BarChart3 } from "lucide-react";
+import { cn } from "cn";
+import type { Schemas } from "#/api/client";
+import { meteredUsageQuery, orgQuery, projectUsageQuery, projectsUsageQuery, usageQuery } from "#/api/queries";
+import { ChartLegend, UsageChart, usageLegend } from "#/components/app/charts";
+import { DataTable, Truncate, rowLink } from "#/components/app/data-table";
+import { EmptyState } from "#/components/app/empty-state";
+import { Page, PageHeader, Panel, Section } from "#/components/app/page";
+import { StatStrip } from "#/components/app/stat";
+import { statusLabel } from "#/components/app/status";
+import { count } from "#/lib/format";
+
+/** Time to the minute, as worker time and run time are counted. */
+export function workerTime(seconds: number) {
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 120) return `${count(minutes)} min`;
+  return `${count(Math.round(minutes / 6) / 10)} h`;
+}
+
+/** A part of a whole, to one decimal below 10%. */
+function share(part: number, whole: number) {
+  if (whole <= 0) return "0%";
+  const percent = (part / whole) * 100;
+  return `${percent < 10 ? percent.toFixed(1) : Math.round(percent)}%`;
+}
+
+/** A filled bar for a used share of a limit, amber from 80% and red at the limit. */
+export function Meter({ label, used, limit }: { label: string; used: number; limit: number }) {
+  const ratio = Math.min(used / Math.max(limit, 1), 1);
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex justify-between gap-4">
+        <span>{label}</span>
+        <span className={cn("tabular-nums", ratio >= 1 ? "text-bad-foreground" : "text-muted-foreground")}>
+          {count(used)} of {count(limit)}
+        </span>
+      </div>
+      <div
+        role="meter"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={limit}
+        aria-valuenow={used}
+        className="h-1.5 overflow-hidden rounded-full bg-muted"
+      >
+        <div
+          className={cn("h-full rounded-full", ratio >= 1 ? "bg-bad" : ratio >= 0.8 ? "bg-warn" : "bg-primary")}
+          style={{ width: `${ratio * 100}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+const KINDS: Record<string, string> = {
+  run: "Check runs",
+  trial: "Tests",
+  explore: "Drafts",
+  session: "Browser sessions",
+  suite: "Suite units",
+};
+
+/** One entry per day from the first to the last, a day without runs at zero, as the project's series is. */
+function everyDay(from: string, to: string, days: Schemas["UsageDay"][]) {
+  const known = new Map(days.map((day) => [day.day, day]));
+  const out: { day: string; apiRuns: number; browserRuns: number }[] = [];
+  for (let at = new Date(`${from}T00:00:00Z`); at <= new Date(`${to}T00:00:00Z`); at.setUTCDate(at.getUTCDate() + 1)) {
+    const day = at.toISOString().slice(0, 10);
+    out.push({ day, apiRuns: known.get(day)?.apiRuns ?? 0, browserRuns: known.get(day)?.browserRuns ?? 0 });
+  }
+  return out;
+}
+
+const month = (from: string, to: string) =>
+  `${new Date(`${from}T00:00:00`).toLocaleDateString("en", { month: "short", day: "numeric" })} to ${new Date(
+    `${to}T00:00:00`,
+  ).toLocaleDateString("en", { month: "short", day: "numeric" })}`;
+
+/**
+ * The organization's usage this month: what is metered, the runs of the
+ * last 30 days, each project's share, and the work by kind and location.
+ */
+export function OrganizationUsage({ org }: { org: string }) {
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const { data: usage } = useSuspenseQuery(usageQuery(org));
+  const { data: metered } = useSuspenseQuery(meteredUsageQuery(org));
+  const { data: projects } = useSuspenseQuery(projectsUsageQuery(org));
+  const days = everyDay(metered.from, metered.to, usage.days);
+  const runs = days.reduce((sum, day) => sum + day.apiRuns + day.browserRuns, 0);
+  const browserRuns = days.reduce((sum, day) => sum + day.browserRuns, 0);
+  const totalRuns = projects.reduce((sum, p) => sum + p.runs, 0);
+  const publicKinds = metered.byKind.filter((kind) => kind.public);
+  const pools = metered.pools.filter((pool) => !pool.public);
+  return (
+    <Page>
+      <PageHeader
+        title="Usage"
+        meta={[`${statusLabel(usage.plan)} plan`, month(metered.from, metered.to)]}
+        description={
+          <>
+            What {organization.name} used this month. Work on ferricheck's locations is billed by worker time; work the
+            platform lost and ran again is never billed. The plan and its limits are in{" "}
+            <Link to="/$org/settings/billing" params={{ org }} className="text-link hover:underline">
+              Billing
+            </Link>
+            .
+          </>
+        }
+      />
+      <StatStrip
+        items={[
+          {
+            label: "Worker time on ferricheck",
+            value: workerTime(metered.publicWorkerSeconds),
+            sub: "Billed, counted each hour",
+          },
+          { label: "Runs", value: count(runs) },
+          { label: "Browser runs", value: count(browserRuns) },
+          { label: "Test results", value: count(metered.testResults), sub: "Counted each hour" },
+        ]}
+      />
+      <Section
+        id="runs"
+        title="Runs this month"
+        description={`${count(runs)} runs, ${count(browserRuns)} of them in a browser`}
+        actions={<ChartLegend items={usageLegend} />}
+      >
+        <Panel className="px-2 pt-3 pb-1">
+          <UsageChart days={days} />
+        </Panel>
+      </Section>
+      <Section id="projects" title="By project" description="This month, the busiest first.">
+        <DataTable
+          label="Usage by project"
+          rows={projects}
+          rowKey={(p) => p.projectId}
+          empty={
+            <EmptyState
+              icon={BarChart3}
+              title="No projects yet"
+              description="Each project's checks, runs and sessions show here once it has some."
+            />
+          }
+          columns={[
+            {
+              id: "project",
+              header: "Project",
+              grow: true,
+              cell: (p) => (
+                <Link to="/$org/$project/usage" params={{ org, project: p.projectSlug }} className={rowLink}>
+                  <Truncate>{p.projectName}</Truncate>
+                </Link>
+              ),
+            },
+            { id: "checks", header: "Checks", align: "end", cell: (p) => <Count n={p.checks} /> },
+            { id: "runs", header: "Runs", align: "end", cell: (p) => <Count n={p.runs} /> },
+            {
+              id: "browser",
+              header: "Browser runs",
+              align: "end",
+              hideBelow: "md",
+              cell: (p) => <Count n={p.browserRuns} />,
+            },
+            {
+              id: "time",
+              header: "Run time",
+              align: "end",
+              hideBelow: "lg",
+              cell: (p) => p.runSeconds > 0 && <span className="tabular-nums">{workerTime(p.runSeconds)}</span>,
+            },
+            {
+              id: "sessions",
+              header: "Sessions",
+              align: "end",
+              hideBelow: "lg",
+              cell: (p) => <Count n={p.sessions} />,
+            },
+            {
+              id: "suites",
+              header: "Suite runs",
+              align: "end",
+              hideBelow: "xl",
+              cell: (p) => <Count n={p.suiteRuns} />,
+            },
+            {
+              id: "share",
+              header: "Share of runs",
+              align: "end",
+              cell: (p) => <span className="text-muted-foreground tabular-nums">{share(p.runs, totalRuns)}</span>,
+            },
+          ]}
+        />
+      </Section>
+      <Section
+        id="metered"
+        title="Metered this month"
+        description="Browser sessions count against the plan's limit at once; work the platform lost or could not run is never billed."
+      >
+        <Panel className="flex flex-col gap-3 p-4">
+          <Meter label="Browser sessions at once (peak)" used={metered.peakSessions} limit={metered.maxSessions} />
+          <p className="text-muted-foreground">
+            {count(metered.openSessions)} open now. {count(metered.platformJobs)}{" "}
+            {metered.platformJobs === 1 ? "job" : "jobs"} the platform lost or could not run, not billed.
+          </p>
+        </Panel>
+      </Section>
+      {publicKinds.length > 0 && (
+        <Section
+          id="kinds"
+          title="Worker time by kind"
+          description="On ferricheck's locations, which is what is billed."
+        >
+          <DataTable
+            label="Worker time by kind"
+            rows={publicKinds}
+            rowKey={(kind) => `${kind.kind}-${kind.browser}`}
+            columns={[
+              { id: "work", header: "Work", grow: true, cell: (kind) => KINDS[kind.kind] ?? kind.kind },
+              {
+                id: "browser",
+                header: "Browser",
+                cell: (kind) => <span className="text-muted-foreground">{kind.browser}</span>,
+              },
+              { id: "jobs", header: "Jobs", align: "end", cell: (kind) => <Count n={kind.jobs} /> },
+              {
+                id: "time",
+                header: "Worker time",
+                align: "end",
+                cell: (kind) => <span className="tabular-nums">{workerTime(kind.workerSeconds)}</span>,
+              },
+            ]}
+          />
+        </Section>
+      )}
+      {pools.length > 0 && (
+        <Section
+          id="locations"
+          title="Your locations"
+          description="Work on the organization's own locations, not billed."
+        >
+          <DataTable
+            label="Your locations"
+            rows={pools}
+            rowKey={(pool) => pool.locationId}
+            columns={[
+              { id: "name", header: "Location", grow: true, cell: (pool) => pool.name ?? "Deleted location" },
+              { id: "jobs", header: "Jobs", align: "end", cell: (pool) => <Count n={pool.jobs} /> },
+              { id: "peak", header: "Peak at once", align: "end", cell: (pool) => <Count n={pool.peakSlots} /> },
+              {
+                id: "average",
+                header: "Average at once",
+                align: "end",
+                cell: (pool) => <span className="tabular-nums">{pool.averageSlots.toFixed(2)}</span>,
+              },
+            ]}
+          />
+        </Section>
+      )}
+    </Page>
+  );
+}
+
+function Count({ n }: { n: number }) {
+  return <span className="tabular-nums">{count(n)}</span>;
+}
+
+/** One project's usage this month, with its share of the organization's. */
+export function ProjectUsage({ org, project }: { org: string; project: string }) {
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const { data: report } = useSuspenseQuery(projectUsageQuery(org, project));
+  const own: Schemas["ProjectUsage"] = report.project;
+  const whole = report.organization;
+  const of = (part: number, total: number) => `${share(part, total)} of ${organization.name}'s`;
+  const runs = report.days.reduce((sum, day) => sum + day.apiRuns + day.browserRuns, 0);
+  return (
+    <Page>
+      <PageHeader
+        title="Usage"
+        meta={[month(report.from, report.to)]}
+        description={
+          <>
+            What {own.projectName} used this month, and its share of {organization.name}'s. What is billed, and the
+            plan's limits, are {organization.name}'s:{" "}
+            <Link to="/$org/usage" params={{ org }} className="text-link hover:underline">
+              {organization.name}'s usage
+            </Link>
+            .
+          </>
+        }
+      />
+      <StatStrip
+        items={[
+          { label: "Checks", value: count(own.checks), sub: of(own.checks, whole.checks) },
+          { label: "Runs", value: count(own.runs), sub: of(own.runs, whole.runs) },
+          { label: "Run time", value: workerTime(own.runSeconds), sub: of(own.runSeconds, whole.runSeconds) },
+          { label: "Browser sessions", value: count(own.sessions), sub: of(own.sessions, whole.sessions) },
+        ]}
+      />
+      <Section
+        id="runs"
+        title="Runs this month"
+        description={`${count(runs)} runs, ${count(own.browserRuns)} of them in a browser`}
+        actions={<ChartLegend items={usageLegend} />}
+      >
+        <Panel className="px-2 pt-3 pb-1">
+          <UsageChart days={report.days} />
+        </Panel>
+      </Section>
+    </Page>
+  );
+}

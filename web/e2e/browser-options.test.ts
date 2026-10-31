@@ -103,24 +103,24 @@ test("a browser check keeps every context option it is given", async ({ page }) 
 
 test("browser files are added, listed with the checks using them, and replaced", async ({ page }) => {
   const org = await signUp(page, "Files");
-  await open(page, `/${org}/web/settings/browser-files`);
+  await open(page, `/${org}/web/variables/files`);
   await expect(page.getByText("No browser files yet")).toBeVisible();
 
-  await page.getByRole("button", { name: "Add file" }).click();
+  await page.getByRole("button", { name: "Upload file" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill("signed-in");
   await dialog.getByLabel("Content").fill(STATE);
-  await dialog.getByRole("button", { name: "Add file" }).click();
+  await dialog.getByRole("button", { name: "Upload file" }).click();
   const table = page.getByRole("table", { name: "Browser files" });
   await expect(table.getByText("signed-in", { exact: true })).toBeVisible();
   await expect(table.getByText("1 cookie, 1 origin for shop.example.com")).toBeVisible();
   await expect(table.getByText("No check uses it")).toBeVisible();
 
-  await page.getByRole("button", { name: "Add file" }).click();
+  await page.getByRole("button", { name: "Upload file" }).click();
   await dialog.getByRole("radio", { name: "HAR archive" }).click();
   await dialog.getByLabel("Name").fill("broken.har");
   await dialog.getByLabel("Content").fill('{"log":{}}');
-  await dialog.getByRole("button", { name: "Add file" }).click();
+  await dialog.getByRole("button", { name: "Upload file" }).click();
   await expect(dialog.getByText(/a HAR archive has log.entries/i)).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
 

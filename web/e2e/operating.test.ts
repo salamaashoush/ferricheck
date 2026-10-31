@@ -3,12 +3,12 @@ import { open, ready, signUp } from "./support";
 
 test("a project trusts CI id tokens through a policy it can edit and delete", async ({ page }) => {
   const org = await signUp(page, "Federation");
-  await open(page, `/${org}/web/settings/environments`);
+  await open(page, `/${org}/web/variables/environments`);
   await page.getByRole("button", { name: "Add environment" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name", { exact: true }).fill("production");
   await dialog.getByRole("button", { name: "Add environment" }).click();
-  await expect(page.getByText("No values of its own. Its checks read the project's.")).toBeVisible();
+  await expect(page.getByRole("table", { name: "Environments" }).getByText("None of its own")).toBeVisible();
 
   await open(page, `/${org}/web/settings/ci`);
   await expect(page.getByRole("heading", { name: "CI trust policies" })).toBeVisible();
@@ -95,7 +95,7 @@ test("a private location can require sandboxes for its customer code", async ({ 
 
 test("usage shows metered work against the plan's limits", async ({ page }) => {
   const org = await signUp(page, "Metering");
-  await open(page, `/${org}/settings/usage`);
+  await open(page, `/${org}/usage`);
   await expect(page.getByRole("heading", { name: "Metered this month" })).toBeVisible();
   await expect(page.getByText("Worker time on ferricheck")).toBeVisible();
   await expect(page.getByText("0 min", { exact: true })).toBeVisible();

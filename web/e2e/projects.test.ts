@@ -115,9 +115,9 @@ test("switching project keeps the section, and from a detail page lands on the l
   await expect(page).toHaveURL(new RegExp(`/${org}/${storefront.slug}/checks(\\?|$)`));
   await expect(page.getByRole("heading", { level: 1, name: "Checks" })).toBeVisible();
 
-  await open(page, `/${org}/web/settings/variables`);
+  await open(page, `/${org}/web/variables/secrets`);
   await switchTo("Web", "Storefront");
-  await expect(page).toHaveURL(new RegExp(`/${org}/${storefront.slug}/settings/variables(\\?|$)`));
+  await expect(page).toHaveURL(new RegExp(`/${org}/${storefront.slug}/variables/secrets(\\?|$)`));
 });
 
 test("Recent shows the last projects visited, across a sign-out and sign-in", async ({ page }) => {
@@ -189,8 +189,11 @@ test("project settings and organization settings keep the sidebar, with Settings
   await expect(page.getByRole("heading", { level: 1, name: "General" })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/${org}/web/settings$`));
   const project = settingsMenu(page, "Project");
-  for (const name of ["Access", "Audit log", "Environments", "Variables and secrets", "Browser files", "CI"])
+  for (const name of ["Access", "Audit log", "CI"])
     await expect(project.getByRole("link", { name, exact: true })).toBeVisible();
+  // What people work with day to day is in the sidebar, not in settings.
+  for (const name of ["Environments", "Variables and secrets", "Browser files", "Alert routes"])
+    await expect(project.getByRole("link", { name, exact: true })).toHaveCount(0);
   await expect(project.getByRole("link", { name: "Members" })).toHaveCount(0);
   await expect(project.getByRole("link", { name: "Tunnels" })).toHaveCount(0);
   // The sidebar stays: the project's sections, with Settings marked.
@@ -205,8 +208,10 @@ test("project settings and organization settings keep the sidebar, with Settings
   await sidebar.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/${org}/settings$`));
   const organization = settingsMenu(page, "Organization");
-  for (const name of ["Members", "Usage and billing", "Shared variables", "API keys"])
+  for (const name of ["Members", "Billing", "API keys"])
     await expect(organization.getByRole("link", { name, exact: true })).toBeVisible();
+  for (const name of ["Usage and billing", "Shared variables", "Shared secrets", "Alerts"])
+    await expect(organization.getByRole("link", { name, exact: true })).toHaveCount(0);
   await expect(organization.getByRole("link", { name: "Locations", exact: true })).toHaveCount(0);
   await expect(organization.getByRole("link", { name: "Account", exact: true })).toHaveCount(0);
   await expect(page.getByRole("table", { name: "Projects" })).toHaveCount(0);

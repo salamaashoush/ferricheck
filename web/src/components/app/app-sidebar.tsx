@@ -39,7 +39,7 @@ import {
   SidebarSeparator,
 } from "#/components/ui/sidebar";
 import { useGateRights } from "#/hooks/use-rights";
-import { SETTINGS, SIDEBAR, allowed, entryLabel, entryPath } from "#/lib/navigation";
+import { FOOT, SIDEBAR, allowed, entryLabel, entryPath } from "#/lib/navigation";
 import type { Entry } from "#/lib/navigation";
 import { sectionOf } from "#/lib/trail";
 
@@ -159,13 +159,14 @@ function Sections({ org, project }: { org: string; project?: Schemas["Project"] 
     : projects.reduce((sum, p) => sum + p.counts.openIncidents, 0);
   const entries = SIDEBAR.filter((entry) => allowed(entry.gate, rights));
   return (
-    <SidebarGroup className="py-1">
+    <SidebarGroup className="py-0.5">
       <SidebarGroupContent>
-        <SidebarMenu>
+        {/* Entries touch, 32px apart, so both levels fit at 1280x720 with every section. */}
+        <SidebarMenu className="gap-0">
           {entries.map((entry, index) => (
             <Fragment key={entry.key}>
               {index > 0 && entries[index - 1]!.group !== entry.group && (
-                <SidebarSeparator aria-hidden className="mx-2 my-1 w-auto" />
+                <SidebarSeparator aria-hidden className="mx-2 my-0.5 w-auto" />
               )}
               <NavEntry
                 entry={entry}
@@ -195,7 +196,7 @@ function UserMenu({ me, org }: { me: Schemas["Me"]; org: string }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <SidebarMenuButton size="lg" className="h-11" aria-label={`${me.user.name}, account menu`}>
+        <SidebarMenuButton size="lg" className="h-10" aria-label={`${me.user.name}, account menu`}>
           <Avatar className="size-7">
             <AvatarFallback className="type-label">{initials(me.user.name)}</AvatarFallback>
           </Avatar>
@@ -253,11 +254,13 @@ function UserMenu({ me, org }: { me: Schemas["Me"]; org: string }) {
 
 /**
  * The app's one navigation, the same at organization level and inside a
- * project: the organization, Find, the sections, Settings and the person.
+ * project: the organization, Find, the sections, Usage and Settings, and
+ * the person.
  * Which project the sections show is chosen in the top bar.
  */
 export function AppSidebar({ me, org, project }: { me: Schemas["Me"]; org: string; project?: Schemas["Project"] }) {
   const section = useSection();
+  const rights = useGateRights(org, project?.slug);
   return (
     <Sidebar collapsible="icon" aria-label="Main">
       <SidebarHeader className="h-14 justify-center border-b py-0">
@@ -276,9 +279,17 @@ export function AppSidebar({ me, org, project }: { me: Schemas["Me"]; org: strin
           </SidebarMenu>
         </SidebarGroup>
         <Sections org={org} project={project} />
-        <SidebarGroup className="mt-auto py-1">
-          <SidebarMenu>
-            <NavEntry entry={SETTINGS} org={org} project={project?.slug} active={section === "settings"} />
+        <SidebarGroup className="mt-auto py-0.5">
+          <SidebarMenu className="gap-0">
+            {FOOT.filter((entry) => allowed(entry.gate, rights)).map((entry) => (
+              <NavEntry
+                key={entry.key}
+                entry={entry}
+                org={org}
+                project={project?.slug}
+                active={section === entry.key}
+              />
+            ))}
           </SidebarMenu>
         </SidebarGroup>
       </SidebarContent>

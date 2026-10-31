@@ -1,34 +1,23 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
+import { Link } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { BellRing, Pencil, Plus, RotateCw, Send, Trash2 } from "lucide-react";
+import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import {
-  channelQuery,
-  channelsQuery,
-  reachableChecksQuery,
-  deliveriesQuery,
-  escalationPoliciesQuery,
-  keys,
-  projectsQuery,
-  routesQuery,
-} from "#/api/queries";
+import { channelQuery, channelsQuery, deliveriesQuery, keys, orgQuery } from "#/api/queries";
+import { DataTable, LoadMore, Truncate, aboveRowLink } from "#/components/app/data-table";
+import { PanelToolbar } from "#/components/app/detail-tabs";
 import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
-import { DataTable, LoadMore, Truncate } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
-import { RoutesCard } from "#/components/app/alert-routes";
-import { EscalationPolicies } from "#/components/app/escalation-policies";
+import { FacetFilter } from "#/components/app/filter-bar";
 import { retireServerError, useAppForm, withForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { PageHeader } from "#/components/app/page";
 import { SecretReveal } from "#/components/app/secret-reveal";
-import { SettingsCard } from "#/components/app/settings";
-import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
+import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
@@ -36,24 +25,11 @@ import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Skeleton } from "#/components/ui/skeleton";
 import { Switch } from "#/components/ui/switch";
+import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 
 type ChannelConfig = Schemas["ChannelConfig"];
 type ChannelPatch = Schemas["ChannelPatch"];
 type Kind = ChannelConfig["kind"];
-
-export const Route = createFileRoute("/_app/$org/settings/alerts")({
-  loader: ({ context, params }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(channelsQuery(params.org)),
-      context.queryClient.ensureQueryData(routesQuery(params.org)),
-      context.queryClient.ensureQueryData(projectsQuery(params.org)),
-      context.queryClient.ensureQueryData(reachableChecksQuery(params.org)),
-      context.queryClient.ensureQueryData(escalationPoliciesQuery(params.org)),
-    ]),
-  staticData: { crumb: "Alerts" },
-  pendingComponent: () => <PageSkeleton template="settings" />,
-  component: Alerts,
-});
 
 const KINDS: { value: Kind; label: string; field: string; noun: string; placeholder: string; hint?: string }[] = [
   {
@@ -211,7 +187,7 @@ const WEBHOOK_EVENTS: { value: Schemas["WebhookEvent"]; label: string }[] = [
   { value: "audit.recorded", label: "Audit log entry" },
 ];
 
-const kindSpec = (kind: string) => KINDS.find((k) => k.value === kind) ?? KINDS[0]!;
+export const kindSpec = (kind: string) => KINDS.find((k) => k.value === kind) ?? KINDS[0]!;
 
 /** Stands in for a stored credential the browser is never sent. */
 const SET = "••••••••••••";
@@ -367,7 +343,7 @@ function channelValues(detail?: Schemas["ChannelDetail"]): ChannelValues {
   };
 }
 
-function ChannelDialog({
+export function ChannelDialog({
   org,
   channel,
   open,
@@ -711,25 +687,17 @@ function RotateSecret({ org, channel, rotatingUntil }: { org: string; channel: s
 }
 
 /**
- * What a dialog is for: a new record, or the one being edited. The record
- * outlives `open`, so the dialog keeps its content while it animates closed.
+ * Where incidents are announced, the organization's: editable at
+ * organization level by those who manage alerting, read-only inside a
+ * project with a link to where they change.
  */
-type Editing<T> = { open: boolean; item?: T };
-
-function Alerts() {
-  const { org } = Route.useParams();
+export function ChannelsPanel({ org, project }: { org: string; project: string | null }) {
   const can = useRights(org);
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
   const { data: channels } = useSuspenseQuery(channelsQuery(org));
-  const { data: routes } = useSuspenseQuery(routesQuery(org));
-  const { data: policies } = useSuspenseQuery(escalationPoliciesQuery(org));
-  const [deliveryChannel, setDeliveryChannel] = useState<string>();
-  const deliveries = useInfiniteQuery(deliveriesQuery(org, deliveryChannel));
-  const deliveryRows = deliveries.data?.pages.flatMap((page) => page.items);
-  const replay = useAction(
-    (id: string) => unwrap(api.POST("/api/v1/orgs/{org}/notifications/{id}/replay", { params: { path: { org, id } } })),
-    { success: "Queued again", invalidates: [[...keys.org(org), "notifications"]] },
-  );
-  const [channelDialog, setChannelDialog] = useState<Editing<Schemas["Channel"]>>({ open: false });
+  const editable = project === null && can.org("channels.edit");
+  const [creating, setCreating] = useCreateDialog();
+  const [editing, setEditing] = useState<{ open: boolean; item?: Schemas["Channel"] }>({ open: false });
   const invalidates = [
     [...keys.org(org), "channels"],
     [...keys.org(org), "alert-routes"],
@@ -752,255 +720,313 @@ function Alerts() {
     (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/channels/{id}", { params: { path: { org, id } } })),
     { success: "Channel deleted", invalidates, inline: true },
   );
+  const add = editable && (
+    <Button size="sm" onClick={() => setCreating(true)}>
+      <Plus /> Add channel
+    </Button>
+  );
   return (
     <>
-      <PageHeader
-        title="Alerts"
-        description="Channels say where incidents are announced, escalation policies who is paged when, and routes which checks go where."
-      />
-      <ChannelDialog
-        org={org}
-        channel={channelDialog.item}
-        open={channelDialog.open}
-        onOpenChange={(open) => setChannelDialog((dialog) => ({ ...dialog, open }))}
-      />
-      <SettingsCard
-        id="channels"
-        title="Channels"
-        description="Where incidents are announced: chat, email, paging tools and webhooks."
-        headerActions={
-          <Button size="sm" onClick={() => setChannelDialog({ open: true })}>
-            <Plus /> Add channel
-          </Button>
+      <PanelToolbar
+        description={
+          project === null ? (
+            "Where incidents are announced: chat, email, paging tools and webhooks. Routes choose which incidents each hears about."
+          ) : (
+            <>
+              {organization.name}'s channels, which this project's routes send to. Read-only here. Change them in{" "}
+              <Link to="/$org/alerts/channels" params={{ org }} className="text-link hover:underline">
+                {organization.name}'s Alerts
+              </Link>
+              .
+            </>
+          )
         }
-        list={
-          <DataTable
-            bare
-            label="Channels"
-            rows={channels}
-            rowKey={(c) => c.id}
-            empty={
-              <EmptyState
-                icon={BellRing}
-                title="No alert channels"
-                description="Incidents still open, but nobody hears about them. Add Slack, email, PagerDuty or a webhook."
-              />
-            }
-            columns={[
-              {
-                id: "name",
-                header: "Channel",
-                width: "w-48 max-w-48",
-                cell: (channel) => (
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-medium">{channel.name}</span>
-                    {channel.disabledReason && (
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className="shrink-0" tabIndex={0}>
-                            <StatusBadge status="failed" label="Off" />
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent>{channel.disabledReason}</TooltipContent>
-                      </Tooltip>
-                    )}
-                  </span>
-                ),
-              },
-              {
-                id: "summary",
-                header: "Sends to",
-                grow: true,
-                hideBelow: "md",
-                cell: (channel) => (
-                  <Truncate className="text-muted-foreground">
-                    {channel.summary}
-                    {channel.events.length > 0 &&
-                      `; ${channel.events.length} event${channel.events.length === 1 ? "" : "s"}`}
-                  </Truncate>
-                ),
-              },
-              {
-                id: "kind",
-                header: "Kind",
-                hideBelow: "sm",
-                cell: (channel) => <span className="text-muted-foreground">{kindSpec(channel.kind).label}</span>,
-              },
-              {
-                id: "enabled",
-                header: "Enabled",
-                cell: (channel) => (
-                  <Switch
-                    checked={channel.enabled}
-                    onCheckedChange={() => toggle.mutate(channel)}
-                    aria-label={`Send alerts to ${channel.name}`}
-                  />
-                ),
-              },
-              {
-                id: "actions",
-                header: <span className="sr-only">Actions</span>,
-                cell: (channel) => (
-                  <div className="flex justify-end gap-1">
-                    <Button variant="ghost" size="sm" onClick={() => test.mutate(channel.id)} disabled={test.isPending}>
-                      <Send /> Test
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Edit ${channel.name}`}
-                      onClick={() => setChannelDialog({ open: true, item: channel })}
-                    >
-                      <Pencil />
-                    </Button>
-                    <ConfirmDialog
-                      title={`Delete ${channel.name}?`}
-                      description="Its routes go with it."
-                      action="Delete channel"
-                      onConfirm={() => remove.mutateAsync(channel.id)}
-                    >
-                      <Button variant="ghost" size="icon-sm" aria-label={`Delete ${channel.name}`}>
-                        <Trash2 />
-                      </Button>
-                    </ConfirmDialog>
-                  </div>
-                ),
-              },
-            ]}
+      >
+        {channels.length > 0 && add}
+      </PanelToolbar>
+      <DataTable
+        label="Channels"
+        rows={channels}
+        rowKey={(c) => c.id}
+        empty={
+          <EmptyState
+            icon={BellRing}
+            title="No alert channels yet"
+            description="A channel is where incidents are announced; without one, incidents open and nobody hears. Add Slack, email, PagerDuty or a webhook."
+            action={add}
           />
         }
-      />
-
-      <EscalationPolicies org={org} channels={channels} policies={policies} />
-
-      <RoutesCard
-        org={org}
-        routes={routes}
-        channels={channels}
-        policies={policies}
-        title="Routes"
-        description="For every project's checks, or those with a tag in any project. A check's incidents go to every channel and escalation policy whose route covers it: these, and its project's own, which are in the project's settings under Routes."
-        editable={can.org("alerts.edit")}
-        hint={can.org("alerts.edit") ? undefined : "Only the organization's admins change routes for every project."}
-      />
-
-      <SettingsCard
-        id="deliveries"
-        title="Deliveries"
-        description="What each channel answered. Failed deliveries retry with backoff for about two hours; a replay sends one again under the same webhook-id."
-        headerActions={
-          <Select
-            value={deliveryChannel ?? "all"}
-            onValueChange={(value) => setDeliveryChannel(value === "all" ? undefined : value)}
-          >
-            <SelectTrigger aria-label="Channel" className="w-full sm:w-56">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Every channel</SelectItem>
-              {channels.map((c) => (
-                <SelectItem key={c.id} value={c.id}>
-                  {c.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        }
-        list={
-          <DataTable
-            bare
-            label="Deliveries"
-            density="compact"
-            rows={deliveryRows}
-            loading={deliveries.isPending}
-            error={deliveries.error}
-            onRetry={() => void deliveries.refetch()}
-            rowKey={(d) => d.id}
-            empty={<EmptyState variant="inline" title="Nothing delivered yet." description="Send a test to see one." />}
-            footer={
-              deliveryRows && (
-                <LoadMore
-                  shown={deliveryRows.length}
-                  hasMore={!!deliveries.hasNextPage}
-                  loading={deliveries.isFetchingNextPage}
-                  onLoad={() => void deliveries.fetchNextPage()}
+        columns={[
+          {
+            id: "name",
+            header: "Channel",
+            width: "w-56 max-w-56",
+            cell: (channel) => (
+              <span className="flex min-w-0 items-center gap-2">
+                <Truncate className="font-medium">{channel.name}</Truncate>
+                {channel.disabledReason && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="shrink-0" tabIndex={0}>
+                        <StatusBadge status="failed" label="Off" />
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>{channel.disabledReason}</TooltipContent>
+                  </Tooltip>
+                )}
+              </span>
+            ),
+          },
+          {
+            id: "summary",
+            header: "Sends to",
+            grow: true,
+            hideBelow: "md",
+            cell: (channel) => (
+              <Truncate className="text-muted-foreground">
+                {channel.summary}
+                {channel.events.length > 0 &&
+                  `; ${channel.events.length} event${channel.events.length === 1 ? "" : "s"}`}
+              </Truncate>
+            ),
+          },
+          {
+            id: "kind",
+            header: "Kind",
+            width: "w-48",
+            hideBelow: "sm",
+            cell: (channel) => <span className="text-muted-foreground">{kindSpec(channel.kind).label}</span>,
+          },
+          {
+            id: "enabled",
+            header: "Enabled",
+            width: "w-24",
+            cell: (channel) =>
+              editable ? (
+                <Switch
+                  checked={channel.enabled}
+                  onCheckedChange={() => toggle.mutate(channel)}
+                  aria-label={`Send alerts to ${channel.name}`}
                 />
-              )
-            }
-            columns={[
-              { id: "channel", header: "Channel", cell: (d) => d.channelName },
-              {
-                id: "event",
-                header: "Event",
-                cell: (d) => (
-                  <span className={d.event.includes(".") ? "font-mono type-meta" : undefined}>
-                    {d.event.includes(".") ? d.event : statusLabel(d.event)}
-                    {d.replayOf && <span className="text-faint"> (replay)</span>}
-                  </span>
-                ),
-              },
-              {
-                id: "status",
-                header: "Status",
-                grow: true,
-                cell: (d) => {
-                  const detail = d.lastError ?? d.responseExcerpt;
-                  return (
-                    <div className="flex min-w-0 items-center gap-3">
-                      <StatusBadge status={d.status} />
-                      {d.responseStatus !== null && d.responseStatus !== undefined && (
-                        <span className="font-mono type-meta tabular-nums">{d.responseStatus}</span>
-                      )}
-                      {detail && (
-                        <span
-                          className={`truncate type-meta ${d.lastError ? "text-bad-foreground" : "text-faint"}`}
-                          title={detail}
-                        >
-                          {detail}
-                        </span>
-                      )}
+              ) : (
+                <span className="text-muted-foreground">{channel.enabled ? "On" : "Off"}</span>
+              ),
+          },
+          ...(editable
+            ? [
+                {
+                  id: "actions",
+                  header: <span className="sr-only">Actions</span>,
+                  width: "w-40",
+                  cell: (channel: Schemas["Channel"]) => (
+                    <div className={`flex justify-end gap-1 ${aboveRowLink}`}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => test.mutate(channel.id)}
+                        disabled={test.isPending}
+                      >
+                        <Send /> Test
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Edit ${channel.name}`}
+                        onClick={() => setEditing({ open: true, item: channel })}
+                      >
+                        <Pencil />
+                      </Button>
+                      <ConfirmDialog
+                        title={`Delete ${channel.name}?`}
+                        description="Its routes go with it, and incidents they covered are no longer announced there."
+                        action="Delete channel"
+                        onConfirm={() => remove.mutateAsync(channel.id)}
+                      >
+                        <Button variant="ghost" size="icon-sm" aria-label={`Delete ${channel.name}`}>
+                          <Trash2 />
+                        </Button>
+                      </ConfirmDialog>
                     </div>
-                  );
-                },
-              },
-              {
-                id: "latency",
-                header: "Time",
-                align: "end",
-                hideBelow: "sm",
-                cell: (d) => (
-                  <span className="text-muted-foreground tabular-nums">
-                    {d.latencyMs !== null && d.latencyMs !== undefined ? `${d.latencyMs} ms` : ""}
-                  </span>
-                ),
-              },
-              {
-                id: "when",
-                header: "When",
-                align: "end",
-                cell: (d) => <Timestamp iso={d.createdAt} className="text-muted-foreground" />,
-              },
-              {
-                id: "replay",
-                header: <span className="sr-only">Replay</span>,
-                cell: (d) =>
-                  d.event !== "test" &&
-                  d.status !== "pending" && (
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Replay this ${d.event} delivery to ${d.channelName}`}
-                      title="Send again"
-                      disabled={replay.isPending}
-                      onClick={() => replay.mutate(d.id)}
-                    >
-                      <RotateCw />
-                    </Button>
                   ),
-              },
-            ]}
+                },
+              ]
+            : []),
+        ]}
+      />
+      {editable && (
+        <>
+          <ChannelDialog org={org} open={creating} onOpenChange={setCreating} />
+          <ChannelDialog
+            org={org}
+            channel={editing.item}
+            open={editing.open}
+            onOpenChange={(open) => setEditing((current) => ({ ...current, open }))}
           />
+        </>
+      )}
+    </>
+  );
+}
+
+export const deliveriesSearch = z.object({ channel: z.string().optional() });
+
+/** What each channel answered, newest first, with a replay for each that went out. */
+export function DeliveriesPanel({
+  org,
+  channel,
+  onChannel,
+}: {
+  org: string;
+  channel: string | undefined;
+  onChannel: (channel: string | undefined) => void;
+}) {
+  const { data: channels } = useSuspenseQuery(channelsQuery(org));
+  const can = useRights(org);
+  const deliveries = useInfiniteQuery(deliveriesQuery(org, channel));
+  const rows = deliveries.data?.pages.flatMap((page) => page.items);
+  const replay = useAction(
+    (id: string) => unwrap(api.POST("/api/v1/orgs/{org}/notifications/{id}/replay", { params: { path: { org, id } } })),
+    { success: "Queued again", invalidates: [[...keys.org(org), "notifications"]] },
+  );
+  const replays = can.org("channels.edit");
+  return (
+    <>
+      <PanelToolbar description="What each channel answered. Failed deliveries retry with backoff for about two hours; a replay sends one again under the same webhook-id.">
+        {channels.length > 1 && (
+          <FacetFilter
+            title="Channel"
+            multiple={false}
+            options={channels.map((c) => ({ value: c.id, label: c.name }))}
+            value={channel ? [channel] : []}
+            onChange={(next) => onChannel(next[0])}
+          />
+        )}
+      </PanelToolbar>
+      <DataTable
+        label="Deliveries"
+        density="compact"
+        rows={rows}
+        loading={deliveries.isPending}
+        error={deliveries.error}
+        onRetry={() => void deliveries.refetch()}
+        rowKey={(d) => d.id}
+        empty={
+          channel ? (
+            <EmptyState
+              title="Nothing delivered to this channel yet."
+              action={
+                <Button variant="outline" size="sm" onClick={() => onChannel(undefined)}>
+                  Clear filters
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={Send}
+              title="Nothing delivered yet"
+              description="Every alert a channel is sent shows here with what it answered. Test a channel to see the first."
+              action={
+                channels.length > 0 && (
+                  <Button asChild size="sm">
+                    <Link to="/$org/alerts/channels" params={{ org }}>
+                      Test a channel
+                    </Link>
+                  </Button>
+                )
+              }
+            />
+          )
         }
+        footer={
+          rows && (
+            <LoadMore
+              shown={rows.length}
+              hasMore={!!deliveries.hasNextPage}
+              loading={deliveries.isFetchingNextPage}
+              onLoad={() => void deliveries.fetchNextPage()}
+            />
+          )
+        }
+        columns={[
+          {
+            id: "channel",
+            header: "Channel",
+            width: "w-48 max-w-48",
+            cell: (d) => <Truncate>{d.channelName}</Truncate>,
+          },
+          {
+            id: "event",
+            header: "Event",
+            width: "w-48",
+            cell: (d) => (
+              <span className={d.event.includes(".") ? "font-mono type-meta" : undefined}>
+                {d.event.includes(".") ? d.event : statusLabel(d.event)}
+                {d.replayOf && <span className="text-faint"> (replay)</span>}
+              </span>
+            ),
+          },
+          {
+            id: "status",
+            header: "Status",
+            grow: true,
+            cell: (d) => {
+              const detail = d.lastError ?? d.responseExcerpt;
+              return (
+                <div className="flex min-w-0 items-center gap-3">
+                  <StatusBadge status={d.status} />
+                  {d.responseStatus !== null && d.responseStatus !== undefined && (
+                    <span className="font-mono type-meta tabular-nums">{d.responseStatus}</span>
+                  )}
+                  {detail && (
+                    <Truncate className={`type-meta ${d.lastError ? "text-bad-foreground" : "text-faint"}`}>
+                      {detail}
+                    </Truncate>
+                  )}
+                </div>
+              );
+            },
+          },
+          {
+            id: "latency",
+            header: "Time",
+            align: "end",
+            hideBelow: "sm",
+            cell: (d) => (
+              <span className="text-muted-foreground tabular-nums">
+                {d.latencyMs !== null && d.latencyMs !== undefined ? `${d.latencyMs} ms` : ""}
+              </span>
+            ),
+          },
+          {
+            id: "when",
+            header: "When",
+            align: "end",
+            cell: (d) => <Timestamp iso={d.createdAt} className="text-muted-foreground" />,
+          },
+          ...(replays
+            ? [
+                {
+                  id: "replay",
+                  header: <span className="sr-only">Replay</span>,
+                  width: "w-10",
+                  cell: (d: Schemas["Delivery"]) =>
+                    d.event !== "test" &&
+                    d.status !== "pending" && (
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Replay this ${d.event} delivery to ${d.channelName}`}
+                        title="Send again"
+                        disabled={replay.isPending}
+                        onClick={() => replay.mutate(d.id)}
+                      >
+                        <RotateCw />
+                      </Button>
+                    ),
+                },
+              ]
+            : []),
+        ]}
       />
     </>
   );

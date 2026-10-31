@@ -1,16 +1,19 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Siren, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys } from "#/api/queries";
+import { channelsQuery, escalationPoliciesQuery, keys, orgQuery } from "#/api/queries";
 import { Errors } from "#/components/app/check-form/shared";
+import { DataTable, Truncate } from "#/components/app/data-table";
+import { PanelToolbar } from "#/components/app/detail-tabs";
 import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
-import { DataTable } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { retireServerError, useAppForm } from "#/components/app/form";
-import { SettingsCard } from "#/components/app/settings";
 import { useAction } from "#/hooks/use-action";
+import { useCreateDialog } from "#/hooks/use-create-dialog";
+import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
 import { FieldDescription, FieldGroup, FieldLegend, FieldSet } from "#/components/ui/field";
@@ -179,17 +182,19 @@ function PolicyDialog({
   );
 }
 
-/** The policies table, with the dialog that adds and edits them. */
-export function EscalationPolicies({
-  org,
-  channels,
-  policies,
-}: {
-  org: string;
-  channels: Channel[];
-  policies: Policy[];
-}) {
-  const [dialog, setDialog] = useState<{ open: boolean; item?: Policy }>({ open: false });
+/**
+ * Who is paged when, the organization's: editable at organization level by
+ * those who manage alerting, read-only inside a project with a link to
+ * where they change.
+ */
+export function EscalationPanel({ org, project }: { org: string; project: string | null }) {
+  const can = useRights(org);
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const { data: channels } = useSuspenseQuery(channelsQuery(org));
+  const { data: policies } = useSuspenseQuery(escalationPoliciesQuery(org));
+  const editable = project === null && can.org("alerts.edit");
+  const [creating, setCreating] = useCreateDialog();
+  const [editing, setEditing] = useState<{ open: boolean; item?: Policy }>({ open: false });
   const remove = useAction(
     (id: string) =>
       unwrap(api.DELETE("/api/v1/orgs/{org}/escalation-policies/{id}", { params: { path: { org, id } } })),
@@ -203,84 +208,117 @@ export function EscalationPolicies({
     },
   );
   const channelName = (id: string) => channels.find((c) => c.id === id)?.name ?? "a deleted channel";
+  const add = editable && channels.length > 0 && (
+    <Button size="sm" onClick={() => setCreating(true)}>
+      <Plus /> Add policy
+    </Button>
+  );
   return (
     <>
-      <SettingsCard
-        id="escalation"
-        title="Escalation policies"
-        description="Who is paged when, until someone acknowledges. Routes send to a policy instead of a channel."
-        headerActions={
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={channels.length === 0}
-            onClick={() => setDialog({ open: true })}
-          >
-            <Plus /> Add policy
-          </Button>
+      <PanelToolbar
+        description={
+          project === null ? (
+            "Who is paged when, until someone acknowledges. A route sends to a policy instead of a channel to page a second line when nobody responds."
+          ) : (
+            <>
+              {organization.name}'s escalation policies, which this project's routes can start. Read-only here. Change
+              them in{" "}
+              <Link to="/$org/alerts/escalation" params={{ org }} className="text-link hover:underline">
+                {organization.name}'s Alerts
+              </Link>
+              .
+            </>
+          )
         }
-        list={
-          <DataTable
-            bare
-            label="Escalation policies"
-            rows={policies}
-            rowKey={(p) => p.id}
-            empty={
-              <EmptyState
-                variant="inline"
-                title="No escalation policies."
-                description={
-                  channels.length ? "Add one to page a second line when nobody responds." : "Add a channel first."
-                }
-              />
+      >
+        {policies.length > 0 && add}
+      </PanelToolbar>
+      <DataTable
+        label="Escalation policies"
+        rows={policies}
+        rowKey={(p) => p.id}
+        empty={
+          <EmptyState
+            icon={Siren}
+            title="No escalation policies yet"
+            description={
+              channels.length > 0 || project !== null
+                ? "A policy pages someone, then a second line after a delay, until the incident is acknowledged."
+                : "A policy pages channels in steps until someone acknowledges. Add a channel first: each step pages one."
             }
-            columns={[
-              { id: "name", header: "Policy", cell: (policy) => <span className="font-medium">{policy.name}</span> },
-              {
-                id: "steps",
-                header: "Steps",
-                grow: true,
-                cell: (policy) => (
-                  <span className="truncate text-muted-foreground">{describeSteps(policy, channelName)}</span>
-                ),
-              },
-              {
-                id: "actions",
-                header: <span className="sr-only">Actions</span>,
-                cell: (policy) => (
-                  <div className="flex justify-end gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Edit ${policy.name}`}
-                      onClick={() => setDialog({ open: true, item: policy })}
-                    >
-                      <Pencil />
-                    </Button>
-                    <ConfirmDialog
-                      title={`Delete ${policy.name}?`}
-                      description="Routes that send to it go with it."
-                      action="Delete policy"
-                      onConfirm={() => remove.mutateAsync(policy.id)}
-                    >
-                      <Button variant="ghost" size="icon-sm" aria-label={`Delete ${policy.name}`}>
-                        <Trash2 />
-                      </Button>
-                    </ConfirmDialog>
-                  </div>
-                ),
-              },
-            ]}
+            action={
+              add ||
+              (editable && can.org("channels.edit") && (
+                <Button asChild size="sm">
+                  <Link to="/$org/alerts/channels" params={{ org }} search={{ create: true }}>
+                    <Plus /> Add channel
+                  </Link>
+                </Button>
+              ))
+            }
           />
         }
+        columns={[
+          {
+            id: "name",
+            header: "Policy",
+            width: "w-56 max-w-56",
+            cell: (policy) => <Truncate className="font-medium">{policy.name}</Truncate>,
+          },
+          {
+            id: "steps",
+            header: "Steps",
+            grow: true,
+            cell: (policy) => (
+              <Truncate className="text-muted-foreground">{describeSteps(policy, channelName)}</Truncate>
+            ),
+          },
+          ...(editable
+            ? [
+                {
+                  id: "actions",
+                  header: <span className="sr-only">Actions</span>,
+                  width: "w-20",
+                  cell: (policy: Policy) => (
+                    <div className="flex justify-end gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Edit ${policy.name}`}
+                        onClick={() => setEditing({ open: true, item: policy })}
+                      >
+                        <Pencil />
+                      </Button>
+                      <ConfirmDialog
+                        title={`Delete ${policy.name}?`}
+                        description="Routes that send to it go with it."
+                        action="Delete policy"
+                        onConfirm={() => remove.mutateAsync(policy.id)}
+                      >
+                        <Button variant="ghost" size="icon-sm" aria-label={`Delete ${policy.name}`}>
+                          <Trash2 />
+                        </Button>
+                      </ConfirmDialog>
+                    </div>
+                  ),
+                },
+              ]
+            : []),
+        ]}
       />
-      <PolicyDialog
-        org={org}
-        channels={channels}
-        policy={dialog.item}
-        open={dialog.open}
-        onOpenChange={(open) => setDialog((current) => ({ ...current, open }))}
-      />
+      {editable && (
+        <>
+          <PolicyDialog org={org} channels={channels} open={creating} onOpenChange={setCreating} />
+          <PolicyDialog
+            key={editing.item?.id ?? "none"}
+            org={org}
+            channels={channels}
+            policy={editing.item}
+            open={editing.open}
+            onOpenChange={(open) => setEditing((current) => ({ ...current, open }))}
+          />
+        </>
+      )}
     </>
   );
 }

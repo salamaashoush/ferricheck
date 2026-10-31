@@ -110,12 +110,15 @@ export function NewInProject({
   icon,
   open,
   href,
+  size,
 }: {
   org: string;
   project: string | null;
   action: ProjectAction;
   label: string;
   icon: ReactNode;
+  /** `sm` in a panel's toolbar, beside its filters. */
+  size?: "sm";
   /** Opens the form in `project`: a dialog on this page. */
   open?: (project: string) => void;
   /** Or the form's own page in `project`. */
@@ -126,13 +129,13 @@ export function NewInProject({
   const choices = useProjectsWhere(org, action);
   const one = (slug: string) =>
     href ? (
-      <Button asChild>
+      <Button asChild size={size}>
         <Link to={href(slug)}>
           {icon} {label}
         </Link>
       </Button>
     ) : (
-      <Button onClick={() => open?.(slug)}>
+      <Button size={size} onClick={() => open?.(slug)}>
         {icon} {label}
       </Button>
     );
@@ -142,7 +145,7 @@ export function NewInProject({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button>
+        <Button size={size}>
           {icon} {label}
           <ChevronDown className="-mr-0.5" />
         </Button>

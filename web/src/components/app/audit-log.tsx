@@ -438,7 +438,7 @@ function AuditStream({ org }: { org: string }) {
               description={
                 <>
                   Add one on the{" "}
-                  <Link to="/$org/settings/alerts" params={{ org }} className="text-link hover:underline">
+                  <Link to="/$org/alerts/channels" params={{ org }} className="text-link hover:underline">
                     Alerts page
                   </Link>{" "}
                   to stream the log to a SIEM or log drain.

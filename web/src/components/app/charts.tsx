@@ -278,7 +278,13 @@ export const usageLegend = [
 ];
 
 /** Runs per day by kind, for billing; neither series is a status, so they take the categorical palette. */
-export function UsageChart({ days, className }: { days: Schemas["UsageDay"][]; className?: string }) {
+export function UsageChart({
+  days,
+  className,
+}: {
+  days: Pick<Schemas["UsageDay"], "day" | "apiRuns" | "browserRuns">[];
+  className?: string;
+}) {
   return (
     <ChartContainer config={usageConfig} className={cn("aspect-auto h-52 w-full", focusable, className)}>
       <BarChart data={days} margin={{ top: 4, left: 0, right: 0, bottom: 0 }} barCategoryGap="20%">

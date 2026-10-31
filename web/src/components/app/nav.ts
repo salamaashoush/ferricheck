@@ -1,5 +1,8 @@
 import {
   Activity,
+  BarChart3,
+  Bell,
+  Braces,
   CalendarClock,
   Cable,
   CircleAlert,
@@ -24,13 +27,16 @@ const ICONS: Record<SectionKey, LucideIcon> = {
   runs: Activity,
   incidents: CircleAlert,
   maintenance: CalendarClock,
+  alerts: Bell,
   suites: FlaskConical,
   sessions: MonitorPlay,
   drafts: Sparkles,
+  variables: Braces,
   tunnels: Cable,
   locations: MapPin,
   "status-pages": Megaphone,
   reports: FileChartColumn,
+  usage: BarChart3,
   settings: Settings,
 };
 

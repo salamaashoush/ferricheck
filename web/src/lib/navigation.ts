@@ -19,14 +19,33 @@ export type SectionKey =
   | "runs"
   | "incidents"
   | "maintenance"
+  | "alerts"
   | "suites"
   | "sessions"
   | "drafts"
+  | "variables"
   | "tunnels"
   | "locations"
   | "status-pages"
   | "reports"
+  | "usage"
   | "settings";
+
+export type Level = "organization" | "project";
+
+/**
+ * A routed tab of a section's page: the index tab is the section's own
+ * path, the others a segment below it.
+ */
+export type Tab = {
+  key: string;
+  label: string;
+  /** Below the section's path; the default tab is "". */
+  path: string;
+  /** The level it exists at; both when absent. */
+  level?: Level;
+  gate?: Gate;
+};
 
 export type Entry = {
   key: SectionKey;
@@ -38,7 +57,23 @@ export type Entry = {
   /** Entries of one group sit together between quiet separators. */
   group: number;
   gate?: Gate;
+  /** A section whose page is routed tabs lists them here, the default first. */
+  tabs?: readonly Tab[];
 };
+
+export const ALERT_TABS: readonly Tab[] = [
+  { key: "routes", label: "Routes", path: "" },
+  { key: "channels", label: "Channels", path: "channels" },
+  { key: "escalation", label: "Escalation policies", path: "escalation" },
+  { key: "deliveries", label: "Deliveries", path: "deliveries", level: "organization", gate: { member: true } },
+];
+
+export const VARIABLE_TABS: readonly Tab[] = [
+  { key: "variables", label: "Variables", path: "" },
+  { key: "secrets", label: "Secrets", path: "secrets" },
+  { key: "environments", label: "Environments", path: "environments" },
+  { key: "files", label: "Files", path: "files" },
+];
 
 export const SIDEBAR: readonly Entry[] = [
   { key: "home", label: "Projects", projectLabel: "Overview", path: "", group: 0 },
@@ -46,16 +81,29 @@ export const SIDEBAR: readonly Entry[] = [
   { key: "runs", label: "Runs", path: "runs", group: 1 },
   { key: "incidents", label: "Incidents", path: "incidents", group: 1 },
   { key: "maintenance", label: "Maintenance", path: "maintenance", group: 1 },
+  { key: "alerts", label: "Alerts", path: "alerts", group: 1, tabs: ALERT_TABS },
   { key: "suites", label: "Suites", path: "suites", group: 2 },
   { key: "sessions", label: "Sessions", path: "sessions", group: 2 },
   { key: "drafts", label: "AI drafts", path: "drafts", group: 2 },
+  { key: "variables", label: "Variables", path: "variables", group: 3, tabs: VARIABLE_TABS },
   { key: "tunnels", label: "Tunnels", path: "tunnels", group: 3 },
   { key: "locations", label: "Locations", path: "locations", group: 3 },
   { key: "status-pages", label: "Status pages", path: "status-pages", group: 4 },
   { key: "reports", label: "Reports", path: "reports", group: 4 },
 ];
 
+export const USAGE: Entry = { key: "usage", label: "Usage", path: "usage", group: 5, gate: { member: true } };
 export const SETTINGS: Entry = { key: "settings", label: "Settings", path: "settings", group: 5 };
+
+/** The entries at the sidebar's foot, under the sections: Usage, then Settings. */
+export const FOOT: readonly Entry[] = [USAGE, SETTINGS];
+
+/** The entry of a section, by its key. */
+export function sectionEntry(key: SectionKey): Entry {
+  const entry = [...SIDEBAR, ...FOOT].find((candidate) => candidate.key === key);
+  if (!entry) throw new Error(`no section ${key}`);
+  return entry;
+}
 
 /** An entry's label at the level the page is at. */
 export function entryLabel(entry: Entry, inProject: boolean): string {
@@ -68,43 +116,46 @@ export function entryPath(entry: Pick<Entry, "path">, org: string, project?: str
   return entry.path ? `${base}/${entry.path}` : base;
 }
 
-export type SettingsKind = "organization" | "project";
+/** The tabs of `entry` at the level the page is at, before any gate. */
+export function tabsAt(entry: Pick<Entry, "tabs">, inProject: boolean): readonly Tab[] {
+  const level: Level = inProject ? "project" : "organization";
+  return (entry.tabs ?? []).filter((tab) => !tab.level || tab.level === level);
+}
+
+/** A tab's page: `/acme/alerts/channels`, or `/acme/web/alerts` for the default tab. */
+export function tabPath(entry: Pick<Entry, "path">, tab: Pick<Tab, "path">, org: string, project?: string | null) {
+  const section = entryPath(entry, org, project);
+  return tab.path ? `${section}/${tab.path}` : section;
+}
+
+export type SettingsKind = Level;
 
 export type SettingsItem = { key: string; label: string; path: string; gate?: Gate };
 export type SettingsGroup = { label: string; items: SettingsItem[] };
 
-/** The paths below `.../settings`; General is `.../settings` itself. */
+/**
+ * How the organization itself is configured; what people work with day to
+ * day is in the sidebar. The paths are below `.../settings`; General is
+ * `.../settings` itself.
+ */
 export const ORG_SETTINGS: readonly SettingsGroup[] = [
   {
     label: "Organization",
     items: [
       { key: "general", label: "General", path: "" },
       { key: "members", label: "Members", path: "members", gate: { org: "members.manage" } },
-      { key: "usage", label: "Usage and billing", path: "usage", gate: { member: true } },
-      { key: "audit", label: "Audit log", path: "audit", gate: { org: "audit.read" } },
-    ],
-  },
-  {
-    label: "Monitoring",
-    items: [
-      { key: "alerts", label: "Alerts", path: "alerts", gate: { member: true } },
+      { key: "billing", label: "Billing", path: "billing", gate: { member: true } },
       { key: "observability", label: "Observability", path: "observability", gate: { org: "organization.edit" } },
       { key: "data", label: "Data", path: "data", gate: { org: "organization.edit" } },
     ],
   },
   {
-    label: "Configuration",
-    items: [
-      { key: "variables", label: "Shared variables", path: "variables", gate: { member: true } },
-      { key: "secrets", label: "Shared secrets", path: "secrets", gate: { member: true } },
-    ],
-  },
-  {
-    label: "Access",
+    label: "Security",
     items: [
       { key: "api-keys", label: "API keys", path: "api-keys", gate: { org: "keys.manage" } },
       { key: "agents", label: "Connected agents", path: "agents", gate: { member: true } },
       { key: "sso", label: "Single sign-on", path: "sso", gate: { org: "sso.manage" } },
+      { key: "audit", label: "Audit log", path: "audit", gate: { org: "audit.read" } },
     ],
   },
 ];
@@ -116,21 +167,7 @@ export const PROJECT_SETTINGS: readonly SettingsGroup[] = [
       { key: "general", label: "General", path: "" },
       { key: "access", label: "Access", path: "access" },
       { key: "audit", label: "Audit log", path: "audit", gate: { project: "audit.read" } },
-    ],
-  },
-  {
-    label: "Configuration",
-    items: [
-      { key: "environments", label: "Environments", path: "environments" },
-      { key: "variables", label: "Variables and secrets", path: "variables" },
-      { key: "browser-files", label: "Browser files", path: "browser-files" },
-    ],
-  },
-  {
-    label: "Integrations",
-    items: [
       { key: "ci", label: "CI", path: "ci" },
-      { key: "alert-routes", label: "Alert routes", path: "alert-routes" },
     ],
   },
 ];
@@ -160,16 +197,17 @@ export function allowed(gate: Gate | undefined, rights: Rights): boolean {
   return true;
 }
 
-const SECTION_PATHS = new Set(SIDEBAR.map((entry) => entry.path).filter(Boolean));
+const SECTIONS = new Map([...SIDEBAR, ...FOOT].filter((entry) => entry.path).map((entry) => [entry.path, entry]));
 
 /**
  * Where choosing `to` in the project switcher goes from `pathname`, with
  * `from` the project the page is in (none at organization level) and `to`
  * none for All projects. The section stays: a list stays the same list, a
- * detail page lands on its section's list, since the object is not in the
- * other project, and a settings page stays the same settings page where
- * the other level has it, or that level's General. A page that is no
- * section lands on the overview.
+ * section's tab the same tab where the other level has it, a detail page
+ * lands on its section's list, since the object is not in the other
+ * project, and a settings page stays the same settings page where the
+ * other level has it, or that level's General. A page that is no section
+ * lands on the overview.
  */
 export function switchedPath(pathname: string, org: string, from: string | undefined, to: string | null): string {
   const segments = pathname.split("/").filter(Boolean);
@@ -185,7 +223,10 @@ export function switchedPath(pathname: string, org: string, from: string | undef
       .some((item) => item.path && item.path === page);
     return kept ? `${base}/settings/${page}` : `${base}/settings`;
   }
-  return SECTION_PATHS.has(section) ? `${base}/${section}` : base;
+  const entry = SECTIONS.get(section);
+  if (!entry) return base;
+  const kept = page && tabsAt(entry, Boolean(to)).some((tab) => tab.path && tab.path === page);
+  return kept ? `${base}/${section}/${page}` : `${base}/${section}`;
 }
 
 /**
