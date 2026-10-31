@@ -17,7 +17,7 @@ import { EmptyState } from "#/components/app/empty-state";
 import { DateRangeFilter, FacetFilter, FilterBar, parseDay } from "#/components/app/filter-bar";
 import { PageHeader } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
-import { initials } from "#/components/app/app-sidebar";
+import { initials } from "#/components/app/nav";
 import { useAction } from "#/hooks/use-action";
 import { exact, stamp } from "#/lib/format";
 import { Button } from "#/components/ui/button";

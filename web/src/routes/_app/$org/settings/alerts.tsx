@@ -51,7 +51,6 @@ export const Route = createFileRoute("/_app/$org/settings/alerts")({
       context.queryClient.ensureQueryData(escalationPoliciesQuery(params.org)),
     ]),
   staticData: { crumb: "Alerts" },
-  head: () => ({ meta: [{ title: "Alerts · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Alerts,
 });

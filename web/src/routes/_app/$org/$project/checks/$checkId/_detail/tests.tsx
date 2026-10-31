@@ -17,7 +17,7 @@ export const Route = createFileRoute("/_app/$org/$project/checks/$checkId/_detai
     // Only a browser check's script is made of tests.
     if (check.kind !== "browser") throw notFound();
   },
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Check", "Tests") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Tests") }] }),
   pendingComponent: () => <PanelSkeleton />,
   component: TestsTab,
 });

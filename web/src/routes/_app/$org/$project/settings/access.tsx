@@ -12,7 +12,6 @@ export const Route = createFileRoute("/_app/$org/$project/settings/access")({
     if (project) await context.queryClient.ensureQueryData(projectAccessQuery(params.org, project.id));
   },
   staticData: { crumb: "Access" },
-  head: () => ({ meta: [{ title: "Access · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Access,
 });

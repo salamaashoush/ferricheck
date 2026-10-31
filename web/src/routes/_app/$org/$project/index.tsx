@@ -22,7 +22,7 @@ import { Elapsed, Timestamp } from "#/components/app/time";
 import { count, ms, percent } from "#/lib/format";
 
 export const Route = createFileRoute("/_app/$org/$project/")({
-  staticData: { crumb: "Overview" },
+  staticData: { crumb: "Overview", section: "home" },
   loader: ({ context, params }) =>
     Promise.all([
       context.queryClient.ensureQueryData(overviewQuery(params.org, params.project)),
@@ -31,7 +31,6 @@ export const Route = createFileRoute("/_app/$org/$project/")({
       context.queryClient.ensureQueryData(projectLocationsQuery(params.org, params.project)),
       context.queryClient.ensureInfiniteQueryData(suiteRunsQuery(params.org, params.project, {})),
     ]),
-  head: () => ({ meta: [{ title: "Overview · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="dashboard" />,
   component: Overview,
 });
@@ -141,7 +140,7 @@ function Overview() {
         meta={[plural(counts.total, "check"), plural(locations.length, "location")]}
         actions={
           <Button variant="outline" asChild>
-            <Link to="/$org/reports" params={{ org }} search={{ project: [project] }}>
+            <Link to="/$org/$project/reports" params={{ org, project }}>
               <FileChartColumn /> SLA report
             </Link>
           </Button>

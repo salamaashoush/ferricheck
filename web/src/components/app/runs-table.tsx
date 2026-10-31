@@ -26,6 +26,7 @@ export function RunsTable({
   empty,
   pages,
   bare = false,
+  projectColumn,
 }: {
   org: string;
   runs: RunSummary[] | undefined;
@@ -38,6 +39,8 @@ export function RunsTable({
   pages?: { hasMore: boolean; loading: boolean; onLoad: () => void };
   /** Inside a settings card, which gives it the frame. */
   bare?: boolean;
+  /** At organization level, the run's project after its check. */
+  projectColumn?: Column<RunSummary>;
 }) {
   const columns: Column<RunSummary>[] = [
     {
@@ -69,6 +72,7 @@ export function RunsTable({
           },
         ]
       : []),
+    ...(projectColumn ? [projectColumn] : []),
     {
       id: "result",
       header: "Result",

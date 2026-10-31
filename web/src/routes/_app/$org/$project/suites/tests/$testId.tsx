@@ -23,7 +23,6 @@ export const Route = createFileRoute("/_app/$org/$project/suites/tests/$testId")
     );
     return { crumb: testTitle(test.titlePath) };
   },
-  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "Test"} · ferricheck` }] }),
   pendingComponent: () => <PageSkeleton template="detail" />,
   component: TestPage,
 });
@@ -80,7 +79,7 @@ function TestPage() {
   }));
   const flaky = test.stats.flaky > 0;
   return (
-    <Page>
+    <Page size="wide">
       <PageHeader
         lead={latest && <StatusDot status={latest.outcome} className="size-2.5" />}
         title={testTitle(test.titlePath)}

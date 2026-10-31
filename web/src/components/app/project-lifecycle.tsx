@@ -145,10 +145,10 @@ export function ProjectLifecycleCard({ org, project }: { org: string; project: P
         }),
       ),
     {
-      success: `${project.name} deleted; restore it from All projects for 30 days`,
+      success: `${project.name} deleted; restore it from Projects for 30 days`,
       onSuccess: async () => {
         await navigate({
-          to: "/$org/projects",
+          to: "/$org",
           params: { org },
           search: { state: "deleted" },
         });
@@ -200,7 +200,7 @@ export function ProjectLifecycleCard({ org, project }: { org: string; project: P
           {mayDelete && (
             <ConfirmDialog
               title={`Delete ${project.name}?`}
-              description="It leaves every list and link now, nothing in it runs, and its slugs are free for other projects. Its admins can restore it from All projects for 30 days; then it is purged with its stored artifacts."
+              description="It leaves every list and link now, nothing in it runs, and its slugs are free for other projects. Its admins can restore it from Projects for 30 days; then it is purged with its stored artifacts."
               body={<Impact org={org} project={project} />}
               action="Delete project"
               confirmText={project.slug}

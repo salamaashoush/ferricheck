@@ -12,7 +12,6 @@ export const Route = createFileRoute("/_app/$org/$project/settings/ci/new")({
       context.queryClient.ensureQueryData(trustPoliciesQuery(params.org, params.project)),
     ]),
   staticData: { crumb: "New trust policy" },
-  head: () => ({ meta: [{ title: "New trust policy · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: NewPolicy,
 });

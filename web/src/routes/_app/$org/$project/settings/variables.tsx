@@ -15,7 +15,6 @@ export const Route = createFileRoute("/_app/$org/$project/settings/variables")({
       context.queryClient.ensureQueryData(orgQuery(params.org)),
     ]),
   staticData: { crumb: "Variables and secrets" },
-  head: () => ({ meta: [{ title: "Variables and secrets · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Values,
 });

@@ -27,7 +27,6 @@ export const Route = createFileRoute("/_app/$org/settings/secrets")({
       context.queryClient.ensureQueryData(orgQuery(params.org)),
     ]),
   staticData: { crumb: "Shared secrets" },
-  head: () => ({ meta: [{ title: "Shared secrets · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Secrets,
 });

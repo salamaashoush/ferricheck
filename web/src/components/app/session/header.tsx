@@ -399,7 +399,7 @@ export function SessionCondition({
         title={`No runner at ${session.locationName} took it`}
         action={
           <Button size="sm" variant="outline" asChild>
-            <Link to="/$org/settings/locations/$locationId" params={{ org, locationId: session.locationId }}>
+            <Link to="/$org/locations/$locationId" params={{ org, locationId: session.locationId }}>
               View location
             </Link>
           </Button>

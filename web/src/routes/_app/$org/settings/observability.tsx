@@ -23,7 +23,6 @@ export const Route = createFileRoute("/_app/$org/settings/observability")({
       context.queryClient.ensureQueryData(channelsQuery(params.org)),
     ]),
   staticData: { crumb: "Observability" },
-  head: () => ({ meta: [{ title: "Observability · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Observability,
 });

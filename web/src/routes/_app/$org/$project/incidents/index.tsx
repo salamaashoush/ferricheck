@@ -4,7 +4,6 @@ import { PageSkeleton } from "#/components/app/skeletons";
 
 export const Route = createFileRoute("/_app/$org/$project/incidents/")({
   validateSearch: incidentsSearch,
-  head: () => ({ meta: [{ title: "Incidents · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="list" />,
   component: Incidents,
 });

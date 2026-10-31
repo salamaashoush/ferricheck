@@ -15,7 +15,6 @@ export const Route = createFileRoute("/_app/$org/$project/settings/ci/$policyId"
     if (!policy) throw notFound();
     return { crumb: policy.name };
   },
-  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "Trust policy"} · ferricheck` }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: EditPolicy,
 });

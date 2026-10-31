@@ -138,7 +138,7 @@ function SuiteRunDetail() {
   );
 
   return (
-    <Page>
+    <Page size="wide">
       <PageHeader
         lead={<StatusDot status={run.status} className="size-2.5" />}
         title={suiteRunName(run)}

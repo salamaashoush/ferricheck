@@ -196,7 +196,7 @@ export function NewProjectFields({ project, orgName }: { project: NewProject; or
   );
 }
 
-/** Creates a project and opens its overview, from the switcher, All projects and the command menu. */
+/** Creates a project and opens its overview, from the switcher, the Projects page, Create and Find. */
 export function NewProjectDialog({
   org,
   orgName,

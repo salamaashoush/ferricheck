@@ -8,7 +8,7 @@ import { SuiteDuration } from "#/components/app/suites";
 import { count } from "#/lib/format";
 
 export const Route = createFileRoute("/_app/$org/$project/suites/$runId/_detail/units")({
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Suite run", "Units") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Units") }] }),
   pendingComponent: () => <PanelSkeleton />,
   component: UnitsTab,
 });

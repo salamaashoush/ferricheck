@@ -5,7 +5,7 @@ import { CheckHistory } from "#/components/app/check-history";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 
 export const Route = createFileRoute("/_app/$org/$project/checks/$checkId/_detail/history")({
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Check", "History") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "History") }] }),
   pendingComponent: () => <PanelSkeleton shape="panel" />,
   component: HistoryTab,
 });

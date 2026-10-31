@@ -5,7 +5,7 @@ import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { Settings } from "./-editor";
 
 export const Route = createFileRoute("/_app/$org/status-pages/$pageId/settings")({
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Status page", "Settings") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Settings") }] }),
   pendingComponent: () => <PanelSkeleton shape="panel" />,
   component: SettingsTab,
 });

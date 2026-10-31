@@ -16,7 +16,7 @@ export const Route = createFileRoute("/_app/$org/$project/sessions/$sessionId/st
     );
     if (!session.recorder) throw notFound();
   },
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Session", "Steps") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Steps") }] }),
   pendingComponent: () => <PanelSkeleton shape="panel" />,
   component: StepsTab,
 });

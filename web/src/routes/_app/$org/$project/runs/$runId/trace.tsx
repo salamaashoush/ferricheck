@@ -15,7 +15,7 @@ export const Route = createFileRoute("/_app/$org/$project/runs/$runId/trace")({
     );
     if (!live) throw notFound();
   },
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Run", "Trace") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Trace") }] }),
   pendingComponent: () => <PanelSkeleton shape="panel" />,
   component: TraceTab,
 });

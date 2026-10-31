@@ -12,6 +12,7 @@ import { EmptyState } from "#/components/app/empty-state";
 import { WindowStatus, describeScope, describeWhen } from "#/components/app/maintenance-form";
 import { DeployBadge } from "#/components/app/managed-by-deploy";
 import { Page, PageHeader, Section } from "#/components/app/page";
+import { ProjectFilter, projectColumn, useProjectNames } from "#/components/app/scope";
 import { useAction } from "#/hooks/use-action";
 import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
@@ -27,21 +28,36 @@ import { duration } from "#/lib/format";
 type Window = Schemas["Window"];
 
 /** Where a window is edited: its project's pages, or the organization's for an organization-wide one. */
-function windowLink(org: string, project: string | null, window: Window) {
-  return project && window.projectId
-    ? ({ to: "/$org/$project/maintenance/$windowId", params: { org, project, windowId: window.id } } as const)
+function windowLink(org: string, window: Window) {
+  return window.projectSlug
+    ? ({
+        to: "/$org/$project/maintenance/$windowId",
+        params: { org, project: window.projectSlug, windowId: window.id },
+      } as const)
     : ({ to: "/$org/maintenance/$windowId", params: { org, windowId: window.id } } as const);
 }
 
 /**
- * The organization's own windows, or a project's with the organization's
- * after them, inherited: they cover the project too, read-only here and
- * changed on the organization's page.
+ * A project's windows with the organization's after them, inherited: they
+ * cover the project too, read-only here and changed on the organization's
+ * page. At organization level, the organization's own windows, then every
+ * project's the caller reaches, narrowed by the Project facet.
  */
-export function MaintenanceList({ org, project }: { org: string; project: string | null }) {
+export function MaintenanceList({
+  org,
+  project,
+  facet = [],
+  onFacet,
+}: {
+  org: string;
+  project: string | null;
+  facet?: string[];
+  onFacet?: (value: string[] | undefined) => void;
+}) {
   const can = useRights(org);
+  const names = useProjectNames(org);
   const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const { data: windows } = useSuspenseQuery(maintenanceQuery(org, project));
+  const { data: windows } = useSuspenseQuery(maintenanceQuery(org, project, facet));
   const checks = useQuery({ ...checksQuery(org, project ?? ""), enabled: Boolean(project) });
   const mayEdit = project ? can.project(project, "alerts.edit") : can.org("alerts.edit");
   const remove = useAction(
@@ -63,8 +79,9 @@ export function MaintenanceList({ org, project }: { org: string; project: string
   const newWindow = project
     ? ({ to: "/$org/$project/maintenance/new", params: { org, project } } as const)
     : ({ to: "/$org/maintenance/new", params: { org } } as const);
-  const own = project ? windows.filter((w) => w.projectId) : windows;
+  const own = project ? windows.filter((w) => w.projectId) : windows.filter((w) => !w.projectId);
   const inherited = project ? windows.filter((w) => !w.projectId) : [];
+  const projects = project ? [] : windows.filter((w) => w.projectId);
   const columns = (editable: boolean): Column<Window>[] => [
     {
       id: "status",
@@ -78,7 +95,7 @@ export function MaintenanceList({ org, project }: { org: string; project: string
       width: "w-72 max-w-72",
       cell: (window) => (
         <div className="flex min-w-0 items-center gap-2">
-          <Link {...windowLink(org, project, window)} className={`min-w-0 truncate font-medium ${rowLink}`}>
+          <Link {...windowLink(org, window)} className={`min-w-0 truncate font-medium ${rowLink}`}>
             {window.name}
           </Link>
           {window.key && <DeployBadge deployKey={window.key} />}
@@ -119,7 +136,7 @@ export function MaintenanceList({ org, project }: { org: string; project: string
             cell: (window: Window) => (
               <WindowActions
                 window={window}
-                link={windowLink(org, project, window)}
+                link={windowLink(org, window)}
                 onRemove={() => remove.mutateAsync(window)}
               />
             ),
@@ -128,14 +145,14 @@ export function MaintenanceList({ org, project }: { org: string; project: string
       : []),
   ];
   return (
-    <Page>
+    <Page size="wide">
       <PageHeader
         description={
           project
             ? "During a window checks keep running and recording, but nobody is alerted and the runs are marked."
             : "Windows here cover every project's checks. During one checks keep running and recording, but nobody is alerted and the runs are marked."
         }
-        title={project ? "Maintenance" : "Org-wide maintenance"}
+        title="Maintenance"
         actions={
           mayEdit && (
             <Button asChild>
@@ -170,6 +187,31 @@ export function MaintenanceList({ org, project }: { org: string; project: string
           />
         }
       />
+      {!project && (
+        <Section
+          id="projects"
+          title="In projects"
+          description="Each project's own windows, covering its checks alone. They change in their project."
+          actions={onFacet && <ProjectFilter org={org} value={facet} onChange={onFacet} />}
+        >
+          <DataTable
+            label="Project maintenance windows"
+            rows={projects}
+            rowKey={(window) => window.id}
+            columns={[
+              ...columns(false).slice(0, 2),
+              projectColumn<Window>(org, names, (window) => window.projectSlug),
+              ...columns(false).slice(2),
+            ]}
+            empty={
+              <EmptyState
+                variant="inline"
+                title={facet.length > 0 ? "No windows in these projects" : "No project has a window of its own"}
+              />
+            }
+          />
+        </Section>
+      )}
       {project && inherited.length > 0 && (
         <Section
           id="inherited"

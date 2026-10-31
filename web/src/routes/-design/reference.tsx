@@ -41,7 +41,7 @@ import { DateRangeFilter, FacetFilter, FilterBar } from "#/components/app/filter
 import type { DayRange } from "#/components/app/filter-bar";
 import { DetailSheet, SheetField, SheetFields } from "#/components/app/detail-sheet";
 import { KindPicker } from "#/components/app/check-form/kind-picker";
-import { Breadcrumbs } from "#/components/app/top-bar";
+import { Trail } from "#/components/app/top-bar";
 import { Button } from "#/components/ui/button";
 import { HOPS, NETWORK, SCRIPT, STEPS } from "./run-fixtures";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
@@ -398,11 +398,11 @@ export function DesignReference() {
   return (
     <div className="min-h-svh">
       <header className="sticky top-0 z-(--z-header) flex h-14 items-center gap-3 border-b bg-background/90 px-4 backdrop-blur">
-        <Breadcrumbs
-          items={[
-            { label: "Design reference", to: "/_design" },
-            { label: "Checks", to: "/_design" },
-            { label: "Checkout API", to: "/_design" },
+        <Trail
+          crumbs={[
+            { label: "Design reference", to: "/_design", id: "reference" },
+            { label: "Checks", to: "/_design", id: "checks" },
+            { label: "Checkout API", to: "/_design", id: "check" },
           ]}
         />
         <span className="hidden items-center gap-1.5 type-meta text-muted-foreground lg:flex">

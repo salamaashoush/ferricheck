@@ -32,5 +32,7 @@ declare module "@tanstack/react-router" {
   interface StaticDataRouteOption {
     /** The route's name in the top bar's breadcrumb. */
     crumb?: string;
+    /** The sidebar entry the route and every route below it belong to. */
+    section?: import("./lib/navigation").SectionKey;
   }
 }

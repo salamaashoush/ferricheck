@@ -18,7 +18,6 @@ import { Switch } from "#/components/ui/switch";
 export const Route = createFileRoute("/_app/$org/settings/")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(orgQuery(params.org)),
   staticData: { crumb: "General" },
-  head: () => ({ meta: [{ title: "Settings · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: General,
 });

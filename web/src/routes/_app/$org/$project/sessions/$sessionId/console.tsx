@@ -13,7 +13,7 @@ export const Route = createFileRoute("/_app/$org/$project/sessions/$sessionId/co
     if (isOpen(session) || !session.replay) throw notFound();
     await context.queryClient.ensureQueryData(sessionConsoleQuery(params.org, params.project, params.sessionId));
   },
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Session", "Console") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Console") }] }),
   pendingComponent: () => <PanelSkeleton shape="panel" />,
   component: ConsoleTab,
 });

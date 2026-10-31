@@ -22,7 +22,6 @@ export const Route = createFileRoute("/_app/$org/$project/checks/$checkId/edit")
     ]);
     return { crumb: "Edit check" };
   },
-  head: () => ({ meta: [{ title: "Edit check · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="form" />,
   component: EditCheck,
 });

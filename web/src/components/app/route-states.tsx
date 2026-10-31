@@ -40,7 +40,7 @@ function MfaRequired() {
         action={
           params.org ? (
             <Button asChild>
-              <Link to="/$org/account" params={{ org: params.org }} hash="two-factor">
+              <Link to="/account" hash="two-factor">
                 Set up two-factor authentication
               </Link>
             </Button>

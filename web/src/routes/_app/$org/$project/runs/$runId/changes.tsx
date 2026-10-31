@@ -16,7 +16,7 @@ export const Route = createFileRoute("/_app/$org/$project/runs/$runId/changes")(
     const status = runStatus(run);
     if ((status !== "failed" && status !== "error") || !runContext.diff || !runContext.lastPass) throw notFound();
   },
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Run", "Changes") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Changes") }] }),
   pendingComponent: () => <PanelSkeleton shape="panel" />,
   component: ChangesTab,
 });

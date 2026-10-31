@@ -24,7 +24,6 @@ export const Route = createFileRoute("/_app/$org/$project/settings/environments"
       context.queryClient.ensureQueryData(secretsQuery(params.org, params.project)),
     ]),
   staticData: { crumb: "Environments" },
-  head: () => ({ meta: [{ title: "Environments · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Environments,
 });

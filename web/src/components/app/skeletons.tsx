@@ -131,7 +131,7 @@ export function PageSkeleton({
       </div>
     );
   return (
-    <Page size={template === "form" ? "narrow" : "default"}>
+    <Page size={template === "list" || template === "detail" ? "wide" : "default"}>
       <div aria-busy="true" aria-label="Loading">
         <Header actions={template !== "detail"} />
         {body}

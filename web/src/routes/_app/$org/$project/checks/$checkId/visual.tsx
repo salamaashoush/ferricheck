@@ -17,7 +17,6 @@ export const Route = createFileRoute("/_app/$org/$project/checks/$checkId/visual
     await context.queryClient.ensureQueryData(visualSettingsQuery(params.org, params.project));
     return { crumb: "Visual review", name: check.name };
   },
-  head: ({ loaderData }) => ({ meta: [{ title: `Visual review · ${loaderData?.name ?? "Check"} · ferricheck` }] }),
   pendingComponent: () => <PageSkeleton template="review" />,
   component: CheckVisualReview,
 });

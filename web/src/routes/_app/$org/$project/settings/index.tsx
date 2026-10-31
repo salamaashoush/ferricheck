@@ -19,7 +19,6 @@ import { Textarea } from "#/components/ui/textarea";
 export const Route = createFileRoute("/_app/$org/$project/settings/")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(visualSettingsQuery(params.org, params.project)),
   staticData: { crumb: "General" },
-  head: () => ({ meta: [{ title: "Project settings · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: General,
 });

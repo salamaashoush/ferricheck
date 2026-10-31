@@ -1,0 +1,24 @@
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { locationNamesQuery } from "#/api/queries";
+import { SessionsSection, sessionsSearch } from "#/components/app/sections/sessions";
+import { PageSkeleton } from "#/components/app/skeletons";
+
+export const Route = createFileRoute("/_app/$org/sessions/")({
+  validateSearch: sessionsSearch,
+  loader: ({ context, params }) => context.queryClient.ensureQueryData(locationNamesQuery(params.org)),
+  pendingComponent: () => <PageSkeleton template="list" />,
+  component: Sessions,
+});
+
+function Sessions() {
+  const { org } = Route.useParams();
+  const navigate = useNavigate({ from: Route.fullPath });
+  return (
+    <SessionsSection
+      org={org}
+      project={null}
+      search={Route.useSearch()}
+      onSearch={(patch) => void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true })}
+    />
+  );
+}

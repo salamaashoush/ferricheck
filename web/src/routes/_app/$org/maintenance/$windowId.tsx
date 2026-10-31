@@ -16,7 +16,6 @@ export const Route = createFileRoute("/_app/$org/maintenance/$windowId")({
     const window = await context.queryClient.ensureQueryData(maintenanceWindowQuery(params.org, null, params.windowId));
     return { crumb: window.name };
   },
-  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "Maintenance window"} · ferricheck` }] }),
   pendingComponent: () => <PageSkeleton template="form" />,
   component: WindowEditor,
 });
@@ -39,7 +38,7 @@ function WindowEditor() {
     },
   );
   return (
-    <Page size="narrow">
+    <Page>
       <PageHeader
         title={window.name}
         meta={[<WindowStatus key="status" window={window} />, describeWhen(window)]}

@@ -14,7 +14,7 @@ export const Route = createFileRoute("/_app/$org/$project/runs/$runId/")({
   beforeLoad: ({ params, search }) => {
     if (search.test) throw redirect({ to: "/$org/$project/runs/$runId/tests", params, search: { test: search.test } });
   },
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Run") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches) }] }),
   pendingComponent: () => <PanelSkeleton shape="panel" />,
   component: ResultTab,
 });

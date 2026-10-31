@@ -169,6 +169,7 @@ export function SuiteRunsTable({
   onRetry,
   empty,
   pages,
+  projectColumn,
 }: {
   org: string;
   runs: SuiteRunSummary[] | undefined;
@@ -177,6 +178,8 @@ export function SuiteRunsTable({
   onRetry?: () => void;
   empty: ReactNode;
   pages?: { hasMore: boolean; loading: boolean; onLoad: () => void };
+  /** At organization level, the run's project after its name. */
+  projectColumn?: Column<SuiteRunSummary>;
 }) {
   const columns: Column<SuiteRunSummary>[] = [
     {
@@ -205,6 +208,7 @@ export function SuiteRunsTable({
         </div>
       ),
     },
+    ...(projectColumn ? [projectColumn] : []),
     { id: "passed", header: "Passed", align: "end", cell: (run) => <Tally value={run.counts.passed} /> },
     {
       id: "failed",

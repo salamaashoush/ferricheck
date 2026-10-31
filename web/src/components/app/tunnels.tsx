@@ -164,10 +164,7 @@ export function TunnelHeader({
           <>
             {!tunnel.ephemeral && (
               <Button asChild>
-                <Link
-                  to="/$org/$project/settings/tunnels/$tunnelId/agents/new"
-                  params={{ org, project, tunnelId: tunnel.id }}
-                >
+                <Link to="/$org/$project/tunnels/$tunnelId/agents/new" params={{ org, project, tunnelId: tunnel.id }}>
                   <Plus /> Add an agent
                 </Link>
               </Button>
@@ -205,7 +202,7 @@ export function TunnelMenu({ org, project, tunnel }: { org: string; project: str
       success: tunnel.ephemeral ? `${tunnel.name} closed` : `${tunnel.name} deleted`,
       invalidates: [keys.tunnels(org)],
       onSuccess: () => {
-        if (!tunnel.ephemeral) void navigate({ to: "/$org/$project/settings/tunnels", params: { org, project } });
+        if (!tunnel.ephemeral) void navigate({ to: "/$org/$project/tunnels", params: { org, project } });
       },
       inline: true,
     },
@@ -247,7 +244,7 @@ export function TunnelMenu({ org, project, tunnel }: { org: string; project: str
               </Button>
               <Button asChild>
                 <Link
-                  to="/$org/$project/settings/tunnels/$tunnelId/checks"
+                  to="/$org/$project/tunnels/$tunnelId/checks"
                   params={{ org, project, tunnelId: tunnel.id }}
                   onClick={() => setDeleting(false)}
                 >

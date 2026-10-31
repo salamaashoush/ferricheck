@@ -27,7 +27,6 @@ export const Route = createFileRoute("/_app/$org/$project/drafts/$draftId")({
     );
     return { crumb: draft.goal };
   },
-  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "AI draft"} · ferricheck` }] }),
   pendingComponent: () => <PageSkeleton template="detail" />,
   component: DraftDetail,
 });
@@ -96,7 +95,7 @@ function DraftDetail() {
     draft.attempts > 0 ? `Attempt ${draft.attempts} of 3` : undefined,
   ];
   return (
-    <Page>
+    <Page size="wide">
       <PageHeader
         lead={<StatusDot status={draft.status} className="size-2.5" />}
         title={draft.goal}

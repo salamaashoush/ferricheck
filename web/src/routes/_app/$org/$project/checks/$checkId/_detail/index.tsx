@@ -12,7 +12,7 @@ import { useRights } from "#/hooks/use-rights";
 export const Route = createFileRoute("/_app/$org/$project/checks/$checkId/_detail/")({
   validateSearch: z.object({ runs: z.enum(["all", "failures", "flaky"]).default("all") }),
   search: { middlewares: [stripSearchParams({ runs: "all" })] },
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Check") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches) }] }),
   pendingComponent: () => <PanelSkeleton />,
   component: RunsTab,
 });

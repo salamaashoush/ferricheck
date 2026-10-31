@@ -23,7 +23,7 @@ export const Route = createFileRoute("/_app/$org/$project/suites/$runId/_detail/
     filter: z.enum(FILTERS).optional(),
     test: z.string().optional(),
   }),
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Suite run") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches) }] }),
   pendingComponent: () => <PanelSkeleton />,
   component: TestsTab,
 });

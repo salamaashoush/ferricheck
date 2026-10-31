@@ -15,7 +15,7 @@ export const Route = createFileRoute("/_app/$org/$project/checks/$checkId/_detai
     // A heartbeat is pinged from outside; it runs nowhere, so the tab does not exist.
     if (check.kind === "heartbeat") throw notFound();
   },
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Check", "Locations") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Locations") }] }),
   pendingComponent: () => <PanelSkeleton />,
   component: LocationsTab,
 });

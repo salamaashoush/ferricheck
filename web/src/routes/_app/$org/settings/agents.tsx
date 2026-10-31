@@ -21,7 +21,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip
 export const Route = createFileRoute("/_app/$org/settings/agents")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(agentsQuery(params.org)),
   staticData: { crumb: "Connected agents" },
-  head: () => ({ meta: [{ title: "Connected agents · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Agents,
 });

@@ -245,7 +245,7 @@ function targetRoute(entry: AuditEntry): TargetRoute | undefined {
     case "alert_route":
       return { to: "/$org/settings/alerts", params: {} };
     case "location":
-      return { to: "/$org/settings/locations/$locationId", params: { locationId: id } };
+      return { to: "/$org/locations/$locationId", params: { locationId: id } };
     default:
       return undefined;
   }
@@ -261,7 +261,7 @@ function projectRoute(prefix: string, id: string): { to: string; params: Record<
     case "maintenance":
       return { to: "/$org/$project/maintenance/$windowId", params: { windowId: id } };
     case "alert_route":
-      return { to: "/$org/$project/settings/alerts", params: {} };
+      return { to: "/$org/$project/settings/alert-routes", params: {} };
     case "draft":
       return { to: "/$org/$project/drafts/$draftId", params: { draftId: id } };
     case "run":
@@ -273,7 +273,7 @@ function projectRoute(prefix: string, id: string): { to: string; params: Record<
     case "recording":
       return { to: "/$org/$project/sessions/$sessionId", params: { sessionId: id } };
     case "tunnel":
-      return { to: "/$org/$project/settings/tunnels/$tunnelId", params: { tunnelId: id } };
+      return { to: "/$org/$project/tunnels/$tunnelId", params: { tunnelId: id } };
     case "project":
       return { to: "/$org/$project/settings", params: {} };
     default:

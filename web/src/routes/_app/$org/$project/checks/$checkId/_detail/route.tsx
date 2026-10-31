@@ -115,7 +115,7 @@ function CheckDetail() {
   const days = ninetyDays(history.data?.series ?? []);
 
   return (
-    <Page>
+    <Page size="wide">
       <PageHeader
         lead={<StatusDot status={check.status} className="size-2.5" />}
         title={check.name}
@@ -136,7 +136,7 @@ function CheckDetail() {
           tunnel && (
             <Link
               key="tunnel"
-              to="/$org/$project/settings/tunnels/$tunnelId"
+              to="/$org/$project/tunnels/$tunnelId"
               params={{ org, project: tunnel.projectSlug, tunnelId: tunnel.id }}
               className="hover:text-foreground"
             >

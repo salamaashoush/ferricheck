@@ -28,7 +28,6 @@ type Kind = Schemas["BrowserFileKind"];
 export const Route = createFileRoute("/_app/$org/$project/settings/browser-files")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(browserFilesQuery(params.org, params.project)),
   staticData: { crumb: "Browser files" },
-  head: () => ({ meta: [{ title: "Browser files · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: BrowserFiles,
 });

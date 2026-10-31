@@ -3,15 +3,18 @@ import { cn } from "cn";
 import { Hydrated } from "#/components/app/hydrated";
 
 /**
- * The content container every app page renders into. `default` is the one
- * width for lists, dashboards and detail pages, so their titles share a left
- * edge; `narrow` is the centred column of settings and full-page forms.
- * There is no class name, so a route cannot invent a third.
+ * The content container every app page renders into. Every page starts at
+ * the same edge, 32px after the sidebar, so the H1 never moves between
+ * pages; the size only says how far the content may run: `wide` for lists,
+ * detail pages and reports, `default` for overviews, the Projects page,
+ * settings and full-page forms. There is no class name, so a route cannot
+ * invent a third.
  */
-export function Page({ children, size = "default" }: { children: ReactNode; size?: "default" | "narrow" }) {
+export function Page({ children, size = "default" }: { children: ReactNode; size?: "default" | "wide" }) {
   return (
     <div
-      className={cn("mx-auto w-full px-4 pt-8 pb-16 md:px-8", size === "default" ? "max-w-[1248px]" : "max-w-[944px]")}
+      data-page={size}
+      className={cn("w-full px-4 pt-8 pb-16 md:px-8", size === "wide" ? "max-w-[1664px]" : "max-w-[1248px]")}
     >
       {children}
     </div>
@@ -49,8 +52,10 @@ export function PageHeader({
       <Hydrated />
       <div className="min-w-0 flex-1 basis-80">
         <div className="flex flex-wrap items-start gap-x-2.5 gap-y-1">
-          <div className="flex min-w-0 items-start gap-2.5">
-            {lead && <span className="flex h-8 shrink-0 items-center">{lead}</span>}
+          {/* From `md` the lead hangs in the page's margin, so a detail page's
+              H1 starts at the same edge as every other page's. */}
+          <div className="relative flex min-w-0 items-start gap-2.5 md:gap-0">
+            {lead && <span className="flex h-8 shrink-0 items-center md:absolute md:right-full md:mr-2.5">{lead}</span>}
             <h1 className="min-w-0 type-title break-words">{title}</h1>
           </div>
           {badge && <span className="flex h-8 items-center">{badge}</span>}

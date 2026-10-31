@@ -13,7 +13,7 @@ export const Route = createFileRoute("/_app/$org/$project/runs/$runId/tests")({
     const tests = await context.queryClient.ensureQueryData(runTestsQuery(params.org, params.project, params.runId));
     if (tests.length === 0) throw notFound();
   },
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Run", "Tests") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Tests") }] }),
   pendingComponent: () => <PanelSkeleton />,
   component: TestsTab,
 });

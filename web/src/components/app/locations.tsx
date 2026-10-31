@@ -169,7 +169,7 @@ export function LocationHeader({ org, location, admin }: { org: string; location
         manage && (
           <>
             <Button asChild>
-              <Link to="/$org/settings/locations/$locationId/runners/new" params={params}>
+              <Link to="/$org/locations/$locationId/runners/new" params={params}>
                 <Plus /> Add a runner
               </Link>
             </Button>
@@ -248,7 +248,7 @@ export function LocationMenu({ org, location }: { org: string; location: Locatio
     {
       success: `${location.name} deleted`,
       invalidates: [[...keys.org(org), "locations"], keys.checks(org)],
-      onSuccess: () => void navigate({ to: "/$org/settings/locations", params: { org } }),
+      onSuccess: () => void navigate({ to: "/$org/locations", params: { org } }),
       inline: true,
     },
   );
@@ -787,7 +787,7 @@ export function NewLocationDialog({
       invalidates: [[...keys.org(org), "locations"]],
       onSuccess: (location) =>
         void navigate({
-          to: "/$org/settings/locations/$locationId/runners/new",
+          to: "/$org/locations/$locationId/runners/new",
           params: { org, locationId: location.id },
         }),
       inline: true,

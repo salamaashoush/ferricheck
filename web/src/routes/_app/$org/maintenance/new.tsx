@@ -9,7 +9,6 @@ import { localTimeZone } from "#/lib/time-zone";
 
 export const Route = createFileRoute("/_app/$org/maintenance/new")({
   staticData: { crumb: "Schedule a window" },
-  head: () => ({ meta: [{ title: "Schedule a window · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="form" />,
   component: NewWindow,
 });

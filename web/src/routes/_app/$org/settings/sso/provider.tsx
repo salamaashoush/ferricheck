@@ -26,7 +26,6 @@ export const Route = createFileRoute("/_app/$org/settings/sso/provider")({
     if (organization.can.includes("sso.manage")) await context.queryClient.ensureQueryData(ssoQuery(params.org));
   },
   staticData: { crumb: "Identity provider" },
-  head: () => ({ meta: [{ title: "Identity provider · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: IdentityProvider,
 });

@@ -9,7 +9,7 @@ export const Route = createFileRoute("/_app/$org/$project/runs/$runId/console")(
     const run = await context.queryClient.ensureQueryData(runQuery(params.org, params.project, params.runId));
     if (run.checkKind !== "browser") throw notFound();
   },
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Run", "Console") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Console") }] }),
   pendingComponent: () => <PanelSkeleton shape="panel" />,
   component: ConsoleTab,
 });

@@ -11,7 +11,6 @@ export const Route = createFileRoute("/_app/$org/$project/settings/ci/")({
       context.queryClient.ensureQueryData(environmentsQuery(params.org, params.project)),
       context.queryClient.ensureQueryData(trustPoliciesQuery(params.org, params.project)),
     ]),
-  head: () => ({ meta: [{ title: "CI · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Ci,
 });

@@ -21,7 +21,6 @@ export const Route = createFileRoute("/_app/$org/settings/data")({
       context.queryClient.ensureQueryData(orgQuery(params.org)),
     ]),
   staticData: { crumb: "Data" },
-  head: () => ({ meta: [{ title: "Data · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Data,
 });

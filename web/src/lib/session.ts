@@ -31,6 +31,12 @@ function lastPage(me: Schemas["Me"]): string | undefined {
   return me.organizations.some((o) => o.slug === org) ? href : undefined;
 }
 
+/** The organization a person had open last, or their first; none for someone in none. */
+export function lastOrganization(me: Schemas["Me"]): string | undefined {
+  const org = lastPage(me)?.split(/[/?#]/)[1];
+  return org ?? me.organizations[0]?.slug;
+}
+
 /** Where a signed-in person lands: back where they were headed, the last
  * page they had open, their first organization, or onboarding when they
  * have none. */

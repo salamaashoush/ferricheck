@@ -14,7 +14,7 @@ export const Route = createFileRoute("/_app/$org/$project/runs/$runId/recording"
     );
     if (!live) throw notFound();
   },
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Run", "Recording") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Recording") }] }),
   pendingComponent: () => <PanelSkeleton shape="panel" />,
   component: RecordingTab,
 });

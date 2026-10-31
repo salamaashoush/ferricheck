@@ -41,7 +41,6 @@ export const Route = createFileRoute("/_app/$org/$project/checks/new")({
         : null,
     ]),
   staticData: { crumb: "New check" },
-  head: () => ({ meta: [{ title: "New check · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="form" />,
   component: NewCheck,
 });

@@ -24,7 +24,6 @@ export const Route = createFileRoute("/_app/$org/$project/suites/$runId/visual")
     await context.queryClient.ensureQueryData(visualSettingsQuery(params.org, params.project));
     return { crumb: "Visual review", name: suiteRunName(run) };
   },
-  head: ({ loaderData }) => ({ meta: [{ title: `Visual review · ${loaderData?.name ?? "Suite run"} · ferricheck` }] }),
   pendingComponent: () => <PageSkeleton template="review" />,
   component: SuiteVisualReview,
 });

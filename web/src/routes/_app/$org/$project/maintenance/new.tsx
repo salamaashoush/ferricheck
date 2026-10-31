@@ -11,7 +11,6 @@ import { localTimeZone } from "#/lib/time-zone";
 export const Route = createFileRoute("/_app/$org/$project/maintenance/new")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(checksQuery(params.org, params.project)),
   staticData: { crumb: "Schedule a window" },
-  head: () => ({ meta: [{ title: "Schedule a window · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="form" />,
   component: NewWindow,
 });

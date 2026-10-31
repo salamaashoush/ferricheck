@@ -1,174 +1,118 @@
-import { Link } from "@tanstack/react-router";
-import type { LinkProps } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import {
   Activity,
-  ArrowLeft,
   BarChart3,
   Bell,
-  Braces,
   Bot,
-  Cable,
+  Braces,
   Database,
   FileJson,
   Fingerprint,
   KeyRound,
   Layers,
   Lock,
-  MapPin,
   Route as RouteIcon,
   ScrollText,
   Settings,
   ShieldCheck,
-  User,
   Users,
   Workflow,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import {
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-} from "#/components/ui/sidebar";
+import { cn } from "cn";
+import { useGateRights } from "#/hooks/use-rights";
+import { allowed, settingsGroups, settingsPath } from "#/lib/navigation";
+import type { SettingsItem, SettingsKind } from "#/lib/navigation";
 
-export type SettingsItem = { to: NonNullable<LinkProps["to"]>; label: string; icon: LucideIcon; exact?: boolean };
-export type SettingsGroup = { label: string; items: SettingsItem[] };
+const ICONS: Record<SettingsKind, Record<string, LucideIcon>> = {
+  organization: {
+    general: Settings,
+    members: Users,
+    usage: BarChart3,
+    audit: ScrollText,
+    alerts: Bell,
+    observability: Activity,
+    data: Database,
+    variables: Braces,
+    secrets: Lock,
+    "api-keys": KeyRound,
+    agents: Bot,
+    sso: Fingerprint,
+  },
+  project: {
+    general: Settings,
+    access: ShieldCheck,
+    audit: ScrollText,
+    environments: Layers,
+    variables: Braces,
+    "browser-files": FileJson,
+    ci: Workflow,
+    "alert-routes": RouteIcon,
+  },
+};
 
-export const ORG_SETTINGS: SettingsGroup[] = [
-  {
-    label: "Organization",
-    items: [
-      { to: "/$org/settings", label: "General", icon: Settings, exact: true },
-      { to: "/$org/settings/members", label: "Members", icon: Users },
-      { to: "/$org/settings/usage", label: "Usage and billing", icon: BarChart3 },
-      { to: "/$org/settings/audit", label: "Audit log", icon: ScrollText },
-    ],
-  },
-  {
-    label: "Monitoring",
-    items: [
-      { to: "/$org/settings/locations", label: "Locations", icon: MapPin },
-      { to: "/$org/settings/alerts", label: "Alerts", icon: Bell },
-      { to: "/$org/settings/observability", label: "Observability", icon: Activity },
-      { to: "/$org/settings/data", label: "Data", icon: Database },
-    ],
-  },
-  {
-    label: "Configuration",
-    items: [
-      { to: "/$org/settings/variables", label: "Shared variables", icon: Braces },
-      { to: "/$org/settings/secrets", label: "Shared secrets", icon: Lock },
-    ],
-  },
-  {
-    label: "Access",
-    items: [
-      { to: "/$org/settings/api-keys", label: "API keys", icon: KeyRound },
-      { to: "/$org/settings/agents", label: "Connected agents", icon: Bot },
-      { to: "/$org/settings/sso", label: "Single sign-on", icon: Fingerprint },
-    ],
-  },
-  { label: "You", items: [{ to: "/$org/account", label: "Account", icon: User }] },
-];
-
-export const PROJECT_SETTINGS: SettingsGroup[] = [
-  {
-    label: "Project",
-    items: [
-      { to: "/$org/$project/settings", label: "General", icon: Settings, exact: true },
-      { to: "/$org/$project/settings/access", label: "Access", icon: ShieldCheck },
-      { to: "/$org/$project/settings/audit", label: "Audit log", icon: ScrollText },
-    ],
-  },
-  {
-    label: "Configuration",
-    items: [
-      { to: "/$org/$project/settings/environments", label: "Environments", icon: Layers },
-      { to: "/$org/$project/settings/variables", label: "Variables and secrets", icon: Braces },
-      { to: "/$org/$project/settings/browser-files", label: "Browser files", icon: FileJson },
-    ],
-  },
-  {
-    label: "Connectivity",
-    items: [
-      { to: "/$org/$project/settings/locations", label: "Locations", icon: MapPin },
-      { to: "/$org/$project/settings/tunnels", label: "Tunnels", icon: Cable },
-      { to: "/$org/$project/settings/ci", label: "CI", icon: Workflow },
-    ],
-  },
-  { label: "Alerts", items: [{ to: "/$org/$project/settings/alerts", label: "Routes", icon: RouteIcon }] },
-];
-
-export type SettingsKind = "organization" | "project";
-
-/**
- * Which settings menu a path belongs to, where the sidebar shows it
- * instead of the navigation: the organization's (its settings and the
- * account) or a project's.
- */
-export function settingsOf(pathname: string, org: string): SettingsKind | undefined {
-  const [, first, second, third] = pathname.split("/");
-  if (first !== org) return undefined;
-  if (second === "settings" || second === "account") return "organization";
-  if (second && third === "settings") return "project";
-  return undefined;
+export function settingsIcon(kind: SettingsKind, key: string): LucideIcon {
+  return ICONS[kind][key] ?? Settings;
 }
 
-/** The sidebar's content inside settings: a way back titled Settings, then the menu's pages. */
-export function SettingsMenu({
-  kind,
-  org,
-  project,
-  back,
-}: {
-  kind: SettingsKind;
-  org: string;
-  project?: string;
-  back: string;
-}) {
-  const groups = kind === "project" ? PROJECT_SETTINGS : ORG_SETTINGS;
+/** The settings pages of `kind` the caller may read, in their groups. */
+export function useSettingsGroups(kind: SettingsKind, org: string, project?: string) {
+  const rights = useGateRights(org, project);
+  return settingsGroups(kind)
+    .map((group) => ({ ...group, items: group.items.filter((item) => allowed(item.gate, rights)) }))
+    .filter((group) => group.items.length > 0);
+}
+
+/** The settings item `pathname` is on: its own page or one below it. */
+function current(items: SettingsItem[], pathname: string, base: string) {
+  const rest = pathname.slice(base.length).replace(/^\/+/, "").split("/")[0] ?? "";
+  return items.find((item) => item.path === rest);
+}
+
+/**
+ * A settings page's own menu, in the content beside the settings column:
+ * headed with whose settings these are, grouped at `lg`, a row that
+ * scrolls sideways below it.
+ */
+export function SettingsMenu({ kind, org, project }: { kind: SettingsKind; org: string; project?: string }) {
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const groups = useSettingsGroups(kind, org, project);
+  const base = settingsPath({ path: "" }, org, project);
+  const active = current(
+    groups.flatMap((group) => group.items),
+    pathname,
+    base,
+  );
+  const title = kind === "project" ? "Project settings" : "Organization settings";
   return (
-    <>
-      <SidebarGroup className="pb-1">
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton asChild tooltip="Back from settings" className="h-9 font-medium">
-              <Link to={back}>
-                <ArrowLeft />
-                <span>
-                  <span className="sr-only">Back from </span>Settings
-                </span>
-              </Link>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarGroup>
-      {groups.map((group) => (
-        <SidebarGroup key={group.label} className="py-1">
-          <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {group.items.map((item) => (
-                <SidebarMenuItem key={item.to}>
-                  <SidebarMenuButton asChild tooltip={item.label} className="h-9">
-                    <Link
-                      to={item.to}
-                      params={{ org, project }}
-                      activeOptions={{ exact: item.exact }}
-                      activeProps={{ "data-active": true }}
-                    >
-                      <item.icon />
-                      <span>{item.label}</span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-      ))}
-    </>
+    <nav aria-label={title}>
+      <p className="mb-2 hidden type-label text-muted-foreground lg:block">{title}</p>
+      <div className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 lg:mx-0 lg:flex-col lg:gap-4 lg:overflow-visible lg:px-0">
+        {groups.map((group) => (
+          <div key={group.label} className="flex shrink-0 gap-1 lg:flex-col lg:gap-0.5">
+            <p className="hidden px-2 pb-1 type-label text-faint lg:block">{group.label}</p>
+            {group.items.map((item) => {
+              const Icon = settingsIcon(kind, item.key);
+              const on = item === active;
+              return (
+                <Link
+                  key={item.key}
+                  to={settingsPath(item, org, project)}
+                  aria-current={on ? "page" : undefined}
+                  activeOptions={{ exact: true }}
+                  className={cn(
+                    "flex h-8 shrink-0 items-center gap-2 rounded-md px-2 whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&_svg]:size-4 [&_svg]:shrink-0",
+                    on && "bg-accent font-medium text-foreground",
+                  )}
+                >
+                  <Icon aria-hidden />
+                  {item.label}
+                </Link>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </nav>
   );
 }

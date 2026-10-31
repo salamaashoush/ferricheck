@@ -4,6 +4,8 @@ import { useEffect, useRef } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import { Skeleton } from "#/components/ui/skeleton";
 import { TableSkeleton } from "#/components/app/skeletons";
+import { titleOf } from "#/lib/trail";
+import type { TrailMatch } from "#/lib/trail";
 
 export type DetailTab = {
   label: string;
@@ -158,13 +160,10 @@ export function PanelSkeleton({ shape = "table" }: { shape?: "table" | "panel" }
 }
 
 /**
- * The window title of a detail page's tab, "Locations · Checkout API · ferricheck",
- * or the name alone on the default tab. The name is the page's last crumb.
+ * The window title of a detail page's tab: the tab's name before the
+ * page's title, "Locations · Checkout API · Checks · Web · Acme", or the
+ * page's title alone on the default tab.
  */
-export function tabTitle(matches: { loaderData?: unknown }[], kind: string, tab?: string): string {
-  const name = matches
-    .map((match) => (match.loaderData as { crumb?: string } | undefined)?.crumb)
-    .filter(Boolean)
-    .at(-1);
-  return [tab, name ?? kind, "ferricheck"].filter(Boolean).join(" · ");
+export function tabTitle(matches: readonly TrailMatch[], tab?: string): string {
+  return [tab, titleOf(matches)].filter(Boolean).join(" · ");
 }

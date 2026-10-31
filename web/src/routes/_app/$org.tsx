@@ -1,17 +1,10 @@
-import { Outlet, createFileRoute, notFound, useLocation, useParams } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import type { CSSProperties } from "react";
+import { Outlet, createFileRoute, notFound, useParams } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { orgQuery, projectsQuery } from "#/api/queries";
-import { useLiveEvents } from "#/hooks/use-live-events";
-import { AppSidebar } from "#/components/app/app-sidebar";
-import { ArchivedBanner } from "#/components/app/project-lifecycle";
-import { settingsOf } from "#/components/app/settings-nav";
-import { ThemeSync } from "#/components/app/theme";
-import { TopBar } from "#/components/app/top-bar";
-import { SidebarInset, SidebarProvider } from "#/components/ui/sidebar";
+import { AppShell } from "#/components/app/shell";
 import { findProject } from "#/lib/projects";
-import { cookie, rememberPath } from "#/lib/session";
+import { cookie } from "#/lib/session";
+import { titleOf } from "#/lib/trail";
 
 export const Route = createFileRoute("/_app/$org")({
   beforeLoad: ({ context, params }) => {
@@ -28,22 +21,10 @@ export const Route = createFileRoute("/_app/$org")({
       context.queryClient.ensureQueryData(orgQuery(params.org)),
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
     ]),
+  // One title for every page below, from the same trail as the top bar.
+  head: ({ matches }) => ({ meta: [{ title: titleOf(matches) }] }),
   component: OrgLayout,
 });
-
-/**
- * The last page outside settings, where settings' Back returns to. Every
- * page is also remembered as where signing in again lands.
- */
-function useBackPath(org: string, user: string) {
-  const { pathname, href } = useLocation({ select: (l) => ({ pathname: l.pathname, href: l.href }) });
-  const [back, setBack] = useState(`/${org}`);
-  useEffect(() => {
-    rememberPath(user, href);
-    if (!settingsOf(pathname, org)) setBack(href);
-  }, [pathname, href, org, user]);
-  return settingsOf(new URL(back, "http://x").pathname, org) ? `/${org}` : back;
-}
 
 /** The project the page is in, by the path; organization pages are in none. */
 function useCurrentProject(org: string) {
@@ -55,26 +36,10 @@ function useCurrentProject(org: string) {
 function OrgLayout() {
   const { org } = Route.useParams();
   const { me, sidebarOpen } = Route.useRouteContext();
-  const live = useLiveEvents(org);
-  const back = useBackPath(org, me.user.id);
   const project = useCurrentProject(org);
   return (
-    <SidebarProvider defaultOpen={sidebarOpen} style={{ "--sidebar-width": "15rem" } as CSSProperties}>
-      <ThemeSync saved={me.user.preferences.theme} />
-      <a
-        href="#main"
-        className="sr-only z-(--z-toast) rounded-md bg-background px-3 py-2 focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:ring-2 focus:ring-ring"
-      >
-        Skip to content
-      </a>
-      <AppSidebar me={me} org={org} project={project} back={back} />
-      <SidebarInset className="min-w-0">
-        <TopBar org={org} project={project?.slug} live={live} />
-        {project?.archivedAt && <ArchivedBanner org={org} project={project} />}
-        <div id="main" tabIndex={-1} className="flex-1 outline-none">
-          <Outlet />
-        </div>
-      </SidebarInset>
-    </SidebarProvider>
+    <AppShell me={me} org={org} project={project} sidebarOpen={sidebarOpen}>
+      <Outlet />
+    </AppShell>
   );
 }

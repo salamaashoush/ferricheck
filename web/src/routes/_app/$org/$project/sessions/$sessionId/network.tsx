@@ -16,7 +16,7 @@ export const Route = createFileRoute("/_app/$org/$project/sessions/$sessionId/ne
     if (isOpen(session) || !session.replay) throw notFound();
     await context.queryClient.ensureQueryData(sessionNetworkQuery(params.org, params.project, params.sessionId));
   },
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Session", "Network") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Network") }] }),
   pendingComponent: () => <PanelSkeleton />,
   component: NetworkTab,
 });

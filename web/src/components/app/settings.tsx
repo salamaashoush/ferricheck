@@ -13,11 +13,11 @@ type Registry = { set: (id: string, dirty: boolean) => void };
 const DirtyCards = createContext<Registry | null>(null);
 
 /**
- * The settings column, and the one guard for every card in it: leaving a
- * settings page while any card holds an unsaved change asks first, once,
- * however many cards are dirty.
+ * The one guard for every SettingsCard inside it: leaving the page while
+ * any card holds an unsaved change asks first, once, however many cards
+ * are dirty.
  */
-export function SettingsShell({ children }: { children: ReactNode }) {
+export function CardGuard({ children }: { children: ReactNode }) {
   const dirty = useRef(new Set<string>());
   const registry = useMemo<Registry>(
     () => ({
@@ -30,12 +30,36 @@ export function SettingsShell({ children }: { children: ReactNode }) {
   );
   return (
     <DirtyCards.Provider value={registry}>
-      <Page size="narrow">{children}</Page>
+      {children}
       <LeaveGuard
         shouldBlock={() => dirty.current.size > 0}
         description="A setting on this page has changes that have not been saved."
       />
     </DirtyCards.Provider>
+  );
+}
+
+/**
+ * A settings page: the page's header at the start edge like every other
+ * H1, then the settings menu in a 200px column, sticky under the top bar,
+ * beside the 720px settings column. The page renders its header and cards
+ * as it always has; the grid takes the header across both columns and
+ * every card into the second. Below `lg` the menu is a row above the cards.
+ */
+export function SettingsLayout({ menu, children }: { menu: ReactNode; children: ReactNode }) {
+  return (
+    <CardGuard>
+      <Page>
+        <div className="grid grid-cols-1 lg:grid-cols-[200px_minmax(0,720px)] lg:gap-x-12">
+          <div className="row-start-2 mb-6 min-w-0 lg:col-start-1 lg:mb-0 lg:[grid-row:2/span_100]">
+            <div className="lg:sticky lg:top-20">{menu}</div>
+          </div>
+          <div className="contents [&>*:not(header)]:min-w-0 [&>header]:row-start-1 lg:[&>*:not(header)]:col-start-2 lg:[&>header]:col-span-2">
+            {children}
+          </div>
+        </div>
+      </Page>
+    </CardGuard>
   );
 }
 
@@ -181,7 +205,11 @@ export function SettingsCard({
     </>
   );
 
-  const frame = cn("mt-6 overflow-clip rounded-lg border bg-card first:mt-0", tone === "danger" && "border-bad/40");
+  // Drawn for the 720px settings column, and kept to it on wider pages.
+  const frame = cn(
+    "mt-6 max-w-[720px] overflow-clip rounded-lg border bg-card first:mt-0",
+    tone === "danger" && "border-bad/40",
+  );
 
   if (!save) {
     return (

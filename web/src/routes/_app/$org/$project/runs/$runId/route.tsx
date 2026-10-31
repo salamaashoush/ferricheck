@@ -94,7 +94,7 @@ function RunDetail() {
   const parts = runParts(run, context);
 
   return (
-    <Page>
+    <Page size="wide">
       <PageHeader
         lead={<StatusDot status={shown} className="size-2.5" />}
         title={run.checkName}
@@ -463,7 +463,7 @@ function TunnelName({ org, project, tunnel }: { org: string; project: string; tu
   if (!tunnel.id) return <span className="font-mono type-meta">{tunnel.name}</span>;
   return (
     <Link
-      to="/$org/$project/settings/tunnels/$tunnelId"
+      to="/$org/$project/tunnels/$tunnelId"
       params={{ org, project, tunnelId: tunnel.id }}
       className="font-mono type-meta text-link hover:underline"
     >

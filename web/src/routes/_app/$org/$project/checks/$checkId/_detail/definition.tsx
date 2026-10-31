@@ -12,7 +12,7 @@ import { Button } from "#/components/ui/button";
 import { interval, ms } from "#/lib/format";
 
 export const Route = createFileRoute("/_app/$org/$project/checks/$checkId/_detail/definition")({
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Check", "Definition") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Definition") }] }),
   pendingComponent: () => <PanelSkeleton shape="panel" />,
   component: DefinitionTab,
 });

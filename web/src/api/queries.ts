@@ -237,15 +237,21 @@ export const runnerConnectionsQuery = (org: string, location: string, id: string
       ),
   });
 
-export const tunnelsQuery = (org: string, project: string, closed = false) =>
+export const tunnelsQuery = (org: string, project: string | null, closed = false, projects: readonly string[] = []) =>
   queryOptions({
-    queryKey: [...keys.tunnels(org), "list", project, closed],
+    queryKey: [...keys.tunnels(org), "list", project ?? "all", closed, projects],
     queryFn: () =>
-      load(
-        api.GET("/api/v1/orgs/{org}/projects/{project}/tunnels", {
-          params: { path: { org, project }, query: { closed } },
-        }),
-      ),
+      project
+        ? load(
+            api.GET("/api/v1/orgs/{org}/projects/{project}/tunnels", {
+              params: { path: { org, project }, query: { closed } },
+            }),
+          )
+        : load(
+            api.GET("/api/v1/orgs/{org}/tunnels", {
+              params: { path: { org }, query: { closed, project: [...projects] } },
+            }),
+          ),
   });
 
 export const tunnelQuery = (org: string, project: string, id: string) =>
@@ -333,35 +339,26 @@ export const runTrafficQuery = (org: string, project: string, id: string) =>
     staleTime: 30_000,
   });
 
-export const checksQuery = (org: string, project: string) =>
+/** A project's checks, or with `project` null every project's the caller reaches, narrowed to the `projects` facet. */
+export const checksQuery = (org: string, project: string | null, projects: readonly string[] = []) =>
   queryOptions({
-    queryKey: [...keys.checks(org), "list", project],
+    queryKey: [...keys.checks(org), "list", project ?? "all", projects],
     queryFn: () =>
-      load(
-        api.GET("/api/v1/orgs/{org}/projects/{project}/checks", {
-          params: { path: { org, project } },
-        }),
-      ),
+      project
+        ? load(
+            api.GET("/api/v1/orgs/{org}/projects/{project}/checks", {
+              params: { path: { org, project } },
+            }),
+          )
+        : load(
+            api.GET("/api/v1/orgs/{org}/checks", {
+              params: { path: { org }, query: { project: [...projects] } },
+            }),
+          ),
   });
 
 /** Every check of every project the caller reaches, for the organization's pages that name checks. */
-export const reachableChecksQuery = (org: string) =>
-  queryOptions({
-    queryKey: [...keys.checks(org), "every-project"],
-    queryFn: async () => {
-      const projects = await load(api.GET("/api/v1/orgs/{org}/projects", { params: { path: { org } } }));
-      const lists = await Promise.all(
-        projects.map((project) =>
-          load(
-            api.GET("/api/v1/orgs/{org}/projects/{project}/checks", {
-              params: { path: { org, project: project.slug } },
-            }),
-          ),
-        ),
-      );
-      return lists.flat();
-    },
-  });
+export const reachableChecksQuery = (org: string) => checksQuery(org, null);
 
 export const checkQuery = (org: string, project: string, id: string) =>
   queryOptions({
@@ -433,18 +430,28 @@ export const checkRunsQuery = (org: string, project: string, id: string, filter:
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
-export const projectRunsQuery = (org: string, project: string, filter: RunFilter = "all") =>
+export const projectRunsQuery = (
+  org: string,
+  project: string | null,
+  filter: RunFilter = "all",
+  projects: readonly string[] = [],
+) =>
   infiniteQueryOptions({
-    queryKey: [...keys.runs(org), "list", project, filter],
-    queryFn: ({ pageParam }) =>
-      load(
-        api.GET("/api/v1/orgs/{org}/projects/{project}/runs", {
-          params: {
-            path: { org, project },
-            query: { before: pageParam, limit: 50, ...runFilterQuery(filter) },
-          },
-        }),
-      ),
+    queryKey: [...keys.runs(org), "list", project ?? "all", filter, projects],
+    queryFn: ({ pageParam }) => {
+      const query = { before: pageParam, limit: 50, ...runFilterQuery(filter) };
+      return project
+        ? load(
+            api.GET("/api/v1/orgs/{org}/projects/{project}/runs", {
+              params: { path: { org, project }, query },
+            }),
+          )
+        : load(
+            api.GET("/api/v1/orgs/{org}/runs", {
+              params: { path: { org }, query: { ...query, project: [...projects] } },
+            }),
+          );
+    },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
@@ -683,9 +690,10 @@ export const deliveriesQuery = (org: string, channel?: string) =>
   });
 
 /** The organization's own windows, or with `project` that project's and the organization's after them. */
-export const maintenanceQuery = (org: string, project: string | null) =>
+/** A project's windows then the organization's, or with `project` null the organization's then every reached project's. */
+export const maintenanceQuery = (org: string, project: string | null, projects: readonly string[] = []) =>
   queryOptions({
-    queryKey: [...keys.org(org), "maintenance", "list", project ?? "org"],
+    queryKey: [...keys.org(org), "maintenance", "list", project ?? "org", projects],
     queryFn: () =>
       project
         ? load(
@@ -695,7 +703,7 @@ export const maintenanceQuery = (org: string, project: string | null) =>
           )
         : load(
             api.GET("/api/v1/orgs/{org}/maintenance", {
-              params: { path: { org } },
+              params: { path: { org }, query: { project: [...projects] } },
             }),
           ),
   });
@@ -901,13 +909,14 @@ export const trustPoliciesQuery = (org: string, project: string) =>
       ),
   });
 
-export const statusPagesQuery = (org: string) =>
+/** The status pages the caller sees, or only those showing a check of `projects`. */
+export const statusPagesQuery = (org: string, projects: readonly string[] = []) =>
   queryOptions({
-    queryKey: [...keys.org(org), "status-pages"],
+    queryKey: [...keys.org(org), "status-pages", "list", projects],
     queryFn: () =>
       load(
         api.GET("/api/v1/orgs/{org}/status-pages", {
-          params: { path: { org } },
+          params: { path: { org }, query: { project: [...projects] } },
         }),
       ),
   });
@@ -934,18 +943,23 @@ export const noticesQuery = (org: string, page: string) =>
       ),
   });
 
-export const draftsQuery = (org: string, project: string) =>
+export const draftsQuery = (org: string, project: string | null, projects: readonly string[] = []) =>
   infiniteQueryOptions({
-    queryKey: [...keys.drafts(org), "list", project],
-    queryFn: ({ pageParam }) =>
-      load(
-        api.GET("/api/v1/orgs/{org}/projects/{project}/drafts", {
-          params: {
-            path: { org, project },
-            query: { before: pageParam, limit: 50 },
-          },
-        }),
-      ),
+    queryKey: [...keys.drafts(org), "list", project ?? "all", projects],
+    queryFn: ({ pageParam }) => {
+      const query = { before: pageParam, limit: 50 };
+      return project
+        ? load(
+            api.GET("/api/v1/orgs/{org}/projects/{project}/drafts", {
+              params: { path: { org, project }, query },
+            }),
+          )
+        : load(
+            api.GET("/api/v1/orgs/{org}/drafts", {
+              params: { path: { org }, query: { ...query, project: [...projects] } },
+            }),
+          );
+    },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
@@ -971,27 +985,37 @@ export type SessionFilter = {
   label?: string[];
 };
 
-export const browserSessionsQuery = (org: string, project: string, filter: SessionFilter = {}) =>
+export const browserSessionsQuery = (
+  org: string,
+  project: string | null,
+  filter: SessionFilter = {},
+  projects: readonly string[] = [],
+) =>
   infiniteQueryOptions({
-    queryKey: [...keys.sessions(org), "list", project, filter],
-    queryFn: ({ pageParam }) =>
-      load(
-        api.GET("/api/v1/orgs/{org}/projects/{project}/sessions", {
-          params: {
-            path: { org, project },
-            query: {
-              before: pageParam,
-              limit: 50,
-              status: filter.status,
-              kind: filter.kind ? [filter.kind] : undefined,
-              recorder: filter.recorder,
-              location: filter.location,
-              startedBy: filter.startedBy,
-              label: filter.label,
-            },
-          },
-        }),
-      ),
+    queryKey: [...keys.sessions(org), "list", project ?? "all", filter, projects],
+    queryFn: ({ pageParam }) => {
+      const query = {
+        before: pageParam,
+        limit: 50,
+        status: filter.status,
+        kind: filter.kind ? [filter.kind] : undefined,
+        recorder: filter.recorder,
+        location: filter.location,
+        startedBy: filter.startedBy,
+        label: filter.label,
+      };
+      return project
+        ? load(
+            api.GET("/api/v1/orgs/{org}/projects/{project}/sessions", {
+              params: { path: { org, project }, query },
+            }),
+          )
+        : load(
+            api.GET("/api/v1/orgs/{org}/sessions", {
+              params: { path: { org }, query: { ...query, project: [...projects] } },
+            }),
+          );
+    },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
@@ -1054,18 +1078,28 @@ export const sessionTimelineQuery = (org: string, project: string, id: string) =
 
 export type SuiteRunFilter = { branch?: string; status?: string };
 
-export const suiteRunsQuery = (org: string, project: string, filter: SuiteRunFilter) =>
+export const suiteRunsQuery = (
+  org: string,
+  project: string | null,
+  filter: SuiteRunFilter,
+  projects: readonly string[] = [],
+) =>
   infiniteQueryOptions({
-    queryKey: [...keys.suites(org), "list", project, filter],
-    queryFn: ({ pageParam }) =>
-      load(
-        api.GET("/api/v1/orgs/{org}/projects/{project}/suite-runs", {
-          params: {
-            path: { org, project },
-            query: { before: pageParam, limit: 50, ...filter },
-          },
-        }),
-      ),
+    queryKey: [...keys.suites(org), "list", project ?? "all", filter, projects],
+    queryFn: ({ pageParam }) => {
+      const query = { before: pageParam, limit: 50, ...filter };
+      return project
+        ? load(
+            api.GET("/api/v1/orgs/{org}/projects/{project}/suite-runs", {
+              params: { path: { org, project }, query },
+            }),
+          )
+        : load(
+            api.GET("/api/v1/orgs/{org}/suite-runs", {
+              params: { path: { org }, query: { ...query, project: [...projects] } },
+            }),
+          );
+    },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });

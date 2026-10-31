@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
-import { initials } from "#/components/app/app-sidebar";
+import { initials } from "#/components/app/nav";
 import { Badge } from "#/components/ui/badge";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -33,7 +33,6 @@ export const Route = createFileRoute("/_app/$org/settings/members")({
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
     ]),
   staticData: { crumb: "Members" },
-  head: () => ({ meta: [{ title: "Members · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Members,
 });

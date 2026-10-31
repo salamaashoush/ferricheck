@@ -17,7 +17,6 @@ export const Route = createFileRoute("/_app/$org/admin")({
     if (!context.me.user.isStaff) throw notFound();
   },
   staticData: { crumb: "Admin" },
-  head: () => ({ meta: [{ title: "Admin · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="list" />,
   component: Admin,
 });
@@ -32,7 +31,7 @@ function Admin() {
     { success: "Plan changed", invalidates: [KEY] },
   );
   return (
-    <Page>
+    <Page size="wide">
       <PageHeader title="Admin" description="Every organization on this install. Staff only." />
       <DataTable
         label="Organizations"

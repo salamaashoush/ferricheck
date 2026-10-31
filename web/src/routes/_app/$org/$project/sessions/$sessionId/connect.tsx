@@ -25,7 +25,7 @@ export const Route = createFileRoute("/_app/$org/$project/sessions/$sessionId/co
     );
     if (session.kind === "ferridriver" || !isOpen(session)) throw notFound();
   },
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Session", "Connect") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Connect") }] }),
   pendingComponent: () => <PanelSkeleton shape="panel" />,
   component: ConnectTab,
 });

@@ -13,7 +13,7 @@ export const Route = createFileRoute("/_app/$org/$project/runs/$runId/network")(
     );
     if (!network?.entries?.length) throw notFound();
   },
-  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Run", "Network") }] }),
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Network") }] }),
   pendingComponent: () => <PanelSkeleton />,
   component: NetworkTab,
 });

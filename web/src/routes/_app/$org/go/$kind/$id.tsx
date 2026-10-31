@@ -14,7 +14,7 @@ const PAGES: Record<Kind, (id: string) => string> = {
   session: (id) => `sessions/${id}`,
   recording: (id) => `sessions/${id}`,
   draft: (id) => `drafts/${id}`,
-  tunnel: (id) => `settings/tunnels/${id}`,
+  tunnel: (id) => `tunnels/${id}`,
 };
 
 const kind = (value: string): value is Kind => Object.hasOwn(PAGES, value);

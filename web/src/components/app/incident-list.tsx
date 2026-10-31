@@ -345,9 +345,9 @@ export function IncidentList({
   };
   const reach = projects.length === 1 ? "the project you reach" : `the ${projects.length} projects you reach`;
   return (
-    <Page>
+    <Page size="wide">
       <PageHeader
-        title={project ? "Incidents" : "All incidents"}
+        title="Incidents"
         description={
           project
             ? "Opened when a check crosses its failure threshold, or by hand; resolved when it recovers."

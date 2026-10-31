@@ -16,7 +16,7 @@ export const Route = createFileRoute("/_app/$org/$project")({
       const rest = location.href.slice(`/${params.org}/${params.project}`.length);
       throw redirect({ href: `/${params.org}/${project.slug}${rest}`, replace: true });
     }
-    return { crumb: project.name };
+    return { projectName: project.name };
   },
   component: ProjectLayout,
 });

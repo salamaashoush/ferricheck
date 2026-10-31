@@ -603,7 +603,7 @@ export function CheckForm({
                           <>
                             The project has no tunnels yet; add one under{" "}
                             <Link
-                              to="/$org/$project/settings/tunnels"
+                              to="/$org/$project/tunnels"
                               params={{ org, project }}
                               className="text-link hover:underline"
                             >

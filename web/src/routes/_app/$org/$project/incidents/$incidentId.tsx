@@ -46,7 +46,6 @@ export const Route = createFileRoute("/_app/$org/$project/incidents/$incidentId"
     ]);
     return { crumb: incident.title };
   },
-  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "Incident"} · ferricheck` }] }),
   pendingComponent: () => <PageSkeleton template="detail" />,
   component: IncidentDetail,
 });
@@ -179,7 +178,7 @@ function IncidentDetail() {
   );
 
   return (
-    <Page>
+    <Page size="wide">
       <PageHeader
         lead={<StatusDot status={incident.status} className="size-2.5" />}
         title={incident.title}

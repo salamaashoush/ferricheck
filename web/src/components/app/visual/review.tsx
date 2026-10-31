@@ -326,7 +326,7 @@ export function VisualReview({
 
   if (!data) {
     return (
-      <Page>
+      <Page size="wide">
         <PageHeader title={title} meta={meta} />
         <InlineAlert tone="bad" title="Couldn't load the screenshots">
           {query.error && errorMessage(query.error)}
@@ -336,7 +336,7 @@ export function VisualReview({
   }
 
   return (
-    <Page>
+    <Page size="wide">
       <PageHeader
         lead={data.summary.total > 0 ? <StatusDot tone={leadTone(data)} className="size-2.5" /> : undefined}
         title={title}

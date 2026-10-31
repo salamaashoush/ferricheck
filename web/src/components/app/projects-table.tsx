@@ -2,13 +2,19 @@ import { Link } from "@tanstack/react-router";
 import type { Schemas } from "#/api/client";
 import { DataTable, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
-import { PROJECT_STATUS_ORDER, StatusBadge } from "#/components/app/status";
+import { PROJECT_STATUS_ORDER, StatusBadge, StatusDot, statusLabel } from "#/components/app/status";
+import { Timestamp } from "#/components/app/time";
+import { cn } from "cn";
 import { Badge } from "#/components/ui/badge";
 import { count } from "#/lib/format";
 
 type Project = Schemas["Project"];
 
-const ROLE: Record<Schemas["ProjectRole"], string> = { admin: "Admin", member: "Member", viewer: "Viewer" };
+export const ROLE_LABEL: Record<Schemas["ProjectRole"], string> = {
+  admin: "Admin",
+  member: "Member",
+  viewer: "Viewer",
+};
 
 /** Worst status first, then by name, so the projects that need a look lead. */
 export function sortProjects(projects: Project[]): Project[] {
@@ -22,13 +28,26 @@ function plural(n: number, word: string) {
   return `${count(n)} ${word}${n === 1 ? "" : "s"}`;
 }
 
-/** What the project's suites said last on its default branch. */
-function suiteHealth(project: Project) {
-  const { suites, failingSuites } = project.counts;
-  if (suites === 0) return <span className="text-faint">None</span>;
-  if (failingSuites > 0)
-    return <span className="text-bad-foreground">{`${count(failingSuites)} of ${count(suites)} failing`}</span>;
-  return <span className="text-muted-foreground">{suites === 1 ? "Passing" : `All ${count(suites)} passing`}</span>;
+/** Checks passing now out of every check the project has. */
+export function checksPassing(project: Project) {
+  const { checks, failingChecks, degradedChecks, pausedChecks } = project.counts;
+  return { passing: Math.max(0, checks - failingChecks - degradedChecks - pausedChecks), total: checks };
+}
+
+/** The project's newest suite run: its status and when. */
+export function LastSuiteRun({ project }: { project: Project }) {
+  const run = project.lastSuiteRun;
+  if (!run) return <span className="text-faint">No suite run</span>;
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
+      <StatusDot status={run.status} />
+      <span className="truncate">
+        {statusLabel(run.status)}
+        {run.branch && <span className="font-mono type-meta"> {run.branch}</span>}
+      </span>
+      <Timestamp iso={run.createdAt} className="shrink-0 text-faint" />
+    </span>
+  );
 }
 
 export function projectColumns(org: string, { role = true }: { role?: boolean } = {}): Column<Project>[] {
@@ -59,22 +78,17 @@ export function projectColumns(org: string, { role = true }: { role?: boolean } 
     },
     {
       id: "checks",
-      header: "Checks",
+      header: "Checks passing",
       align: "end",
-      width: "w-24",
-      cell: (p) => <span className="tabular-nums">{count(p.counts.checks)}</span>,
-    },
-    {
-      id: "failing",
-      header: "Failing",
-      align: "end",
-      width: "w-24",
-      cell: (p) =>
-        p.counts.failingChecks > 0 ? (
-          <span className="text-bad-foreground tabular-nums">{count(p.counts.failingChecks)}</span>
-        ) : (
-          <span className="text-faint tabular-nums">0</span>
-        ),
+      width: "w-36",
+      cell: (p) => {
+        const { passing, total } = checksPassing(p);
+        return (
+          <span className={cn("tabular-nums", passing < total ? "text-foreground" : "text-muted-foreground")}>
+            {count(passing)} of {count(total)}
+          </span>
+        );
+      },
     },
     {
       id: "incidents",
@@ -91,10 +105,10 @@ export function projectColumns(org: string, { role = true }: { role?: boolean } 
     },
     {
       id: "suites",
-      header: "Suites",
+      header: "Latest suite run",
       hideBelow: "md",
-      width: "w-36",
-      cell: suiteHealth,
+      width: "w-64 max-w-64",
+      cell: (p) => <LastSuiteRun project={p} />,
     },
     ...(role
       ? [
@@ -103,7 +117,7 @@ export function projectColumns(org: string, { role = true }: { role?: boolean } 
             header: "Your role",
             hideBelow: "lg" as const,
             width: "w-28",
-            cell: (p: Project) => <span className="text-muted-foreground">{ROLE[p.role]}</span>,
+            cell: (p: Project) => <span className="text-muted-foreground">{ROLE_LABEL[p.role]}</span>,
           },
         ]
       : []),

@@ -20,7 +20,7 @@ export const Route = createFileRoute("/_app/$org/$project/runs/$runId/$part")({
       throw notFound();
   },
   head: ({ matches, params }) => ({
-    meta: [{ title: tabTitle(matches, "Run", PART_LABEL[params.part as Part] ?? params.part) }],
+    meta: [{ title: tabTitle(matches, PART_LABEL[params.part as Part] ?? params.part) }],
   }),
   pendingComponent: () => <PanelSkeleton shape="panel" />,
   component: PartTab,

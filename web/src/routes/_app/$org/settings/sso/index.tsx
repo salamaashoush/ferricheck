@@ -37,7 +37,6 @@ export const Route = createFileRoute("/_app/$org/settings/sso/")({
       context.queryClient.ensureQueryData(scimTokensQuery(params.org)),
     ]);
   },
-  head: () => ({ meta: [{ title: "Single sign-on · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: SingleSignOn,
 });

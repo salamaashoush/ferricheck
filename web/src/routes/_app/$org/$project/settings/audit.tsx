@@ -11,7 +11,6 @@ import { PageSkeleton } from "#/components/app/skeletons";
 export const Route = createFileRoute("/_app/$org/$project/settings/audit")({
   validateSearch: auditSearch,
   staticData: { crumb: "Audit log" },
-  head: () => ({ meta: [{ title: "Audit log · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Audit,
 });

@@ -23,8 +23,7 @@ export const Route = createFileRoute("/_app/$org/settings/usage")({
       context.queryClient.ensureQueryData(usageQuery(params.org)),
       context.queryClient.ensureQueryData(meteredUsageQuery(params.org)),
     ]),
-  staticData: { crumb: "Usage" },
-  head: () => ({ meta: [{ title: "Usage · ferricheck" }] }),
+  staticData: { crumb: "Usage and billing" },
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Usage,
 });
@@ -195,7 +194,7 @@ function Usage() {
   const total = usage.days.reduce((sum, day) => sum + day.apiRuns + day.browserRuns, 0);
   return (
     <>
-      <PageHeader title="Usage" meta={[`${statusLabel(usage.plan)} plan`]} />
+      <PageHeader title="Usage and billing" meta={[`${statusLabel(usage.plan)} plan`]} />
       <Billing org={org} usage={usage} />
       <SettingsCard
         title="Limits"

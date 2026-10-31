@@ -19,7 +19,6 @@ export const Route = createFileRoute("/_app/$org/$project/maintenance/$windowId"
     ]);
     return { crumb: window.name };
   },
-  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "Maintenance window"} · ferricheck` }] }),
   pendingComponent: () => <PageSkeleton template="form" />,
   component: WindowEditor,
 });
@@ -47,7 +46,7 @@ function WindowEditor() {
     },
   );
   return (
-    <Page size="narrow">
+    <Page>
       <PageHeader
         title={window.name}
         meta={[<WindowStatus key="status" window={window} />, describeWhen(window)]}

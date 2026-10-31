@@ -1,215 +1,234 @@
-import { Link, useMatches, useNavigate } from "@tanstack/react-router";
+import { useLinkProps, useLocation, useMatches, useNavigate } from "@tanstack/react-router";
+import { useSuspenseQuery } from "@tanstack/react-query";
 import {
+  Cable,
   CalendarClock,
+  Check,
   ChevronDown,
+  ChevronsUpDown,
   CircleAlert,
+  FolderKanban,
   FolderPlus,
   KeyRound,
   ListChecks,
+  MapPin,
   Megaphone,
+  MonitorPlay,
   Plus,
   Sparkles,
   UserPlus,
   Video,
 } from "lucide-react";
-import { Fragment } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { cn } from "cn";
+import type { Schemas } from "#/api/client";
+import { orgQuery, projectsQuery } from "#/api/queries";
+import { recentProjects } from "#/components/app/nav";
+import { NewProjectDialog } from "#/components/app/new-project";
+import { useProjectsWhere } from "#/components/app/scope";
+import { StatusDot, projectTone, statusLabel } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+} from "#/components/ui/command";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
-import { Separator } from "#/components/ui/separator";
+import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover";
 import { SidebarTrigger } from "#/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { useRights } from "#/hooks/use-rights";
+import type { ProjectAction } from "#/hooks/use-rights";
+import { switchedPath } from "#/lib/navigation";
+import { trailOf } from "#/lib/trail";
+import type { Crumb } from "#/lib/trail";
 
 /**
- * Breadcrumbs come from the matched routes: a section route names itself in
- * `staticData.crumb`, and a detail route returns `{ crumb }` from its loader,
- * so the trail renders on the server with the object's real name.
+ * The project switcher, at the start of the top bar: "All projects" at
+ * organization level, the project with its status inside one. Its search
+ * is focused on open; selecting a project keeps the section the page is in
+ * (`switchedPath`), and All projects goes to that section across projects.
  */
-function useCrumbs() {
-  return useMatches({
-    select: (matches) =>
-      matches.flatMap((match) => {
-        const crumb =
-          (match.loaderData as { crumb?: string } | undefined)?.crumb ?? match.staticData.crumb ?? undefined;
-        return crumb ? [{ label: crumb, to: match.pathname, id: match.id }] : [];
-      }),
-  });
-}
-
-/**
- * One menu for making anything: pages for long forms, a list page's dialog
- * for short ones. It offers only what the caller may make, and shows not at
- * all when that is nothing.
- */
-function CreateMenu({ org, project }: { org: string; project?: string }) {
+function ProjectSwitcher({ org, project }: { org: string; project?: Schemas["Project"] }) {
   const navigate = useNavigate();
-  const can = useRights(org);
-  const checks = project !== undefined && can.project(project, "checks.edit");
-  const incidents = project !== undefined && can.project(project, "incidents.respond");
-  const monitoring = checks || incidents;
-  const communicate = can.org("status_pages.edit") || can.org("alerts.edit");
-  const organization = can.org("projects.create") || can.org("members.manage") || can.org("keys.manage");
-  if (!monitoring && !communicate && !organization) return null;
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [creating, setCreating] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
+  // Reopened while it is still animating closed, the popover keeps its focus
+  // scope and does not focus on open again; the search takes focus here.
+  useEffect(() => {
+    if (open) requestAnimationFrame(() => search.current?.focus());
+  }, [open]);
+  const name = project?.name ?? "All projects";
+  const needle = query.trim().toLowerCase();
+  const recent = recentProjects(projects);
+  const shown = needle
+    ? projects.filter((p) => p.name.toLowerCase().includes(needle) || p.slug.includes(needle))
+    : projects.filter((p) => !p.archivedAt);
+  const go = (to: string | null) => {
+    setOpen(false);
+    void navigate({ to: switchedPath(pathname, org, project?.slug, to) });
+  };
+  const row = (p: Schemas["Project"], group: string) => (
+    <CommandItem key={`${group}:${p.id}`} value={`${group}:${p.slug}`} onSelect={() => go(p.slug)} className="gap-2.5">
+      <StatusDot tone={projectTone(p.status)} />
+      <span className="flex-1 truncate">
+        {p.name}
+        <span className="sr-only">, {statusLabel(p.status)}</span>
+      </span>
+      {p.archivedAt && <span className="type-meta text-faint">Archived</span>}
+      {p.slug === project?.slug && <Check aria-label="Current" className="text-muted-foreground" />}
+    </CommandItem>
+  );
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button size="sm">
-          <Plus />
-          <span className="hidden sm:inline">Create</span>
-          <ChevronDown className="-mr-0.5 hidden sm:block" />
-          <span className="sr-only sm:hidden">Create</span>
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-56">
-        {monitoring && (
-          <>
-            <DropdownMenuLabel className="type-label text-faint">Monitoring</DropdownMenuLabel>
-            {checks && (
-              <DropdownMenuItem
-                onSelect={() => navigate({ to: "/$org/$project/checks/new", params: { org, project } })}
-              >
-                <ListChecks />
-                Check
-              </DropdownMenuItem>
+    <>
+      <Popover
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (!next) setQuery("");
+        }}
+      >
+        <PopoverTrigger asChild>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-8 max-w-56 min-w-0 shrink gap-2 px-2 font-medium"
+            aria-label={`${name}, switch project`}
+          >
+            {project ? (
+              <StatusDot tone={projectTone(project.status)} />
+            ) : (
+              <FolderKanban aria-hidden className="text-muted-foreground" />
             )}
-            {incidents && (
-              <DropdownMenuItem
-                onSelect={() =>
-                  navigate({ to: "/$org/$project/incidents", params: { org, project }, search: { create: true } })
-                }
-              >
-                <CircleAlert />
-                Incident…
-              </DropdownMenuItem>
-            )}
-            {checks && (
+            <span className="truncate">{name}</span>
+            <ChevronsUpDown aria-hidden className="text-faint" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="start"
+          className="w-72 p-0"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            search.current?.focus();
+          }}
+        >
+          <Command shouldFilter={false} label="Switch project">
+            <CommandInput ref={search} placeholder="Find project…" value={query} onValueChange={setQuery} />
+            <CommandList className="max-h-80">
+              <CommandEmpty>No project matches.</CommandEmpty>
+              {!needle && (
+                <CommandGroup>
+                  <CommandItem value="all-projects" onSelect={() => go(null)} className="gap-2.5">
+                    <FolderKanban className="text-muted-foreground" />
+                    <span className="flex-1">All projects</span>
+                    {!project && <Check aria-label="Current" className="text-muted-foreground" />}
+                  </CommandItem>
+                </CommandGroup>
+              )}
+              {!needle && recent.length > 0 && (
+                <CommandGroup heading="Recent">{recent.map((p) => row(p, "recent"))}</CommandGroup>
+              )}
+              {shown.length > 0 && (
+                <CommandGroup heading={needle ? "Matching projects" : "Projects"}>
+                  {shown.map((p) => row(p, "project"))}
+                </CommandGroup>
+              )}
+            </CommandList>
+            {organization.can.includes("projects.create") && (
               <>
-                <DropdownMenuItem
-                  onSelect={() =>
-                    navigate({ to: "/$org/$project/drafts", params: { org, project }, search: { create: true } })
-                  }
-                >
-                  <Sparkles />
-                  AI draft…
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() =>
-                    navigate({
-                      to: "/$org/$project/sessions",
-                      params: { org, project },
-                      search: { create: true, preset: "recording" },
-                    })
-                  }
-                >
-                  <Video />
-                  Recording…
-                </DropdownMenuItem>
+                <CommandSeparator />
+                <CommandGroup>
+                  <CommandItem
+                    value="create-project"
+                    onSelect={() => {
+                      setOpen(false);
+                      setCreating(true);
+                    }}
+                    className="gap-2.5"
+                  >
+                    <Plus />
+                    Create project
+                  </CommandItem>
+                </CommandGroup>
               </>
             )}
-          </>
-        )}
-        {communicate && (
-          <>
-            {monitoring && <DropdownMenuSeparator />}
-            <DropdownMenuLabel className="type-label text-faint">Communicate</DropdownMenuLabel>
-            {can.org("status_pages.edit") && (
-              <DropdownMenuItem
-                onSelect={() => navigate({ to: "/$org/status-pages", params: { org }, search: { create: true } })}
-              >
-                <Megaphone />
-                Status page…
-              </DropdownMenuItem>
-            )}
-            {can.org("alerts.edit") && (
-              <DropdownMenuItem onSelect={() => navigate({ to: "/$org/maintenance/new", params: { org } })}>
-                <CalendarClock />
-                Maintenance window
-              </DropdownMenuItem>
-            )}
-          </>
-        )}
-        {organization && (
-          <>
-            {(monitoring || communicate) && <DropdownMenuSeparator />}
-            <DropdownMenuLabel className="type-label text-faint">Organization</DropdownMenuLabel>
-            {can.org("projects.create") && (
-              <DropdownMenuItem
-                onSelect={() => navigate({ to: "/$org/projects", params: { org }, search: { create: true } })}
-              >
-                <FolderPlus />
-                Project…
-              </DropdownMenuItem>
-            )}
-            {can.org("members.manage") && (
-              <DropdownMenuItem
-                onSelect={() => navigate({ to: "/$org/settings/members", params: { org }, search: { create: true } })}
-              >
-                <UserPlus />
-                Invite member…
-              </DropdownMenuItem>
-            )}
-            {can.org("keys.manage") && (
-              <DropdownMenuItem
-                onSelect={() => navigate({ to: "/$org/settings/api-keys", params: { org }, search: { create: true } })}
-              >
-                <KeyRound />
-                API key…
-              </DropdownMenuItem>
-            )}
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+          </Command>
+        </PopoverContent>
+      </Popover>
+      <NewProjectDialog org={org} orgName={organization.name} open={creating} onOpenChange={setCreating} />
+    </>
+  );
+}
+
+/** A segment of the trail that leads up: never marked current, since the last segment is. */
+function CrumbLink({ to, label }: { to: string; label: string }) {
+  const { "aria-current": _current, ...props } = useLinkProps({ to, activeOptions: { exact: true } });
+  return (
+    <a
+      {...props}
+      title={label}
+      className="max-w-48 truncate rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      {label}
+    </a>
   );
 }
 
 /** The trail's separator: a slash, as a path reads, quieter than the names around it. */
-function Slash() {
+function Slash({ always = false }: { always?: boolean }) {
   return (
-    <li role="presentation" aria-hidden className="hidden shrink-0 text-border-strong select-none md:block">
+    <li
+      role="presentation"
+      aria-hidden
+      className={cn("shrink-0 text-border-strong select-none", always ? "block" : "hidden md:block")}
+    >
       /
     </li>
   );
 }
 
 /**
- * Where the page sits, read from the start edge: each ancestor a link, the
- * page itself the last item and not a link. Names truncate at a fixed width
- * with the full name in a tooltip; below `md` only the page shows.
+ * Where the page sits, read from the start edge after `lead`: each segment
+ * a link but the last, the page itself. Below `md` only the page shows
+ * beside the lead.
  */
-export function Breadcrumbs({ items }: { items?: { label: string; to: string }[] }) {
-  const matched = useCrumbs();
-  const crumbs = items ? items.map((item) => ({ ...item, id: item.label })) : matched;
+export function Trail({ crumbs, lead }: { crumbs: Crumb[]; lead?: ReactNode }) {
   return (
     <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
-      <ol className="flex min-w-0 items-center gap-2">
+      <ol className="flex min-w-0 items-center gap-1.5 md:gap-2">
+        {lead && <li className="flex min-w-0 shrink items-center">{lead}</li>}
         {crumbs.map((crumb, i) => {
           const last = i === crumbs.length - 1;
           return (
             <Fragment key={crumb.id}>
-              {i > 0 && <Slash />}
+              {(lead || i > 0) && <Slash always={last} />}
               <li className={cn("flex min-w-0 items-center", !last && "hidden md:flex")}>
                 {last ? (
                   <span aria-current="page" title={crumb.label} className="truncate font-medium text-foreground">
                     {crumb.label}
                   </span>
                 ) : (
-                  <Link
-                    to={crumb.to}
-                    activeOptions={{ exact: true }}
-                    title={crumb.label}
-                    className="max-w-48 truncate rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                  >
-                    {crumb.label}
-                  </Link>
+                  <CrumbLink to={crumb.to} label={crumb.label} />
                 )}
               </li>
             </Fragment>
@@ -220,17 +239,202 @@ export function Breadcrumbs({ items }: { items?: { label: string; to: string }[]
   );
 }
 
+/** The top bar's trail: the project switcher, then section, object and sub-page, as the sidebar labels them. */
+function Breadcrumbs({ org, project }: { org: string; project?: Schemas["Project"] }) {
+  const crumbs: Crumb[] = useMatches({ select: (matches) => trailOf(matches) });
+  return <Trail crumbs={crumbs} lead={<ProjectSwitcher org={org} project={project} />} />;
+}
+
+/**
+ * One menu for making anything, in the scope the page is in: inside a
+ * project its items open there; at organization level an item that belongs
+ * to a project asks which. It offers only what the caller may make, and
+ * shows not at all when that is nothing.
+ */
+function CreateMenu({ org, project }: { org: string; project?: string }) {
+  const navigate = useNavigate();
+  const can = useRights(org);
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const [creating, setCreating] = useState(false);
+  const checks = useProjectsWhere(org, "checks.edit");
+  const responders = useProjectsWhere(org, "incidents.respond");
+  const runners = useProjectsWhere(org, "sessions.run");
+  const tunnels = useProjectsWhere(org, "tunnels.edit");
+  const alerts = useProjectsWhere(org, "alerts.edit");
+
+  /** An item made in a project: there inside one, a submenu of projects at organization level. */
+  const inProject = (
+    label: string,
+    icon: ReactNode,
+    action: ProjectAction,
+    where: Schemas["Project"][],
+    open: (project: string) => void,
+  ) => {
+    if (project) {
+      return can.project(project, action) ? (
+        <DropdownMenuItem key={label} onSelect={() => open(project)}>
+          {icon}
+          {label}
+        </DropdownMenuItem>
+      ) : null;
+    }
+    if (where.length === 0) return null;
+    if (where.length === 1) {
+      return (
+        <DropdownMenuItem key={label} onSelect={() => open(where[0]!.slug)}>
+          {icon}
+          {label}
+        </DropdownMenuItem>
+      );
+    }
+    return (
+      <DropdownMenuSub key={label}>
+        <DropdownMenuSubTrigger>
+          {icon}
+          {label}
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="min-w-52">
+          <DropdownMenuLabel className="type-label text-faint">In which project?</DropdownMenuLabel>
+          {where.map((p) => (
+            <DropdownMenuItem key={p.id} onSelect={() => open(p.slug)} className="gap-2.5">
+              <StatusDot tone={projectTone(p.status)} />
+              <span className="truncate">{p.name}</span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+    );
+  };
+
+  const monitoring = [
+    inProject("New check", <ListChecks />, "checks.edit", checks, (p) =>
+      navigate({ to: "/$org/$project/checks/new", params: { org, project: p } }),
+    ),
+    inProject("New incident…", <CircleAlert />, "incidents.respond", responders, (p) =>
+      navigate({ to: "/$org/$project/incidents", params: { org, project: p }, search: { create: true } }),
+    ),
+    project
+      ? inProject("New maintenance window", <CalendarClock />, "alerts.edit", alerts, (p) =>
+          navigate({ to: "/$org/$project/maintenance/new", params: { org, project: p } }),
+        )
+      : can.org("alerts.edit") && (
+          <DropdownMenuItem
+            key="maintenance"
+            onSelect={() => navigate({ to: "/$org/maintenance/new", params: { org } })}
+          >
+            <CalendarClock />
+            New maintenance window
+          </DropdownMenuItem>
+        ),
+  ].filter(Boolean);
+  const testing = [
+    inProject("New session…", <MonitorPlay />, "sessions.run", runners, (p) =>
+      navigate({ to: "/$org/$project/sessions", params: { org, project: p }, search: { create: true } }),
+    ),
+    inProject("New recording…", <Video />, "checks.edit", checks, (p) =>
+      navigate({
+        to: "/$org/$project/sessions",
+        params: { org, project: p },
+        search: { create: true, preset: "recording" },
+      }),
+    ),
+    inProject("New AI draft…", <Sparkles />, "checks.edit", checks, (p) =>
+      navigate({ to: "/$org/$project/drafts", params: { org, project: p }, search: { create: true } }),
+    ),
+    inProject("New tunnel…", <Cable />, "tunnels.edit", tunnels, (p) =>
+      navigate({ to: "/$org/$project/tunnels", params: { org, project: p }, search: { create: true } }),
+    ),
+  ].filter(Boolean);
+  const organizationItems = [
+    can.org("projects.create") && (
+      <DropdownMenuItem key="project" onSelect={() => setCreating(true)}>
+        <FolderPlus />
+        New project…
+      </DropdownMenuItem>
+    ),
+    can.org("status_pages.edit") && (
+      <DropdownMenuItem
+        key="status-page"
+        onSelect={() => navigate({ to: "/$org/status-pages", params: { org }, search: { create: true } })}
+      >
+        <Megaphone />
+        New status page…
+      </DropdownMenuItem>
+    ),
+    can.org("locations.manage") && (
+      <DropdownMenuItem
+        key="location"
+        onSelect={() => navigate({ to: "/$org/locations", params: { org }, search: { create: true } })}
+      >
+        <MapPin />
+        New location…
+      </DropdownMenuItem>
+    ),
+    can.org("members.manage") && (
+      <DropdownMenuItem
+        key="member"
+        onSelect={() => navigate({ to: "/$org/settings/members", params: { org }, search: { create: true } })}
+      >
+        <UserPlus />
+        Invite member…
+      </DropdownMenuItem>
+    ),
+    can.org("keys.manage") && (
+      <DropdownMenuItem
+        key="key"
+        onSelect={() => navigate({ to: "/$org/settings/api-keys", params: { org }, search: { create: true } })}
+      >
+        <KeyRound />
+        New API key…
+      </DropdownMenuItem>
+    ),
+  ].filter(Boolean);
+  const groups = [
+    { label: "Monitoring", items: monitoring },
+    { label: "Testing", items: testing },
+    { label: "Organization", items: organizationItems },
+  ].filter((group) => group.items.length > 0);
+  if (groups.length === 0) return null;
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button size="sm">
+            <Plus />
+            <span className="hidden sm:inline">Create</span>
+            <ChevronDown className="-mr-0.5 hidden sm:block" />
+            <span className="sr-only sm:hidden">Create</span>
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-60">
+          {groups.map((group, index) => (
+            <Fragment key={group.label}>
+              {index > 0 && <DropdownMenuSeparator />}
+              <DropdownMenuLabel className="type-label text-faint">{group.label}</DropdownMenuLabel>
+              {group.items}
+            </Fragment>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <NewProjectDialog org={org} orgName={organization.name} open={creating} onOpenChange={setCreating} />
+    </>
+  );
+}
+
 /**
  * The bar over every app page, 56px like the sidebar's header so their
- * bottom lines meet: the sidebar toggle and the breadcrumb from the start,
- * what is global (the live indicator, Create) at the end.
+ * bottom lines meet: the sidebar toggle, the project switcher and the
+ * page's trail from the start, what is global (the live indicator,
+ * Create) at the end.
  */
-export function TopBar({ org, project, live }: { org: string; project?: string; live: boolean }) {
+export function TopBar({ org, project, live }: { org: string; project?: Schemas["Project"]; live: boolean }) {
   return (
-    <header className="sticky top-0 z-(--z-header) flex h-14 shrink-0 items-center gap-3 border-b bg-background/90 px-3 backdrop-blur md:px-4">
+    <header
+      role="banner"
+      className="sticky top-0 z-(--z-header) flex h-14 shrink-0 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur md:gap-3 md:px-4"
+    >
       <SidebarTrigger className="-ml-1 shrink-0" />
-      <Separator orientation="vertical" className="shrink-0 data-[orientation=vertical]:h-4" />
-      <Breadcrumbs />
+      <Breadcrumbs org={org} project={project} />
       <div className="flex shrink-0 items-center gap-3">
         <Tooltip>
           <TooltipTrigger asChild>
@@ -243,7 +447,7 @@ export function TopBar({ org, project, live }: { org: string; project?: string; 
             {live ? "Results update as they arrive." : "Waiting for the event stream; data refreshes on navigation."}
           </TooltipContent>
         </Tooltip>
-        <CreateMenu org={org} project={project} />
+        <CreateMenu org={org} project={project?.slug} />
       </div>
     </header>
   );

@@ -37,7 +37,6 @@ export const Route = createFileRoute("/_app/$org/settings/api-keys")({
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
     ]),
   staticData: { crumb: "API keys" },
-  head: () => ({ meta: [{ title: "API keys · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: ApiKeys,
 });

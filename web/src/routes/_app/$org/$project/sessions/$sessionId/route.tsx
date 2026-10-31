@@ -16,7 +16,6 @@ export const Route = createFileRoute("/_app/$org/$project/sessions/$sessionId")(
     );
     return { crumb: sessionTitle(session) };
   },
-  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "Session"} · ferricheck` }] }),
   pendingComponent: () => <PageSkeleton template="detail" />,
   component: SessionPage,
 });
@@ -35,7 +34,7 @@ function SessionPage() {
   const connectable = open && (session.kind === "cdp" || session.kind === "mcp");
   return (
     <LiveSession org={org} project={project} session={session}>
-      <Page>
+      <Page size="wide">
         <SessionHeader org={org} project={project} session={session} me={me} />
         <DetailLayout>
           <DetailMain>

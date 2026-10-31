@@ -9,7 +9,6 @@ export const Route = createFileRoute("/_app/$org/$project/maintenance/")({
       context.queryClient.ensureQueryData(maintenanceQuery(params.org, params.project)),
       context.queryClient.ensureQueryData(checksQuery(params.org, params.project)),
     ]),
-  head: () => ({ meta: [{ title: "Maintenance · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="list" />,
   component: Maintenance,
 });
