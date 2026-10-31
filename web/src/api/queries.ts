@@ -1346,3 +1346,15 @@ export type SuiteTest = Schemas["SuiteTest"];
 export type SuiteAttempt = Schemas["SuiteAttempt"];
 export type TestDetail = Schemas["TestDetail"];
 export type CheckTest = Schemas["CheckTest"];
+
+/** What a check's next run would read for each name, and which differ from its last run. */
+export const checkValuesQuery = (org: string, project: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "variables", "check", id],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/checks/{id}/values", {
+          params: { path: { org, project, id } },
+        }),
+      ),
+  });

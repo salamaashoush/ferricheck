@@ -146,6 +146,7 @@ import { Route as AppOrgProjectRunsRunIdOutputRouteImport } from './routes/_app/
 import { Route as AppOrgProjectRunsRunIdRecordingRouteImport } from './routes/_app/$org/$project/runs/$runId/recording'
 import { Route as AppOrgProjectRunsRunIdTestsRouteImport } from './routes/_app/$org/$project/runs/$runId/tests'
 import { Route as AppOrgProjectRunsRunIdTraceRouteImport } from './routes/_app/$org/$project/runs/$runId/trace'
+import { Route as AppOrgProjectRunsRunIdValuesRouteImport } from './routes/_app/$org/$project/runs/$runId/values'
 import { Route as AppOrgProjectSessionsSessionIdIndexRouteImport } from './routes/_app/$org/$project/sessions/$sessionId/index'
 import { Route as AppOrgProjectSessionsSessionIdSplatRouteImport } from './routes/_app/$org/$project/sessions/$sessionId/$'
 import { Route as AppOrgProjectSessionsSessionIdConnectRouteImport } from './routes/_app/$org/$project/sessions/$sessionId/connect'
@@ -174,6 +175,7 @@ import { Route as AppOrgProjectChecksCheckIdDetailDefinitionRouteImport } from '
 import { Route as AppOrgProjectChecksCheckIdDetailHistoryRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/history'
 import { Route as AppOrgProjectChecksCheckIdDetailLocationsRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/locations'
 import { Route as AppOrgProjectChecksCheckIdDetailTestsRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/tests'
+import { Route as AppOrgProjectChecksCheckIdDetailValuesRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/values'
 import { Route as AppOrgProjectSuitesRunIdDetailIndexRouteImport } from './routes/_app/$org/$project/suites/$runId/_detail/index'
 import { Route as AppOrgProjectSuitesRunIdDetailSplatRouteImport } from './routes/_app/$org/$project/suites/$runId/_detail/$'
 import { Route as AppOrgProjectSuitesRunIdDetailUnitsRouteImport } from './routes/_app/$org/$project/suites/$runId/_detail/units'
@@ -934,6 +936,12 @@ const AppOrgProjectRunsRunIdTraceRoute =
     path: '/trace',
     getParentRoute: () => AppOrgProjectRunsRunIdRouteRoute,
   } as any)
+const AppOrgProjectRunsRunIdValuesRoute =
+  AppOrgProjectRunsRunIdValuesRouteImport.update({
+    id: '/values',
+    path: '/values',
+    getParentRoute: () => AppOrgProjectRunsRunIdRouteRoute,
+  } as any)
 const AppOrgProjectSessionsSessionIdIndexRoute =
   AppOrgProjectSessionsSessionIdIndexRouteImport.update({
     id: '/',
@@ -1098,6 +1106,12 @@ const AppOrgProjectChecksCheckIdDetailTestsRoute =
   AppOrgProjectChecksCheckIdDetailTestsRouteImport.update({
     id: '/tests',
     path: '/tests',
+    getParentRoute: () => AppOrgProjectChecksCheckIdDetailRouteRoute,
+  } as any)
+const AppOrgProjectChecksCheckIdDetailValuesRoute =
+  AppOrgProjectChecksCheckIdDetailValuesRouteImport.update({
+    id: '/values',
+    path: '/values',
     getParentRoute: () => AppOrgProjectChecksCheckIdDetailRouteRoute,
   } as any)
 const AppOrgProjectSuitesRunIdDetailIndexRoute =
@@ -1319,6 +1333,7 @@ export interface FileRoutesByFullPath {
   '/$org/$project/runs/$runId/recording': typeof AppOrgProjectRunsRunIdRecordingRoute
   '/$org/$project/runs/$runId/tests': typeof AppOrgProjectRunsRunIdTestsRoute
   '/$org/$project/runs/$runId/trace': typeof AppOrgProjectRunsRunIdTraceRoute
+  '/$org/$project/runs/$runId/values': typeof AppOrgProjectRunsRunIdValuesRoute
   '/$org/$project/sessions/$sessionId/$': typeof AppOrgProjectSessionsSessionIdSplatRoute
   '/$org/$project/sessions/$sessionId/connect': typeof AppOrgProjectSessionsSessionIdConnectRoute
   '/$org/$project/sessions/$sessionId/console': typeof AppOrgProjectSessionsSessionIdConsoleRoute
@@ -1344,6 +1359,7 @@ export interface FileRoutesByFullPath {
   '/$org/$project/checks/$checkId/history': typeof AppOrgProjectChecksCheckIdDetailHistoryRoute
   '/$org/$project/checks/$checkId/locations': typeof AppOrgProjectChecksCheckIdDetailLocationsRoute
   '/$org/$project/checks/$checkId/tests': typeof AppOrgProjectChecksCheckIdDetailTestsRoute
+  '/$org/$project/checks/$checkId/values': typeof AppOrgProjectChecksCheckIdDetailValuesRoute
   '/$org/$project/suites/$runId/$': typeof AppOrgProjectSuitesRunIdDetailSplatRoute
   '/$org/$project/suites/$runId/units': typeof AppOrgProjectSuitesRunIdDetailUnitsRoute
   '/$org/$project/tunnels/$tunnelId/$': typeof AppOrgProjectTunnelsTunnelIdDetailSplatRoute
@@ -1461,6 +1477,7 @@ export interface FileRoutesByTo {
   '/$org/$project/runs/$runId/recording': typeof AppOrgProjectRunsRunIdRecordingRoute
   '/$org/$project/runs/$runId/tests': typeof AppOrgProjectRunsRunIdTestsRoute
   '/$org/$project/runs/$runId/trace': typeof AppOrgProjectRunsRunIdTraceRoute
+  '/$org/$project/runs/$runId/values': typeof AppOrgProjectRunsRunIdValuesRoute
   '/$org/$project/sessions/$sessionId/$': typeof AppOrgProjectSessionsSessionIdSplatRoute
   '/$org/$project/sessions/$sessionId/connect': typeof AppOrgProjectSessionsSessionIdConnectRoute
   '/$org/$project/sessions/$sessionId/console': typeof AppOrgProjectSessionsSessionIdConsoleRoute
@@ -1485,6 +1502,7 @@ export interface FileRoutesByTo {
   '/$org/$project/checks/$checkId/history': typeof AppOrgProjectChecksCheckIdDetailHistoryRoute
   '/$org/$project/checks/$checkId/locations': typeof AppOrgProjectChecksCheckIdDetailLocationsRoute
   '/$org/$project/checks/$checkId/tests': typeof AppOrgProjectChecksCheckIdDetailTestsRoute
+  '/$org/$project/checks/$checkId/values': typeof AppOrgProjectChecksCheckIdDetailValuesRoute
   '/$org/$project/suites/$runId/$': typeof AppOrgProjectSuitesRunIdDetailSplatRoute
   '/$org/$project/suites/$runId/units': typeof AppOrgProjectSuitesRunIdDetailUnitsRoute
   '/$org/$project/tunnels/$tunnelId/$': typeof AppOrgProjectTunnelsTunnelIdDetailSplatRoute
@@ -1639,6 +1657,7 @@ export interface FileRoutesById {
   '/_app/$org/$project/runs/$runId/recording': typeof AppOrgProjectRunsRunIdRecordingRoute
   '/_app/$org/$project/runs/$runId/tests': typeof AppOrgProjectRunsRunIdTestsRoute
   '/_app/$org/$project/runs/$runId/trace': typeof AppOrgProjectRunsRunIdTraceRoute
+  '/_app/$org/$project/runs/$runId/values': typeof AppOrgProjectRunsRunIdValuesRoute
   '/_app/$org/$project/sessions/$sessionId/$': typeof AppOrgProjectSessionsSessionIdSplatRoute
   '/_app/$org/$project/sessions/$sessionId/connect': typeof AppOrgProjectSessionsSessionIdConnectRoute
   '/_app/$org/$project/sessions/$sessionId/console': typeof AppOrgProjectSessionsSessionIdConsoleRoute
@@ -1664,6 +1683,7 @@ export interface FileRoutesById {
   '/_app/$org/$project/checks/$checkId/_detail/history': typeof AppOrgProjectChecksCheckIdDetailHistoryRoute
   '/_app/$org/$project/checks/$checkId/_detail/locations': typeof AppOrgProjectChecksCheckIdDetailLocationsRoute
   '/_app/$org/$project/checks/$checkId/_detail/tests': typeof AppOrgProjectChecksCheckIdDetailTestsRoute
+  '/_app/$org/$project/checks/$checkId/_detail/values': typeof AppOrgProjectChecksCheckIdDetailValuesRoute
   '/_app/$org/$project/suites/$runId/_detail/$': typeof AppOrgProjectSuitesRunIdDetailSplatRoute
   '/_app/$org/$project/suites/$runId/_detail/units': typeof AppOrgProjectSuitesRunIdDetailUnitsRoute
   '/_app/$org/$project/tunnels/$tunnelId/_detail/$': typeof AppOrgProjectTunnelsTunnelIdDetailSplatRoute
@@ -1816,6 +1836,7 @@ export interface FileRouteTypes {
     | '/$org/$project/runs/$runId/recording'
     | '/$org/$project/runs/$runId/tests'
     | '/$org/$project/runs/$runId/trace'
+    | '/$org/$project/runs/$runId/values'
     | '/$org/$project/sessions/$sessionId/$'
     | '/$org/$project/sessions/$sessionId/connect'
     | '/$org/$project/sessions/$sessionId/console'
@@ -1841,6 +1862,7 @@ export interface FileRouteTypes {
     | '/$org/$project/checks/$checkId/history'
     | '/$org/$project/checks/$checkId/locations'
     | '/$org/$project/checks/$checkId/tests'
+    | '/$org/$project/checks/$checkId/values'
     | '/$org/$project/suites/$runId/$'
     | '/$org/$project/suites/$runId/units'
     | '/$org/$project/tunnels/$tunnelId/$'
@@ -1958,6 +1980,7 @@ export interface FileRouteTypes {
     | '/$org/$project/runs/$runId/recording'
     | '/$org/$project/runs/$runId/tests'
     | '/$org/$project/runs/$runId/trace'
+    | '/$org/$project/runs/$runId/values'
     | '/$org/$project/sessions/$sessionId/$'
     | '/$org/$project/sessions/$sessionId/connect'
     | '/$org/$project/sessions/$sessionId/console'
@@ -1982,6 +2005,7 @@ export interface FileRouteTypes {
     | '/$org/$project/checks/$checkId/history'
     | '/$org/$project/checks/$checkId/locations'
     | '/$org/$project/checks/$checkId/tests'
+    | '/$org/$project/checks/$checkId/values'
     | '/$org/$project/suites/$runId/$'
     | '/$org/$project/suites/$runId/units'
     | '/$org/$project/tunnels/$tunnelId/$'
@@ -2135,6 +2159,7 @@ export interface FileRouteTypes {
     | '/_app/$org/$project/runs/$runId/recording'
     | '/_app/$org/$project/runs/$runId/tests'
     | '/_app/$org/$project/runs/$runId/trace'
+    | '/_app/$org/$project/runs/$runId/values'
     | '/_app/$org/$project/sessions/$sessionId/$'
     | '/_app/$org/$project/sessions/$sessionId/connect'
     | '/_app/$org/$project/sessions/$sessionId/console'
@@ -2160,6 +2185,7 @@ export interface FileRouteTypes {
     | '/_app/$org/$project/checks/$checkId/_detail/history'
     | '/_app/$org/$project/checks/$checkId/_detail/locations'
     | '/_app/$org/$project/checks/$checkId/_detail/tests'
+    | '/_app/$org/$project/checks/$checkId/_detail/values'
     | '/_app/$org/$project/suites/$runId/_detail/$'
     | '/_app/$org/$project/suites/$runId/_detail/units'
     | '/_app/$org/$project/tunnels/$tunnelId/_detail/$'
@@ -3146,6 +3172,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgProjectRunsRunIdTraceRouteImport
       parentRoute: typeof AppOrgProjectRunsRunIdRouteRoute
     }
+    '/_app/$org/$project/runs/$runId/values': {
+      id: '/_app/$org/$project/runs/$runId/values'
+      path: '/values'
+      fullPath: '/$org/$project/runs/$runId/values'
+      preLoaderRoute: typeof AppOrgProjectRunsRunIdValuesRouteImport
+      parentRoute: typeof AppOrgProjectRunsRunIdRouteRoute
+    }
     '/_app/$org/$project/sessions/$sessionId/': {
       id: '/_app/$org/$project/sessions/$sessionId/'
       path: '/'
@@ -3342,6 +3375,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgProjectChecksCheckIdDetailTestsRouteImport
       parentRoute: typeof AppOrgProjectChecksCheckIdDetailRouteRoute
     }
+    '/_app/$org/$project/checks/$checkId/_detail/values': {
+      id: '/_app/$org/$project/checks/$checkId/_detail/values'
+      path: '/values'
+      fullPath: '/$org/$project/checks/$checkId/values'
+      preLoaderRoute: typeof AppOrgProjectChecksCheckIdDetailValuesRouteImport
+      parentRoute: typeof AppOrgProjectChecksCheckIdDetailRouteRoute
+    }
     '/_app/$org/$project/suites/$runId/_detail/': {
       id: '/_app/$org/$project/suites/$runId/_detail/'
       path: '/'
@@ -3469,6 +3509,7 @@ interface AppOrgProjectChecksCheckIdDetailRouteRouteChildren {
   AppOrgProjectChecksCheckIdDetailHistoryRoute: typeof AppOrgProjectChecksCheckIdDetailHistoryRoute
   AppOrgProjectChecksCheckIdDetailLocationsRoute: typeof AppOrgProjectChecksCheckIdDetailLocationsRoute
   AppOrgProjectChecksCheckIdDetailTestsRoute: typeof AppOrgProjectChecksCheckIdDetailTestsRoute
+  AppOrgProjectChecksCheckIdDetailValuesRoute: typeof AppOrgProjectChecksCheckIdDetailValuesRoute
   AppOrgProjectChecksCheckIdDetailIndexRoute: typeof AppOrgProjectChecksCheckIdDetailIndexRoute
 }
 
@@ -3484,6 +3525,8 @@ const AppOrgProjectChecksCheckIdDetailRouteRouteChildren: AppOrgProjectChecksChe
       AppOrgProjectChecksCheckIdDetailLocationsRoute,
     AppOrgProjectChecksCheckIdDetailTestsRoute:
       AppOrgProjectChecksCheckIdDetailTestsRoute,
+    AppOrgProjectChecksCheckIdDetailValuesRoute:
+      AppOrgProjectChecksCheckIdDetailValuesRoute,
     AppOrgProjectChecksCheckIdDetailIndexRoute:
       AppOrgProjectChecksCheckIdDetailIndexRoute,
   }
@@ -3594,6 +3637,7 @@ interface AppOrgProjectRunsRunIdRouteRouteChildren {
   AppOrgProjectRunsRunIdRecordingRoute: typeof AppOrgProjectRunsRunIdRecordingRoute
   AppOrgProjectRunsRunIdTestsRoute: typeof AppOrgProjectRunsRunIdTestsRoute
   AppOrgProjectRunsRunIdTraceRoute: typeof AppOrgProjectRunsRunIdTraceRoute
+  AppOrgProjectRunsRunIdValuesRoute: typeof AppOrgProjectRunsRunIdValuesRoute
   AppOrgProjectRunsRunIdIndexRoute: typeof AppOrgProjectRunsRunIdIndexRoute
 }
 
@@ -3608,6 +3652,7 @@ const AppOrgProjectRunsRunIdRouteRouteChildren: AppOrgProjectRunsRunIdRouteRoute
     AppOrgProjectRunsRunIdRecordingRoute: AppOrgProjectRunsRunIdRecordingRoute,
     AppOrgProjectRunsRunIdTestsRoute: AppOrgProjectRunsRunIdTestsRoute,
     AppOrgProjectRunsRunIdTraceRoute: AppOrgProjectRunsRunIdTraceRoute,
+    AppOrgProjectRunsRunIdValuesRoute: AppOrgProjectRunsRunIdValuesRoute,
     AppOrgProjectRunsRunIdIndexRoute: AppOrgProjectRunsRunIdIndexRoute,
   }
 

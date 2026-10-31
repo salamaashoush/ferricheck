@@ -130,15 +130,16 @@ const LABEL: Record<string, string> = {
   no_runner: "No runner",
 };
 
+/** The error causes that say nothing about the target. */
+const UNJUDGED = new Set(["platform", "tunnel_offline", "configuration"]);
+
 /**
  * A run's status as shown: an error the platform caused (a runner lost, a job
- * it could not prepare) or a tunnel with no agent reads as not judged, since
- * it never counts against the check.
+ * it could not prepare), a tunnel with no agent, or a value nothing defines
+ * reads as not judged, since it never counts against the check.
  */
 export function runStatus(run: { status: string; errorCause?: string | null }): string {
-  return run.status === "error" && (run.errorCause === "platform" || run.errorCause === "tunnel_offline")
-    ? "not_judged"
-    : run.status;
+  return run.status === "error" && UNJUDGED.has(run.errorCause ?? "") ? "not_judged" : run.status;
 }
 
 /**

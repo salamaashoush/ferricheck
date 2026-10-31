@@ -220,3 +220,57 @@ test("a viewer reads every value and changes none; a guest reads only what its p
   await expect(read.getByText("CARD_URL")).toHaveCount(0);
   await guest.context.close();
 });
+
+test("a run says which value of each name it read, and the check what its next run reads", async ({ page }) => {
+  const org = await signUp(page, "Readings");
+  const appOrigin = new URL(page.url()).origin;
+  const created = (path: string, data: object) =>
+    page.request.post(`/api/v1/orgs/${org}/${path}`, { headers: origin(page), data });
+  expect(
+    (await created("projects/web/variables", { kind: "plain", name: "BASE_URL", value: appOrigin })).status(),
+  ).toBe(201);
+  expect((await created("variables", { kind: "secret", name: "API_TOKEN", value: "t0k3n-value" })).status()).toBe(201);
+  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/projects/web/locations`)).json()) as {
+    id: string;
+  }[];
+  const check = (await (
+    await created("projects/web/checks", {
+      name: "Sign-in page",
+      kind: "http",
+      intervalSeconds: 3600,
+      locations: [locations[0]!.id],
+      config: { url: "{{BASE_URL}}/login", headers: [{ name: "Authorization", value: "Bearer {{API_TOKEN}}" }] },
+    })
+  ).json()) as { id: string };
+  expect((await created(`projects/web/checks/${check.id}/run`, {})).status()).toBe(202);
+  let run = "";
+  await expect
+    .poll(async () => {
+      const runs = (await (
+        await page.request.get(`/api/v1/orgs/${org}/projects/web/checks/${check.id}/runs`)
+      ).json()) as {
+        items: { id: string }[];
+      };
+      run = runs.items[0]?.id ?? "";
+      return run;
+    })
+    .not.toBe("");
+
+  await open(page, `/${org}/web/runs/${run}/values`);
+  const read = page.getByRole("table", { name: "Values the run read" });
+  await expect(read.getByRole("row", { name: /BASE_URL/ }).getByText(appOrigin)).toBeVisible();
+  await expect(read.getByRole("row", { name: /BASE_URL/ }).getByText("Web")).toBeVisible();
+  await expect(read.getByRole("row", { name: /API_TOKEN/ }).getByText("Secret, version 1")).toBeVisible();
+  await expect(page.getByText("t0k3n-value")).toHaveCount(0);
+
+  await open(page, `/${org}/web/checks/${check.id}/values`);
+  const next = page.getByRole("table", { name: "Values the check reads" });
+  await expect(next.getByRole("row", { name: /API_TOKEN/ }).getByText("Secret, version 1")).toBeVisible();
+  await expect(page.getByText(/The same as its last run/)).toBeVisible();
+  // The name opens the variable it came from.
+  await next.getByRole("link", { name: "API_TOKEN" }).click();
+  await expect(page).toHaveURL(new RegExp(`/${org}/variables\\?value=`));
+  await expect(
+    page.getByRole("dialog", { name: "API_TOKEN" }).getByRole("link", { name: "Sign-in page" }),
+  ).toBeVisible();
+});

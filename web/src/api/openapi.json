@@ -6427,6 +6427,53 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/values": {
+      "get": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "What the check's next run would read for each name its definition\nreads, where each comes from, and which differ from its last run.",
+        "operationId": "variables_check_values",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckValues"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/checks/{id}/versions": {
       "get": {
         "tags": [
@@ -11886,6 +11933,65 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/variables/{id}/versions/{version}/restore": {
+      "post": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Makes one of the project's variables' earlier versions current again,\nas a new version: undoing a rotation that broke a check.",
+        "operationId": "variables_restore_project",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Variable"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Its value is no longer kept"
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/visit": {
       "put": {
         "tags": [
@@ -14118,6 +14224,57 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/variables/{id}/versions/{version}/restore": {
+      "post": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Makes one of the organization's own variables' earlier versions\ncurrent again, as a new version.",
+        "operationId": "variables_restore",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Variable"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Its value is no longer kept"
           }
         }
       }
@@ -17099,6 +17256,7 @@
               "projectSlug",
               "name",
               "variables",
+              "reads",
               "enabled",
               "intervalSeconds",
               "timeoutMs",
@@ -17155,6 +17313,13 @@
                 "propertyNames": {
                   "type": "string"
                 }
+              },
+              "reads": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The names its definition reads: exactly what its runs are sent."
               },
               "enabled": {
                 "type": "boolean"
@@ -17978,6 +18143,54 @@
           "stats": {
             "$ref": "#/components/schemas/TestStats",
             "description": "Over the check's latest runs that ran it, by retry chain, at every\nlocation."
+          }
+        }
+      },
+      "CheckValue": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RunValue"
+          },
+          {
+            "type": "object",
+            "required": [
+              "changed"
+            ],
+            "properties": {
+              "changed": {
+                "type": "boolean",
+                "description": "Its last run read something else for this name."
+              }
+            }
+          }
+        ]
+      },
+      "CheckValues": {
+        "type": "object",
+        "description": "What a check reads now, name by name, and whether its last run read\nthe same.",
+        "required": [
+          "values"
+        ],
+        "properties": {
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckValue"
+            }
+          },
+          "lastRunAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the run compared with ran; absent before the first."
           }
         }
       },
@@ -19773,11 +19986,12 @@
       },
       "ErrorCause": {
         "type": "string",
-        "description": "Why a run ended in `error`. The check's own definition (a script with\nno tests, one that does not compile) counts against it like a failure;\nthe platform (a runner lost, a job that could not be prepared,\nferridriver unable to start) says nothing about the target, so it is\nretried elsewhere and kept out of incidents and uptime. A tunnel\nwith no agent for a connection the run tried (`tunnel_offline`) is\nnot judged either, and not retried elsewhere, since every location\ngoes through the same tunnel.",
+        "description": "Why a run ended in `error`. The check's own definition (a script with\nno tests, one that does not compile) counts against it like a failure;\nthe platform (a runner lost, a job that could not be prepared,\nferridriver unable to start) says nothing about the target, so it is\nretried elsewhere and kept out of incidents and uptime. A tunnel\nwith no agent for a connection the run tried (`tunnel_offline`) is\nnot judged either, and not retried elsewhere, since every location\ngoes through the same tunnel. Nor is a run never sent because a name\nits definition reads has no value (`configuration`): every location\nwould read the same nothing.",
         "enum": [
           "check",
           "platform",
-          "tunnel_offline"
+          "tunnel_offline",
+          "configuration"
         ]
       },
       "ErrorDetail": {
@@ -27413,6 +27627,17 @@
                     "type": "null"
                   }
                 ]
+              },
+              "values": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RunValues",
+                    "description": "The environment and the values it read, each with where it came from\nand which version; never a secret's value. Absent on runs from before\nthis was recorded."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }
@@ -27424,6 +27649,7 @@
         "required": [
           "consecutiveFailures",
           "checkVersion",
+          "valueChanges",
           "siblings",
           "attempts",
           "recent"
@@ -27481,6 +27707,13 @@
                 "type": "null"
               }
             ]
+          },
+          "valueChanges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValueChange"
+            },
+            "description": "The names whose value this run read differently from the last pass."
           },
           "siblings": {
             "type": "array",
@@ -28123,6 +28356,91 @@
           },
           "ephemeral": {
             "type": "boolean"
+          }
+        }
+      },
+      "RunValue": {
+        "type": "object",
+        "description": "What a run read for one name.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ValueSource",
+                "description": "Where its value came from; absent when nothing defined it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VariableKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "variableId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "setAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When that version was set."
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A plain value; never a secret's."
+          }
+        }
+      },
+      "RunValues": {
+        "type": "object",
+        "description": "The values a run read, kept with it.",
+        "required": [
+          "values"
+        ],
+        "properties": {
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The environment it read values for."
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunValue"
+            },
+            "description": "One per name its definition reads, by name."
           }
         }
       },
@@ -32241,6 +32559,51 @@
           }
         }
       },
+      "ValueChange": {
+        "type": "object",
+        "description": "A name a run read differently from the last pass: a rotated secret, a\nvalue an environment now overrides, one that went missing.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "before": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunValue",
+                "description": "What the last pass read; absent when it did not read the name."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "after": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunValue",
+                "description": "What this run read; absent when it no longer reads the name."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ValueSource": {
+        "type": "string",
+        "description": "Where a run's value of a name came from, most specific first.",
+        "enum": [
+          "test",
+          "check",
+          "environment",
+          "project",
+          "organization"
+        ]
+      },
       "Variable": {
         "type": "object",
         "required": [
@@ -32517,7 +32880,8 @@
         "required": [
           "version",
           "kind",
-          "setAt"
+          "setAt",
+          "restorable"
         ],
         "properties": {
           "version": {
@@ -32552,6 +32916,10 @@
             ],
             "format": "date-time",
             "description": "When the next version replaced it."
+          },
+          "restorable": {
+            "type": "boolean",
+            "description": "Whether it can be made current again: a replaced secret's value is\nkept 30 days."
           }
         }
       },

@@ -337,6 +337,13 @@ function CheckDetail() {
           },
           { label: "Definition", to: "/$org/$project/checks/$checkId/definition", params: { org, project, checkId } },
           {
+            label: "Values",
+            to: "/$org/$project/checks/$checkId/values",
+            params: { org, project, checkId },
+            count: check.reads.length,
+            hidden: check.reads.length === 0,
+          },
+          {
             label: "Tests",
             to: "/$org/$project/checks/$checkId/tests",
             params: { org, project, checkId },

@@ -2112,6 +2112,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the check's next run would read for each name its definition
+         *     reads, where each comes from, and which differ from its last run.
+         */
+        get: operations["variables_check_values"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/checks/{id}/versions": {
         parameters: {
             query?: never;
@@ -3684,6 +3704,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/variables/{id}/versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Makes one of the project's variables' earlier versions current again,
+         *     as a new version: undoing a rotation that broke a check.
+         */
+        post: operations["variables_restore_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/visit": {
         parameters: {
             query?: never;
@@ -4314,6 +4354,26 @@ export interface paths {
         get: operations["variables_impact"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/variables/{id}/versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Makes one of the organization's own variables' earlier versions
+         *     current again, as a new version.
+         */
+        post: operations["variables_restore"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5331,6 +5391,8 @@ export interface components {
             variables: {
                 [key: string]: string;
             };
+            /** @description The names its definition reads: exactly what its runs are sent. */
+            reads: string[];
             enabled: boolean;
             /** Format: int32 */
             intervalSeconds: number;
@@ -5584,6 +5646,23 @@ export interface components {
              *     location.
              */
             stats: components["schemas"]["TestStats"];
+        };
+        CheckValue: components["schemas"]["RunValue"] & {
+            /** @description Its last run read something else for this name. */
+            changed: boolean;
+        };
+        /**
+         * @description What a check reads now, name by name, and whether its last run read
+         *     the same.
+         */
+        CheckValues: {
+            environment?: string | null;
+            values: components["schemas"]["CheckValue"][];
+            /**
+             * Format: date-time
+             * @description When the run compared with ran; absent before the first.
+             */
+            lastRunAt?: string | null;
         };
         CheckVersion: {
             /** Format: int32 */
@@ -6247,10 +6326,12 @@ export interface components {
          *     retried elsewhere and kept out of incidents and uptime. A tunnel
          *     with no agent for a connection the run tried (`tunnel_offline`) is
          *     not judged either, and not retried elsewhere, since every location
-         *     goes through the same tunnel.
+         *     goes through the same tunnel. Nor is a run never sent because a name
+         *     its definition reads has no value (`configuration`): every location
+         *     would read the same nothing.
          * @enum {string}
          */
-        ErrorCause: "check" | "platform" | "tunnel_offline";
+        ErrorCause: "check" | "platform" | "tunnel_offline" | "configuration";
         ErrorDetail: {
             /** @description Stable machine-readable code. */
             code: string;
@@ -9073,6 +9154,7 @@ export interface components {
             provenance: components["schemas"]["RunProvenance"];
             trace?: components["schemas"]["RunTrace"] | null;
             tunnel?: components["schemas"]["RunTunnel"] | null;
+            values?: components["schemas"]["RunValues"] | null;
         };
         /**
          * @description Where this run sits: what came before it at its location, what else ran
@@ -9100,6 +9182,8 @@ export interface components {
              */
             checkVersion: number;
             diff?: components["schemas"]["RunDiff"] | null;
+            /** @description The names whose value this run read differently from the last pass. */
+            valueChanges: components["schemas"]["ValueChange"][];
             /** @description The same check at other locations around the same time. */
             siblings: components["schemas"]["RunRef"][];
             /** @description The retry chain this run belongs to, first attempt first. */
@@ -9270,6 +9354,30 @@ export interface components {
             id?: string | null;
             name: string;
             ephemeral: boolean;
+        };
+        /** @description What a run read for one name. */
+        RunValue: {
+            name: string;
+            source?: components["schemas"]["ValueSource"] | null;
+            kind?: components["schemas"]["VariableKind"] | null;
+            /** Format: uuid */
+            variableId?: string | null;
+            /** Format: int32 */
+            version?: number | null;
+            /**
+             * Format: date-time
+             * @description When that version was set.
+             */
+            setAt?: string | null;
+            /** @description A plain value; never a secret's. */
+            value?: string | null;
+        };
+        /** @description The values a run read, kept with it. */
+        RunValues: {
+            /** @description The environment it read values for. */
+            environment?: string | null;
+            /** @description One per name its definition reads, by name. */
+            values: components["schemas"]["RunValue"][];
         };
         Runner: {
             /** Format: uuid */
@@ -10891,6 +10999,20 @@ export interface components {
             id: string;
             name: string;
         };
+        /**
+         * @description A name a run read differently from the last pass: a rotated secret, a
+         *     value an environment now overrides, one that went missing.
+         */
+        ValueChange: {
+            name: string;
+            before?: components["schemas"]["RunValue"] | null;
+            after?: components["schemas"]["RunValue"] | null;
+        };
+        /**
+         * @description Where a run's value of a name came from, most specific first.
+         * @enum {string}
+         */
+        ValueSource: "test" | "check" | "environment" | "project" | "organization";
         Variable: {
             /** Format: uuid */
             id: string;
@@ -10998,6 +11120,11 @@ export interface components {
              * @description When the next version replaced it.
              */
             supersededAt?: string | null;
+            /**
+             * @description Whether it can be made current again: a replaced secret's value is
+             *     kept 30 days.
+             */
+            restorable: boolean;
         };
         /**
          * @description A deterministic reading of the evidence: the sentence a person reads
@@ -15196,6 +15323,29 @@ export interface operations {
             };
         };
     };
+    variables_check_values: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckValues"];
+                };
+            };
+        };
+    };
     checks_versions: {
         parameters: {
             query?: never;
@@ -17999,6 +18149,37 @@ export interface operations {
             };
         };
     };
+    variables_restore_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Variable"];
+                };
+            };
+            /** @description Its value is no longer kept */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     projects_visit: {
         parameters: {
             query?: never;
@@ -19191,6 +19372,36 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["VariableImpact"];
                 };
+            };
+        };
+    };
+    variables_restore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Variable"];
+                };
+            };
+            /** @description Its value is no longer kept */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

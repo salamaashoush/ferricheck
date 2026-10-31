@@ -552,6 +552,26 @@ function VariableSheet({
   // The organization's own change at organization level, for every project.
   const inherited = Boolean(project && row?.level === "organization");
   const editable = row?.can.includes("edit") && !inherited;
+  const restore = useAction(
+    (version: number) => {
+      const variable = row?.id ?? "";
+      return row?.projectSlug
+        ? unwrap(
+            api.POST("/api/v1/orgs/{org}/projects/{project}/variables/{id}/versions/{version}/restore", {
+              params: { path: { org, project: row.projectSlug, id: variable, version } },
+            }),
+          )
+        : unwrap(
+            api.POST("/api/v1/orgs/{org}/variables/{id}/versions/{version}/restore", {
+              params: { path: { org, id: variable, version } },
+            }),
+          );
+    },
+    {
+      success: (saved, version) => `${saved.name} is version ${version}'s value again, as version ${saved.version}`,
+      invalidates: invalidatesValues(org),
+    },
+  );
   const where = row
     ? row.level === "organization"
       ? `${organization.name}, every project`
@@ -666,10 +686,22 @@ function VariableSheet({
                     <span className="min-w-0 flex-1 truncate">
                       {version.kind === "plain" && <span className="font-mono type-meta">{version.value} </span>}
                       <span className="text-muted-foreground">
-                        {version.kind === "plain" ? "by" : "Secret set by"} {version.setBy ?? "a deleted account"}
+                        by {version.setBy ?? "a deleted account"}
                       </span>
                     </span>
                     <Timestamp iso={version.setAt} className="shrink-0 text-muted-foreground" />
+                    {editable && version.restorable && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="-my-1 shrink-0"
+                        aria-label={`Restore version ${version.version}`}
+                        disabled={restore.isPending}
+                        onClick={() => restore.mutate(version.version)}
+                      >
+                        Restore
+                      </Button>
+                    )}
                   </li>
                 ))}
               </ol>
