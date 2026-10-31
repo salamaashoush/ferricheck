@@ -87,6 +87,14 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   sqlx::query!("DELETE FROM sessions WHERE expires_at < now()")
     .execute(&state.db)
     .await?;
+  // A replaced secret can be restored for 30 days; then only who set it
+  // and when is kept.
+  sqlx::query!(
+    "UPDATE variable_versions SET ciphertext = NULL
+     WHERE ciphertext IS NOT NULL AND superseded_at < now() - interval '30 days'"
+  )
+  .execute(&state.db)
+  .await?;
   sqlx::query!("DELETE FROM email_tokens WHERE expires_at < now() - interval '7 days'")
     .execute(&state.db)
     .await?;

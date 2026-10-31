@@ -999,12 +999,13 @@ async fn update(
                           offline_alert_minutes = CASE WHEN $5 THEN $6 ELSE offline_alert_minutes END,
                           minimum_schedule = coalesce($7, minimum_schedule), isolation = coalesce($8, isolation),
                           paused_at = CASE WHEN $9 THEN now() WHEN $10 THEN NULL ELSE paused_at END,
-                          max_running = CASE WHEN $11 THEN $12 ELSE max_running END
+                          max_running = CASE WHEN $11 THEN $12 ELSE max_running END,
+                          reads = coalesce($13, reads)
      WHERE id = $1",
     id,
     name,
     region,
-    tls,
+    tls.as_ref().map(|(tls, _)| tls),
     changes.offline_alert_minutes != Patch::Keep,
     changes.offline_alert_minutes.value(),
     schedule,
@@ -1013,6 +1014,7 @@ async fn update(
     resuming,
     changes.max_running != Patch::Keep,
     changes.max_running.value(),
+    tls.as_ref().map(|(_, reads)| reads.as_slice()),
   )
   .execute(&mut *tx)
   .await?;
@@ -1119,17 +1121,16 @@ async fn pause_or_resume(
   Ok((CalledOff::default(), "updated"))
 }
 
-/// A private location's TLS defaults, checked, each secret they name one
-/// the organization has.
-async fn valid_tls(state: &AppState, org: Uuid, mut tls: TlsOptions) -> ApiResult<serde_json::Value> {
+/// A private location's TLS defaults, checked, each variable they name one
+/// of the organization's own, with the names they read.
+async fn valid_tls(state: &AppState, org: Uuid, mut tls: TlsOptions) -> ApiResult<(serde_json::Value, Vec<String>)> {
   tls.validate("tls").map_err(|e| match e.field() {
     Some(field) => ApiError::invalid(field, e.to_string()),
     None => ApiError::Unprocessable(e.to_string()),
   })?;
   let wanted: Vec<String> = tls.secret_names().into_iter().collect();
   let known = sqlx::query_scalar!(
-    r#"SELECT name AS "name!" FROM secrets WHERE org_id = $1 AND project_id IS NULL AND name = ANY($2)
-       UNION SELECT name FROM variables WHERE org_id = $1 AND project_id IS NULL AND name = ANY($2)"#,
+    "SELECT name FROM variables WHERE org_id = $1 AND project_id IS NULL AND name = ANY($2)",
     org,
     &wanted,
   )
@@ -1138,10 +1139,10 @@ async fn valid_tls(state: &AppState, org: Uuid, mut tls: TlsOptions) -> ApiResul
   if let Some(missing) = wanted.iter().find(|name| !known.contains(name)) {
     return Err(ApiError::invalid(
       "tls",
-      format!("{missing} is not an organization secret or variable; add it under Secrets first"),
+      format!("{missing} is not one of the organization's own variables; add it under Variables first"),
     ));
   }
-  Ok(serde_json::to_value(&tls).map_err(anyhow::Error::from)?)
+  Ok((serde_json::to_value(&tls).map_err(anyhow::Error::from)?, wanted))
 }
 
 /// Whether the caller may manage the location; true when it is private.

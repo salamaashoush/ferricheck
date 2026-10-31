@@ -278,9 +278,9 @@ async fn check_errors_name_their_field_and_edits_do_not_collide(pool: PgPool) {
 
   let secret = app
     .post(
-      &format!("/api/v1/orgs/{org}/secrets"),
+      &format!("/api/v1/orgs/{org}/variables"),
       &cookie,
-      json!({ "name": "API_TOKEN", "value": "s3cr3t-value" }),
+      json!({ "kind": "secret", "name": "API_TOKEN", "value": "s3cr3t-value" }),
     )
     .await;
   assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
@@ -408,9 +408,9 @@ async fn tests_take_their_own_values_for_secrets(pool: PgPool) {
   let (location, runner) = app.location(&cookie, &org).await;
   let created = app
     .post(
-      &format!("/api/v1/orgs/{org}/secrets"),
+      &format!("/api/v1/orgs/{org}/variables"),
       &cookie,
-      json!({ "name": "API_TOKEN", "value": "stored-token-value" }),
+      json!({ "kind": "secret", "name": "API_TOKEN", "value": "stored-token-value" }),
     )
     .await;
   assert!(created.status.is_success(), "{}", created.body);
@@ -806,9 +806,9 @@ async fn export_round_trips_through_deploy(pool: PgPool) {
   assert_eq!(deployed.status, StatusCode::OK, "{}", deployed.body);
   app
     .post(
-      &format!("/api/v1/orgs/{org}/secrets"),
+      &format!("/api/v1/orgs/{org}/variables"),
       &cookie,
-      json!({ "name": "API_TOKEN", "value": "s3cr3t-value" }),
+      json!({ "kind": "secret", "name": "API_TOKEN", "value": "s3cr3t-value" }),
     )
     .await;
   for check in [
@@ -3032,25 +3032,33 @@ async fn refusals_name_the_field_at_fault(pool: PgPool) {
     .await;
   refused(&moved, StatusCode::CONFLICT, "slug");
 
-  let secrets = format!("{base}/secrets");
+  let secrets = format!("{base}/variables");
   refused(
-    &twice(secrets.clone(), json!({ "name": "API_TOKEN", "value": "one" })).await,
+    &twice(
+      secrets.clone(),
+      json!({ "kind": "secret", "name": "API_TOKEN", "value": "one" }),
+    )
+    .await,
     StatusCode::CONFLICT,
     "name",
   );
   let large = "x".repeat(16 * 1024 + 1);
   refused(
     &app
-      .post(&secrets, &cookie, json!({ "name": "LARGE", "value": large }))
+      .post(
+        &secrets,
+        &cookie,
+        json!({ "kind": "secret", "name": "LARGE", "value": large }),
+      )
       .await,
     StatusCode::UNPROCESSABLE_ENTITY,
     "value",
   );
   let listed = app.get(&secrets, &cookie).await;
-  let secret = listed.body[0]["id"].as_str().unwrap().to_owned();
+  let secret = listed.body["items"][0]["id"].as_str().unwrap().to_owned();
   let replaced = app
     .request(
-      Method::PUT,
+      Method::PATCH,
       &format!("{secrets}/{secret}"),
       Some(&cookie),
       Some(json!({ "value": large })),
@@ -3062,7 +3070,7 @@ async fn refusals_name_the_field_at_fault(pool: PgPool) {
   refused(
     &twice(
       variables.clone(),
-      json!({ "name": "BASE_URL", "value": "https://example.com" }),
+      json!({ "kind": "plain", "name": "BASE_URL", "value": "https://example.com" }),
     )
     .await,
     StatusCode::CONFLICT,
@@ -3070,7 +3078,11 @@ async fn refusals_name_the_field_at_fault(pool: PgPool) {
   );
   refused(
     &app
-      .post(&variables, &cookie, json!({ "name": "API_TOKEN", "value": "plain" }))
+      .post(
+        &variables,
+        &cookie,
+        json!({ "kind": "plain", "name": "API_TOKEN", "value": "plain" }),
+      )
       .await,
     StatusCode::CONFLICT,
     "name",

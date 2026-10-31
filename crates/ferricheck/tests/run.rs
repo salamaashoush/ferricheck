@@ -290,8 +290,8 @@ async fn suites_run_on_the_grid_through_the_cli(_: PgPoolOptions, connect: PgCon
     )
     .await;
     post(
-      api(&format!("/orgs/{org}/secrets")),
-      json!({ "name": "GREETING", "value": "hello-secret-value" }),
+      api(&format!("/orgs/{org}/variables")),
+      json!({ "kind": "secret", "name": "GREETING", "value": "hello-secret-value" }),
     )
     .await;
 
@@ -801,8 +801,8 @@ async fn suite_units_run_in_a_sandbox_on_a_public_pool(_: PgPoolOptions, connect
     let runner = post(&format!("/orgs/{org}/locations/{location}/runners"), json!({ "name": "grid-1" })).await;
     let key = post(&format!("/orgs/{org}/api-keys"), json!({ "name": "ci", "scopes": ["suites:run"] })).await;
     post(
-      &format!("/orgs/{org}/secrets"),
-      json!({ "name": "GREETING", "value": "hello-secret-value" }),
+      &format!("/orgs/{org}/variables"),
+      json!({ "kind": "secret", "name": "GREETING", "value": "hello-secret-value" }),
     )
     .await;
     let shutdown = CancellationToken::new();

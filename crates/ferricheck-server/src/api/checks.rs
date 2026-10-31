@@ -408,6 +408,11 @@ impl Validated {
   pub(crate) const fn kind(&self) -> CheckKind {
     self.config.kind()
   }
+
+  /// The names its definition reads, as stored on the check.
+  fn reads(&self) -> Vec<String> {
+    self.config.references().into_iter().collect()
+  }
 }
 
 pub(crate) async fn validate(
@@ -765,9 +770,9 @@ pub(crate) async fn check_references(
   };
   let list = unknown.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
   let message = if unknown.len() == 1 {
-    format!("there is no secret or variable named {list}; add it under Variables")
+    format!("there is no variable named {list}; add it under Variables")
   } else {
-    format!("there are no secrets or variables named {list}; add them under Variables")
+    format!("there are no variables named {list}; add them under Variables")
   };
   Err(ApiError::invalid(secret_field(config, first), message))
 }
@@ -953,9 +958,9 @@ async fn insert(
     r#"INSERT INTO checks (org_id, project_id, name, kind, config, enabled, interval_seconds, timeout_ms, retries,
                            degraded_ms, failure_threshold, recovery_threshold, tags, ping_token, key,
                            retry_delay_seconds, retry_backoff, location_quorum, run_strategy, severity, retry_elsewhere,
-                           environment_id, variables, tunnel_id, runner_labels)
+                           environment_id, variables, tunnel_id, runner_labels, reads)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
-               $24, $25)
+               $24, $25, $26)
        RETURNING id"#,
     org,
     valid.project,
@@ -982,6 +987,7 @@ async fn insert(
     json!(valid.variables),
     valid.tunnel,
     &valid.runner_labels,
+    &valid.reads(),
   )
   .fetch_one(&mut **tx)
   .await?;
@@ -1003,7 +1009,7 @@ async fn update_fields(
          retries = $8, degraded_ms = $9, failure_threshold = $10, recovery_threshold = $11, tags = $12,
          key = coalesce($13, key), retry_delay_seconds = $14, retry_backoff = $15, location_quorum = $16,
          run_strategy = $17, severity = $18, retry_elsewhere = $19, environment_id = $20, variables = $21,
-         tunnel_id = $22, runner_labels = $23, version = version + 1, updated_at = now()
+         tunnel_id = $22, runner_labels = $23, reads = $24, version = version + 1, updated_at = now()
        WHERE id = $1 AND project_id = $2
          AND (name, config, enabled, interval_seconds, timeout_ms, retries, degraded_ms,
               failure_threshold, recovery_threshold, tags, retry_delay_seconds, retry_backoff, location_quorum,
@@ -1034,6 +1040,7 @@ async fn update_fields(
       json!(valid.variables),
       valid.tunnel,
       &valid.runner_labels,
+      &valid.reads(),
     )
     .fetch_optional(&mut **tx)
     .await?
@@ -1056,6 +1063,25 @@ pub(crate) async fn store(
   let org = access.org_id;
   access.allow(ProjectAction::ChecksEdit)?;
   let kind = valid.config.kind();
+  // Checked again under the hold a variable's deletion waits on, so a check
+  // never ends up reading a name deleted while it was being saved.
+  crate::api::variables::hold(tx, org, false).await?;
+  let mut reads = valid.config.references();
+  reads.retain(|name| !valid.variables.contains_key(name));
+  let missing = crate::api::variables::unresolved(tx, org, valid.project, valid.environment, &reads).await?;
+  if let Some(first) = missing.first() {
+    return Err(ApiError::invalid(
+      secret_field(&valid.config, first),
+      if missing.len() == 1 {
+        format!("there is no variable named {first}; add it under Variables")
+      } else {
+        format!(
+          "there are no variables named {}; add them under Variables",
+          missing.join(", ")
+        )
+      },
+    ));
+  }
   let Some(id) = existing else {
     return Ok((insert(tx, org, key, valid, first_run).await?, true));
   };

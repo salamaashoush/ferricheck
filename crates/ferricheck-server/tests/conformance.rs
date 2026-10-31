@@ -472,9 +472,9 @@ async fn every_context_option_reaches_the_page(_: PgPoolOptions, connect: PgConn
     let secret = stack
       .app
       .post(
-        &stack.url("secrets"),
+        &stack.url("variables"),
         &stack.cookie,
-        json!({ "name": "BASIC_PASSWORD", "value": "hunter2-basic" }),
+        json!({ "kind": "secret", "name": "BASIC_PASSWORD", "value": "hunter2-basic" }),
       )
       .await;
     assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
@@ -929,9 +929,9 @@ async fn a_sign_in_behind_an_authenticator_app_passes(_: PgPoolOptions, connect:
     let secret = stack
       .app
       .post(
-        &stack.url("secrets"),
+        &stack.url("variables"),
         &stack.cookie,
-        json!({ "name": "MFA_SECRET", "value": ferricheck_server::totp::encode(&key) }),
+        json!({ "kind": "secret", "name": "MFA_SECRET", "value": ferricheck_server::totp::encode(&key) }),
       )
       .await;
     assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);

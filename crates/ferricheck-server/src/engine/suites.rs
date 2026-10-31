@@ -265,8 +265,9 @@ pub struct UnitValues {
 /// deleted releases nothing, and the unit is not run.
 async fn released(conn: &mut PgConnection, run: Uuid, environment: Option<Uuid>, claims: Value) -> anyhow::Result<()> {
   let policy = sqlx::query!(
-    "SELECT p.name, p.conditions, p.environment_ids FROM suite_runs r
-     JOIN trust_policies p ON p.id = r.trust_policy_id AND p.enabled WHERE r.id = $1",
+    r#"SELECT p.name, p.conditions,
+            ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS "environment_ids!"
+     FROM suite_runs r JOIN trust_policies p ON p.id = r.trust_policy_id AND p.enabled WHERE r.id = $1"#,
     run
   )
   .fetch_optional(&mut *conn)

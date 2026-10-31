@@ -73,8 +73,8 @@ async fn list(State(state): State<AppState>, access: ProjectAccess) -> ApiResult
     Environment,
     r#"SELECT e.id, e.project_id, p.slug AS project_slug, e.name, e.created_at,
               (SELECT count(*) FROM checks c WHERE c.environment_id = e.id) AS "checks!",
-              (SELECT count(*) FROM variables v WHERE v.environment_id = e.id) AS "variables!",
-              (SELECT count(*) FROM secrets s WHERE s.environment_id = e.id) AS "secrets!"
+              (SELECT count(*) FROM variables v WHERE v.environment_id = e.id AND v.kind = 'plain') AS "variables!",
+              (SELECT count(*) FROM variables v WHERE v.environment_id = e.id AND v.kind = 'secret') AS "secrets!"
        FROM environments e JOIN projects p ON p.id = e.project_id
        WHERE e.project_id = $1
        ORDER BY e.name"#,
@@ -101,8 +101,8 @@ async fn list_org(
     Environment,
     r#"SELECT e.id, e.project_id, p.slug AS project_slug, e.name, e.created_at,
               (SELECT count(*) FROM checks c WHERE c.environment_id = e.id) AS "checks!",
-              (SELECT count(*) FROM variables v WHERE v.environment_id = e.id) AS "variables!",
-              (SELECT count(*) FROM secrets s WHERE s.environment_id = e.id) AS "secrets!"
+              (SELECT count(*) FROM variables v WHERE v.environment_id = e.id AND v.kind = 'plain') AS "variables!",
+              (SELECT count(*) FROM variables v WHERE v.environment_id = e.id AND v.kind = 'secret') AS "secrets!"
        FROM environments e JOIN projects p ON p.id = e.project_id
        WHERE ($4::uuid IS NULL OR p.org_id = $4) AND p.deleted_at IS NULL
          AND ($1::uuid[] IS NULL OR e.project_id = ANY($1)) AND e.id < $2
@@ -194,8 +194,8 @@ async fn update(
     r#"UPDATE environments e SET name = $3 WHERE e.id = $1 AND e.project_id = $2
        RETURNING e.id, e.project_id, (SELECT slug FROM projects WHERE id = e.project_id) AS "project_slug!", e.name,
                  e.created_at, (SELECT count(*) FROM checks c WHERE c.environment_id = e.id) AS "checks!",
-                 (SELECT count(*) FROM variables v WHERE v.environment_id = e.id) AS "variables!",
-                 (SELECT count(*) FROM secrets s WHERE s.environment_id = e.id) AS "secrets!""#,
+                 (SELECT count(*) FROM variables v WHERE v.environment_id = e.id AND v.kind = 'plain') AS "variables!",
+                 (SELECT count(*) FROM variables v WHERE v.environment_id = e.id AND v.kind = 'secret') AS "secrets!""#,
     id,
     project,
     name,
@@ -221,10 +221,11 @@ async fn update(
   Ok(Json(environment))
 }
 
-/// Deletes the environment with its variables and secrets. One that checks
-/// still run in is refused: they would quietly lose its values.
+/// Deletes the environment with its variables. One that checks still run
+/// in, or that a CI trust policy releases, is refused: they would quietly
+/// lose its values.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/environments/{id}", tag = "environments",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 204), (status = 409, description = "Checks still run in it")))]
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 204), (status = 409, description = "Checks run in it, or a trust policy releases it")))]
 async fn delete(
   State(state): State<AppState>,
   access: ProjectAccess,
@@ -251,6 +252,25 @@ async fn delete(
       if checks == 1 { "check runs" } else { "checks run" },
       if checks == 1 { "it" } else { "them" },
       if checks == 1 { "it" } else { "them" },
+    )));
+  }
+  let policies = sqlx::query_scalar!(
+    "SELECT p.name FROM trust_policy_environments t JOIN trust_policies p ON p.id = t.policy_id
+     WHERE t.environment_id = $1 ORDER BY p.name",
+    id
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  if !policies.is_empty() {
+    return Err(ApiError::Conflict(format!(
+      "the CI trust {} {} {name}'s values; take it out of {} first",
+      if policies.len() == 1 { "policy" } else { "policies" },
+      if policies.len() == 1 {
+        format!("{} releases", policies[0])
+      } else {
+        format!("{} release", policies.join(", "))
+      },
+      if policies.len() == 1 { "it" } else { "them" },
     )));
   }
   sqlx::query!("DELETE FROM environments WHERE id = $1", id)

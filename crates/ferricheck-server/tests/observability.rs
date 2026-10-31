@@ -76,9 +76,9 @@ async fn setup(pool: PgPool, kind: &str, config: Value, secrets: &[(&str, &str)]
   for (name, value) in secrets {
     let created = app
       .post(
-        &format!("/api/v1/orgs/{org}/secrets"),
+        &format!("/api/v1/orgs/{org}/variables"),
         &cookie,
-        json!({ "name": name, "value": value }),
+        json!({ "kind": "secret", "name": name, "value": value }),
       )
       .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -304,9 +304,9 @@ async fn a_private_locations_tls_defaults_travel_with_its_jobs(pool: PgPool) {
   let created = s
     .app
     .post(
-      &format!("/api/v1/orgs/{}/secrets", s.org),
+      &format!("/api/v1/orgs/{}/variables", s.org),
       &s.cookie,
-      json!({ "name": "CORP_CA", "value": "-----BEGIN CERTIFICATE-----\nca\n-----END CERTIFICATE-----" }),
+      json!({ "kind": "secret", "name": "CORP_CA", "value": "-----BEGIN CERTIFICATE-----\nca\n-----END CERTIFICATE-----" }),
     )
     .await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);

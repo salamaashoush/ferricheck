@@ -569,9 +569,13 @@ pub struct ListLocations {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListVariables {
-  /// The project, by slug, from `list_projects`: its values and its
-  /// environments'. Without it, the values every project shares.
+  /// The project, by slug, from `list_projects`: what its checks read, its
+  /// own, its environments' and the organization's. Without it, the
+  /// organization's own and every project's.
   pub project: Option<String>,
+  /// With `project`: one of its environments by name, from
+  /// `list_environments`, to list only what checks in it read.
+  pub environment: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -580,11 +584,27 @@ pub struct SetVariable {
   pub name: String,
   pub value: String,
   /// The project, by slug, from `list_projects`; leave out for a variable
-  /// every project shares.
+  /// every project reads.
   pub project: Option<String>,
   /// With `project`: one of its environments from `list_environments`,
   /// whose checks read this value over the project's.
   pub environment_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeleteVariable {
+  pub name: String,
+  /// The project, by slug, from `list_projects`; leave out for one of the
+  /// organization's own.
+  pub project: Option<String>,
+  /// With `project`: the environment it belongs to, from
+  /// `list_environments`.
+  pub environment_id: Option<String>,
+  /// Accept that the checks reading it read a broader value of the name
+  /// instead. Without it, a variable checks read is refused, with what they
+  /// would read.
+  #[serde(default)]
+  pub fallback: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -998,6 +1018,7 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
   ),
   ("list_variables", Method::GET, "/api/v1/orgs/{org}/variables"),
   ("set_variable", Method::POST, "/api/v1/orgs/{org}/variables"),
+  ("delete_variable", Method::DELETE, "/api/v1/orgs/{org}/variables/{id}"),
   ("deploy", Method::POST, "/api/v1/orgs/{org}/projects/{project}/deploy"),
   (
     "start_suite_run",
@@ -2274,7 +2295,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Variables checks read as {{NAME}} or process.env.NAME, with their values: a project's and its environments' (environmentId set), or without a project the ones every project shares. A check reads each name from its environment first, then its project, then the organization.",
+    description = "Variables checks read as {{NAME}} or process.env.NAME. kind is plain (value shown) or secret (value never shown). With project: what its checks read, its own (level project), its environments' (level environment) and the organization's (level organization); a value a more specific one hides carries hiddenBy, and with environment only what checks in it read. Without project: the organization's own and every project's. usedBy counts the checks that read each; lastUsedAt is when a run last received it.",
     output_schema = output_items("Variable"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -2286,17 +2307,53 @@ impl Mcp {
     plain(
       async {
         let base = self.values_of(&parts, p.project.as_deref()).await?;
-        let variables = self
-          .call(&parts, Method::GET, &format!("{base}/variables"), None)
-          .await?;
-        Ok(items(variables))
+        let path = match (&p.project, &p.environment) {
+          (Some(_), Some(environment)) => format!(
+            "{base}/variables?environment={}",
+            url::form_urlencoded::byte_serialize(environment.as_bytes()).collect::<String>()
+          ),
+          _ => format!("{base}/variables"),
+        };
+        let listed = self.call(&parts, Method::GET, &path, None).await?;
+        Ok(match listed {
+          Value::Object(mut page) => items(page.remove("items").unwrap_or(Value::Null)),
+          other => items(other),
+        })
       }
       .await,
     )
   }
 
+  /// The variable of `name` defined exactly at the scope a tool names, from
+  /// the list that scope's checks read.
+  async fn variable_at(
+    &self,
+    parts: &http::request::Parts,
+    base: &str,
+    project: Option<&str>,
+    environment: Option<&str>,
+    name: &str,
+  ) -> Result<Option<Value>, Failure> {
+    let query = url::form_urlencoded::byte_serialize(name.as_bytes()).collect::<String>();
+    let path = match project {
+      Some(_) => format!("{base}/variables"),
+      None => format!("{base}/variables?q={query}&limit=200"),
+    };
+    let listed = self.call(parts, Method::GET, &path, None).await?;
+    let rows = listed.get("items").cloned().unwrap_or(listed);
+    let level = match (project, environment) {
+      (Some(_), Some(_)) => "environment",
+      (Some(_), None) => "project",
+      (None, _) => "organization",
+    };
+    Ok(rows.as_array().into_iter().flatten().find_map(|row| {
+      (row["name"] == name && row["level"] == level && row["environmentId"].as_str() == environment)
+        .then(|| row.clone())
+    }))
+  }
+
   #[tool(
-    description = "Set a variable, creating it when the scope has none of that name. Not for credentials: a variable is shown in clear everywhere; ask the user to add a secret in the web app instead.",
+    description = "Set a plain variable, creating it when the scope has none of that name. Not for credentials: a plain variable is shown in clear everywhere, and a secret's value is never set here; ask the user to add or change a secret in the web app instead.",
     output_schema = output("Variable"),
     annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
   )]
@@ -2307,19 +2364,76 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let base = format!("{}/variables", self.values_of(&parts, p.project.as_deref()).await?);
-        let variables = self.call(&parts, Method::GET, &base, None).await?;
-        let existing = variables.as_array().into_iter().flatten().find(|variable| {
-          variable["name"] == p.name.as_str() && variable["environmentId"].as_str() == p.environment_id.as_deref()
-        });
-        if let Some(id) = existing.and_then(|variable| variable["id"].as_str()) {
-          let body = json!({ "value": p.value });
-          return self
-            .call(&parts, Method::PUT, &format!("{base}/{id}"), Some(body))
-            .await;
+        let base = self.values_of(&parts, p.project.as_deref()).await?;
+        let existing = self
+          .variable_at(
+            &parts,
+            &base,
+            p.project.as_deref(),
+            p.environment_id.as_deref(),
+            &p.name,
+          )
+          .await?;
+        match existing {
+          Some(row) if row["kind"] == "secret" => Err(Failure::new(
+            "conflict",
+            format!(
+              "{} is a secret at that scope; ask the user to change it in the web app",
+              p.name
+            ),
+          )),
+          Some(row) => {
+            let id = row["id"].as_str().unwrap_or_default();
+            let body = json!({ "value": p.value });
+            self
+              .call(&parts, Method::PATCH, &format!("{base}/variables/{id}"), Some(body))
+              .await
+          },
+          None => {
+            let body = json!({ "name": p.name, "kind": "plain", "value": p.value, "environmentId": p.environment_id });
+            self
+              .call(&parts, Method::POST, &format!("{base}/variables"), Some(body))
+              .await
+          },
         }
-        let body = json!({ "name": p.name, "value": p.value, "environmentId": p.environment_id });
-        self.call(&parts, Method::POST, &base, Some(body)).await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Delete a variable, plain or secret, and answer with what was deleted. Refused while a check or location reads it and nothing broader defines its name; when a broader value exists, refused unless fallback is true, and the refusal names the checks and what they would read. Say what it changes before deleting.",
+    output_schema = output("Variable"),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn delete_variable(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<DeleteVariable>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.values_of(&parts, p.project.as_deref()).await?;
+        let row = self
+          .variable_at(
+            &parts,
+            &base,
+            p.project.as_deref(),
+            p.environment_id.as_deref(),
+            &p.name,
+          )
+          .await?
+          .ok_or_else(|| Failure::new("not_found", format!("there is no variable {} at that scope", p.name)))?;
+        let id = row["id"].as_str().unwrap_or_default();
+        self
+          .call(
+            &parts,
+            Method::DELETE,
+            &format!("{base}/variables/{id}?fallback={}", p.fallback),
+            None,
+          )
+          .await?;
+        Ok(row)
       }
       .await,
     )
@@ -3069,9 +3183,9 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   project's alert routes (list_alert_routes) and maintenance windows (list_maintenance_windows) come with the \
   organization's, which cover every project and change only at organization level. To write a check, take location \
   ids from list_locations with its project, try the definition with test_check and wait_for_job, then \
-  create_check; change one with update_check. Checks read {{NAME}} and process.env.NAME from secrets and variables (list_variables, \
-  set_variable), each name from the check's environment (list_environments) first, then its project, then the \
-  organization. trigger_checks runs many checks at once and wait_for_batch returns when they settle. \
+  create_check; change one with update_check. Checks read {{NAME}} and process.env.NAME from variables, plain or secret (list_variables, \
+  set_variable, delete_variable), each name from the check's own values, then its environment (list_environments), its \
+  project and the organization. trigger_checks runs many checks at once and wait_for_batch returns when they settle. \
   start_suite_run reruns a ferridriver suite `ferricheck run` shipped (or just its failed tests) across a pool's \
   workers; wait_for_suite_run returns its verdict and list_failing_tests what failed. create_session opens a \
   browser on a runner and answers with a CDP or MCP URL to drive it directly; end_session releases it. \

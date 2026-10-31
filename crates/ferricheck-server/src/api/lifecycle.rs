@@ -695,8 +695,7 @@ async fn impact(State(state): State<AppState>, access: ProjectAccess) -> ApiResu
          (SELECT count(*) FROM browser_sessions WHERE project_id = $1) AS "sessions!",
          (SELECT count(*) FROM check_drafts WHERE project_id = $1) AS "drafts!",
          (SELECT count(*) FROM environments WHERE project_id = $1) AS "environments!",
-         (SELECT count(*) FROM variables WHERE project_id = $1)
-           + (SELECT count(*) FROM secrets WHERE project_id = $1) AS "values!",
+         (SELECT count(*) FROM variables WHERE project_id = $1) AS "values!",
          (SELECT count(*) FROM tunnels WHERE project_id = $1 AND closed_at IS NULL) AS "tunnels!",
          (SELECT count(*) FROM browser_files WHERE project_id = $1) AS "browser_files!",
          (SELECT count(*) FROM visual_baselines WHERE project_id = $1) AS "baselines!""#,

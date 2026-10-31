@@ -302,7 +302,7 @@ impl Configuration {
       environment: None,
     };
     for (name, value) in &self.variables {
-      if variables::set(tx, access, project_scope, name, value, json!({ "deploy": true }))
+      if variables::set_plain(tx, access, project_scope, name, value, json!({ "deploy": true }))
         .await?
         .is_some()
       {
@@ -315,7 +315,7 @@ impl Configuration {
         environment: Some(*id),
       };
       for (name, value) in values {
-        if variables::set(tx, access, scope, name, value, json!({ "deploy": true }))
+        if variables::set_plain(tx, access, scope, name, value, json!({ "deploy": true }))
           .await?
           .is_some()
         {
@@ -823,7 +823,7 @@ async fn configuration_of(
   project: Uuid,
 ) -> ApiResult<(BTreeMap<String, String>, BTreeMap<String, EnvironmentOverlay>)> {
   let variables = sqlx::query!(
-    "SELECT name, value FROM variables WHERE project_id = $1 AND environment_id IS NULL",
+    r#"SELECT name, value AS "value!" FROM variables WHERE project_id = $1 AND environment_id IS NULL AND kind = 'plain'"#,
     project
   )
   .fetch_all(&state.db)
@@ -834,7 +834,7 @@ async fn configuration_of(
   let mut environments: BTreeMap<String, EnvironmentOverlay> = BTreeMap::new();
   for row in sqlx::query!(
     r#"SELECT e.name AS "name!", v.name AS "variable?", v.value AS "value?" FROM environments e
-       LEFT JOIN variables v ON v.environment_id = e.id WHERE e.project_id = $1"#,
+       LEFT JOIN variables v ON v.environment_id = e.id AND v.kind = 'plain' WHERE e.project_id = $1"#,
     project
   )
   .fetch_all(&state.db)

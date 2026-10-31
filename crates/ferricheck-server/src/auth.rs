@@ -328,7 +328,8 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
   let row = sqlx::query!(
     r#"SELECT k.id, k.org_id, k.role, k.scopes, k.last_used_at, o.plan, k.oidc_claims,
               p.id AS "policy_id?", p.provider AS "provider?", p.project_id AS "policy_project?",
-              p.scopes AS "policy_scopes?", p.environment_ids AS "policy_environments?",
+              p.scopes AS "policy_scopes?",
+              ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS "policy_environments?",
               p.conditions AS "policy_conditions?"
        FROM api_keys k
        JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL

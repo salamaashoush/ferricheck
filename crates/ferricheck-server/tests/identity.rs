@@ -385,9 +385,9 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
   for (project, name) in [(&alpha, "ALPHA_TOKEN"), (&beta, "BETA_TOKEN")] {
     let secret = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/{project}/secrets"),
+        &format!("/api/v1/orgs/{org}/projects/{project}/variables"),
         &owner,
-        json!({ "name": name, "value": "hunter2" }),
+        json!({ "kind": "secret", "name": name, "value": "hunter2" }),
       )
       .await;
     assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
@@ -461,12 +461,13 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
     json!([])
   );
   let secrets: Vec<String> = app
-    .get(&format!("{mine_at}/secrets"), &pat)
+    .get(&format!("{mine_at}/variables"), &pat)
     .await
     .body
     .as_array()
     .unwrap()
     .iter()
+    .filter(|s| s["kind"] == "secret" && s["level"] != "organization")
     .map(|s| s["name"].as_str().unwrap().to_owned())
     .collect();
   assert_eq!(secrets, vec!["ALPHA_TOKEN"]);
@@ -519,7 +520,7 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
     format!("{theirs_at}/checks"),
     format!("{theirs_at}/runs"),
     format!("{theirs_at}/incidents"),
-    format!("{theirs_at}/secrets"),
+    format!("{theirs_at}/variables"),
     format!("{base}/status-pages/{}", pages[1]),
     format!("{base}/status-pages/{}/notices", pages[1]),
   ] {
@@ -604,8 +605,8 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
     ),
     (
       Method::POST,
-      format!("{theirs_at}/secrets"),
-      Some(json!({ "name": "MINE", "value": "x" })),
+      format!("{theirs_at}/variables"),
+      Some(json!({ "kind": "secret", "name": "MINE", "value": "x" })),
     ),
   ] {
     let response = app.request(method.clone(), &path, Some(&pat), body).await;
@@ -1558,7 +1559,7 @@ async fn values(app: &TestApp, owner: &str, base: &str, project: &str) -> (Strin
       app,
       owner,
       &format!("{base}/projects/{project}/variables"),
-      json!({ "name": "BASE_URL", "value": "https://example.com" }),
+      json!({ "kind": "plain", "name": "BASE_URL", "value": "https://example.com" }),
     )
     .await,
   );
@@ -1566,8 +1567,8 @@ async fn values(app: &TestApp, owner: &str, base: &str, project: &str) -> (Strin
     &created_id(
       app,
       owner,
-      &format!("{base}/projects/{project}/secrets"),
-      json!({ "name": "API_TOKEN", "value": "hunter2" }),
+      &format!("{base}/projects/{project}/variables"),
+      json!({ "kind": "secret", "name": "API_TOKEN", "value": "hunter2" }),
     )
     .await,
   );
@@ -2124,11 +2125,11 @@ const ROWS: &[Row] = &[
     "POST",
     "/projects/{project}/variables",
     "/projects/{project}/variables",
-    Some(r#"{"name": "TEAM", "value": "web"}"#),
+    Some(r#"{"kind": "plain", "name": "TEAM", "value": "web"}"#),
   ),
   (
     Some("values.edit"),
-    "PUT",
+    "PATCH",
     "/projects/{project}/variables/{id}",
     "/projects/{project}/variables/{variable}",
     Some(r#"{"value": "https://shop.example.com"}"#),
@@ -2136,15 +2137,15 @@ const ROWS: &[Row] = &[
   (
     Some("values.edit"),
     "POST",
-    "/projects/{project}/secrets",
-    "/projects/{project}/secrets",
-    Some(r#"{"name": "PASSWORD", "value": "x"}"#),
+    "/projects/{project}/variables",
+    "/projects/{project}/variables",
+    Some(r#"{"kind": "secret", "name": "PASSWORD", "value": "x"}"#),
   ),
   (
     Some("values.edit"),
-    "PUT",
-    "/projects/{project}/secrets/{id}",
-    "/projects/{project}/secrets/{secret}",
+    "PATCH",
+    "/projects/{project}/variables/{id}",
+    "/projects/{project}/variables/{secret}",
     Some(r#"{"value": "hunter3"}"#),
   ),
   (
@@ -2287,8 +2288,8 @@ const ROWS: &[Row] = &[
   (
     Some("values.edit"),
     "DELETE",
-    "/projects/{project}/secrets/{id}",
-    "/projects/{project}/secrets/{secret}",
+    "/projects/{project}/variables/{id}",
+    "/projects/{project}/variables/{secret}",
     None,
   ),
   (
@@ -2478,8 +2479,8 @@ async fn another_projects_object_is_not_found_under_this_one(pool: PgPool) {
       "environments/{environment}",
       json!({ "name": "elsewhere" }),
     ),
-    (Method::PUT, "variables/{variable}", json!({ "value": "other" })),
-    (Method::PUT, "secrets/{secret}", json!({ "value": "other" })),
+    (Method::PATCH, "variables/{variable}", json!({ "value": "other" })),
+    (Method::PATCH, "variables/{secret}", json!({ "value": "other" })),
     (Method::PUT, "browser-files/{file}", json!({ "content": STORAGE_STATE })),
     (Method::PUT, "trust-policies/{policy}", trust_policy()),
     (Method::POST, "suite-runs/{suite_run}/cancel", json!({})),

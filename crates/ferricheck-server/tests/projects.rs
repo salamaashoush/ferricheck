@@ -967,7 +967,7 @@ async fn checks_move_with_their_history_or_are_refused_with_why(pool: PgPool) {
   };
   made(
     &format!("{}/variables", project("web")),
-    json!({ "name": "PATH_PART", "value": "health" }),
+    json!({ "kind": "plain", "name": "PATH_PART", "value": "health" }),
   )
   .await;
   made(

@@ -1,0 +1,188 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT v.id, v.name, v.kind, v.value, v.version, v.project_id, p.slug AS \"project_slug?\", v.environment_id,\n              e.name AS \"environment?\", v.last_used_at, v.created_at, v.updated_at,\n              (SELECT count(*) FROM variable_users(v.id) u JOIN checks c ON c.id = u.check_id\n               WHERE c.project_id = $2) AS \"used_by!\",\n              h.level AS \"hidden_level?\", h.environment AS \"hidden_environment?\"\n       FROM variables v\n       LEFT JOIN projects p ON p.id = v.project_id\n       LEFT JOIN environments e ON e.id = v.environment_id\n       LEFT JOIN LATERAL (\n         SELECT CASE WHEN w.environment_id IS NOT NULL THEN 'environment' ELSE 'project' END AS level,\n                we.name AS environment\n         FROM variables w LEFT JOIN environments we ON we.id = w.environment_id\n         WHERE w.org_id = v.org_id AND w.name = v.name AND w.project_id = $2\n           AND (w.environment_id IS NULL OR w.environment_id = $3)\n           AND variable_rank(w.project_id, w.environment_id) > variable_rank(v.project_id, v.environment_id)\n         ORDER BY variable_rank(w.project_id, w.environment_id) DESC LIMIT 1\n       ) h ON true\n       WHERE v.org_id = $1 AND (v.project_id IS NULL OR v.project_id = $2)\n         AND ($3::uuid IS NULL OR v.environment_id IS NULL OR v.environment_id = $3)\n       ORDER BY v.name, variable_rank(v.project_id, v.environment_id) DESC, e.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "variables",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "variables",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "variables",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "value",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "variables",
+            "name": "value"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "variables",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "variables",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "project_slug?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "environment_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "variables",
+            "name": "environment_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "environment?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "environments",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "last_used_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "variables",
+            "name": "last_used_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "variables",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "variables",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "used_by!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "hidden_level?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 14,
+        "name": "hidden_environment?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "environments",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      null,
+      null,
+      false
+    ]
+  },
+  "hash": "e258cfc5cfaa8af271d8302e945980000fe4647a750694c614cf931554679307"
+}

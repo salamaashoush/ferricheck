@@ -621,18 +621,18 @@ async fn an_environments_secrets_are_released_only_to_the_branches_its_policy_na
   let secret = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/web/secrets", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/variables", place.slug),
       &place.cookie,
-      json!({ "name": "DEPLOY_TOKEN", "value": "production-only", "environmentId": production }),
+      json!({ "kind": "secret", "name": "DEPLOY_TOKEN", "value": "production-only", "environmentId": production }),
     )
     .await;
   assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
   let staging_secret = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/web/secrets", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/variables", place.slug),
       &place.cookie,
-      json!({ "name": "DEPLOY_TOKEN", "value": "staging-value", "environmentId": staging }),
+      json!({ "kind": "secret", "name": "DEPLOY_TOKEN", "value": "staging-value", "environmentId": staging }),
     )
     .await;
   assert_eq!(staging_secret.status, StatusCode::CREATED, "{}", staging_secret.body);

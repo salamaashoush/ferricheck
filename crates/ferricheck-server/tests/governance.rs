@@ -1053,9 +1053,9 @@ async fn an_organization_exports_everything_and_deletes_with_its_artifacts(pool:
   let check = http_check(&app, &cookie, &org, "Backups").await;
   app
     .post(
-      &format!("/api/v1/orgs/{org}/secrets"),
+      &format!("/api/v1/orgs/{org}/variables"),
       &cookie,
-      json!({ "name": "API_TOKEN", "value": "sup3r-s3cret" }),
+      json!({ "kind": "secret", "name": "API_TOKEN", "value": "sup3r-s3cret" }),
     )
     .await;
   app
@@ -1087,7 +1087,7 @@ async fn an_organization_exports_everything_and_deletes_with_its_artifacts(pool:
     "project",
     "check",
     "check_version",
-    "secret",
+    "variable",
     "channel",
     "api_key",
     "audit",
@@ -1105,6 +1105,7 @@ async fn an_organization_exports_everything_and_deletes_with_its_artifacts(pool:
     "hook-secret",
     "token_hash",
     "ping_token",
+    "ciphertext",
     &token,
   ] {
     assert!(!text.contains(secret), "{secret} leaked into the export");

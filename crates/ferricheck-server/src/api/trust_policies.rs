@@ -148,10 +148,37 @@ pub struct TrustPolicies {
   pub grantable_scopes: Vec<Scope>,
 }
 
+/// Sets the environments whose values the policy's tokens may release.
+async fn release(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  policy: Uuid,
+  project: Uuid,
+  environments: &[Uuid],
+) -> sqlx::Result<()> {
+  sqlx::query!(
+    "DELETE FROM trust_policy_environments WHERE policy_id = $1 AND NOT (environment_id = ANY($2))",
+    policy,
+    environments
+  )
+  .execute(&mut **tx)
+  .await?;
+  sqlx::query!(
+    "INSERT INTO trust_policy_environments (policy_id, project_id, environment_id)
+     SELECT $1, $2, unnest($3::uuid[]) ON CONFLICT DO NOTHING",
+    policy,
+    project,
+    environments
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
+}
+
 async fn policies(state: &AppState, project: Uuid, only: Option<Uuid>) -> ApiResult<Vec<TrustPolicy>> {
   let rows = sqlx::query_as!(
     PolicyRow,
-    r#"SELECT p.id, p.project_id, p.name, p.provider, p.issuer, p.audience, p.conditions, p.scopes, p.environment_ids,
+    r#"SELECT p.id, p.project_id, p.name, p.provider, p.issuer, p.audience, p.conditions, p.scopes,
+              ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id ORDER BY t.environment_id) AS "environment_ids!",
               p.enabled, p.created_at, p.updated_at,
               (SELECT count(*) FROM api_keys k WHERE k.trust_policy_id = p.id AND k.revoked_at IS NULL
                  AND k.expires_at > now()) AS "live_tokens!",
@@ -381,8 +408,8 @@ async fn create_trust_policy(
   let mut tx = state.db.begin().await?;
   let id = sqlx::query_scalar!(
     "INSERT INTO trust_policies (org_id, project_id, name, provider, issuer, audience, conditions, scopes,
-                                 environment_ids, enabled, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
+                                 enabled, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
     access.org_id,
     project,
     valid.name,
@@ -391,12 +418,12 @@ async fn create_trust_policy(
     valid.audience,
     serde_json::to_value(&valid.conditions).map_err(anyhow::Error::from)?,
     &valid.scopes,
-    &valid.environments,
     input.enabled,
     access.actor.user_id(),
   )
   .fetch_one(&mut *tx)
   .await?;
+  release(&mut tx, id, project, &valid.environments).await?;
   let mut data = described(&input, &valid);
   data["projectId"] = json!(project);
   audit::record(&mut *tx, &access, "trust_policy.created", &valid.name, data).await?;
@@ -424,8 +451,9 @@ async fn update_trust_policy(
   let valid = validate(&state, &access, &input).await?;
   let mut tx = state.db.begin().await?;
   let before = sqlx::query!(
-    "SELECT name, provider, issuer, audience, conditions, scopes, environment_ids, enabled FROM trust_policies
-     WHERE id = $1 AND project_id = $2 FOR UPDATE",
+    r#"SELECT p.name, p.provider, p.issuer, p.audience, p.conditions, p.scopes,
+              ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id ORDER BY t.environment_id) AS "environment_ids!", p.enabled
+       FROM trust_policies p WHERE p.id = $1 AND p.project_id = $2 FOR UPDATE"#,
     id,
     project
   )
@@ -434,7 +462,7 @@ async fn update_trust_policy(
   .ok_or(ApiError::NotFound("trust policy"))?;
   sqlx::query!(
     "UPDATE trust_policies SET name = $2, provider = $3, issuer = $4, audience = $5, conditions = $6, scopes = $7,
-                               environment_ids = $8, enabled = $9, updated_at = now()
+                               enabled = $8, updated_at = now()
      WHERE id = $1",
     id,
     valid.name,
@@ -443,11 +471,11 @@ async fn update_trust_policy(
     valid.audience,
     serde_json::to_value(&valid.conditions).map_err(anyhow::Error::from)?,
     &valid.scopes,
-    &valid.environments,
     input.enabled,
   )
   .execute(&mut *tx)
   .await?;
+  release(&mut tx, id, project, &valid.environments).await?;
   let previous = json!({
     "name": before.name,
     "provider": before.provider,

@@ -526,7 +526,7 @@ async fn read_listing(state: &AppState, org: Uuid, digest: &str) -> ApiResult<Li
   Ok(listing)
 }
 
-/// Every name must be a secret or variable the run can read.
+/// Every name must be a variable the run can read.
 async fn check_env(
   state: &AppState,
   org: Uuid,
@@ -545,7 +545,7 @@ async fn check_env(
   if let Some(unknown) = names.iter().find(|name| !known.contains(*name)) {
     return Err(ApiError::invalid(
       "env",
-      format!("no secret or variable {unknown} in this project"),
+      format!("there is no variable named {unknown} in this project"),
     ));
   }
   Ok(())

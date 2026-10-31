@@ -43,7 +43,6 @@ pub mod reports;
 pub mod runner;
 pub mod runs;
 pub mod scim;
-pub mod secrets;
 pub mod sessions;
 pub mod signals;
 pub mod sso;
@@ -96,7 +95,7 @@ use crate::state::AppState;
   )),
   tags(
     (name = "auth"), (name = "organizations"), (name = "projects"), (name = "checks"), (name = "runs"),
-    (name = "incidents"), (name = "alerting"), (name = "reports"), (name = "maintenance"), (name = "secrets"), (name = "variables"),
+    (name = "incidents"), (name = "alerting"), (name = "reports"), (name = "maintenance"), (name = "variables"),
     (name = "browser-files"),
     (name = "environments"), (name = "locations"),
     (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "drafts"), (name = "sessions"), (name = "tunnels"), (name = "suites"), (name = "visual"), (name = "audit"),
@@ -166,7 +165,6 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(alert_routes::router())
     .merge(escalation::router())
     .merge(maintenance::router())
-    .merge(secrets::router())
     .merge(browser_files::router())
     .merge(variables::router())
     .merge(environments::router())

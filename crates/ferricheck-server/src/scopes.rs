@@ -286,7 +286,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
       Need::Scope(ChecksRead)
     },
     ["projects"] | ["locations" | "runners", ..] => pick(ChecksRead, Admin),
-    ["secrets" | "variables", ..] => pick(ChecksRead, SecretsWrite),
+    ["variables", ..] => pick(ChecksRead, SecretsWrite),
     [
       "channels" | "alert-routes" | "escalation-policies" | "maintenance" | "notifications",
       ..,
@@ -332,7 +332,7 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     // Opening the project (`visit`) writes only to the caller's own Recent list.
     ["visit" | "runs" | "usage"] | ["runs" | "batches" | "jobs", "{id}", ..] => Need::Scope(ChecksRead),
     ["locations"] if read => Need::Scope(ChecksRead),
-    ["secrets" | "variables" | "environments" | "browser-files", ..] => pick(ChecksRead, SecretsWrite),
+    ["variables" | "environments" | "browser-files", ..] => pick(ChecksRead, SecretsWrite),
     ["incidents", ..] => pick(IncidentsRead, IncidentsWrite),
     ["maintenance" | "alert-routes", ..] => pick(AlertingRead, AlertingWrite),
     _ => return None,

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM trust_policy_environments WHERE policy_id = $1 AND NOT (environment_id = ANY($2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "17f81da2679c7f6ed392f13cefedec5ed6852f99b0214bc4b01a2095f9be1b17"
+}

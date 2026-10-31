@@ -547,9 +547,9 @@ async fn units_run_and_fold_into_a_verdict(pool: PgPool) {
   let secret = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/secrets", place.slug),
+      &format!("/api/v1/orgs/{}/variables", place.slug),
       &place.cookie,
-      json!({ "name": "API_TOKEN", "value": "s3cr3t-token" }),
+      json!({ "kind": "secret", "name": "API_TOKEN", "value": "s3cr3t-token" }),
     )
     .await;
   assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);

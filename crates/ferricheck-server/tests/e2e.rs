@@ -415,9 +415,9 @@ async fn browser_checks_run_through_ferridriver(_: PgPoolOptions, connect: PgCon
     let (location, token) = app.location(&cookie, &org).await;
     let secret = app
       .post(
-        &format!("/api/v1/orgs/{org}/secrets"),
+        &format!("/api/v1/orgs/{org}/variables"),
         &cookie,
-        json!({ "name": "SIGNUP_EMAIL", "value": SECRET }),
+        json!({ "kind": "secret", "name": "SIGNUP_EMAIL", "value": SECRET }),
       )
       .await;
     assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
@@ -689,9 +689,9 @@ async fn plain_scripts_run_as_checks_with_the_check_api(_: PgPoolOptions, connec
     for (name, value) in [("SIGNUP_EMAIL", SECRET), ("API_KEY", API_KEY)] {
       let secret = app
         .post(
-          &format!("/api/v1/orgs/{org}/secrets"),
+          &format!("/api/v1/orgs/{org}/variables"),
           &cookie,
-          json!({ "name": name, "value": value }),
+          json!({ "kind": "secret", "name": name, "value": value }),
         )
         .await;
       assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
@@ -2182,17 +2182,17 @@ async fn variables_reach_checks_in_clear_while_secrets_stay_redacted(_: PgPoolOp
     let staging = create("environments", json!({ "name": "staging" })).await;
     create(
       "variables",
-      json!({ "name": "BASE_URL", "value": base_url, "environmentId": staging }),
+      json!({ "kind": "plain", "name": "BASE_URL", "value": base_url, "environmentId": staging }),
     )
     .await;
     create(
-      "secrets",
-      json!({ "name": "SIGNUP_EMAIL", "value": SECRET, "environmentId": staging }),
+      "variables",
+      json!({ "kind": "secret", "name": "SIGNUP_EMAIL", "value": SECRET, "environmentId": staging }),
     )
     .await;
     create(
-      "secrets",
-      json!({ "name": "API_TOKEN", "value": API_TOKEN }),
+      "variables",
+      json!({ "kind": "secret", "name": "API_TOKEN", "value": API_TOKEN }),
     )
     .await;
 
@@ -4442,9 +4442,9 @@ async fn browser_checks_run_in_a_sandbox_their_proxy_alone_leads_out_of(_: PgPoo
       .unwrap();
     let secret = app
       .post(
-        &format!("/api/v1/orgs/{org}/secrets"),
+        &format!("/api/v1/orgs/{org}/variables"),
         &cookie,
-        json!({ "name": "API_TOKEN", "value": API_TOKEN }),
+        json!({ "kind": "secret", "name": "API_TOKEN", "value": API_TOKEN }),
       )
       .await;
     assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
@@ -4541,9 +4541,9 @@ async fn plain_scripts_run_in_a_sandbox(_: PgPoolOptions, connect: PgConnectOpti
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let secret = app
       .post(
-        &format!("/api/v1/orgs/{org}/secrets"),
+        &format!("/api/v1/orgs/{org}/variables"),
         &cookie,
-        json!({ "name": "API_TOKEN", "value": API_TOKEN }),
+        json!({ "kind": "secret", "name": "API_TOKEN", "value": API_TOKEN }),
       )
       .await;
     assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);

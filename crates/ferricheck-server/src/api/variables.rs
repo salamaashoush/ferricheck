@@ -1,13 +1,14 @@
-//! Variables: values checks read exactly like secrets (`{{NAME}}`,
-//! `process.env.NAME`), kept and shown in clear and never redacted. Both
-//! live at the organization, a project or one of its environments, and a
-//! check reads each name from the most specific place that defines it: its
-//! own values, its environment, its project, the organization.
+//! Variables: named values checks read as `{{NAME}}` or `process.env.NAME`.
+//! A variable is plain, kept and shown in clear, or secret, sealed and never
+//! shown again. Each lives at the organization, a project or one of the
+//! project's environments, and a check reads each name from the most
+//! specific place that defines it (`variable_rank` in the schema): its own
+//! values, its environment, its project, the organization.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::protocol::reserved_env_name;
@@ -20,7 +21,8 @@ use uuid::Uuid;
 
 use crate::access::{OrgAction, ProjectAction};
 use crate::api::audit;
-use crate::auth::{OrgAccess, ProjectAccess};
+use crate::api::types::{Cursor, Page, ProjectFacet};
+use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
 use crate::state::AppState;
@@ -28,41 +30,191 @@ use crate::state::AppState;
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(list, create))
-    .routes(routes!(update, delete))
+    .routes(routes!(get, update, delete))
+    .routes(routes!(impact))
     .routes(routes!(list_project, create_project))
-    .routes(routes!(update_project, delete_project))
+    .routes(routes!(get_project, update_project, delete_project))
+    .routes(routes!(impact_project))
 }
 
-/// The largest value a secret or variable holds.
+/// The largest value a variable holds.
 pub const MAX_VALUE_BYTES: usize = 16 * 1024;
 /// The most values one check, project or environment declares at once.
 pub const MAX_VALUES: usize = 100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VariableKind {
+  /// Kept and shown in clear, in the app, the API and every result.
+  Plain,
+  /// Sealed, never shown again, and redacted from every result.
+  Secret,
+}
+
+impl VariableKind {
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Plain => "plain",
+      Self::Secret => "secret",
+    }
+  }
+
+  #[must_use]
+  pub fn of(text: &str) -> Self {
+    if text == "secret" { Self::Secret } else { Self::Plain }
+  }
+}
+
+/// Where a variable is defined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+  /// Every project's checks read it.
+  Organization,
+  /// The project's checks read it, unless their environment has its own.
+  Project,
+  /// Only checks in this environment of the project read it.
+  Environment,
+}
+
+impl Level {
+  #[must_use]
+  pub const fn of(project: Option<Uuid>, environment: Option<Uuid>) -> Self {
+    match (project, environment) {
+      (_, Some(_)) => Self::Environment,
+      (Some(_), None) => Self::Project,
+      (None, None) => Self::Organization,
+    }
+  }
+
+  const fn as_str(self) -> &'static str {
+    match self {
+      Self::Organization => "organization",
+      Self::Project => "project",
+      Self::Environment => "environment",
+    }
+  }
+
+  fn parse(text: &str) -> Self {
+    match text {
+      "environment" => Self::Environment,
+      "project" => Self::Project,
+      _ => Self::Organization,
+    }
+  }
+}
+
+/// The more specific variable of the same name that a check reads instead.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Hidden {
+  pub level: Level,
+  /// With `level` `environment`, its name.
+  pub environment: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VariableAction {
+  /// Change its value or kind, or delete it.
+  Edit,
+}
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Variable {
   pub id: Uuid,
   pub name: String,
-  pub value: String,
-  /// `null`: shared by every project.
+  pub kind: VariableKind,
+  /// A plain variable's value; a secret's is never sent.
+  pub value: Option<String>,
+  /// 1 when created, one more on every change.
+  pub version: i32,
+  pub level: Level,
+  /// `null`: the organization's, read by every project.
   pub project_id: Option<Uuid>,
-  /// Set: only checks running in this environment of the project read it,
-  /// over the project's own value.
+  pub project_slug: Option<String>,
   pub environment_id: Option<Uuid>,
+  /// The environment's name.
+  pub environment: Option<String>,
+  /// Checks that read this value, in the projects the caller reaches.
+  pub used_by: i64,
+  /// When a job last received it.
+  pub last_used_at: Option<DateTime<Utc>>,
   pub created_at: DateTime<Utc>,
   pub updated_at: DateTime<Utc>,
+  /// In a project's list: the more specific value of the name its checks
+  /// read instead, when there is one.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub hidden_by: Option<Hidden>,
+  pub can: Vec<VariableAction>,
 }
 
-/// Where a secret or variable is defined: the organization (neither), a
-/// project, or one of the project's environments.
+/// One row as the queries read it.
+struct Row {
+  id: Uuid,
+  name: String,
+  kind: String,
+  value: Option<String>,
+  version: i32,
+  project_id: Option<Uuid>,
+  project_slug: Option<String>,
+  environment_id: Option<Uuid>,
+  environment: Option<String>,
+  used_by: i64,
+  last_used_at: Option<DateTime<Utc>>,
+  created_at: DateTime<Utc>,
+  updated_at: DateTime<Utc>,
+  hidden_level: Option<String>,
+  hidden_environment: Option<String>,
+}
+
+impl Row {
+  fn into_variable(self, access: &OrgAccess) -> Variable {
+    let editable = match self.project_id {
+      Some(project) => access.may(project, ProjectAction::ValuesEdit),
+      None => access.require(OrgAction::ValuesEdit).is_ok(),
+    };
+    let kind = VariableKind::of(&self.kind);
+    Variable {
+      id: self.id,
+      name: self.name,
+      kind,
+      value: if kind == VariableKind::Plain { self.value } else { None },
+      version: self.version,
+      level: Level::of(self.project_id, self.environment_id),
+      project_id: self.project_id,
+      project_slug: self.project_slug,
+      environment_id: self.environment_id,
+      environment: self.environment,
+      used_by: self.used_by,
+      last_used_at: self.last_used_at,
+      created_at: self.created_at,
+      updated_at: self.updated_at,
+      hidden_by: self.hidden_level.map(|level| Hidden {
+        level: Level::parse(&level),
+        environment: self.hidden_environment,
+      }),
+      can: if editable {
+        vec![VariableAction::Edit]
+      } else {
+        Vec::new()
+      },
+    }
+  }
+}
+
+/// Where a variable is defined: the organization (neither), a project, or
+/// one of the project's environments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Scope {
   pub project: Option<Uuid>,
   pub environment: Option<Uuid>,
 }
 
-/// Who manages a set of values: the organization's admins its shared ones,
-/// a project's admins the project's and its environments'.
+/// Who manages a set of variables: the organization's admins its own, a
+/// project's admins the project's and its environments'.
 #[derive(Clone, Copy)]
 pub(crate) enum Owner<'a> {
   Org(&'a OrgAccess),
@@ -91,6 +243,16 @@ impl Owner<'_> {
     }
   }
 
+  /// The organization's own variables belong to no project, which a guest
+  /// does not reach; inside a project anyone who reaches it reads what its
+  /// checks read.
+  fn read(&self) -> ApiResult<()> {
+    match self {
+      Self::Org(access) if !access.org_wide() => Err(ApiError::NotFound("variable")),
+      _ => Ok(()),
+    }
+  }
+
   /// Where a request names values: the owner itself, or for a project one
   /// of its environments.
   pub(crate) async fn scope(&self, state: &AppState, environment: Option<Uuid>) -> ApiResult<Scope> {
@@ -107,13 +269,7 @@ impl Owner<'_> {
     Ok(Scope { project, environment })
   }
 
-  pub(crate) async fn record<'e, E>(
-    &self,
-    executor: E,
-    action: &str,
-    target: &str,
-    data: serde_json::Value,
-  ) -> sqlx::Result<()>
+  async fn record<'e, E>(&self, executor: E, action: &str, target: &str, data: serde_json::Value) -> sqlx::Result<()>
   where
     E: sqlx::Executor<'e, Database = Postgres>,
   {
@@ -156,10 +312,6 @@ pub(crate) fn validate_values(field: &str, values: &BTreeMap<String, String>) ->
   Ok(())
 }
 
-/// Holds `name` in the organization until the transaction ends, then refuses
-/// it at `scope` when the other kind already has it there: a name is a
-/// secret or a variable at one scope, never both. The lock makes two
-/// replicas creating one of each wait for each other.
 /// The error for a name the runner keeps for itself.
 pub(crate) fn reserved(field: &str, name: &str) -> ApiError {
   ApiError::invalid(
@@ -168,71 +320,77 @@ pub(crate) fn reserved(field: &str, name: &str) -> ApiError {
   )
 }
 
-pub(crate) async fn claim_name(
-  tx: &mut Transaction<'_, Postgres>,
-  org: Uuid,
-  scope: Scope,
-  name: &str,
-  secret: bool,
-) -> ApiResult<()> {
-  if reserved_env_name(name) {
-    return Err(reserved("name", name));
+fn checked_name(name: &str) -> ApiResult<String> {
+  let name = name.trim().to_owned();
+  if !valid_name(&name) {
+    return Err(ApiError::invalid(
+      "name",
+      "a name like BASE_URL: capitals, digits and underscores",
+    ));
   }
-  sqlx::query_scalar!(
-    r#"SELECT true AS "locked!" FROM pg_advisory_xact_lock(hashtextextended($1, 0))"#,
-    format!("values:{org}:{name}"),
-  )
-  .fetch_one(&mut **tx)
-  .await?;
-  let taken = if secret {
+  if reserved_env_name(&name) {
+    return Err(reserved("name", &name));
+  }
+  Ok(name)
+}
+
+fn checked_value(value: &str) -> ApiResult<()> {
+  if value.is_empty() {
+    return Err(ApiError::invalid("value", "a value is required"));
+  }
+  if value.len() > MAX_VALUE_BYTES {
+    return Err(ApiError::invalid("value", "a value is at most 16 KiB"));
+  }
+  Ok(())
+}
+
+/// Orders a check saved reading a variable against that variable's
+/// deletion: saving holds it shared, deleting exclusively, so a delete
+/// never misses a check saved at the same moment.
+pub(crate) async fn hold(tx: &mut Transaction<'_, Postgres>, org: Uuid, exclusive: bool) -> sqlx::Result<()> {
+  let key = format!("variables:{org}");
+  if exclusive {
     sqlx::query_scalar!(
-      r#"SELECT EXISTS (SELECT 1 FROM variables WHERE org_id = $1 AND name = $2
-           AND project_id IS NOT DISTINCT FROM $3 AND environment_id IS NOT DISTINCT FROM $4) AS "e!""#,
-      org,
-      name,
-      scope.project,
-      scope.environment,
+      r#"SELECT true AS "locked!" FROM pg_advisory_xact_lock(hashtextextended($1, 0))"#,
+      key
     )
     .fetch_one(&mut **tx)
-    .await?
+    .await?;
   } else {
     sqlx::query_scalar!(
-      r#"SELECT EXISTS (SELECT 1 FROM secrets WHERE org_id = $1 AND name = $2
-           AND project_id IS NOT DISTINCT FROM $3 AND environment_id IS NOT DISTINCT FROM $4) AS "e!""#,
-      org,
-      name,
-      scope.project,
-      scope.environment,
+      r#"SELECT true AS "locked!" FROM pg_advisory_xact_lock_shared(hashtextextended($1, 0))"#,
+      key
     )
     .fetch_one(&mut **tx)
-    .await?
-  };
-  if taken {
-    let (this, other) = if secret {
-      ("secret", "variable")
-    } else {
-      ("variable", "secret")
-    };
-    return Err(ApiError::conflict_on(
-      "name",
-      format!("{name} is already a {other} here; make it a {this} at another scope or delete the {other} first"),
-    ));
+    .await?;
   }
   Ok(())
 }
 
 /// What a check reads for one name, from the most specific scope defining it.
+#[derive(Debug, Clone)]
 pub struct Resolved {
+  pub id: Uuid,
   pub name: String,
   pub secret: bool,
-  /// A variable's value.
+  /// A plain variable's value.
   pub value: Option<String>,
-  /// A secret's sealed value, opened only for a job that references it.
+  /// A secret's sealed value, opened only for a job that reads it.
   pub ciphertext: Option<Vec<u8>>,
+  pub version: i32,
+  pub project_id: Option<Uuid>,
+  pub environment_id: Option<Uuid>,
 }
 
-/// Every secret and variable a check in `project` and `environment` can
-/// read, each name taken from the most specific scope that defines it.
+impl Resolved {
+  #[must_use]
+  pub const fn level(&self) -> Level {
+    Level::of(self.project_id, self.environment_id)
+  }
+}
+
+/// Every variable a check in `project` and `environment` reads, each name
+/// from the most specific scope that defines it.
 pub async fn resolve<'e, E>(
   executor: E,
   org: Uuid,
@@ -244,16 +402,12 @@ where
 {
   sqlx::query_as!(
     Resolved,
-    r#"SELECT DISTINCT ON (name) name AS "name!", secret AS "secret!", value, ciphertext FROM (
-         SELECT name, true AS secret, NULL::text AS value, ciphertext, project_id, environment_id FROM secrets
-         WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2)
-           AND (environment_id IS NULL OR environment_id = $3)
-         UNION ALL
-         SELECT name, false, value, NULL::bytea, project_id, environment_id FROM variables
-         WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2)
-           AND (environment_id IS NULL OR environment_id = $3)
-       ) scoped
-       ORDER BY name, environment_id NULLS LAST, project_id NULLS LAST"#,
+    r#"SELECT DISTINCT ON (name) id, name, kind = 'secret' AS "secret!", value, ciphertext, version, project_id,
+              environment_id
+       FROM variables
+       WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2)
+         AND (environment_id IS NULL OR environment_id = $3)
+       ORDER BY name, variable_rank(project_id, environment_id) DESC"#,
     org,
     project,
     environment,
@@ -262,9 +416,160 @@ where
   .await
 }
 
-/// Sets a variable to `value`, creating it when missing. Returns whether it
-/// changed: `Some(true)` created, `Some(false)` updated, `None` already so.
-pub(crate) async fn set(
+/// Where a run's value of a name came from, most specific first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+  /// A test's own value, given for that run only; always secret.
+  Test,
+  /// The check's own variables.
+  Check,
+  Environment,
+  Project,
+  Organization,
+}
+
+impl From<Level> for Source {
+  fn from(level: Level) -> Self {
+    match level {
+      Level::Environment => Self::Environment,
+      Level::Project => Self::Project,
+      Level::Organization => Self::Organization,
+    }
+  }
+}
+
+/// The value a run reads for one name, and where it came from.
+#[derive(Debug, Clone)]
+pub struct Reading {
+  pub name: String,
+  pub source: Source,
+  pub secret: bool,
+  /// A plain value, or a test's own.
+  pub value: Option<String>,
+  /// A secret variable's sealed value.
+  pub ciphertext: Option<Vec<u8>>,
+  /// The variable and the version read, when it came from one.
+  pub variable: Option<(Uuid, i32)>,
+}
+
+/// What a run reads for each of `names`, applying the whole order once: a
+/// test's own values, then the check's, then the most specific variable.
+/// Returns the readings and the names nothing defines.
+pub async fn readings<'e, E>(
+  executor: E,
+  org: Uuid,
+  project: Option<Uuid>,
+  environment: Option<Uuid>,
+  names: &BTreeSet<String>,
+  own: &BTreeMap<String, String>,
+  tests: &[crate::api::checks::EnvOverride],
+) -> sqlx::Result<(Vec<Reading>, Vec<String>)>
+where
+  E: sqlx::Executor<'e, Database = Postgres>,
+{
+  let mut found = BTreeMap::new();
+  let stored = if names.is_empty() {
+    Vec::new()
+  } else {
+    resolve(executor, org, project, environment).await?
+  };
+  let mut stored: BTreeMap<String, Resolved> = stored.into_iter().map(|row| (row.name.clone(), row)).collect();
+  for name in names {
+    let reading = if let Some(test) = tests.iter().find(|test| &test.name == name) {
+      Reading {
+        name: name.clone(),
+        source: Source::Test,
+        secret: true,
+        value: Some(test.value.clone()),
+        ciphertext: None,
+        variable: None,
+      }
+    } else if let Some(value) = own.get(name) {
+      Reading {
+        name: name.clone(),
+        source: Source::Check,
+        secret: false,
+        value: Some(value.clone()),
+        ciphertext: None,
+        variable: None,
+      }
+    } else if let Some(row) = stored.remove(name) {
+      Reading {
+        name: name.clone(),
+        source: row.level().into(),
+        secret: row.secret,
+        value: row.value,
+        ciphertext: row.ciphertext,
+        variable: Some((row.id, row.version)),
+      }
+    } else {
+      continue;
+    };
+    found.insert(name.clone(), reading);
+  }
+  let missing = names
+    .iter()
+    .filter(|name| !found.contains_key(*name))
+    .cloned()
+    .collect();
+  Ok((found.into_values().collect(), missing))
+}
+
+/// The names in `reads` that no variable a check in `project` and
+/// `environment` reads defines. Read under [`hold`] when saving, so a
+/// deletion waits for the save.
+pub(crate) async fn unresolved(
+  tx: &mut Transaction<'_, Postgres>,
+  org: Uuid,
+  project: Uuid,
+  environment: Option<Uuid>,
+  reads: &BTreeSet<String>,
+) -> sqlx::Result<Vec<String>> {
+  if reads.is_empty() {
+    return Ok(Vec::new());
+  }
+  let wanted: Vec<String> = reads.iter().cloned().collect();
+  let known: BTreeSet<String> = sqlx::query_scalar!(
+    r#"SELECT DISTINCT name AS "name!" FROM variables
+       WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2)
+         AND (environment_id IS NULL OR environment_id = $3) AND name = ANY($4)"#,
+    org,
+    project,
+    environment,
+    &wanted,
+  )
+  .fetch_all(&mut **tx)
+  .await?
+  .into_iter()
+  .collect();
+  Ok(wanted.into_iter().filter(|name| !known.contains(name)).collect())
+}
+
+/// Records that jobs received these variables, at most once a minute each.
+pub(crate) async fn mark_used<'e, E>(executor: E, ids: &[Uuid]) -> sqlx::Result<()>
+where
+  E: sqlx::Executor<'e, Database = Postgres>,
+{
+  if ids.is_empty() {
+    return Ok(());
+  }
+  sqlx::query!(
+    "UPDATE variables SET last_used_at = now()
+     WHERE id = ANY($1) AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
+    ids
+  )
+  .execute(executor)
+  .await?;
+  Ok(())
+}
+
+/// Sets a project's or environment's plain variable to `value`, as a deploy
+/// declares it, creating it when missing. Returns whether it changed:
+/// `Some(true)` created, `Some(false)` updated, `None` already so. A secret
+/// of the name there is refused rather than replaced: a declaration
+/// carries no secret material.
+pub(crate) async fn set_plain(
   tx: &mut Transaction<'_, Postgres>,
   access: &ProjectAccess,
   scope: Scope,
@@ -272,9 +577,8 @@ pub(crate) async fn set(
   value: &str,
   data: serde_json::Value,
 ) -> ApiResult<Option<bool>> {
-  claim_name(tx, access.org_id, scope, name, false).await?;
-  let before = sqlx::query_scalar!(
-    "SELECT value FROM variables WHERE org_id = $1 AND name = $2
+  let before = sqlx::query!(
+    "SELECT id, kind, value, version FROM variables WHERE org_id = $1 AND name = $2
        AND project_id IS NOT DISTINCT FROM $3 AND environment_id IS NOT DISTINCT FROM $4 FOR UPDATE",
     access.org_id,
     name,
@@ -283,40 +587,53 @@ pub(crate) async fn set(
   )
   .fetch_optional(&mut **tx)
   .await?;
-  let created = match before.as_deref() {
-    Some(current) if current == value => return Ok(None),
-    Some(_) => {
+  if before.as_ref().is_some_and(|row| row.kind == "secret") {
+    return Err(ApiError::conflict_on(
+      "variables",
+      format!(
+        "{name} is a secret here, and a declaration sets only plain variables; delete the secret or choose another name"
+      ),
+    ));
+  }
+  let created = match &before {
+    Some(row) if row.value.as_deref() == Some(value) => return Ok(None),
+    Some(row) => {
+      let version = row.version + 1;
+      write_version(tx, &access.org, row.id, version, VariableKind::Plain, Some(value), None).await?;
       sqlx::query!(
-        "UPDATE variables SET value = $5, updated_at = now() WHERE org_id = $1 AND name = $2
-           AND project_id IS NOT DISTINCT FROM $3 AND environment_id IS NOT DISTINCT FROM $4",
-        access.org_id,
-        name,
-        scope.project,
-        scope.environment,
+        "UPDATE variables SET value = $2, version = $3, updated_at = now() WHERE id = $1",
+        row.id,
         value,
+        version,
       )
       .execute(&mut **tx)
       .await?;
       false
     },
     None => {
-      sqlx::query!(
-        "INSERT INTO variables (org_id, project_id, environment_id, name, value) VALUES ($1, $2, $3, $4, $5)",
+      let id = sqlx::query_scalar!(
+        "INSERT INTO variables (org_id, project_id, environment_id, name, kind, value)
+         VALUES ($1, $2, $3, $4, 'plain', $5) RETURNING id",
         access.org_id,
         scope.project,
         scope.environment,
         name,
         value,
       )
-      .execute(&mut **tx)
+      .fetch_one(&mut **tx)
       .await?;
+      write_version(tx, &access.org, id, 1, VariableKind::Plain, Some(value), None).await?;
       true
     },
   };
   let mut data = data;
+  data["kind"] = json!("plain");
   data["projectId"] = json!(scope.project);
   data["environmentId"] = json!(scope.environment);
-  data["changes"] = audit::diff(&json!({ "value": before }), &json!({ "value": value }));
+  data["changes"] = audit::diff(
+    &json!({ "value": before.and_then(|row| row.value) }),
+    &json!({ "value": value }),
+  );
   let action = if created {
     "variable.created"
   } else {
@@ -325,6 +642,38 @@ pub(crate) async fn set(
   audit::record(&mut **tx, access, action, name, data).await?;
   changed(&mut **tx, access.org_id, scope).await?;
   Ok(Some(created))
+}
+
+/// Keeps a version of a variable, marking the one it replaces superseded.
+async fn write_version(
+  tx: &mut Transaction<'_, Postgres>,
+  access: &OrgAccess,
+  id: Uuid,
+  version: i32,
+  kind: VariableKind,
+  value: Option<&str>,
+  ciphertext: Option<&[u8]>,
+) -> sqlx::Result<()> {
+  sqlx::query!(
+    "UPDATE variable_versions SET superseded_at = now() WHERE variable_id = $1 AND superseded_at IS NULL",
+    id
+  )
+  .execute(&mut **tx)
+  .await?;
+  sqlx::query!(
+    "INSERT INTO variable_versions (variable_id, version, kind, value, ciphertext, set_by_user, set_by_key)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    id,
+    version,
+    kind.as_str(),
+    value,
+    ciphertext,
+    access.actor.user_id(),
+    access.actor.key_id(),
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
 }
 
 /// Tells the web app the values or environments of a scope changed.
@@ -342,33 +691,346 @@ where
   .await
 }
 
-/// The organization's shared variables, which every project's checks read.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/variables", tag = "variables", params(("org" = String, Path)),
-  responses((status = 200, body = Vec<Variable>)))]
-async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Variable>>> {
-  Ok(Json(list_at(&state, Owner::Org(&access)).await?))
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct VariableFilter {
+  /// Only plain variables or only secrets.
+  pub kind: Option<VariableKind>,
+  /// Names containing this, in any case.
+  pub q: Option<String>,
+  /// Only the organization's own, only projects', or only environments'.
+  pub level: Option<Level>,
 }
 
-/// The project's variables and its environments'.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/variables", tag = "variables",
-  params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Vec<Variable>)))]
-async fn list_project(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Vec<Variable>>> {
-  Ok(Json(list_at(&state, Owner::Project(&access)).await?))
-}
-
-async fn list_at(state: &AppState, owner: Owner<'_>) -> ApiResult<Vec<Variable>> {
-  Ok(
-    sqlx::query_as!(
-      Variable,
-      "SELECT id, name, value, project_id, environment_id, created_at, updated_at FROM variables
-       WHERE org_id = $1 AND project_id IS NOT DISTINCT FROM $2
-       ORDER BY name, environment_id NULLS FIRST",
-      owner.org().org_id,
-      owner.project(),
-    )
-    .fetch_all(&state.db)
-    .await?,
+/// The organization's own variables and every reached project's and
+/// environment's, newest first. A guest, who reaches only projects, gets
+/// the projects' alone, as does a list narrowed with `project`.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/variables", tag = "variables",
+  params(("org" = String, Path), Cursor, ProjectFacet, VariableFilter),
+  responses((status = 200, body = Page<Variable>)))]
+async fn list(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Query(cursor): Query<Cursor>,
+  Query(filter): Query<VariableFilter>,
+  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+) -> ApiResult<Json<Page<Variable>>> {
+  let within = Within::reached(&state, &access, &facet.project).await?;
+  let own = access.org_wide() && facet.project.is_empty();
+  let limit = cursor.limit();
+  let rows = sqlx::query_as!(
+    Row,
+    r#"SELECT v.id, v.name, v.kind, v.value, v.version, v.project_id, p.slug AS "project_slug?", v.environment_id,
+              e.name AS "environment?", v.last_used_at, v.created_at, v.updated_at,
+              (SELECT count(*) FROM variable_users(v.id) u JOIN checks c ON c.id = u.check_id
+               WHERE $1::uuid[] IS NULL OR c.project_id = ANY($1)) AS "used_by!",
+              NULL::text AS hidden_level, NULL::text AS hidden_environment
+       FROM variables v
+       LEFT JOIN projects p ON p.id = v.project_id
+       LEFT JOIN environments e ON e.id = v.environment_id
+       WHERE v.org_id = $2
+         AND ((v.project_id IS NULL AND $3) OR (p.deleted_at IS NULL AND ($1::uuid[] IS NULL OR v.project_id = ANY($1))))
+         AND ($4::text IS NULL OR v.kind = $4)
+         AND ($5::text IS NULL OR v.name ILIKE '%' || $5 || '%')
+         AND ($8::text IS NULL OR $8 = CASE WHEN v.environment_id IS NOT NULL THEN 'environment'
+                                            WHEN v.project_id IS NOT NULL THEN 'project' ELSE 'organization' END)
+         AND v.id < $6
+       ORDER BY v.id DESC LIMIT $7"#,
+    within.projects(),
+    access.org_id,
+    own,
+    filter.kind.map(VariableKind::as_str),
+    filter.q.as_deref().map(str::trim).filter(|q| !q.is_empty()),
+    cursor.before(),
+    limit + 1,
+    filter.level.map(Level::as_str),
   )
+  .fetch_all(&state.db)
+  .await?;
+  let rows = rows.into_iter().map(|row| row.into_variable(&access)).collect();
+  Ok(Json(Page::from_overfetch(rows, limit, |row| row.id)))
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct EnvironmentView {
+  /// One of the project's environments, by name: only what its checks
+  /// read, each name's hidden values marked with what hides them.
+  pub environment: Option<String>,
+}
+
+/// What the project's checks read: its own variables, its environments'
+/// and the organization's, each marked with what hides it when a more
+/// specific value of its name applies. With `environment`, only what that
+/// environment's checks read.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/variables", tag = "variables",
+  params(("org" = String, Path), ("project" = String, Path), EnvironmentView),
+  responses((status = 200, body = Vec<Variable>)))]
+async fn list_project(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Query(view): Query<EnvironmentView>,
+) -> ApiResult<Json<Vec<Variable>>> {
+  let environment = match view.environment.as_deref().filter(|name| !name.is_empty()) {
+    None => None,
+    Some(name) => Some(
+      sqlx::query_scalar!(
+        "SELECT id FROM environments WHERE project_id = $1 AND name = $2",
+        access.project_id,
+        name
+      )
+      .fetch_optional(&state.db)
+      .await?
+      .ok_or(ApiError::NotFound("environment"))?,
+    ),
+  };
+  Ok(Json(
+    project_rows(&state, &access, environment)
+      .await?
+      .into_iter()
+      .map(|row| row.into_variable(&access))
+      .collect(),
+  ))
+}
+
+async fn project_rows(state: &AppState, access: &ProjectAccess, environment: Option<Uuid>) -> sqlx::Result<Vec<Row>> {
+  sqlx::query_as!(
+    Row,
+    r#"SELECT v.id, v.name, v.kind, v.value, v.version, v.project_id, p.slug AS "project_slug?", v.environment_id,
+              e.name AS "environment?", v.last_used_at, v.created_at, v.updated_at,
+              (SELECT count(*) FROM variable_users(v.id) u JOIN checks c ON c.id = u.check_id
+               WHERE c.project_id = $2) AS "used_by!",
+              h.level AS "hidden_level?", h.environment AS "hidden_environment?"
+       FROM variables v
+       LEFT JOIN projects p ON p.id = v.project_id
+       LEFT JOIN environments e ON e.id = v.environment_id
+       LEFT JOIN LATERAL (
+         SELECT CASE WHEN w.environment_id IS NOT NULL THEN 'environment' ELSE 'project' END AS level,
+                we.name AS environment
+         FROM variables w LEFT JOIN environments we ON we.id = w.environment_id
+         WHERE w.org_id = v.org_id AND w.name = v.name AND w.project_id = $2
+           AND (w.environment_id IS NULL OR w.environment_id = $3)
+           AND variable_rank(w.project_id, w.environment_id) > variable_rank(v.project_id, v.environment_id)
+         ORDER BY variable_rank(w.project_id, w.environment_id) DESC LIMIT 1
+       ) h ON true
+       WHERE v.org_id = $1 AND (v.project_id IS NULL OR v.project_id = $2)
+         AND ($3::uuid IS NULL OR v.environment_id IS NULL OR v.environment_id = $3)
+       ORDER BY v.name, variable_rank(v.project_id, v.environment_id) DESC, e.name"#,
+    access.org_id,
+    access.project_id,
+    environment,
+  )
+  .fetch_all(&state.db)
+  .await
+}
+
+/// The projects whose checks count as reading a row the owner shows: one
+/// project's inside it, every reached project's across the organization.
+fn reach(owner: Owner<'_>) -> Option<Vec<Uuid>> {
+  match owner {
+    Owner::Project(access) => Some(vec![access.project_id]),
+    Owner::Org(access) => access.reachable().map(<[Uuid]>::to_vec),
+  }
+}
+
+/// One of the owner's rows, once the caller may read it. Inside a project
+/// that includes the organization's own, which its checks read too.
+async fn row_of(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<Row> {
+  owner.read()?;
+  let reach = reach(owner);
+  sqlx::query_as!(
+    Row,
+    r#"SELECT v.id, v.name, v.kind, v.value, v.version, v.project_id, p.slug AS "project_slug?", v.environment_id,
+              e.name AS "environment?", v.last_used_at, v.created_at, v.updated_at,
+              (SELECT count(*) FROM variable_users(v.id) u JOIN checks c ON c.id = u.check_id
+               WHERE $4::uuid[] IS NULL OR c.project_id = ANY($4)) AS "used_by!",
+              NULL::text AS hidden_level, NULL::text AS hidden_environment
+       FROM variables v
+       LEFT JOIN projects p ON p.id = v.project_id
+       LEFT JOIN environments e ON e.id = v.environment_id
+       WHERE v.id = $1 AND v.org_id = $2
+         AND (v.project_id IS NOT DISTINCT FROM $3 OR ($3::uuid IS NOT NULL AND v.project_id IS NULL))"#,
+    id,
+    owner.org().org_id,
+    owner.project(),
+    reach.as_deref(),
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("variable"))
+}
+
+/// A check that reads a variable.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UsingCheck {
+  pub id: Uuid,
+  pub name: String,
+  pub project_slug: String,
+  pub environment: Option<String>,
+}
+
+/// A private location whose TLS defaults name a variable.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UsingLocation {
+  pub id: Uuid,
+  pub name: String,
+}
+
+/// A suite run that asked for a variable by name.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NamingSuiteRun {
+  pub id: Uuid,
+  pub project_slug: String,
+  pub branch: Option<String>,
+  pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VariableVersion {
+  pub version: i32,
+  pub kind: VariableKind,
+  /// A plain version's value.
+  pub value: Option<String>,
+  pub set_at: DateTime<Utc>,
+  /// Who set it: a person's name or an API key's.
+  pub set_by: Option<String>,
+  /// When the next version replaced it.
+  pub superseded_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VariableDetail {
+  #[serde(flatten)]
+  pub variable: Variable,
+  /// The checks that read it, in the projects the caller reaches.
+  pub checks: Vec<UsingCheck>,
+  pub locations: Vec<UsingLocation>,
+  /// Suite runs of the last 30 days that asked for its name, newest first.
+  pub suite_runs: Vec<NamingSuiteRun>,
+  /// Newest first.
+  pub versions: Vec<VariableVersion>,
+}
+
+async fn users(state: &AppState, id: Uuid, reachable: Option<&[Uuid]>) -> sqlx::Result<Vec<UsingCheck>> {
+  sqlx::query_as!(
+    UsingCheck,
+    r#"SELECT c.id, c.name, p.slug AS project_slug, e.name AS "environment?"
+       FROM variable_users($1) u
+       JOIN checks c ON c.id = u.check_id
+       JOIN projects p ON p.id = c.project_id
+       LEFT JOIN environments e ON e.id = c.environment_id
+       WHERE $2::uuid[] IS NULL OR c.project_id = ANY($2)
+       ORDER BY c.name, c.id"#,
+    id,
+    reachable,
+  )
+  .fetch_all(&state.db)
+  .await
+}
+
+async fn locations_of(state: &AppState, id: Uuid) -> sqlx::Result<Vec<UsingLocation>> {
+  sqlx::query_as!(
+    UsingLocation,
+    "SELECT l.id, l.name FROM variable_locations($1) u JOIN locations l ON l.id = u.location_id ORDER BY l.name",
+    id
+  )
+  .fetch_all(&state.db)
+  .await
+}
+
+async fn suite_runs_of(state: &AppState, id: Uuid, reachable: Option<&[Uuid]>) -> sqlx::Result<Vec<NamingSuiteRun>> {
+  sqlx::query_as!(
+    NamingSuiteRun,
+    r#"SELECT r.id, p.slug AS project_slug, r.branch, r.created_at
+       FROM variables v
+       JOIN suite_runs r ON r.org_id = v.org_id AND v.name = ANY(r.env_names)
+       JOIN projects p ON p.id = r.project_id
+       WHERE v.id = $1 AND r.created_at > now() - interval '30 days'
+         AND (v.project_id IS NULL OR r.project_id = v.project_id)
+         AND (v.environment_id IS NULL OR r.environment_id = v.environment_id)
+         AND ($2::uuid[] IS NULL OR r.project_id = ANY($2))
+       ORDER BY r.id DESC LIMIT 20"#,
+    id,
+    reachable,
+  )
+  .fetch_all(&state.db)
+  .await
+}
+
+async fn detail(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<VariableDetail> {
+  let row = row_of(state, owner, id).await?;
+  let reach = reach(owner);
+  let reachable = reach.as_deref();
+  let versions = sqlx::query!(
+    r#"SELECT x.version, x.kind, x.value, x.set_at, x.superseded_at, coalesce(u.name, k.name) AS set_by
+       FROM variable_versions x
+       LEFT JOIN users u ON u.id = x.set_by_user
+       LEFT JOIN api_keys k ON k.id = x.set_by_key
+       WHERE x.variable_id = $1 ORDER BY x.version DESC"#,
+    id
+  )
+  .fetch_all(&state.db)
+  .await?
+  .into_iter()
+  .map(|version| {
+    let kind = VariableKind::of(&version.kind);
+    VariableVersion {
+      version: version.version,
+      kind,
+      value: if kind == VariableKind::Plain {
+        version.value
+      } else {
+        None
+      },
+      set_at: version.set_at,
+      set_by: version.set_by,
+      superseded_at: version.superseded_at,
+    }
+  })
+  .collect();
+  Ok(VariableDetail {
+    checks: users(state, id, reachable).await?,
+    // Locations belong to no project, so only those who reach the
+    // organization's own see which name what.
+    locations: if owner.org().org_wide() {
+      locations_of(state, id).await?
+    } else {
+      Vec::new()
+    },
+    suite_runs: suite_runs_of(state, id, reachable).await?,
+    versions,
+    variable: row.into_variable(owner.org()),
+  })
+}
+
+/// One of the organization's own variables, with what reads it and its
+/// versions.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/variables/{id}", tag = "variables",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = VariableDetail)))]
+async fn get(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<VariableDetail>> {
+  Ok(Json(detail(&state, Owner::Org(&access), path.1).await?))
+}
+
+/// One of the project's or its environments' variables, with what reads it
+/// and its versions.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/variables/{id}", tag = "variables",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  responses((status = 200, body = VariableDetail)))]
+async fn get_project(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+) -> ApiResult<Json<VariableDetail>> {
+  Ok(Json(detail(&state, Owner::Project(&access), path.2).await?))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -376,9 +1038,11 @@ async fn list_at(state: &AppState, owner: Owner<'_>) -> ApiResult<Vec<Variable>>
 pub struct VariableInput {
   /// `UPPER_SNAKE_CASE`.
   pub name: String,
+  pub kind: VariableKind,
   pub value: String,
   /// In a project: one of its environments, whose checks read it over the
   /// project's value.
+  #[serde(default)]
   pub environment_id: Option<Uuid>,
 }
 
@@ -403,6 +1067,22 @@ async fn create_project(
   create_at(&state, Owner::Project(&access), input).await
 }
 
+/// The stored forms of a value of `kind`: in clear, or sealed.
+fn stored(state: &AppState, kind: VariableKind, value: &str) -> ApiResult<(Option<String>, Option<Vec<u8>>)> {
+  Ok(match kind {
+    VariableKind::Plain => (Some(value.to_owned()), None),
+    VariableKind::Secret => (None, Some(state.crypto.seal(value.as_bytes())?)),
+  })
+}
+
+/// What the audit log keeps of a value: a plain one, never a secret's.
+fn audited(kind: VariableKind, value: Option<&str>) -> serde_json::Value {
+  match kind {
+    VariableKind::Plain => json!(value),
+    VariableKind::Secret => json!(null),
+  }
+}
+
 async fn create_at(
   state: &AppState,
   owner: Owner<'_>,
@@ -411,182 +1091,423 @@ async fn create_at(
   owner.manage()?;
   let scope = owner.scope(state, input.environment_id).await?;
   let org = owner.org().org_id;
-  let name = input.name.trim().to_owned();
-  if !valid_name(&name) {
-    return Err(ApiError::invalid(
-      "name",
-      "a name like BASE_URL: capitals, digits and underscores",
-    ));
-  }
-  if input.value.len() > MAX_VALUE_BYTES {
-    return Err(ApiError::invalid("value", "a variable is at most 16 KiB"));
-  }
+  let name = checked_name(&input.name)?;
+  checked_value(&input.value)?;
+  let (value, ciphertext) = stored(state, input.kind, &input.value)?;
   let mut tx = state.db.begin().await?;
-  claim_name(&mut tx, org, scope, &name, false).await?;
-  let variable = sqlx::query_as!(
-    Variable,
-    "INSERT INTO variables (org_id, project_id, environment_id, name, value) VALUES ($1, $2, $3, $4, $5)
-     RETURNING id, name, value, project_id, environment_id, created_at, updated_at",
+  let id = sqlx::query_scalar!(
+    "INSERT INTO variables (org_id, project_id, environment_id, name, kind, value, ciphertext)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
     org,
     scope.project,
     scope.environment,
     name,
-    input.value,
+    input.kind.as_str(),
+    value,
+    ciphertext,
   )
   .fetch_one(&mut *tx)
+  .await?;
+  write_version(
+    &mut tx,
+    owner.org(),
+    id,
+    1,
+    input.kind,
+    value.as_deref(),
+    ciphertext.as_deref(),
+  )
   .await?;
   owner
     .record(
       &mut *tx,
       "variable.created",
-      &variable.name,
-      json!({ "projectId": scope.project, "environmentId": scope.environment, "value": variable.value }),
+      &name,
+      json!({
+        "kind": input.kind,
+        "projectId": scope.project,
+        "environmentId": scope.environment,
+        "value": audited(input.kind, value.as_deref()),
+      }),
     )
     .await?;
   changed(&mut *tx, org, scope).await?;
   tx.commit().await?;
-  Ok((StatusCode::CREATED, Json(variable)))
+  let row = row_of(state, owner, id).await?;
+  Ok((StatusCode::CREATED, Json(row.into_variable(owner.org()))))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
-pub struct VariableValue {
+#[serde(rename_all = "camelCase")]
+pub struct VariableChange {
+  /// The new value. A secret's is never shown, so changing a secret to
+  /// plain takes its value typed again.
   pub value: String,
+  /// Plain or secret; unchanged when absent.
+  #[serde(default)]
+  pub kind: Option<VariableKind>,
 }
 
-/// The scope of one of the owner's variables, once the caller may manage
-/// it.
-async fn variable_scope(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<Scope> {
-  let row = sqlx::query!(
-    "SELECT project_id, environment_id FROM variables WHERE id = $1 AND org_id = $2
-       AND project_id IS NOT DISTINCT FROM $3",
-    id,
-    owner.org().org_id,
-    owner.project(),
-  )
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or(ApiError::NotFound("variable"))?;
-  owner.manage()?;
-  Ok(Scope {
-    project: row.project_id,
-    environment: row.environment_id,
-  })
-}
-
-#[utoipa::path(put, path = "/api/v1/orgs/{org}/variables/{id}", tag = "variables",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = VariableValue, responses((status = 200, body = Variable)))]
+/// Gives one of the organization's own variables a new value, and kind:
+/// a new version.
+#[utoipa::path(patch, path = "/api/v1/orgs/{org}/variables/{id}", tag = "variables",
+  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = VariableChange,
+  responses((status = 200, body = Variable)))]
 async fn update(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid)>,
-  Json(input): Json<VariableValue>,
+  Json(input): Json<VariableChange>,
 ) -> ApiResult<Json<Variable>> {
-  let id = path.1;
-  update_at(&state, Owner::Org(&access), id, input).await
+  update_at(&state, Owner::Org(&access), path.1, input).await
 }
 
-#[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/variables/{id}", tag = "variables",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = VariableValue,
+/// Gives one of the project's or its environments' variables a new value,
+/// and kind: a new version.
+#[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}/variables/{id}", tag = "variables",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = VariableChange,
   responses((status = 200, body = Variable)))]
 async fn update_project(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
-  Json(input): Json<VariableValue>,
+  Json(input): Json<VariableChange>,
 ) -> ApiResult<Json<Variable>> {
-  let id = path.2;
-  update_at(&state, Owner::Project(&access), id, input).await
+  update_at(&state, Owner::Project(&access), path.2, input).await
 }
 
-async fn update_at(state: &AppState, owner: Owner<'_>, id: Uuid, input: VariableValue) -> ApiResult<Json<Variable>> {
-  let scope = variable_scope(state, owner, id).await?;
+async fn update_at(state: &AppState, owner: Owner<'_>, id: Uuid, input: VariableChange) -> ApiResult<Json<Variable>> {
+  owner.manage()?;
   let org = owner.org().org_id;
-  if input.value.len() > MAX_VALUE_BYTES {
-    return Err(ApiError::invalid("value", "a variable is at most 16 KiB"));
-  }
+  checked_value(&input.value)?;
   let mut tx = state.db.begin().await?;
-  let before = sqlx::query_scalar!(
-    "SELECT value FROM variables WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $3 FOR UPDATE",
+  let before = sqlx::query!(
+    "SELECT name, kind, value, version, project_id, environment_id FROM variables
+     WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $3 FOR UPDATE",
     id,
     org,
-    scope.project,
+    owner.project(),
   )
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("variable"))?;
-  let variable = sqlx::query_as!(
-    Variable,
-    "UPDATE variables SET value = $3, updated_at = now() WHERE id = $1 AND org_id = $2
-     RETURNING id, name, value, project_id, environment_id, created_at, updated_at",
-    id,
-    org,
-    input.value,
-  )
-  .fetch_one(&mut *tx)
-  .await?;
-  if before != variable.value {
+  let was = VariableKind::of(&before.kind);
+  let kind = input.kind.unwrap_or(was);
+  let scope = Scope {
+    project: before.project_id,
+    environment: before.environment_id,
+  };
+  let unchanged =
+    kind == VariableKind::Plain && was == VariableKind::Plain && before.value.as_deref() == Some(input.value.as_str());
+  if !unchanged {
+    let (value, ciphertext) = stored(state, kind, &input.value)?;
+    let version = before.version + 1;
+    write_version(
+      &mut tx,
+      owner.org(),
+      id,
+      version,
+      kind,
+      value.as_deref(),
+      ciphertext.as_deref(),
+    )
+    .await?;
+    sqlx::query!(
+      "UPDATE variables SET kind = $2, value = $3, ciphertext = $4, version = $5, updated_at = now() WHERE id = $1",
+      id,
+      kind.as_str(),
+      value,
+      ciphertext,
+      version,
+    )
+    .execute(&mut *tx)
+    .await?;
     owner
       .record(
         &mut *tx,
         "variable.updated",
-        &variable.name,
+        &before.name,
         json!({
+          "kind": kind,
           "projectId": scope.project,
           "environmentId": scope.environment,
-          "changes": audit::diff(&json!({ "value": before }), &json!({ "value": variable.value })),
+          "version": version,
+          "changes": audit::diff(
+            &json!({ "kind": was, "value": audited(was, before.value.as_deref()) }),
+            &json!({ "kind": kind, "value": audited(kind, value.as_deref()) }),
+          ),
         }),
       )
       .await?;
     changed(&mut *tx, org, scope).await?;
   }
   tx.commit().await?;
-  Ok(Json(variable))
+  Ok(Json(row_of(state, owner, id).await?.into_variable(owner.org())))
 }
 
+/// What a check falling back from a deleted variable reads instead.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Fallback {
+  pub id: Uuid,
+  pub level: Level,
+  pub kind: VariableKind,
+  /// A plain fallback's value.
+  pub value: Option<String>,
+  pub version: i32,
+}
+
+/// What deleting a variable would change.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VariableImpact {
+  /// Checks that read it now, in the projects the caller reaches.
+  pub checks: Vec<UsingCheck>,
+  /// Checks that read it in projects the caller does not reach.
+  pub unreached_checks: i64,
+  pub locations: Vec<UsingLocation>,
+  /// Suite runs of the last 30 days that asked for its name; later runs
+  /// that do read `fallback`, or are refused without one.
+  pub suite_runs: Vec<NamingSuiteRun>,
+  /// The broader value its checks would read instead.
+  pub fallback: Option<Fallback>,
+  /// Set when it cannot be deleted at all, saying why.
+  pub refused: Option<String>,
+}
+
+struct Dependents {
+  name: String,
+  scope: Scope,
+  checks: Vec<String>,
+  locations: Vec<String>,
+  fallback: Option<Fallback>,
+}
+
+impl Dependents {
+  /// Why it cannot be deleted: a check or location would read nothing, or
+  /// checks would read a broader value and that was not accepted.
+  fn refusal(&self, accept_fallback: bool) -> Option<String> {
+    let mut dependents: Vec<String> = Vec::new();
+    if !self.checks.is_empty() {
+      dependents.push(listed(&self.checks, "check"));
+    }
+    if !self.locations.is_empty() {
+      dependents.push(listed(&self.locations, "location"));
+    }
+    if dependents.is_empty() {
+      return None;
+    }
+    let who = dependents.join(" and ");
+    let verb = if self.checks.len() + self.locations.len() == 1 {
+      "reads"
+    } else {
+      "read"
+    };
+    let name = &self.name;
+    if !self.locations.is_empty() || self.fallback.is_none() {
+      return Some(format!(
+        "{who} {verb} {name}, and nothing else defines it; point them elsewhere or delete them first"
+      ));
+    }
+    if accept_fallback {
+      return None;
+    }
+    let broader = match self.fallback.as_ref().map(|fallback| fallback.level) {
+      Some(Level::Project) => "the project's",
+      _ => "the organization's",
+    };
+    Some(format!(
+      "{who} {verb} {name} here, and without it would read {broader} value instead; delete it with fallback set to true to accept that"
+    ))
+  }
+}
+
+/// `Login`, `Login and Search`, `Login and 2 other checks`.
+fn listed(names: &[String], noun: &str) -> String {
+  match names {
+    [] => String::new(),
+    [one] => one.clone(),
+    [one, two] => format!("{one} and {two}"),
+    [first, rest @ ..] => format!("{first} and {} other {noun}s", rest.len()),
+  }
+}
+
+/// Who reads the variable and what they would read without it.
+async fn dependents(
+  tx: &mut Transaction<'_, Postgres>,
+  org: Uuid,
+  id: Uuid,
+  project: Option<Uuid>,
+) -> ApiResult<Dependents> {
+  let row = sqlx::query!(
+    "SELECT name, project_id, environment_id FROM variables
+     WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $3",
+    id,
+    org,
+    project,
+  )
+  .fetch_optional(&mut **tx)
+  .await?
+  .ok_or(ApiError::NotFound("variable"))?;
+  let checks = sqlx::query_scalar!(
+    r#"SELECT c.name AS "name!" FROM variable_users($1) u JOIN checks c ON c.id = u.check_id ORDER BY c.name"#,
+    id
+  )
+  .fetch_all(&mut **tx)
+  .await?;
+  let locations = sqlx::query_scalar!(
+    r#"SELECT l.name AS "name!" FROM variable_locations($1) u JOIN locations l ON l.id = u.location_id ORDER BY l.name"#,
+    id
+  )
+  .fetch_all(&mut **tx)
+  .await?;
+  // Every check that reads it shares its scope, so the next broader value
+  // of the name is the same for all of them.
+  let fallback = sqlx::query!(
+    "SELECT id, kind, value, version, project_id, environment_id FROM variables
+     WHERE org_id = $1 AND name = $2 AND environment_id IS NULL AND (project_id IS NULL OR project_id = $3)
+       AND variable_rank(project_id, environment_id) < variable_rank($3, $4)
+     ORDER BY variable_rank(project_id, environment_id) DESC LIMIT 1",
+    org,
+    row.name,
+    row.project_id,
+    row.environment_id,
+  )
+  .fetch_optional(&mut **tx)
+  .await?
+  .map(|broader| {
+    let kind = VariableKind::of(&broader.kind);
+    Fallback {
+      id: broader.id,
+      level: Level::of(broader.project_id, broader.environment_id),
+      kind,
+      value: if kind == VariableKind::Plain {
+        broader.value
+      } else {
+        None
+      },
+      version: broader.version,
+    }
+  });
+  Ok(Dependents {
+    name: row.name,
+    scope: Scope {
+      project: row.project_id,
+      environment: row.environment_id,
+    },
+    checks,
+    locations,
+    fallback,
+  })
+}
+
+async fn impact_at(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<VariableImpact> {
+  owner.read()?;
+  let reachable = owner.org().reachable();
+  let mut tx = state.db.begin().await?;
+  let found = dependents(&mut tx, owner.org().org_id, id, owner.project()).await?;
+  tx.commit().await?;
+  let checks = users(state, id, reachable).await?;
+  Ok(VariableImpact {
+    refused: found.refusal(true),
+    unreached_checks: i64::try_from(found.checks.len().saturating_sub(checks.len())).unwrap_or(i64::MAX),
+    locations: locations_of(state, id).await?,
+    suite_runs: suite_runs_of(state, id, reachable).await?,
+    checks,
+    fallback: found.fallback,
+  })
+}
+
+/// What deleting one of the organization's own variables would change.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/variables/{id}/impact", tag = "variables",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = VariableImpact)))]
+async fn impact(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<VariableImpact>> {
+  Ok(Json(impact_at(&state, Owner::Org(&access), path.1).await?))
+}
+
+/// What deleting one of the project's variables would change.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/variables/{id}/impact", tag = "variables",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  responses((status = 200, body = VariableImpact)))]
+async fn impact_project(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+) -> ApiResult<Json<VariableImpact>> {
+  Ok(Json(impact_at(&state, Owner::Project(&access), path.2).await?))
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DeleteOptions {
+  /// Accept that the checks reading it read a broader value of its name
+  /// instead.
+  #[serde(default)]
+  pub fallback: bool,
+}
+
+/// Deletes one of the organization's own variables. Refused while a check
+/// or location reads it.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/variables/{id}", tag = "variables",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
+  params(("org" = String, Path), ("id" = Uuid, Path), DeleteOptions),
+  responses((status = 204), (status = 409, description = "Checks or locations read it")))]
 async fn delete(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid)>,
+  Query(options): Query<DeleteOptions>,
 ) -> ApiResult<StatusCode> {
-  let id = path.1;
-  delete_at(&state, Owner::Org(&access), id).await
+  delete_at(&state, Owner::Org(&access), path.1, options).await
 }
 
+/// Deletes one of the project's variables. Refused while checks read it and
+/// nothing broader defines its name; with a broader value, only with
+/// `fallback`.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/variables/{id}", tag = "variables",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), DeleteOptions),
+  responses((status = 204), (status = 409, description = "Checks read it")))]
 async fn delete_project(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
+  Query(options): Query<DeleteOptions>,
 ) -> ApiResult<StatusCode> {
-  let id = path.2;
-  delete_at(&state, Owner::Project(&access), id).await
+  delete_at(&state, Owner::Project(&access), path.2, options).await
 }
 
-async fn delete_at(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<StatusCode> {
-  let scope = variable_scope(state, owner, id).await?;
+async fn delete_at(state: &AppState, owner: Owner<'_>, id: Uuid, options: DeleteOptions) -> ApiResult<StatusCode> {
+  owner.manage()?;
   let org = owner.org().org_id;
   let mut tx = state.db.begin().await?;
-  let removed = sqlx::query!(
-    "DELETE FROM variables WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $3 RETURNING name, value",
-    id,
-    org,
-    scope.project,
-  )
-  .fetch_optional(&mut *tx)
-  .await?
-  .ok_or(ApiError::NotFound("variable"))?;
+  hold(&mut tx, org, true).await?;
+  let found = dependents(&mut tx, org, id, owner.project()).await?;
+  if let Some(refusal) = found.refusal(options.fallback) {
+    return Err(ApiError::Conflict(refusal));
+  }
+  let removed = sqlx::query!("DELETE FROM variables WHERE id = $1 RETURNING kind, value, version", id)
+    .fetch_one(&mut *tx)
+    .await?;
+  let kind = VariableKind::of(&removed.kind);
   owner
     .record(
       &mut *tx,
       "variable.deleted",
-      &removed.name,
-      json!({ "projectId": scope.project, "environmentId": scope.environment, "value": removed.value }),
+      &found.name,
+      json!({
+        "kind": kind,
+        "projectId": found.scope.project,
+        "environmentId": found.scope.environment,
+        "version": removed.version,
+        "value": audited(kind, removed.value.as_deref()),
+        "checksFellBack": found.checks.len(),
+      }),
     )
     .await?;
-  changed(&mut *tx, org, scope).await?;
+  changed(&mut *tx, org, found.scope).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
@@ -595,7 +1516,7 @@ async fn delete_at(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<St
 mod tests {
   use std::collections::BTreeMap;
 
-  use super::{valid_name, validate_values};
+  use super::{listed, valid_name, validate_values};
 
   #[test]
   fn names_are_upper_snake_case() {
@@ -615,5 +1536,16 @@ mod tests {
     assert!(validate_values("variables", &values).is_err());
     let big = BTreeMap::from([("BIG".to_owned(), "x".repeat(super::MAX_VALUE_BYTES + 1))]);
     assert!(validate_values("variables", &big).is_err());
+  }
+
+  #[test]
+  fn dependents_are_named_briefly() {
+    let names = |list: &[&str]| list.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+    assert_eq!(listed(&names(&["Login"]), "check"), "Login");
+    assert_eq!(listed(&names(&["Login", "Search"]), "check"), "Login and Search");
+    assert_eq!(
+      listed(&names(&["Login", "Search", "Cart"]), "check"),
+      "Login and 2 other checks"
+    );
   }
 }

@@ -1489,93 +1489,54 @@ struct Values {
   names: Vec<String>,
 }
 
-/// Only the secrets and variables the definition mentions by name: a runner
-/// never holds more of an organization's secrets than the job in hand
-/// needs. Each name comes from the most specific place that defines it: a
-/// test's own values, the check's variables, its environment, its project,
-/// the organization.
+/// Exactly the variables the job reads, each from the most specific place
+/// that defines it (`variables::readings`): a runner never holds more of an
+/// organization's secrets than the job in hand reads. A check reads the
+/// names its definition does (`CheckConfig::references`, the same rule its
+/// saved `reads` come from), a suite run the names it asked for.
 async fn values_for(state: &AppState, org: Uuid, task: &Task, values: Values) -> anyhow::Result<Vec<EnvVar>> {
-  if let Task::Suite(_) = task {
-    return named_values(state, org, values).await;
-  }
-  let Task::Check { spec } = task else {
-    return Ok(Vec::new());
+  let (names, secrets) = match task {
+    Task::Suite(_) => (values.names.into_iter().collect(), true),
+    // A page load's trace keeps its URL as loaded, so it never gets a
+    // secret to fill in, whatever the definition says.
+    Task::Check { spec } => (
+      spec.config.references(),
+      !matches!(spec.config, CheckConfig::Performance(_)),
+    ),
+    Task::Session(_) => return Ok(Vec::new()),
   };
-  let text = serde_json::to_string(&spec.config)?;
-  // A page load's trace keeps its URL as loaded, so it never gets a secret
-  // to fill in, whatever the definition says.
-  let secrets = !matches!(spec.config, CheckConfig::Performance(_));
-  let mut env: Vec<EnvVar> = values
-    .overrides
-    .into_iter()
-    .filter(|var| secrets && mentions(&text, &var.name))
-    .map(|var| EnvVar {
-      name: var.name,
-      value: var.value,
-      secret: true,
-    })
-    .collect();
-  for (name, value) in values.variables {
-    if mentions(&text, &name) && !env.iter().any(|var| var.name == name) {
-      env.push(EnvVar {
-        name,
-        value,
-        secret: false,
-      });
-    }
-  }
-  for row in crate::api::variables::resolve(&state.db, org, values.project, values.environment).await? {
-    if !mentions(&text, &row.name) || env.iter().any(|var| var.name == row.name) {
-      continue;
-    }
-    let value = match (row.value, row.ciphertext) {
-      (Some(value), _) => value,
-      (None, Some(sealed)) if secrets => String::from_utf8(state.crypto.open(&sealed)?)?,
-      _ => continue,
-    };
-    env.push(EnvVar {
-      name: row.name,
-      value,
-      secret: row.secret,
-    });
-  }
-  Ok(env)
-}
-
-/// Exactly the secrets and variables a suite run named, each from the most
-/// specific place that defines it. A name the runner reserves never goes,
-/// whatever was saved before it was reserved.
-async fn named_values(state: &AppState, org: Uuid, values: Values) -> anyhow::Result<Vec<EnvVar>> {
-  if values.names.is_empty() {
-    return Ok(Vec::new());
-  }
+  let (readings, _) = crate::api::variables::readings(
+    &state.db,
+    org,
+    values.project,
+    values.environment,
+    &names,
+    &values.variables,
+    &values.overrides,
+  )
+  .await?;
   let mut env = Vec::new();
-  for row in crate::api::variables::resolve(&state.db, org, values.project, values.environment).await? {
-    if !values.names.contains(&row.name) || ferricheck_core::protocol::reserved_env_name(&row.name) {
+  let mut used = Vec::new();
+  for reading in readings {
+    // A name the runner reserves never goes, whatever was saved before it
+    // was reserved.
+    if (reading.secret && !secrets) || ferricheck_core::protocol::reserved_env_name(&reading.name) {
       continue;
     }
-    let value = match (row.value, row.ciphertext) {
+    let value = match (reading.value, reading.ciphertext) {
       (Some(value), _) => value,
       (None, Some(sealed)) => String::from_utf8(state.crypto.open(&sealed)?)?,
-      _ => continue,
+      (None, None) => continue,
     };
+    used.extend(reading.variable.map(|(id, _)| id));
     env.push(EnvVar {
-      name: row.name,
+      name: reading.name,
       value,
-      secret: row.secret,
+      secret: reading.secret,
     });
   }
+  crate::api::variables::mark_used(&state.db, &used).await?;
   Ok(env)
-}
-
-/// `NAME` as a whole identifier, so `TOKEN` does not match `API_TOKEN_2`.
-fn mentions(text: &str, name: &str) -> bool {
-  let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
-  text.match_indices(name).any(|(at, _)| {
-    let before = text[..at].chars().next_back();
-    let after = text[at + name.len()..].chars().next();
-    !before.is_some_and(ident) && !after.is_some_and(ident)
-  })
 }
 
 struct LeasedJob {
@@ -2070,15 +2031,7 @@ async fn job_upload_blobs(
 
 #[cfg(test)]
 mod tests {
-  use super::{is_job_token, mentions};
-
-  #[test]
-  fn secret_names_match_whole_identifiers() {
-    assert!(mentions(r#"{"url":"https://x/{{TOKEN}}"}"#, "TOKEN"));
-    assert!(mentions("process.env.TOKEN)", "TOKEN"));
-    assert!(!mentions("process.env.API_TOKEN_2", "TOKEN"));
-    assert!(!mentions("TOKENS", "TOKEN"));
-  }
+  use super::is_job_token;
 
   #[test]
   fn job_tokens_are_told_apart_by_prefix() {
