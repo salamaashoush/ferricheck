@@ -299,4 +299,30 @@ async fn incidents_are_worked_by_number_from_the_cli(_: PgPoolOptions, connect: 
   assert_eq!(styled["accent"], "#1d4ed8", "{styled}");
   assert_eq!(styled["timezone"], "Europe/Berlin");
   assert!(styled["logoUrl"].is_string(), "{styled}");
+
+  let starts = chrono::Utc::now() + chrono::Duration::hours(2);
+  let window = http
+    .post(format!("{base}/api/v1/orgs/{}/maintenance", cli.org))
+    .header("authorization", format!("Bearer {}", cli.key))
+    .json(&json!({ "name": "Database upgrade", "startsAt": starts, "endsAt": starts + chrono::Duration::hours(1) }))
+    .send()
+    .await
+    .unwrap();
+  assert!(window.status().is_success(), "{}", window.text().await.unwrap());
+  let announced = cli
+    .json(&[
+      "status-pages",
+      "announce",
+      "acme-status",
+      "--window",
+      "database upgrade",
+      "--component",
+      "Card payments",
+      "--message",
+      "Card payments are read only for an hour.",
+    ])
+    .await;
+  assert_eq!(announced["title"], "Database upgrade", "{announced}");
+  assert_eq!(announced["componentIds"].as_array().unwrap().len(), 1);
+  assert!(announced["reportId"].is_string());
 }

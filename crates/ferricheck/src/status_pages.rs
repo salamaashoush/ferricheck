@@ -47,6 +47,37 @@ enum StatusPagesCommand {
   ferricheck status-pages appearance acme-status --logo logo.svg --accent '#1d4ed8' --timezone Europe/Berlin
   ferricheck status-pages appearance acme-status --remove-logo")]
   Appearance(AppearanceArgs),
+  /// Tell readers about a maintenance window: each occurrence shows as
+  /// scheduled, then in progress and completed at the window's times, and
+  /// subscribers hear of each step.
+  #[command(after_help = "Examples:
+  ferricheck status-pages announce acme-status --window 'Database upgrade' \\
+    --component 'Card payments' --message 'Card payments are read only for an hour.'")]
+  Announce(AnnounceArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct AnnounceArgs {
+  /// The page's address or id.
+  page: String,
+  /// The maintenance window, by name or id, the organization's or a
+  /// project's (`ferricheck maintenance list`).
+  #[arg(long)]
+  window: String,
+  /// What readers see as its title; the window's name unless given.
+  #[arg(long)]
+  title: Option<String>,
+  /// What readers should expect.
+  #[arg(long)]
+  message: String,
+  /// A component it takes down while it runs, by name; repeat for more.
+  #[arg(long = "component", value_name = "NAME")]
+  components: Vec<String>,
+  /// Do not tell subscribers.
+  #[arg(long)]
+  quiet: bool,
+  #[command(flatten)]
+  remote: Remote,
 }
 
 #[derive(Debug, clap::Args)]
@@ -192,6 +223,7 @@ pub async fn run(args: StatusPagesArgs, out: Output) -> anyhow::Result<Value> {
     StatusPagesCommand::Subscribers(args) => subscribers(args, out).await,
     StatusPagesCommand::Domain(args) => domain(args, out).await,
     StatusPagesCommand::Appearance(args) => appearance(args, out).await,
+    StatusPagesCommand::Announce(args) => announce(args, out).await,
     StatusPagesCommand::Reports(reports) => match reports.command {
       ReportsCommand::List(args) => list_reports(args, out).await,
       ReportsCommand::Update(args) => {
@@ -395,6 +427,53 @@ async fn appearance(args: AppearanceArgs, out: Output) -> anyhow::Result<Value> 
     text(&saved["timezone"])
   ));
   Ok(saved)
+}
+
+async fn announce(args: AnnounceArgs, out: Output) -> anyhow::Result<Value> {
+  let page = find(&args.remote, &args.page).await?;
+  let windows = args.remote.send(Method::GET, "maintenance", None).await?;
+  let window = windows
+    .as_array()
+    .into_iter()
+    .flatten()
+    .find(|w| {
+      w["id"] == args.window.as_str() || w["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(&args.window))
+    })
+    .cloned()
+    .ok_or_else(|| Failure::new("not_found", format!("no maintenance window {}", args.window)))?;
+  let pairs: Vec<String> = args
+    .components
+    .iter()
+    .map(|name| format!("{name}=maintenance"))
+    .collect();
+  let component_ids: Vec<Value> = impacts(&args.remote, &page, &pairs)
+    .await?
+    .into_iter()
+    .map(|impact| impact["componentId"].clone())
+    .collect();
+  let body = json!({
+    "windowId": window["id"],
+    "title": args.title.clone().unwrap_or_else(|| text(&window["name"])),
+    "message": args.message,
+    "componentIds": component_ids,
+    "notify": !args.quiet,
+  });
+  let announced = args
+    .remote
+    .send(
+      Method::POST,
+      &format!("status-pages/{}/announcements", text(&page["id"])),
+      Some(&body),
+    )
+    .await?;
+  out.line(format!(
+    "Announced {} on {}, from {} to {}.",
+    text(&announced["title"]),
+    text(&page["title"]),
+    text(&announced["startsAt"]),
+    text(&announced["endsAt"])
+  ));
+  Ok(announced)
 }
 
 async fn get(args: OnePage, out: Output) -> anyhow::Result<Value> {
