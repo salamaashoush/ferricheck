@@ -280,4 +280,23 @@ async fn incidents_are_worked_by_number_from_the_cli(_: PgPoolOptions, connect: 
   );
   let detached = cli.json(&["incidents", "attach", "3", "--detach"]).await;
   assert_eq!(detached["parentId"], Value::Null, "{detached}");
+
+  let logo = scratch.join("logo.svg");
+  std::fs::write(&logo, r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>"#).unwrap();
+  let styled = cli
+    .json(&[
+      "status-pages",
+      "appearance",
+      "acme-status",
+      "--logo",
+      logo.to_str().unwrap(),
+      "--accent",
+      "#1d4ed8",
+      "--timezone",
+      "Europe/Berlin",
+    ])
+    .await;
+  assert_eq!(styled["accent"], "#1d4ed8", "{styled}");
+  assert_eq!(styled["timezone"], "Europe/Berlin");
+  assert!(styled["logoUrl"].is_string(), "{styled}");
 }

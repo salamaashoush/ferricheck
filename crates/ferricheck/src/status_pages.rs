@@ -33,6 +33,52 @@ enum StatusPagesCommand {
   ferricheck status-pages subscribers acme-status
   ferricheck status-pages subscribers acme-status --csv > subscribers.csv")]
   Subscribers(SubscribersArgs),
+  /// Serve a page at a domain of yours: set it, then point a CNAME record
+  /// for it at this server and verify. Without a domain, verifies the one
+  /// set.
+  #[command(after_help = "Examples:
+  ferricheck status-pages domain acme-status status.acme.com
+  ferricheck status-pages domain acme-status
+  ferricheck status-pages domain acme-status --remove")]
+  Domain(DomainArgs),
+  /// How a page looks: its logo, the colour of its buttons, and the time
+  /// zone its days and times are shown in.
+  #[command(after_help = "Examples:
+  ferricheck status-pages appearance acme-status --logo logo.svg --accent '#1d4ed8' --timezone Europe/Berlin
+  ferricheck status-pages appearance acme-status --remove-logo")]
+  Appearance(AppearanceArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct DomainArgs {
+  /// The page's address or id.
+  page: String,
+  /// The hostname to serve it at, such as status.acme.com.
+  domain: Option<String>,
+  /// Stop serving it at its domain.
+  #[arg(long, conflicts_with = "domain")]
+  remove: bool,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+struct AppearanceArgs {
+  /// The page's address or id.
+  page: String,
+  /// A PNG, JPEG, WebP or SVG file, up to 512 KiB.
+  #[arg(long, value_name = "FILE", conflicts_with = "remove_logo")]
+  logo: Option<std::path::PathBuf>,
+  #[arg(long)]
+  remove_logo: bool,
+  /// `#rrggbb`, dark enough for white text; `''` restores the default.
+  #[arg(long)]
+  accent: Option<String>,
+  /// An IANA time zone such as Europe/Berlin.
+  #[arg(long)]
+  timezone: Option<String>,
+  #[command(flatten)]
+  remote: Remote,
 }
 
 #[derive(Debug, clap::Args)]
@@ -144,6 +190,8 @@ pub async fn run(args: StatusPagesArgs, out: Output) -> anyhow::Result<Value> {
     StatusPagesCommand::List(args) => list(&args.remote, out).await,
     StatusPagesCommand::Get(args) => get(args, out).await,
     StatusPagesCommand::Subscribers(args) => subscribers(args, out).await,
+    StatusPagesCommand::Domain(args) => domain(args, out).await,
+    StatusPagesCommand::Appearance(args) => appearance(args, out).await,
     StatusPagesCommand::Reports(reports) => match reports.command {
       ReportsCommand::List(args) => list_reports(args, out).await,
       ReportsCommand::Update(args) => {
@@ -271,6 +319,82 @@ async fn list(remote: &Remote, out: Output) -> anyhow::Result<Value> {
     out.line(table(&["ADDRESS", "TITLE", "STATE", "COMPONENTS", "DOMAIN"], &rows));
   }
   Ok(pages)
+}
+
+async fn domain(args: DomainArgs, out: Output) -> anyhow::Result<Value> {
+  let page = find(&args.remote, &args.page).await?;
+  let path = format!("status-pages/{}", text(&page["id"]));
+  if args.remove || args.domain.is_some() {
+    let domain = args.domain.clone().unwrap_or_default();
+    let saved = args
+      .remote
+      .send(Method::PATCH, &path, Some(&json!({ "customDomain": domain })))
+      .await?;
+    if args.remove {
+      out.line(format!(
+        "{} is served only at {}.",
+        text(&page["title"]),
+        text(&saved["url"])
+      ));
+      return Ok(saved);
+    }
+    out.line(format!(
+      "Add a CNAME record for {} naming {}.",
+      text(&saved["customDomain"]),
+      text(&saved["dnsTarget"])
+    ));
+  }
+  let verified = args
+    .remote
+    .send(Method::POST, &format!("{path}/domain/verify"), None)
+    .await?;
+  out.line(format!(
+    "Verified: {} answers at {}.",
+    text(&verified["title"]),
+    text(&verified["url"])
+  ));
+  Ok(verified)
+}
+
+async fn appearance(args: AppearanceArgs, out: Output) -> anyhow::Result<Value> {
+  let page = find(&args.remote, &args.page).await?;
+  let path = format!("status-pages/{}", text(&page["id"]));
+  let mut saved = page.clone();
+  if let Some(file) = &args.logo {
+    let bytes = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
+    saved = args
+      .remote
+      .send_bytes(Method::PUT, &format!("{path}/logo"), &bytes, "application/octet-stream")
+      .await?;
+  } else if args.remove_logo {
+    saved = args.remote.send(Method::DELETE, &format!("{path}/logo"), None).await?;
+  }
+  if args.accent.is_some() || args.timezone.is_some() {
+    saved = args
+      .remote
+      .send(
+        Method::PATCH,
+        &path,
+        Some(&json!({ "accent": args.accent, "timezone": args.timezone })),
+      )
+      .await?;
+  } else if args.logo.is_none() && !args.remove_logo {
+    return Err(
+      Failure::new(
+        "invalid",
+        "say what to change: --logo, --remove-logo, --accent or --timezone",
+      )
+      .into(),
+    );
+  }
+  out.line(format!(
+    "{}: logo {}, accent {}, times in {}.",
+    text(&saved["title"]),
+    if saved["logoUrl"].is_string() { "set" } else { "none" },
+    saved["accent"].as_str().unwrap_or("default"),
+    text(&saved["timezone"])
+  ));
+  Ok(saved)
 }
 
 async fn get(args: OnePage, out: Output) -> anyhow::Result<Value> {
