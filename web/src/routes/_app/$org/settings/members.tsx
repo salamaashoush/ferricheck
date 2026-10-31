@@ -201,29 +201,21 @@ function Members() {
                 id: "remove",
                 header: <span className="sr-only">Remove</span>,
                 width: "w-10",
-                cell: (member) => {
-                  const self = member.userId === me.user.id;
-                  return (
-                    ((admin && (owners || member.role !== "owner")) || self) && (
-                      <ConfirmDialog
-                        title={self ? "Leave this organization?" : `Remove ${member.name}?`}
-                        description={
-                          self ? "You lose access until someone invites you again." : "They lose access at once."
-                        }
-                        action={self ? "Leave organization" : "Remove member"}
-                        onConfirm={() => remove.mutateAsync(member.userId)}
-                      >
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={self ? "Leave organization" : `Remove ${member.name}`}
-                        >
-                          <Trash2 />
-                        </Button>
-                      </ConfirmDialog>
-                    )
-                  );
-                },
+                cell: (member) =>
+                  admin &&
+                  member.userId !== me.user.id &&
+                  (owners || member.role !== "owner") && (
+                    <ConfirmDialog
+                      title={`Remove ${member.name}?`}
+                      description="They lose access at once."
+                      action="Remove member"
+                      onConfirm={() => remove.mutateAsync(member.userId)}
+                    >
+                      <Button variant="ghost" size="icon-sm" aria-label={`Remove ${member.name}`}>
+                        <Trash2 />
+                      </Button>
+                    </ConfirmDialog>
+                  ),
               },
             ]}
           />

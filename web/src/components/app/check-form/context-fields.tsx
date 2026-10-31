@@ -231,7 +231,11 @@ export const ContextFields = withForm({
                   <FieldDescription>
                     A storage state of the project: its cookies and local storage load before the script starts, so the
                     page is signed in without a sign-in step. Add one under{" "}
-                    <Link to="/$org/settings/browser-files" params={{ org }} className="text-link hover:underline">
+                    <Link
+                      to="/$org/$project/settings/browser-files"
+                      params={{ org, project }}
+                      className="text-link hover:underline"
+                    >
                       Browser files
                     </Link>
                     .

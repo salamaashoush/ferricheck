@@ -3,7 +3,8 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { KeyRound, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
-import { keys, orgQuery, projectsQuery, resolveQuery, tunnelQuery } from "#/api/queries";
+import { keys, orgQuery, projectsQuery, tunnelQuery } from "#/api/queries";
+import { inProject } from "#/lib/moved";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { PageHeader } from "#/components/app/page";
@@ -12,20 +13,18 @@ import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusDot } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { TokenReveal, TunnelStatus } from "#/components/app/tunnels";
-import { useTunnelProject } from "./-parts";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 
-export const Route = createFileRoute("/_app/$org/settings/tunnels/$tunnelId")({
-  loader: async ({ context, params }) => {
-    const [where] = await Promise.all([
-      context.queryClient.ensureQueryData(resolveQuery(params.org, "tunnel", params.tunnelId)),
+export const Route = createFileRoute("/_app/$org/$project/settings/tunnels/$tunnelId")({
+  loader: async ({ context, params, location }) => {
+    const [tunnel] = await Promise.all([
+      inProject(context, location, params, { kind: "tunnel", id: params.tunnelId }, () =>
+        context.queryClient.ensureQueryData(tunnelQuery(params.org, params.project, params.tunnelId)),
+      ),
       context.queryClient.ensureQueryData(orgQuery(params.org)),
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
     ]);
-    const tunnel = await context.queryClient.ensureQueryData(
-      tunnelQuery(params.org, where.projectSlug, params.tunnelId),
-    );
     return { crumb: tunnel.name };
   },
   pendingComponent: () => <PageSkeleton template="settings" />,
@@ -33,12 +32,11 @@ export const Route = createFileRoute("/_app/$org/settings/tunnels/$tunnelId")({
 });
 
 function TunnelPage() {
-  const { org, tunnelId } = Route.useParams();
+  const { org, project, tunnelId } = Route.useParams();
   const navigate = useNavigate();
-  const project = useTunnelProject(org, tunnelId);
   const { data: tunnel } = useSuspenseQuery(tunnelQuery(org, project, tunnelId));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const params = { org, tunnelId };
+  const params = { org, project, tunnelId };
   const [token, setToken] = useState<string>();
   const open = !tunnel.closedAt;
   const owner = projects.find((p) => p.id === tunnel.projectId);
@@ -68,7 +66,7 @@ function TunnelPage() {
       success: tunnel.ephemeral ? `${tunnel.name} closed` : `${tunnel.name} deleted`,
       invalidates: [keys.tunnels(org)],
       onSuccess: () => {
-        if (!tunnel.ephemeral) void navigate({ to: "/$org/settings/tunnels", params: { org }, search: { project } });
+        if (!tunnel.ephemeral) void navigate({ to: "/$org/$project/settings/tunnels", params: { org, project } });
       },
       inline: true,
     },
@@ -141,14 +139,14 @@ function TunnelPage() {
       <DetailTabs
         label="Tunnel"
         tabs={[
-          { label: "Agents", to: "/$org/settings/tunnels/$tunnelId", params, count: tunnel.agents.length },
+          { label: "Agents", to: "/$org/$project/settings/tunnels/$tunnelId", params, count: tunnel.agents.length },
           {
             label: "Allowlist",
-            to: "/$org/settings/tunnels/$tunnelId/allowlist",
+            to: "/$org/$project/settings/tunnels/$tunnelId/allowlist",
             params,
             count: tunnel.allowlist.length,
           },
-          { label: "Traffic", to: "/$org/settings/tunnels/$tunnelId/traffic", params },
+          { label: "Traffic", to: "/$org/$project/settings/tunnels/$tunnelId/traffic", params },
         ]}
       >
         <Outlet />

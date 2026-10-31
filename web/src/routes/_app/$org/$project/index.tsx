@@ -1,9 +1,10 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
-import { ArrowRight, Plus, Sparkles } from "lucide-react";
-import { checksQuery, locationsQuery, overviewQuery, projectsQuery } from "#/api/queries";
+import { useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { ArrowRight, FileCode, Plus, Sparkles, Video } from "lucide-react";
+import { checksQuery, locationsQuery, overviewQuery, projectsQuery, suiteRunsQuery } from "#/api/queries";
 import type { Schemas } from "#/api/client";
 import { ChartLegend, RunsChart, runsLegend } from "#/components/app/charts";
+import { CodeBlock } from "#/components/app/code-block";
 import { checkColumns, sortChecks } from "#/components/app/check-columns";
 import { DataTable, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
@@ -15,6 +16,7 @@ import { useRights } from "#/hooks/use-rights";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
 import { StatusBadge } from "#/components/app/status";
+import { SuiteRunsTable } from "#/components/app/suites";
 import { Button } from "#/components/ui/button";
 import { Elapsed, Timestamp } from "#/components/app/time";
 import { count, ms, percent } from "#/lib/format";
@@ -27,6 +29,7 @@ export const Route = createFileRoute("/_app/$org/$project/")({
       context.queryClient.ensureQueryData(checksQuery(params.org, params.project)),
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
       context.queryClient.ensureQueryData(locationsQuery(params.org)),
+      context.queryClient.ensureInfiniteQueryData(suiteRunsQuery(params.org, params.project, {})),
     ]),
   head: () => ({ meta: [{ title: "Overview · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="dashboard" />,
@@ -42,9 +45,15 @@ function Overview() {
   const { data: overview } = useSuspenseQuery(overviewQuery(org, project));
   const { data: checks } = useSuspenseQuery(checksQuery(org, project));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const suiteRuns = useSuspenseInfiniteQuery(suiteRunsQuery(org, project, {}));
+  const suites = suiteRuns.data.pages.flatMap((page) => page.items);
   const can = useRights(org);
 
-  if (checks.length === 0 && !can.project(project, "checks.edit")) {
+  const current = projects.find((p) => p.slug === project);
+  const empty = checks.length === 0 && overview.suiteRuns.finished === 0 && suites.length === 0;
+
+  if (empty && !can.project(project, "checks.edit")) {
     return (
       <Page>
         <PageHeader title="Overview" />
@@ -59,15 +68,15 @@ function Overview() {
     );
   }
 
-  if (checks.length === 0) {
+  if (empty) {
     return (
       <Page>
-        <PageHeader title="Overview" />
+        <PageHeader title="Overview" description={current?.description || undefined} />
         <Panel>
           <EmptyState
             icon={Plus}
             title="Monitor your first site"
-            description="Paste an address to check it every five minutes. For more, build a check by hand or describe a user journey and let AI write a browser check for it."
+            description="Paste an address to check it every five minutes. For more, build a check by hand, record a journey in a browser, or describe one and let AI write a browser check for it."
             action={
               <div className="flex w-full flex-col items-center gap-4">
                 <QuickStart org={org} project={project} />
@@ -78,7 +87,12 @@ function Overview() {
                     </Link>
                   </Button>
                   <Button variant="outline" size="sm" asChild>
-                    <Link to="/$org/$project/drafts" params={{ org, project }}>
+                    <Link to="/$org/$project/recordings" params={{ org, project }} search={{ create: true }}>
+                      <Video /> Record a journey
+                    </Link>
+                  </Button>
+                  <Button variant="outline" size="sm" asChild>
+                    <Link to="/$org/$project/drafts" params={{ org, project }} search={{ create: true }}>
                       <Sparkles /> Write one with AI
                     </Link>
                   </Button>
@@ -87,6 +101,20 @@ function Overview() {
             }
           />
         </Panel>
+        <Section
+          id="deploy"
+          title="Deploy from code"
+          description="Or keep the project's checks in a repository: this file, beside your code, deploys into this project."
+        >
+          <CodeBlock
+            label="Copy ferricheck.toml"
+            code={`project = "${project}"\n\n[[check]]\nkey = "home"\nname = "Home page"\nkind = "http"\nintervalSeconds = 300\nconfig = { url = "https://example.com/" }\n`}
+          />
+          <p className="mt-3 flex items-center gap-1.5 text-muted-foreground">
+            <FileCode className="size-4" aria-hidden />
+            Then run <code className="font-mono type-meta">ferricheck deploy</code> in that directory.
+          </p>
+        </Section>
       </Page>
     );
   }
@@ -114,8 +142,8 @@ function Overview() {
           action={
             overview.openIncidents > 0 && (
               <Link
-                to="/$org/incidents"
-                params={{ org }}
+                to="/$org/$project/incidents"
+                params={{ org, project }}
                 className="inline-flex items-center gap-1 font-medium text-link"
               >
                 {plural(overview.openIncidents, "open incident")} <ArrowRight className="size-3.5" />
@@ -141,15 +169,29 @@ function Overview() {
         <StatStrip
           items={[
             {
-              label: "Availability, 24h",
-              value: percent(last24h.uptime),
-              sub: `${percent(last7d.uptime)} over 7 days`,
+              label: "Checks passing",
+              value: `${count(counts.passing)} of ${count(counts.total)}`,
+              tone: counts.failing > 0 ? "bad" : undefined,
+              sub:
+                [counts.failing > 0 && `${counts.failing} failing`, counts.paused > 0 && `${counts.paused} paused`]
+                  .filter(Boolean)
+                  .join(", ") || `p95 ${ms(last24h.p95Ms)} today`,
             },
-            { label: "p95 response, 24h", value: ms(last24h.p95Ms), sub: `p50 ${ms(last24h.p50Ms)}` },
             {
-              label: "Runs, 24h",
-              value: count(last24h.runs),
-              sub: last24h.failures > 0 ? `${count(last24h.failures)} failed` : "none failed",
+              label: "Uptime, 7 days",
+              value: percent(last7d.uptime),
+              sub: `${percent(last24h.uptime)} over 24 hours`,
+            },
+            {
+              label: "Suite pass rate, 30 days",
+              value:
+                overview.suiteRuns.finished > 0
+                  ? percent(overview.suiteRuns.passed / overview.suiteRuns.finished)
+                  : "None",
+              sub:
+                overview.suiteRuns.finished > 0
+                  ? `${plural(overview.suiteRuns.finished, "run")} on the default branch`
+                  : "no runs on the default branch",
             },
             {
               label: "Open incidents",
@@ -165,7 +207,11 @@ function Overview() {
         id="incidents"
         title="Recent incidents"
         actions={
-          <Link to="/$org/incidents" params={{ org }} className="text-muted-foreground hover:text-foreground">
+          <Link
+            to="/$org/$project/incidents"
+            params={{ org, project }}
+            className="text-muted-foreground hover:text-foreground"
+          >
             View all
           </Link>
         }
@@ -205,6 +251,36 @@ function Overview() {
         <Panel className="px-2 pt-3 pb-1">
           <RunsChart series={overview.series} />
         </Panel>
+      </Section>
+
+      <Section
+        id="suites"
+        title="Latest suite runs"
+        actions={
+          <Link
+            to="/$org/$project/suites"
+            params={{ org, project }}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            View all
+          </Link>
+        }
+      >
+        <SuiteRunsTable
+          org={org}
+          runs={suites.slice(0, 5)}
+          empty={
+            <EmptyState
+              variant="inline"
+              title="No suite runs yet."
+              description={
+                <>
+                  <code className="font-mono type-meta">ferricheck run</code> in CI runs a suite here.
+                </>
+              }
+            />
+          }
+        />
       </Section>
     </Page>
   );

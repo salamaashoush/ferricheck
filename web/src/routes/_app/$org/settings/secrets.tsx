@@ -26,8 +26,8 @@ export const Route = createFileRoute("/_app/$org/settings/secrets")({
       context.queryClient.ensureQueryData(secretsQuery(params.org, null)),
       context.queryClient.ensureQueryData(orgQuery(params.org)),
     ]),
-  staticData: { crumb: "Secrets" },
-  head: () => ({ meta: [{ title: "Secrets · ferricheck" }] }),
+  staticData: { crumb: "Shared secrets" },
+  head: () => ({ meta: [{ title: "Shared secrets · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Secrets,
 });
@@ -213,7 +213,7 @@ function Secrets() {
   return (
     <>
       <PageHeader
-        title="Secrets"
+        title="Shared secrets"
         description={
           <>
             Reference them as <code className="font-mono type-meta">{"{{NAME}}"}</code> in HTTP checks or{" "}

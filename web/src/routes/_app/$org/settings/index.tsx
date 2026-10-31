@@ -1,19 +1,14 @@
-import { Link, createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
+import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { FolderPlus, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys, meQuery, orgQuery, projectsQuery } from "#/api/queries";
-import { DataTable, aboveRowLink, rowLink } from "#/components/app/data-table";
-import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
-import { EmptyState } from "#/components/app/empty-state";
+import { keys, meQuery, orgQuery } from "#/api/queries";
+import { ConfirmDialog } from "#/components/app/dialog";
 import { PageHeader } from "#/components/app/page";
-import { RadioCards } from "#/components/app/radio-cards";
 import { SettingsCard, useDraft } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { useAction } from "#/hooks/use-action";
-import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
@@ -21,11 +16,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "#/
 import { Switch } from "#/components/ui/switch";
 
 export const Route = createFileRoute("/_app/$org/settings/")({
-  loader: ({ context, params }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(orgQuery(params.org)),
-      context.queryClient.ensureQueryData(projectsQuery(params.org)),
-    ]),
+  loader: ({ context, params }) => context.queryClient.ensureQueryData(orgQuery(params.org)),
   staticData: { crumb: "General" },
   head: () => ({ meta: [{ title: "Settings · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
@@ -169,16 +160,6 @@ function Security({ org, organization, admin }: { org: string; organization: Org
   );
 }
 
-/** The slug the server derives from a name: lowercase letters and digits, dashes between words. */
-function slugOf(name: string) {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+/, "")
-    .slice(0, 40)
-    .replace(/-+$/, "");
-}
-
 function MembersCreateProjects({
   org,
   organization,
@@ -216,165 +197,6 @@ function MembersCreateProjects({
         />
       </Field>
     </SettingsCard>
-  );
-}
-
-function NewProjectDialog({
-  org,
-  open,
-  onOpenChange,
-}: {
-  org: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const [name, setName] = useState("");
-  const [defaultAccess, setDefaultAccess] = useState<Schemas["DefaultAccess"]>("member");
-  const add = useAction(
-    () => unwrap(api.POST("/api/v1/orgs/{org}/projects", { params: { path: { org } }, body: { name, defaultAccess } })),
-    { success: (project) => `Created ${project.name}`, invalidates: [[...keys.org(org), "projects"]], inline: true },
-  );
-  const slug = slugOf(name);
-  return (
-    <FormDialog
-      open={open}
-      onOpenChange={(next) => {
-        onOpenChange(next);
-        if (!next) {
-          setName("");
-          setDefaultAccess("member");
-        }
-      }}
-      title="New project"
-      description="One team's or product's checks, configuration and access. You become its admin."
-      submitLabel="Create project"
-      errorTitle="Project not created"
-      submitDisabled={!name.trim()}
-      onSubmit={() => add.mutateAsync(undefined)}
-    >
-      <Field>
-        <FieldLabel htmlFor="project-name">Name</FieldLabel>
-        <DialogField
-          name="name"
-          description={
-            slug ? (
-              <>
-                Its slug, in URLs, deploy files and CI: <code className="font-mono type-meta">{slug}</code>
-              </>
-            ) : (
-              "Its slug, in URLs, deploy files and CI, comes from the name."
-            )
-          }
-        >
-          {(error) => (
-            <Input
-              id="project-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Storefront"
-              autoComplete="off"
-              aria-invalid={Boolean(error) || undefined}
-            />
-          )}
-        </DialogField>
-      </Field>
-      <RadioCards<Schemas["DefaultAccess"]>
-        legend="Default access"
-        name="new-project-access"
-        value={defaultAccess}
-        onValueChange={setDefaultAccess}
-        options={[
-          { value: "member", title: "Everyone as members", description: "Everyone in the organization works here." },
-          { value: "viewer", title: "Everyone as viewers", description: "Everyone reads; people you add change it." },
-          { value: "none", title: "Only people added", description: "Nobody else sees it at all." },
-        ]}
-      />
-    </FormDialog>
-  );
-}
-
-function Projects({ org, create }: { org: string; create: boolean }) {
-  const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const [creating, setCreating] = useCreateDialog();
-  const remove = useAction(
-    (project: string) =>
-      unwrap(api.DELETE("/api/v1/orgs/{org}/projects/{project}", { params: { path: { org, project } } })),
-    { success: "Project deleted", invalidates: [[...keys.org(org), "projects"], keys.checks(org)], inline: true },
-  );
-  return (
-    <>
-      <SettingsCard
-        id="projects"
-        title="Projects"
-        description="Group checks by product or team; alerts, secrets and variables can be scoped to one. Open a project for its values and environments."
-        headerActions={
-          create && (
-            <Button size="sm" variant="outline" onClick={() => setCreating(true)}>
-              <Plus /> New project
-            </Button>
-          )
-        }
-        list={
-          <DataTable
-            bare
-            label="Projects"
-            rows={projects}
-            rowKey={(p) => p.id}
-            empty={
-              <EmptyState icon={FolderPlus} title="No projects" description="Create one to start adding checks." />
-            }
-            columns={[
-              {
-                id: "name",
-                header: "Name",
-                grow: true,
-                cell: (p) => (
-                  <Link
-                    to="/$org/settings/projects/$projectId"
-                    params={{ org, projectId: p.id }}
-                    className={`truncate font-medium ${rowLink}`}
-                  >
-                    {p.name}
-                  </Link>
-                ),
-              },
-              { id: "checks", header: "Checks", align: "end", cell: (p) => p.counts.checks },
-              {
-                id: "failing",
-                header: "Failing",
-                align: "end",
-                cell: (p) => (
-                  <span className={p.counts.failingChecks > 0 ? "text-bad-foreground" : undefined}>
-                    {p.counts.failingChecks}
-                  </span>
-                ),
-              },
-              {
-                id: "remove",
-                header: <span className="sr-only">Delete</span>,
-                width: "w-12",
-                cell: (p) =>
-                  p.can.includes("project.delete") &&
-                  projects.length > 1 && (
-                    <ConfirmDialog
-                      title={`Delete ${p.name}?`}
-                      description={`Its ${p.counts.checks} checks and their history are deleted too. This cannot be undone.`}
-                      action="Delete project"
-                      onConfirm={() => remove.mutateAsync(p.id)}
-                    >
-                      <Button variant="ghost" size="icon-sm" aria-label={`Delete ${p.name}`} className={aboveRowLink}>
-                        <Trash2 />
-                      </Button>
-                    </ConfirmDialog>
-                  ),
-              },
-            ]}
-          />
-        }
-        hint={`${projects.length} ${projects.length === 1 ? "project" : "projects"}. The last one cannot be deleted.`}
-      />
-      {create && <NewProjectDialog org={org} open={creating} onOpenChange={setCreating} />}
-    </>
   );
 }
 
@@ -417,12 +239,14 @@ function General() {
   const admin = organization.can.includes("organization.edit");
   return (
     <>
-      <PageHeader title="General" description="Your organization's name, address, sign-in rules and projects." />
+      <PageHeader
+        title="General"
+        description="Your organization's name, address, sign-in rules and who starts projects."
+      />
       <OrganizationName org={org} organization={organization} admin={admin} />
       <OrganizationUrl org={org} organization={organization} admin={admin} />
       <Security org={org} organization={organization} admin={admin} />
       <MembersCreateProjects org={org} organization={organization} admin={admin} />
-      <Projects org={org} create={organization.can.includes("projects.create")} />
       {organization.can.includes("organization.delete") && <DeleteOrganization org={org} organization={organization} />}
     </>
   );

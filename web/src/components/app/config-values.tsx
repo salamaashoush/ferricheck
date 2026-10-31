@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { Lock, Pencil, Plus, Trash2 } from "lucide-react";
+import { cn } from "cn";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys } from "#/api/queries";
@@ -10,6 +11,7 @@ import { EmptyState } from "#/components/app/empty-state";
 import { SettingsCard } from "#/components/app/settings";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
+import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
@@ -224,6 +226,8 @@ export function ValuesCard({
   empty,
   actions,
   id,
+  overridden,
+  readOnlyHint = "Only admins can change these.",
 }: {
   org: string;
   title: ReactNode;
@@ -234,10 +238,14 @@ export function ValuesCard({
   variables: Schemas["Variable"][];
   secrets?: Schemas["Secret"][];
   canEdit: boolean;
-  empty: string;
+  empty: ReactNode;
   /** More header actions, beside Add. */
   actions?: ReactNode;
   id?: string;
+  /** Names a narrower scope sets too, marked "Overridden here" because its checks read that value instead. */
+  overridden?: Set<string>;
+  /** Why the card cannot be changed, for those who cannot. */
+  readOnlyHint?: ReactNode;
 }) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Row>();
@@ -279,7 +287,7 @@ export function ValuesCard({
         id={id}
         title={title}
         description={description}
-        hint={canEdit ? undefined : "Only admins can change these."}
+        hint={canEdit ? undefined : readOnlyHint}
         headerActions={
           (canEdit || actions) && (
             <>
@@ -308,7 +316,19 @@ export function ValuesCard({
               {
                 id: "name",
                 header: "Name",
-                cell: (row) => <span className="font-mono type-meta font-medium">{row.name}</span>,
+                cell: (row) => (
+                  <span className="inline-flex items-center gap-2">
+                    <span
+                      className={cn(
+                        "font-mono type-meta font-medium",
+                        overridden?.has(row.name) && "text-muted-foreground line-through",
+                      )}
+                    >
+                      {row.name}
+                    </span>
+                    {overridden?.has(row.name) && <Badge variant="outline">Overridden here</Badge>}
+                  </span>
+                ),
               },
               {
                 id: "value",

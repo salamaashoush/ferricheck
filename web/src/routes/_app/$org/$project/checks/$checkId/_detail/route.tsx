@@ -136,8 +136,8 @@ function CheckDetail() {
           tunnel && (
             <Link
               key="tunnel"
-              to="/$org/settings/tunnels/$tunnelId"
-              params={{ org, tunnelId: tunnel.id }}
+              to="/$org/$project/settings/tunnels/$tunnelId"
+              params={{ org, project: tunnel.projectSlug, tunnelId: tunnel.id }}
               className="hover:text-foreground"
             >
               through tunnel <span className="font-mono type-meta">{tunnel.name}</span>

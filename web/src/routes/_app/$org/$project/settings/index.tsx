@@ -1,337 +1,214 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { Cable, Layers, Pencil, Plus, Trash2 } from "lucide-react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import {
-  environmentsQuery,
-  keys,
-  projectAccessQuery,
-  projectsQuery,
-  secretsQuery,
-  trustPoliciesQuery,
-  variablesQuery,
-  visualSettingsQuery,
-} from "#/api/queries";
-import { ValuesCard, atScope } from "#/components/app/config-values";
-import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
-import { EmptyState } from "#/components/app/empty-state";
+import { keys, projectsQuery, visualSettingsQuery } from "#/api/queries";
+import { ConfirmDialog } from "#/components/app/dialog";
 import { PageHeader } from "#/components/app/page";
-import { ProjectAccessCards } from "#/components/app/project-access";
-import { SettingsCard } from "#/components/app/settings";
+import { SettingsCard, useDraft } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
-import { TrustPolicies } from "#/components/app/trust-policies";
 import { VisualSettingsSection } from "#/components/app/visual/settings";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Field, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "#/components/ui/input-group";
+import { Textarea } from "#/components/ui/textarea";
 
-export const Route = createFileRoute("/_app/$org/settings/projects/$projectId/")({
-  loader: ({ context, params }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(projectAccessQuery(params.org, params.projectId)),
-      context.queryClient.ensureQueryData(variablesQuery(params.org, params.projectId)),
-      context.queryClient.ensureQueryData(secretsQuery(params.org, params.projectId)),
-      context.queryClient.ensureQueryData(environmentsQuery(params.org, params.projectId)),
-      context.queryClient.ensureQueryData(trustPoliciesQuery(params.org, params.projectId)),
-      context.queryClient.ensureQueryData(visualSettingsQuery(params.org, params.projectId)),
-    ]),
-  head: () => ({ meta: [{ title: "Project · ferricheck" }] }),
+export const Route = createFileRoute("/_app/$org/$project/settings/")({
+  loader: ({ context, params }) => context.queryClient.ensureQueryData(visualSettingsQuery(params.org, params.project)),
+  staticData: { crumb: "General" },
+  head: () => ({ meta: [{ title: "Project settings · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
-  component: ProjectSettings,
+  component: General,
 });
 
-/** Lowercase letters, digits, dashes and underscores, as `deploy --environment` names it. */
-function environmentName(text: string) {
-  return text.toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+type Project = Schemas["Project"];
+
+const READ_ONLY = "Only the project's admins can change this.";
+
+/** Saves one field of the project from its own card. */
+function useProjectSave(
+  org: string,
+  project: Project,
+  body: Schemas["ProjectPatch"],
+  success: string,
+  onSaved: (updated: Project) => void,
+) {
+  return useAction(
+    () =>
+      unwrap(
+        api.PATCH("/api/v1/orgs/{org}/projects/{project}", { params: { path: { org, project: project.id } }, body }),
+      ),
+    { success, invalidates: [[...keys.org(org), "projects"]], onSuccess: onSaved, inline: true },
+  );
 }
 
-function EnvironmentNameField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+function NameCard({ org, project, admin }: { org: string; project: Project; admin: boolean }) {
+  const { draft, setDraft, dirty, commit } = useDraft(project.name);
+  const save = useProjectSave(org, project, { name: draft }, "Name saved", (updated) => commit(updated.name));
   return (
-    <Field>
-      <FieldLabel htmlFor="environment-name">Name</FieldLabel>
-      <DialogField
-        name="name"
-        description={
-          <>
-            What <code className="font-mono">ferricheck deploy --environment</code> and the check form call it.
-          </>
-        }
-      >
-        {(error) => (
-          <Input
-            id="environment-name"
-            placeholder="staging"
-            value={value}
-            onChange={(e) => onChange(environmentName(e.target.value))}
-            className="font-mono"
-            autoComplete="off"
+    <SettingsCard
+      title="Name"
+      description="How the project appears in the switcher, alerts and reports."
+      hint={admin ? "Use 80 characters at most." : READ_ONLY}
+      readOnly={!admin}
+      save={{ dirty: dirty && draft.trim() !== "", pending: save.isPending, onSave: () => save.mutate(undefined) }}
+      error={save.error}
+      errorTitle="Name not saved"
+    >
+      <Field>
+        <FieldLabel htmlFor="project-name" className="sr-only">
+          Name
+        </FieldLabel>
+        <Input
+          id="project-name"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          maxLength={80}
+          className="max-w-sm"
+        />
+      </Field>
+    </SettingsCard>
+  );
+}
+
+function SlugCard({ org, project, admin }: { org: string; project: Project; admin: boolean }) {
+  const navigate = useNavigate();
+  const { draft, setDraft, dirty, commit } = useDraft(project.slug);
+  const [moved, setMoved] = useState<string>();
+  // Navigates once the committed draft has rendered, so the page's leave
+  // guard no longer counts this card as unsaved.
+  useEffect(() => {
+    if (moved && !dirty) void navigate({ to: "/$org/$project/settings", params: { org, project: moved } });
+  }, [moved, dirty, navigate, org]);
+  const save = useProjectSave(org, project, { slug: draft }, "Slug saved", (updated) => {
+    commit(updated.slug);
+    if (updated.slug !== project.slug) setMoved(updated.slug);
+  });
+  return (
+    <SettingsCard
+      title="Slug"
+      description="In every URL of the project, its deploy file and its CI jobs. Links, deploy files and pipelines that name the old slug stop working when it changes."
+      hint={admin ? "Lowercase letters, digits and dashes." : READ_ONLY}
+      readOnly={!admin}
+      save={{ dirty: dirty && draft.trim() !== "", pending: save.isPending, onSave: () => save.mutate(undefined) }}
+      error={save.error}
+      errorTitle="Slug not saved"
+    >
+      <Field>
+        <FieldLabel htmlFor="project-slug" className="sr-only">
+          Slug
+        </FieldLabel>
+        <InputGroup className="max-w-sm">
+          <InputGroupAddon>
+            <InputGroupText className="font-mono">/{org}/</InputGroupText>
+          </InputGroupAddon>
+          <InputGroupInput
+            id="project-slug"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
             spellCheck={false}
-            aria-invalid={Boolean(error) || undefined}
+            autoCapitalize="none"
+            className="font-mono"
           />
-        )}
-      </DialogField>
-    </Field>
+        </InputGroup>
+      </Field>
+    </SettingsCard>
   );
 }
 
-function AddEnvironmentDialog({
-  org,
-  projectId,
-  open,
-  onOpenChange,
-}: {
-  org: string;
-  projectId: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const [name, setName] = useState("");
-  const create = useAction(
-    () =>
-      unwrap(
-        api.POST("/api/v1/orgs/{org}/projects/{project}/environments", {
-          params: { path: { org, project: projectId } },
-          body: { name },
-        }),
-      ),
-    {
-      success: (environment) => `Environment ${environment.name} created`,
-      invalidates: [[...keys.org(org), "environments"]],
-      inline: true,
-    },
+function DescriptionCard({ org, project, admin }: { org: string; project: Project; admin: boolean }) {
+  const { draft, setDraft, dirty, commit } = useDraft(project.description);
+  const save = useProjectSave(org, project, { description: draft }, "Description saved", (updated) =>
+    commit(updated.description),
   );
   return (
-    <FormDialog
-      open={open}
-      onOpenChange={(next) => {
-        onOpenChange(next);
-        if (!next) setName("");
-      }}
-      size="sm"
-      title="Add an environment"
-      description="Staging and production, say: one script monitors both, as one check in each, each with its own values."
-      submitLabel="Add environment"
-      errorTitle="Environment not added"
-      submitDisabled={!name.trim()}
-      onSubmit={() => create.mutateAsync(undefined)}
+    <SettingsCard
+      title="Description"
+      description="What the project watches, for people choosing between projects."
+      hint={admin ? "Use 500 characters at most." : READ_ONLY}
+      readOnly={!admin}
+      save={{ dirty, pending: save.isPending, onSave: () => save.mutate(undefined) }}
+      error={save.error}
+      errorTitle="Description not saved"
     >
-      <EnvironmentNameField value={name} onChange={setName} />
-    </FormDialog>
+      <Field>
+        <FieldLabel htmlFor="project-description" className="sr-only">
+          Description
+        </FieldLabel>
+        <Textarea
+          id="project-description"
+          rows={3}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          maxLength={500}
+          placeholder="The shop's checkout, search and accounts"
+        />
+      </Field>
+    </SettingsCard>
   );
 }
 
-function RenameEnvironmentDialog({
-  org,
-  environment,
-  open,
-  onOpenChange,
-}: {
-  org: string;
-  environment: Schemas["Environment"];
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const [name, setName] = useState(environment.name);
-  const rename = useAction(
-    () =>
-      unwrap(
-        api.PATCH("/api/v1/orgs/{org}/projects/{project}/environments/{id}", {
-          params: { path: { org, project: environment.projectId, id: environment.id } },
-          body: { name },
-        }),
-      ),
-    { success: "Environment renamed", invalidates: [[...keys.org(org), "environments"]], inline: true },
-  );
-  return (
-    <FormDialog
-      open={open}
-      onOpenChange={(next) => {
-        onOpenChange(next);
-        if (!next) setName(environment.name);
-      }}
-      size="sm"
-      title={`Rename ${environment.name}`}
-      description="Checks keep running in it; deploys must use the new name from now on."
-      submitLabel="Rename environment"
-      errorTitle="Not renamed"
-      submitDisabled={!name.trim() || name === environment.name}
-      onSubmit={() => rename.mutateAsync(undefined)}
-    >
-      <EnvironmentNameField value={name} onChange={setName} />
-    </FormDialog>
-  );
-}
-
-function EnvironmentCard({
-  org,
-  environment,
-  variables,
-  secrets,
-  admin,
-}: {
-  org: string;
-  environment: Schemas["Environment"];
-  variables: Schemas["Variable"][];
-  secrets: Schemas["Secret"][];
-  admin: boolean;
-}) {
-  const [renaming, setRenaming] = useState(false);
-  const scope = { projectId: environment.projectId, environmentId: environment.id };
+function DeleteProject({ org, project, last }: { org: string; project: Project; last: boolean }) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const remove = useAction(
     () =>
-      unwrap(
-        api.DELETE("/api/v1/orgs/{org}/projects/{project}/environments/{id}", {
-          params: { path: { org, project: environment.projectId, id: environment.id } },
-        }),
-      ),
+      unwrap(api.DELETE("/api/v1/orgs/{org}/projects/{project}", { params: { path: { org, project: project.id } } })),
     {
-      success: `Environment ${environment.name} deleted`,
-      invalidates: [
-        [...keys.org(org), "environments"],
-        [...keys.org(org), "variables"],
-        [...keys.org(org), "secrets"],
-      ],
+      success: `${project.name} deleted`,
+      onSuccess: async () => {
+        await navigate({ to: "/$org", params: { org } });
+        await queryClient.invalidateQueries({ queryKey: keys.org(org) });
+      },
       inline: true,
     },
   );
-  const checks = `${environment.checks} ${environment.checks === 1 ? "check runs" : "checks run"} in it.`;
   return (
-    <>
-      <ValuesCard
-        id={`environment-${environment.id}`}
-        org={org}
-        title={<span className="font-mono">{environment.name}</span>}
-        description={`${checks} Its values override the project's for those checks.`}
-        label={`Values of ${environment.name}`}
-        scope={scope}
-        variables={variables.filter((v) => atScope(v, scope))}
-        secrets={secrets.filter((s) => atScope(s, scope))}
-        canEdit={admin}
-        empty="No values of its own. Its checks read the project's."
-        actions={
-          admin && (
-            <>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`Rename ${environment.name}`}
-                onClick={() => setRenaming(true)}
-              >
-                <Pencil />
-              </Button>
-              <ConfirmDialog
-                title={`Delete ${environment.name}?`}
-                description="Its variables and secrets are deleted with it. An environment checks still run in cannot be deleted; move them first."
-                action="Delete environment"
-                onConfirm={() => remove.mutateAsync(undefined)}
-              >
-                <Button variant="ghost" size="icon-sm" aria-label={`Delete ${environment.name}`}>
-                  <Trash2 />
-                </Button>
-              </ConfirmDialog>
-            </>
-          )
-        }
-      />
-      {admin && (
-        <RenameEnvironmentDialog org={org} environment={environment} open={renaming} onOpenChange={setRenaming} />
-      )}
-    </>
+    <SettingsCard
+      tone="danger"
+      title="Delete project"
+      description={`Its ${project.counts.checks} ${project.counts.checks === 1 ? "check" : "checks"}, their runs and incidents, its suites, sessions, values, tunnels and browser files go with it.`}
+      hint={last ? "The organization's last project cannot be deleted." : "This cannot be undone."}
+      error={remove.error}
+      errorTitle="Not deleted"
+      actions={
+        !last && (
+          <ConfirmDialog
+            title={`Delete ${project.name}?`}
+            description="This removes the project and everything in it for good. It cannot be undone."
+            action="Delete project"
+            confirmText={project.slug}
+            onConfirm={() => remove.mutateAsync(undefined)}
+          >
+            <Button variant="destructive" size="sm">
+              Delete project
+            </Button>
+          </ConfirmDialog>
+        )
+      }
+    />
   );
 }
 
-function ProjectSettings() {
-  const { org, projectId } = Route.useParams();
+function General() {
+  const { org, project: slug } = Route.useParams();
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const { data: variables } = useSuspenseQuery(variablesQuery(org, projectId));
-  const { data: secrets } = useSuspenseQuery(secretsQuery(org, projectId));
-  const { data: environments } = useSuspenseQuery(environmentsQuery(org, projectId));
-  const [adding, setAdding] = useState(false);
-  const project = projects.find((p) => p.id === projectId);
-  const admin = project?.can.includes("values.edit") ?? false;
-  const settings = project?.can.includes("project.edit") ?? false;
-  const own = environments.filter((e) => e.projectId === projectId);
-  const scope = { projectId, environmentId: null };
+  const project = projects.find((p) => p.slug === slug);
   if (!project) return null;
+  const admin = project.can.includes("project.edit");
   return (
     <>
-      <PageHeader
-        title={project.name}
-        meta={[`${project.counts.checks} ${project.counts.checks === 1 ? "check" : "checks"}`, project.slug]}
-        actions={
-          <Button variant="outline" asChild>
-            <Link to="/$org/settings/tunnels" params={{ org }} search={{ project: project.slug }}>
-              <Cable /> Tunnels
-            </Link>
-          </Button>
-        }
-        description={
-          <>
-            Who reaches the project, then the values its checks read as{" "}
-            <code className="font-mono type-meta">{"{{NAME}}"}</code> or{" "}
-            <code className="font-mono type-meta">process.env.NAME</code>. A check reads each name from its own
-            variables first, then its environment, then this project, then the organization.
-          </>
-        }
-      />
-      <ProjectAccessCards org={org} project={project} />
-      <ValuesCard
-        id="project-values"
-        org={org}
-        title="Project values"
-        description="Every check in the project reads these unless its environment sets the same name."
-        label="Project values"
-        scope={scope}
-        variables={variables.filter((v) => atScope(v, scope))}
-        secrets={secrets.filter((s) => atScope(s, scope))}
-        canEdit={admin}
-        empty="No values of its own. Its checks read the organization's."
-      />
-
-      <SettingsCard
-        id="environments"
-        title="Environments"
-        description="Staging and production, say: one script monitors both, as one check in each, each with its own values."
-        headerActions={
-          admin && (
-            <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
-              <Plus /> Add environment
-            </Button>
-          )
-        }
-        list={
-          own.length === 0 ? (
-            <EmptyState
-              icon={Layers}
-              title="No environments yet"
-              description="Add one to give some checks their own base URL, accounts or keys."
-            />
-          ) : undefined
-        }
-        hint={
-          own.length > 0
-            ? `${own.length} ${own.length === 1 ? "environment" : "environments"}, each with its values below.`
-            : undefined
-        }
-      />
-      {own.map((environment) => (
-        <EnvironmentCard
-          key={environment.id}
-          org={org}
-          environment={environment}
-          variables={variables}
-          secrets={secrets}
-          admin={admin}
-        />
-      ))}
-      {admin && <AddEnvironmentDialog org={org} projectId={projectId} open={adding} onOpenChange={setAdding} />}
-
-      <VisualSettingsSection org={org} projectId={projectId} admin={settings} />
-
-      <TrustPolicies org={org} projectId={projectId} environments={environments} admin={settings} />
+      <PageHeader title="General" description={`${project.name}'s name, address and visual testing.`} />
+      <NameCard org={org} project={project} admin={admin} />
+      <SlugCard org={org} project={project} admin={admin} />
+      <DescriptionCard org={org} project={project} admin={admin} />
+      <VisualSettingsSection org={org} project={slug} admin={admin} />
+      {project.can.includes("project.delete") && (
+        <DeleteProject org={org} project={project} last={projects.length <= 1} />
+      )}
     </>
   );
 }

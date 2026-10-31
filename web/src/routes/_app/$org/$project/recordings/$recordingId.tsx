@@ -23,6 +23,7 @@ import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { useAction } from "#/hooks/use-action";
 import { count, ms } from "#/lib/format";
+import { inProject } from "#/lib/moved";
 
 type Recording = Schemas["Recording"];
 
@@ -37,9 +38,11 @@ function host(url: string): string {
 }
 
 export const Route = createFileRoute("/_app/$org/$project/recordings/$recordingId")({
-  loader: async ({ context, params }) => {
+  loader: async ({ context, params, location }) => {
     const [recording] = await Promise.all([
-      context.queryClient.ensureQueryData(recordingQuery(params.org, params.project, params.recordingId)),
+      inProject(context, location, params, { kind: "recording", id: params.recordingId }, () =>
+        context.queryClient.ensureQueryData(recordingQuery(params.org, params.project, params.recordingId)),
+      ),
       context.queryClient.ensureQueryData(locationNamesQuery(params.org)),
     ]);
     return { crumb: `Recording on ${host(recording.url)}` };

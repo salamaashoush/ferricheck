@@ -86,16 +86,16 @@ export function draftOf(policy: Policy): Draft {
 
 export function TrustPolicies({
   org,
-  projectId,
+  project,
   environments,
   admin,
 }: {
   org: string;
-  projectId: string;
+  project: string;
   environments: Schemas["Environment"][];
   admin: boolean;
 }) {
-  const { data } = useSuspenseQuery(trustPoliciesQuery(org, projectId));
+  const { data } = useSuspenseQuery(trustPoliciesQuery(org, project));
   return (
     <SettingsCard
       id="trust-policies"
@@ -104,7 +104,7 @@ export function TrustPolicies({
       headerActions={
         admin && (
           <Button size="sm" variant="outline" asChild>
-            <Link to="/$org/settings/projects/$projectId/trust-policies/new" params={{ org, projectId }}>
+            <Link to="/$org/$project/settings/ci/new" params={{ org, project }}>
               <Plus /> Add trust policy
             </Link>
           </Button>
@@ -123,7 +123,7 @@ export function TrustPolicies({
               <PolicyCard
                 key={policy.id}
                 org={org}
-                projectId={projectId}
+                project={project}
                 policy={policy}
                 environments={environments}
                 admin={admin}
@@ -138,13 +138,13 @@ export function TrustPolicies({
 
 function PolicyCard({
   org,
-  projectId,
+  project,
   policy,
   environments,
   admin,
 }: {
   org: string;
-  projectId: string;
+  project: string;
   policy: Policy;
   environments: Schemas["Environment"][];
   admin: boolean;
@@ -153,7 +153,7 @@ function PolicyCard({
     () =>
       unwrap(
         api.DELETE("/api/v1/orgs/{org}/projects/{project}/trust-policies/{policy}", {
-          params: { path: { org, project: projectId, policy: policy.id } },
+          params: { path: { org, project, policy: policy.id } },
         }),
       ),
     {
@@ -179,10 +179,7 @@ function PolicyCard({
         {admin && (
           <div className="flex items-center gap-1">
             <Button variant="outline" size="sm" asChild>
-              <Link
-                to="/$org/settings/projects/$projectId/trust-policies/$policyId"
-                params={{ org, projectId, policyId: policy.id }}
-              >
+              <Link to="/$org/$project/settings/ci/$policyId" params={{ org, project, policyId: policy.id }}>
                 Edit
               </Link>
             </Button>
@@ -240,7 +237,7 @@ function PolicyCard({
  */
 export function PolicyForm({
   org,
-  projectId,
+  project,
   environments,
   presets,
   grantable,
@@ -248,7 +245,7 @@ export function PolicyForm({
   initial,
 }: {
   org: string;
-  projectId: string;
+  project: string;
   environments: Schemas["Environment"][];
   presets: Schemas["ProviderPreset"][];
   grantable: Scope[];
@@ -259,13 +256,11 @@ export function PolicyForm({
   const [draft, setDraft] = useState<Draft>(initial);
   const saved = useRef(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
-  const back = () =>
-    navigate({ to: "/$org/settings/projects/$projectId", params: { org, projectId }, hash: "trust-policies" });
+  const back = () => navigate({ to: "/$org/$project/settings/ci", params: { org, project } });
   const preset = presets.find((p) => p.provider === draft.provider);
   const set = (change: Partial<Draft>) => setDraft((current) => ({ ...current, ...change }));
   const setCondition = (at: number, change: Partial<Condition>) =>
     set({ conditions: draft.conditions.map((c, i) => (i === at ? { ...c, ...change } : c)) });
-  const own = environments.filter((e) => e.projectId === projectId);
   const body = {
     name: draft.name,
     provider: draft.provider,
@@ -281,13 +276,13 @@ export function PolicyForm({
       policy
         ? unwrap(
             api.PUT("/api/v1/orgs/{org}/projects/{project}/trust-policies/{policy}", {
-              params: { path: { org, project: projectId, policy: policy.id } },
+              params: { path: { org, project, policy: policy.id } },
               body,
             }),
           )
         : unwrap(
             api.POST("/api/v1/orgs/{org}/projects/{project}/trust-policies", {
-              params: { path: { org, project: projectId } },
+              params: { path: { org, project } },
               body,
             }),
           ),
@@ -495,11 +490,11 @@ export function PolicyForm({
             })}
           </div>
         </FieldSet>
-        {own.length > 0 && (
+        {environments.length > 0 && (
           <FieldSet>
             <FieldLegend variant="label">Environments it releases</FieldLegend>
             <div className="flex flex-wrap gap-4">
-              {own.map((environment) => {
+              {environments.map((environment) => {
                 const id = `policy-environment-${policy?.id ?? "new"}-${environment.id}`;
                 return (
                   <div key={environment.id} className="flex items-center gap-2">

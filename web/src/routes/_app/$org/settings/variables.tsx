@@ -11,8 +11,8 @@ export const Route = createFileRoute("/_app/$org/settings/variables")({
       context.queryClient.ensureQueryData(variablesQuery(params.org, null)),
       context.queryClient.ensureQueryData(orgQuery(params.org)),
     ]),
-  staticData: { crumb: "Variables" },
-  head: () => ({ meta: [{ title: "Variables · ferricheck" }] }),
+  staticData: { crumb: "Shared variables" },
+  head: () => ({ meta: [{ title: "Shared variables · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Variables,
 });
@@ -27,7 +27,7 @@ function Variables() {
   return (
     <>
       <PageHeader
-        title="Variables"
+        title="Shared variables"
         description={
           <>
             Values every project's checks read as <code className="font-mono type-meta">{"{{NAME}}"}</code> or{" "}

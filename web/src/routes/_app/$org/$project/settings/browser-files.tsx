@@ -1,9 +1,8 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useSuspenseQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { FileJson, Plus, Trash2, Upload } from "lucide-react";
-import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { browserFilesQuery, keys, projectsQuery } from "#/api/queries";
@@ -20,21 +19,14 @@ import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Textarea } from "#/components/ui/textarea";
 import { count } from "#/lib/format";
 
 type BrowserFile = Schemas["BrowserFile"];
 type Kind = Schemas["BrowserFileKind"];
 
-export const Route = createFileRoute("/_app/$org/settings/browser-files")({
-  validateSearch: z.object({ project: z.string().optional() }),
-  loaderDeps: ({ search }) => ({ project: search.project }),
-  loader: async ({ context, params, deps }) => {
-    const projects = await context.queryClient.ensureQueryData(projectsQuery(params.org));
-    const project = projects.find((p) => p.slug === deps.project) ?? projects[0];
-    if (project) await context.queryClient.ensureQueryData(browserFilesQuery(params.org, project.slug));
-  },
+export const Route = createFileRoute("/_app/$org/$project/settings/browser-files")({
+  loader: ({ context, params }) => context.queryClient.ensureQueryData(browserFilesQuery(params.org, params.project)),
   staticData: { crumb: "Browser files" },
   head: () => ({ meta: [{ title: "Browser files · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
@@ -264,13 +256,10 @@ function ReplaceFileDialog({
 }
 
 function BrowserFiles() {
-  const { org } = Route.useParams();
-  const search = Route.useSearch();
-  const navigate = useNavigate({ from: Route.fullPath });
+  const { org, project } = Route.useParams();
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const selected = projects.find((p) => p.slug === search.project) ?? projects[0];
-  const project = selected?.slug ?? "";
-  const files = useQuery({ ...browserFilesQuery(org, project), enabled: Boolean(project) }).data ?? [];
+  const selected = projects.find((p) => p.slug === project);
+  const { data: files } = useSuspenseQuery(browserFilesQuery(org, project));
   const [adding, setAdding] = useState(false);
   const [replacing, setReplacing] = useState<BrowserFile>();
   const editable = selected?.can.includes("values.edit") ?? false;
@@ -288,26 +277,7 @@ function BrowserFiles() {
     <>
       <PageHeader
         title="Browser files"
-        description="Files a project's browser checks start from: a storage state, so a page starts signed in, and HAR archives to answer requests from. They are encrypted at rest like secrets, never shown again, and reach a runner only inside the job of a check that names them."
-        actions={
-          projects.length > 1 && (
-            <Select
-              value={project}
-              onValueChange={(next) => void navigate({ search: { project: next }, replace: true })}
-            >
-              <SelectTrigger aria-label="Project" className="w-48">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {projects.map((p) => (
-                  <SelectItem key={p.id} value={p.slug}>
-                    {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )
-        }
+        description="Files the project's browser checks start from: a storage state, so a page starts signed in, and HAR archives to answer requests from. They are encrypted at rest like secrets, never shown again, and reach a runner only inside the job of a check that names them."
       />
       <SettingsCard
         id="files"

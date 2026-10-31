@@ -24,11 +24,14 @@ import { useAction } from "#/hooks/use-action";
 import { OPEN, kindLabel, sessionTitle, startedBy } from "#/lib/browser-sessions";
 import type { BrowserSession } from "#/lib/browser-sessions";
 import { ms } from "#/lib/format";
+import { inProject } from "#/lib/moved";
 
 export const Route = createFileRoute("/_app/$org/$project/sessions/$sessionId")({
-  loader: async ({ context, params }) => {
+  loader: async ({ context, params, location }) => {
     const [session] = await Promise.all([
-      context.queryClient.ensureQueryData(browserSessionQuery(params.org, params.project, params.sessionId)),
+      inProject(context, location, params, { kind: "session", id: params.sessionId }, () =>
+        context.queryClient.ensureQueryData(browserSessionQuery(params.org, params.project, params.sessionId)),
+      ),
       context.queryClient.ensureQueryData(locationNamesQuery(params.org)),
     ]);
     if (session.tunnelId)
@@ -257,8 +260,8 @@ function Details({ org, session, location }: { org: string; session: BrowserSess
                     label: "Tunnel",
                     value: (
                       <Link
-                        to="/$org/settings/tunnels/$tunnelId"
-                        params={{ org, tunnelId: tunnel.id }}
+                        to="/$org/$project/settings/tunnels/$tunnelId"
+                        params={{ org, project: tunnel.projectSlug, tunnelId: tunnel.id }}
                         className="font-mono text-link hover:underline"
                       >
                         {tunnel.name}

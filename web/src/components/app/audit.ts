@@ -234,8 +234,6 @@ function targetRoute(entry: AuditEntry): TargetRoute | undefined {
   const id = entry.target;
   const project = entry.projectSlug;
   if (project) {
-    if (prefix === "tunnel")
-      return { to: "/$org/settings/tunnels/$tunnelId", params: { tunnelId: id }, search: { project } };
     const route = projectRoute(prefix, id);
     return route && { to: route.to, params: { ...route.params, project } };
   }
@@ -270,6 +268,10 @@ function projectRoute(prefix: string, id: string): { to: string; params: Record<
       return { to: "/$org/$project/sessions/$sessionId", params: { sessionId: id } };
     case "recording":
       return { to: "/$org/$project/recordings/$recordingId", params: { recordingId: id } };
+    case "tunnel":
+      return { to: "/$org/$project/settings/tunnels/$tunnelId", params: { tunnelId: id } };
+    case "project":
+      return { to: "/$org/$project/settings", params: {} };
     default:
       return undefined;
   }

@@ -74,6 +74,7 @@ const TONE: Record<string, Tone> = {
   draining: "info",
   disconnected: "neutral",
   removed: "neutral",
+  empty: "neutral",
 };
 
 export const DOT: Record<Tone, string> = {
@@ -111,6 +112,7 @@ const LABEL: Record<string, string> = {
   trying: "Trying",
   ready: "Ready",
   never_connected: "Never connected",
+  empty: "Empty",
 };
 
 /**
@@ -159,6 +161,20 @@ export function StatusBadge({
       {label ?? statusLabel(status)}
     </span>
   );
+}
+
+export type ProjectStatus = Schemas["ProjectStatus"];
+
+/** Worst first, the order projects that need a look are listed in. */
+export const PROJECT_STATUS_ORDER: ProjectStatus[] = ["failing", "degraded", "passing", "paused", "empty"];
+
+/**
+ * A project's mark where it sits beside others' (the switcher, the
+ * command menu): only what needs a person is coloured, so a healthy list
+ * stays calm and a failing project stands out from anywhere.
+ */
+export function projectTone(status: ProjectStatus): Tone {
+  return status === "failing" || status === "degraded" ? toneOf(status) : "neutral";
 }
 
 /** A check is marked flaky when this share of its last week's runs passed only on a retry. */

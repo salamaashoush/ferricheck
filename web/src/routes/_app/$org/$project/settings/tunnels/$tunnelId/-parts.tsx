@@ -1,7 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
 import { api, unwrap } from "#/api/client";
-import { keys, resolveQuery } from "#/api/queries";
+import { keys } from "#/api/queries";
 import type { Tunnel, TunnelStream } from "#/api/queries";
 import { DataTable } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
@@ -26,11 +25,6 @@ const OUTCOMES: Record<string, { status: string; label: string }> = {
 function Outcome({ outcome }: { outcome: string }) {
   const known = OUTCOMES[outcome];
   return <StatusBadge status={known?.status ?? outcome} label={known?.label} />;
-}
-
-/** The project the tunnel is in, which its URL leaves out. */
-export function useTunnelProject(org: string, tunnelId: string): string {
-  return useSuspenseQuery(resolveQuery(org, "tunnel", tunnelId)).data.projectSlug;
 }
 
 const JOB_KINDS: Record<string, string> = {

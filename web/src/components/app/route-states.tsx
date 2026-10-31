@@ -3,11 +3,14 @@ import type { ErrorComponentProps } from "@tanstack/react-router";
 import { CircleAlert, SearchX, ShieldAlert } from "lucide-react";
 import { ApiError, sentence } from "#/api/client";
 import { EmptyState } from "#/components/app/empty-state";
+import { Hydrated } from "#/components/app/hydrated";
 import { Button } from "#/components/ui/button";
 
 export function NotFound() {
   return (
     <div className="flex min-h-[60svh] items-center justify-center p-6">
+      {/* A page that is only this state has no header to mark it hydrated. */}
+      <Hydrated />
       <EmptyState
         icon={SearchX}
         title="Nothing here"
@@ -28,6 +31,8 @@ function MfaRequired() {
   const params = useParams({ strict: false });
   return (
     <div className="flex min-h-[60svh] items-center justify-center p-6">
+      {/* A page that is only this state has no header to mark it hydrated. */}
+      <Hydrated />
       <EmptyState
         icon={ShieldAlert}
         title="Two-factor authentication required"
@@ -69,6 +74,8 @@ export function RouteError({ error, reset }: ErrorComponentProps) {
       : "Something went wrong while showing this page.";
   return (
     <div className="flex min-h-[60svh] items-center justify-center p-6">
+      {/* A page that is only this state has no header to mark it hydrated. */}
+      <Hydrated />
       <EmptyState
         icon={CircleAlert}
         title={unreachable ? "Can't reach ferricheck" : "This page failed to load"}

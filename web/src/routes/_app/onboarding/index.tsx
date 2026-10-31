@@ -10,7 +10,7 @@ import { useAppForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { FieldGroup } from "#/components/ui/field";
 
-export const Route = createFileRoute("/_app/onboarding")({
+export const Route = createFileRoute("/_app/onboarding/")({
   head: () => ({ meta: [{ title: "Create an organization · ferricheck" }] }),
   component: Onboarding,
 });
@@ -28,7 +28,7 @@ function Onboarding() {
       try {
         const org = await unwrap(api.POST("/api/v1/orgs", { body: { name: value.name } }));
         await queryClient.invalidateQueries({ queryKey: meQuery.queryKey });
-        await navigate({ to: "/$org", params: { org: org.slug } });
+        await navigate({ to: "/onboarding/$org", params: { org: org.slug } });
       } catch (cause) {
         setError(errorMessage(cause));
       }
@@ -41,7 +41,7 @@ function Onboarding() {
         <div className="flex w-full max-w-sm flex-col gap-6">
           <AuthHeader
             title="Create an organization"
-            description="Checks, alerts and teammates live in an organization. You can rename it later."
+            description="Teammates, billing and shared settings live in an organization; its projects hold the checks. You can rename it later."
           />
           <form
             method="post"

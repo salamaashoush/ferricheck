@@ -33,11 +33,14 @@ import { Field, FieldLabel } from "#/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "#/components/ui/input-group";
 import { Spinner } from "#/components/ui/spinner";
 import { Textarea } from "#/components/ui/textarea";
+import { inProject } from "#/lib/moved";
 
 export const Route = createFileRoute("/_app/$org/$project/incidents/$incidentId")({
-  loader: async ({ context, params }) => {
+  loader: async ({ context, params, location }) => {
     const [incident] = await Promise.all([
-      context.queryClient.ensureQueryData(incidentQuery(params.org, params.project, params.incidentId)),
+      inProject(context, location, params, { kind: "incident", id: params.incidentId }, () =>
+        context.queryClient.ensureQueryData(incidentQuery(params.org, params.project, params.incidentId)),
+      ),
       context.queryClient.ensureQueryData(locationNamesQuery(params.org)),
       context.queryClient.ensureQueryData(membersQuery(params.org)),
     ]);

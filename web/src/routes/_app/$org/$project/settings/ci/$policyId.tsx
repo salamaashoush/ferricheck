@@ -5,11 +5,11 @@ import { PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { PolicyForm, draftOf } from "#/components/app/trust-policies";
 
-export const Route = createFileRoute("/_app/$org/settings/projects/$projectId/trust-policies/$policyId")({
+export const Route = createFileRoute("/_app/$org/$project/settings/ci/$policyId")({
   loader: async ({ context, params }) => {
     const [, data] = await Promise.all([
-      context.queryClient.ensureQueryData(environmentsQuery(params.org, params.projectId)),
-      context.queryClient.ensureQueryData(trustPoliciesQuery(params.org, params.projectId)),
+      context.queryClient.ensureQueryData(environmentsQuery(params.org, params.project)),
+      context.queryClient.ensureQueryData(trustPoliciesQuery(params.org, params.project)),
     ]);
     const policy = data.policies.find((p) => p.id === params.policyId);
     if (!policy) throw notFound();
@@ -21,9 +21,9 @@ export const Route = createFileRoute("/_app/$org/settings/projects/$projectId/tr
 });
 
 function EditPolicy() {
-  const { org, projectId, policyId } = Route.useParams();
-  const { data: environments } = useSuspenseQuery(environmentsQuery(org, projectId));
-  const { data } = useSuspenseQuery(trustPoliciesQuery(org, projectId));
+  const { org, project, policyId } = Route.useParams();
+  const { data: environments } = useSuspenseQuery(environmentsQuery(org, project));
+  const { data } = useSuspenseQuery(trustPoliciesQuery(org, project));
   const policy = data.policies.find((p) => p.id === policyId);
   if (!policy) return null;
   return (
@@ -32,7 +32,7 @@ function EditPolicy() {
       <PolicyForm
         key={policy.id}
         org={org}
-        projectId={projectId}
+        project={project}
         environments={environments}
         presets={data.presets}
         grantable={data.grantableScopes}

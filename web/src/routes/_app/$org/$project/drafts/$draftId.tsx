@@ -16,10 +16,13 @@ import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { ms } from "#/lib/format";
+import { inProject } from "#/lib/moved";
 
 export const Route = createFileRoute("/_app/$org/$project/drafts/$draftId")({
-  loader: async ({ context, params }) => {
-    const draft = await context.queryClient.ensureQueryData(draftQuery(params.org, params.project, params.draftId));
+  loader: async ({ context, params, location }) => {
+    const draft = await inProject(context, location, params, { kind: "draft", id: params.draftId }, () =>
+      context.queryClient.ensureQueryData(draftQuery(params.org, params.project, params.draftId)),
+    );
     return { crumb: draft.goal };
   },
   head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "AI draft"} · ferricheck` }] }),

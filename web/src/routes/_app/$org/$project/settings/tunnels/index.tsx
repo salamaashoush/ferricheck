@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Cable, Plus } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
-import { keys, orgQuery, projectsQuery, tunnelsQuery } from "#/api/queries";
+import { keys, projectsQuery, tunnelsQuery } from "#/api/queries";
 import type { Tunnel } from "#/api/queries";
 import { DataTable, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
@@ -19,23 +19,15 @@ import { SegmentedControl } from "#/components/app/toolbar";
 import { TokenReveal, TunnelStatus, allowlistOf } from "#/components/app/tunnels";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { Button } from "#/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
-export const Route = createFileRoute("/_app/$org/settings/tunnels/")({
+export const Route = createFileRoute("/_app/$org/$project/settings/tunnels/")({
   validateSearch: z.object({
-    project: z.string().optional(),
     ended: z.boolean().optional(),
     create: z.boolean().optional(),
   }),
-  loaderDeps: ({ search }) => ({ project: search.project, ended: search.ended ?? false }),
-  loader: async ({ context, params, deps }) => {
-    const [projects] = await Promise.all([
-      context.queryClient.ensureQueryData(projectsQuery(params.org)),
-      context.queryClient.ensureQueryData(orgQuery(params.org)),
-    ]);
-    const project = projects.find((p) => p.slug === deps.project) ?? projects[0];
-    if (project) await context.queryClient.ensureQueryData(tunnelsQuery(params.org, project.slug, deps.ended));
-  },
+  loaderDeps: ({ search }) => ({ ended: search.ended ?? false }),
+  loader: ({ context, params, deps }) =>
+    context.queryClient.ensureQueryData(tunnelsQuery(params.org, params.project, deps.ended)),
   head: () => ({ meta: [{ title: "Tunnels · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Tunnels,
@@ -59,8 +51,8 @@ function columns(org: string, ephemeral: boolean): Column<Tunnel>[] {
       grow: true,
       cell: (tunnel) => (
         <Link
-          to="/$org/settings/tunnels/$tunnelId"
-          params={{ org, tunnelId: tunnel.id }}
+          to="/$org/$project/settings/tunnels/$tunnelId"
+          params={{ org, project: tunnel.projectSlug, tunnelId: tunnel.id }}
           className={`truncate font-mono ${rowLink}`}
         >
           {tunnel.name}
@@ -165,14 +157,13 @@ function NewTunnelDialog({
 }
 
 function Tunnels() {
-  const { org } = Route.useParams();
+  const { org, project: slug } = Route.useParams();
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const project = projects.find((p) => p.slug === search.project) ?? projects[0];
-  const slug = project?.slug ?? "";
+  const project = projects.find((p) => p.slug === slug);
   const ended = search.ended ?? false;
-  const tunnels = useQuery({ ...tunnelsQuery(org, slug, ended), enabled: Boolean(slug) });
+  const tunnels = useQuery(tunnelsQuery(org, slug, ended));
   const admin = project?.can.includes("tunnels.edit") ?? false;
   const [creating, setCreating] = useCreateDialog();
   const own = tunnels.data?.filter((tunnel) => !tunnel.ephemeral);
@@ -182,25 +173,6 @@ function Tunnels() {
       <PageHeader
         title="Tunnels"
         description="Reach hosts only your network can: an agent you run inside it connects out to ferricheck, and checks, suites and sessions that name the tunnel connect through it to what its allowlist names."
-        actions={
-          projects.length > 1 && (
-            <Select
-              value={slug}
-              onValueChange={(next) => void navigate({ search: (prev) => ({ ...prev, project: next }), replace: true })}
-            >
-              <SelectTrigger aria-label="Project" className="w-48">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {projects.map((p) => (
-                  <SelectItem key={p.id} value={p.slug}>
-                    {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )
-        }
       />
 
       <SettingsCard

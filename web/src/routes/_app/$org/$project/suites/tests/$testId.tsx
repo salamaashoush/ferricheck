@@ -14,10 +14,13 @@ import { StatusBadge, StatusDot } from "#/components/app/status";
 import { testTitle } from "#/components/app/suites";
 import { Timestamp } from "#/components/app/time";
 import { count, ms } from "#/lib/format";
+import { inProject } from "#/lib/moved";
 
 export const Route = createFileRoute("/_app/$org/$project/suites/tests/$testId")({
-  loader: async ({ context, params }) => {
-    const test = await context.queryClient.ensureQueryData(testQuery(params.org, params.project, params.testId));
+  loader: async ({ context, params, location }) => {
+    const test = await inProject(context, location, params, { kind: "test", id: params.testId }, () =>
+      context.queryClient.ensureQueryData(testQuery(params.org, params.project, params.testId)),
+    );
     return { crumb: testTitle(test.titlePath) };
   },
   head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "Test"} · ferricheck` }] }),

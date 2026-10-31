@@ -1,0 +1,411 @@
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import type { ReactNode } from "react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
+import { api, unwrap } from "#/api/client";
+import type { Schemas } from "#/api/client";
+import { keys, projectsQuery, reachableChecksQuery } from "#/api/queries";
+import { Errors } from "#/components/app/check-form/shared";
+import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
+import { DataTable } from "#/components/app/data-table";
+import { EmptyState } from "#/components/app/empty-state";
+import { retireServerError, useAppForm } from "#/components/app/form";
+import { SettingsCard } from "#/components/app/settings";
+import { statusLabel } from "#/components/app/status";
+import { useAction } from "#/hooks/use-action";
+import { Button } from "#/components/ui/button";
+import { Checkbox } from "#/components/ui/checkbox";
+import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+
+type Route = Schemas["Route"];
+
+type RouteValues = { target: string; scope: string; tags: string; events: string[]; remind: string };
+
+const REMINDERS = [
+  { value: "off", label: "Never" },
+  { value: "15", label: "Every 15 minutes" },
+  { value: "30", label: "Every 30 minutes" },
+  { value: "60", label: "Every hour" },
+  { value: "120", label: "Every 2 hours" },
+];
+
+function tagList(value: string): string[] {
+  return value
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+}
+
+/** Only the tags input shows its own error; the rest go to the form's alert. */
+const routeField = (field: string) => (field === "tags" ? "tags" : undefined);
+
+/**
+ * Adds or edits a route. With `project` it covers that project or one of
+ * its checks; otherwise every check, tagged checks, any project or any check.
+ */
+export function RouteDialog({
+  org,
+  channels,
+  policies,
+  route,
+  project,
+  open,
+  onOpenChange,
+}: {
+  org: string;
+  channels: Schemas["Channel"][];
+  policies: Schemas["EscalationPolicy"][];
+  route?: Route;
+  project?: Schemas["Project"];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const queryClient = useQueryClient();
+  const { data: reachable } = useSuspenseQuery(projectsQuery(org));
+  const { data: every } = useSuspenseQuery(reachableChecksQuery(org));
+  const projects = project ? [project] : reachable;
+  const checks = project ? every.filter((c) => c.projectId === project.id) : every;
+  const firstTarget = channels[0] ? `channel:${channels[0].id}` : policies[0] ? `policy:${policies[0].id}` : "";
+  const form = useAppForm({
+    defaultValues: {
+      target: route?.policyId
+        ? `policy:${route.policyId}`
+        : route?.channelId
+          ? `channel:${route.channelId}`
+          : firstTarget,
+      scope: route?.checkId
+        ? `check:${route.checkId}`
+        : route?.projectId
+          ? `project:${route.projectId}`
+          : route?.tags.length
+            ? "tags"
+            : project
+              ? `project:${project.id}`
+              : "all",
+      tags: route?.tags.join(", ") ?? "",
+      events: route?.events ?? ["opened", "resolved"],
+      remind: route?.remindMinutes ? String(route.remindMinutes) : "off",
+    } satisfies RouteValues as RouteValues,
+    listeners: { onChange: retireServerError },
+    onSubmit: async ({ value }) => {
+      const body = {
+        channelId: value.target.startsWith("channel:") ? value.target.slice(8) : null,
+        policyId: value.target.startsWith("policy:") ? value.target.slice(7) : null,
+        projectId: value.scope.startsWith("project:") ? value.scope.slice(8) : null,
+        checkId: value.scope.startsWith("check:") ? value.scope.slice(6) : null,
+        tags: value.scope === "tags" ? tagList(value.tags) : [],
+        events: value.events,
+        remindMinutes: value.remind === "off" ? null : Number(value.remind),
+      };
+      await unwrap(
+        route
+          ? api.PUT("/api/v1/orgs/{org}/alert-routes/{id}", { params: { path: { org, id: route.id } }, body })
+          : api.POST("/api/v1/orgs/{org}/alert-routes", { params: { path: { org } }, body }),
+      );
+      await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "alert-routes"] });
+    },
+  });
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={route ? "Edit route" : "Route incidents"}
+      description="Which checks' incidents go to a channel or an escalation policy, and when."
+      submitLabel={route ? "Save route" : "Add route"}
+      errorTitle={route ? "Route not saved" : "Route not added"}
+      form={form}
+      fieldOf={routeField}
+    >
+      <FieldGroup>
+        <form.Field name="target">
+          {(field) => (
+            <Field>
+              <FieldLabel>Send to</FieldLabel>
+              <Select value={field.state.value} onValueChange={field.handleChange}>
+                <SelectTrigger aria-label="Send to">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {channels.map((c) => (
+                    <SelectItem key={c.id} value={`channel:${c.id}`}>
+                      {c.name}
+                    </SelectItem>
+                  ))}
+                  {policies.map((p) => (
+                    <SelectItem key={p.id} value={`policy:${p.id}`}>
+                      Escalation: {p.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
+        </form.Field>
+        <form.Field name="scope">
+          {(field) => (
+            <Field>
+              <FieldLabel>For</FieldLabel>
+              <Select value={field.state.value} onValueChange={field.handleChange}>
+                <SelectTrigger aria-label="For">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {!project && (
+                    <>
+                      <SelectItem value="all">Every check</SelectItem>
+                      <SelectItem value="tags">Checks with a tag</SelectItem>
+                    </>
+                  )}
+                  {projects.map((p) => (
+                    <SelectItem key={p.id} value={`project:${p.id}`}>
+                      {project ? `Every check in ${p.name}` : `Project: ${p.name}`}
+                    </SelectItem>
+                  ))}
+                  {checks.map((c) => (
+                    <SelectItem key={c.id} value={`check:${c.id}`}>
+                      Check: {c.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
+        </form.Field>
+        <form.Subscribe selector={(state) => state.values.scope}>
+          {(scope) =>
+            scope === "tags" && (
+              <form.AppField
+                name="tags"
+                validators={{ onSubmit: ({ value }) => (tagList(value).length ? undefined : "Name at least one tag.") }}
+              >
+                {(field) => (
+                  <field.TextField
+                    label="Tags"
+                    placeholder="payments, billing"
+                    description="Checks carrying any of these. Comma separated."
+                  />
+                )}
+              </form.AppField>
+            )
+          }
+        </form.Subscribe>
+        <form.Field
+          name="events"
+          validators={{ onSubmit: ({ value }) => (value.length === 0 ? "Pick at least one event." : undefined) }}
+        >
+          {(field) => (
+            <FieldSet>
+              <FieldLegend variant="label">When</FieldLegend>
+              <div className="flex flex-wrap gap-4">
+                {["opened", "acknowledged", "resolved"].map((event) => (
+                  <label key={event} className="flex items-center gap-2">
+                    <Checkbox
+                      checked={field.state.value.includes(event)}
+                      onCheckedChange={(checked) =>
+                        field.handleChange(
+                          checked ? [...field.state.value, event] : field.state.value.filter((e) => e !== event),
+                        )
+                      }
+                    />
+                    {statusLabel(event)}
+                  </label>
+                ))}
+              </div>
+              <Errors meta={field.state.meta} />
+            </FieldSet>
+          )}
+        </form.Field>
+        <form.Field name="remind">
+          {(field) => (
+            <Field>
+              <FieldLabel>Remind</FieldLabel>
+              <Select value={field.state.value} onValueChange={field.handleChange}>
+                <SelectTrigger aria-label="Remind">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {REMINDERS.map((r) => (
+                    <SelectItem key={r.value} value={r.value}>
+                      {r.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <FieldDescription>
+                Repeats the alert while the incident is open and nobody has acknowledged it.
+              </FieldDescription>
+            </Field>
+          )}
+        </form.Field>
+      </FieldGroup>
+    </FormDialog>
+  );
+}
+
+/** Whether a route is about the project: the project itself or one of its checks. */
+export function routeInProject(route: Route, project: Schemas["Project"], checks: { id: string; projectId: string }[]) {
+  return (
+    route.projectId === project.id ||
+    checks.some((check) => check.id === route.checkId && check.projectId === project.id)
+  );
+}
+
+/** Whether a route covers every project: every check, or every check with a tag. */
+export function routeOrganizationWide(route: Route) {
+  return !route.projectId && !route.checkId;
+}
+
+/**
+ * Routes as a settings card: where each sends, for which checks and when.
+ * `editable` adds, edits and deletes them; `project` keeps a new route
+ * inside that project.
+ */
+export function RoutesCard({
+  org,
+  routes,
+  channels,
+  policies,
+  title,
+  description,
+  editable,
+  project,
+  hint,
+  empty,
+}: {
+  org: string;
+  routes: Route[];
+  channels: Schemas["Channel"][];
+  policies: Schemas["EscalationPolicy"][];
+  title: string;
+  description: ReactNode;
+  editable: boolean;
+  project?: Schemas["Project"];
+  hint?: ReactNode;
+  empty?: ReactNode;
+}) {
+  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const { data: checks } = useSuspenseQuery(reachableChecksQuery(org));
+  const [dialog, setDialog] = useState<{ open: boolean; item?: Route }>({ open: false });
+  const remove = useAction(
+    (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/alert-routes/{id}", { params: { path: { org, id } } })),
+    { success: "Route deleted", invalidates: [[...keys.org(org), "alert-routes"]], inline: true },
+  );
+  const channelName = new Map(channels.map((c) => [c.id, c.name]));
+  const policyName = new Map(policies.map((p) => [p.id, p.name]));
+  const targetOf = (route: Route) =>
+    route.policyId
+      ? `Escalation: ${policyName.get(route.policyId) ?? "deleted policy"}`
+      : ((route.channelId && channelName.get(route.channelId)) ?? "Deleted channel");
+  const scopeOf = (route: Route) =>
+    route.checkId
+      ? `Check: ${checks.find((c) => c.id === route.checkId)?.name ?? "?"}`
+      : route.projectId
+        ? `Project: ${projects.find((p) => p.id === route.projectId)?.name ?? "?"}`
+        : route.tags.length
+          ? `Tagged ${route.tags.join(", ")}`
+          : "Every check";
+  const whenOf = (route: Route) =>
+    route.events.map(statusLabel).join(", ") +
+    (route.remindMinutes ? `; reminds every ${route.remindMinutes} min` : "");
+  return (
+    <>
+      <SettingsCard
+        id={project ? "project-routes" : "routes"}
+        title={title}
+        description={description}
+        hint={hint}
+        headerActions={
+          editable && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={channels.length === 0 && policies.length === 0}
+              onClick={() => setDialog({ open: true })}
+            >
+              <Plus /> Add route
+            </Button>
+          )
+        }
+        list={
+          <DataTable
+            bare
+            label={title}
+            rows={routes}
+            rowKey={(r) => r.id}
+            empty={
+              empty ?? (
+                <EmptyState
+                  variant="inline"
+                  title="No routes."
+                  description={channels.length ? "Add one to send incidents to a channel." : "Add a channel first."}
+                />
+              )
+            }
+            columns={[
+              {
+                id: "target",
+                header: "Sends to",
+                cell: (route) => <span className="font-medium">{targetOf(route)}</span>,
+              },
+              {
+                id: "for",
+                header: "For",
+                grow: true,
+                cell: (route) => <span className="truncate">{scopeOf(route)}</span>,
+              },
+              {
+                id: "when",
+                header: "When",
+                hideBelow: "sm",
+                cell: (route) => <span className="text-muted-foreground">{whenOf(route)}</span>,
+              },
+              ...(editable
+                ? [
+                    {
+                      id: "actions",
+                      header: <span className="sr-only">Actions</span>,
+                      cell: (route: Route) => (
+                        <div className="flex justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Edit the route to ${targetOf(route)}`}
+                            onClick={() => setDialog({ open: true, item: route })}
+                          >
+                            <Pencil />
+                          </Button>
+                          <ConfirmDialog
+                            title="Delete this route?"
+                            description={`${targetOf(route)} stops hearing about ${scopeOf(route).toLowerCase()}.`}
+                            action="Delete route"
+                            onConfirm={() => remove.mutateAsync(route.id)}
+                          >
+                            <Button variant="ghost" size="icon-sm" aria-label="Delete route">
+                              <Trash2 />
+                            </Button>
+                          </ConfirmDialog>
+                        </div>
+                      ),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        }
+      />
+      {editable && (
+        <RouteDialog
+          key={dialog.item?.id ?? "new"}
+          org={org}
+          channels={channels}
+          policies={policies}
+          route={dialog.item}
+          project={project}
+          open={dialog.open}
+          onOpenChange={(open) => setDialog((current) => ({ ...current, open }))}
+        />
+      )}
+    </>
+  );
+}

@@ -39,8 +39,8 @@ function Choice({ value, id, title, description }: { value: string; id: string; 
  * fall back to and merge into, and what a screenshot without a baseline
  * does to its test.
  */
-export function VisualSettingsSection({ org, projectId, admin }: { org: string; projectId: string; admin: boolean }) {
-  const { data: saved } = useSuspenseQuery(visualSettingsQuery(org, projectId));
+export function VisualSettingsSection({ org, project, admin }: { org: string; project: string; admin: boolean }) {
+  const { data: saved } = useSuspenseQuery(visualSettingsQuery(org, project));
   const [settings, setSettings] = useState<Settings>(saved);
   const [branchError, setBranchError] = useState<string>();
   const changed =
@@ -49,7 +49,7 @@ export function VisualSettingsSection({ org, projectId, admin }: { org: string; 
     () =>
       unwrap(
         api.PUT("/api/v1/orgs/{org}/projects/{project}/visual/settings", {
-          params: { path: { org, project: projectId } },
+          params: { path: { org, project } },
           body: { ...settings, branch: settings.branch.trim() },
         }),
       ),

@@ -1,0 +1,143 @@
+import { Link } from "@tanstack/react-router";
+import type { Schemas } from "#/api/client";
+import { DataTable, rowLink } from "#/components/app/data-table";
+import type { Column } from "#/components/app/data-table";
+import { PROJECT_STATUS_ORDER, StatusBadge } from "#/components/app/status";
+import { count } from "#/lib/format";
+
+type Project = Schemas["Project"];
+
+const ROLE: Record<Schemas["ProjectRole"], string> = { admin: "Admin", member: "Member", viewer: "Viewer" };
+
+/** Worst status first, then by name, so the projects that need a look lead. */
+export function sortProjects(projects: Project[]): Project[] {
+  return [...projects].sort(
+    (a, b) =>
+      PROJECT_STATUS_ORDER.indexOf(a.status) - PROJECT_STATUS_ORDER.indexOf(b.status) || a.name.localeCompare(b.name),
+  );
+}
+
+function plural(n: number, word: string) {
+  return `${count(n)} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/** What the project's suites said last on its default branch. */
+function suiteHealth(project: Project) {
+  const { suites, failingSuites } = project.counts;
+  if (suites === 0) return <span className="text-faint">None</span>;
+  if (failingSuites > 0)
+    return <span className="text-bad-foreground">{`${count(failingSuites)} of ${count(suites)} failing`}</span>;
+  return <span className="text-muted-foreground">{suites === 1 ? "Passing" : `All ${count(suites)} passing`}</span>;
+}
+
+export function projectColumns(org: string, { role = true }: { role?: boolean } = {}): Column<Project>[] {
+  return [
+    {
+      id: "status",
+      header: "Status",
+      width: "w-28",
+      cell: (p) => <StatusBadge status={p.status} />,
+    },
+    {
+      id: "name",
+      header: "Project",
+      grow: true,
+      cell: (p) => (
+        <span className="flex min-w-0 items-baseline gap-2">
+          <Link to="/$org/$project" params={{ org, project: p.slug }} className={`truncate font-medium ${rowLink}`}>
+            {p.name}
+          </Link>
+          <span className="hidden truncate font-mono type-meta text-faint sm:inline">{p.slug}</span>
+        </span>
+      ),
+    },
+    {
+      id: "checks",
+      header: "Checks",
+      align: "end",
+      width: "w-24",
+      cell: (p) => <span className="tabular-nums">{count(p.counts.checks)}</span>,
+    },
+    {
+      id: "failing",
+      header: "Failing",
+      align: "end",
+      width: "w-24",
+      cell: (p) =>
+        p.counts.failingChecks > 0 ? (
+          <span className="text-bad-foreground tabular-nums">{count(p.counts.failingChecks)}</span>
+        ) : (
+          <span className="text-faint tabular-nums">0</span>
+        ),
+    },
+    {
+      id: "incidents",
+      header: "Open incidents",
+      align: "end",
+      hideBelow: "sm",
+      width: "w-32",
+      cell: (p) =>
+        p.counts.openIncidents > 0 ? (
+          <span className="text-bad-foreground tabular-nums">{count(p.counts.openIncidents)}</span>
+        ) : (
+          <span className="text-faint tabular-nums">0</span>
+        ),
+    },
+    {
+      id: "suites",
+      header: "Suites",
+      hideBelow: "md",
+      width: "w-36",
+      cell: suiteHealth,
+    },
+    ...(role
+      ? [
+          {
+            id: "role",
+            header: "Your role",
+            hideBelow: "lg" as const,
+            width: "w-28",
+            cell: (p: Project) => <span className="text-muted-foreground">{ROLE[p.role]}</span>,
+          },
+        ]
+      : []),
+  ];
+}
+
+/** A one-line account of a failing or degraded project, for the overview's status line. */
+export function projectTrouble(project: Project): string {
+  const { failingChecks, failingSuites, degradedChecks, openIncidents } = project.counts;
+  const parts = [
+    failingChecks > 0 && plural(failingChecks, "check"),
+    failingSuites > 0 && plural(failingSuites, "suite"),
+    failingChecks === 0 && failingSuites === 0 && degradedChecks > 0 && `${count(degradedChecks)} degraded`,
+    failingChecks === 0 &&
+      failingSuites === 0 &&
+      degradedChecks === 0 &&
+      openIncidents > 0 &&
+      plural(openIncidents, "incident"),
+  ].filter(Boolean);
+  return `${project.name} (${parts.join(", ")})`;
+}
+
+export function ProjectsTable({
+  org,
+  projects,
+  empty,
+  role,
+}: {
+  org: string;
+  projects: Project[];
+  empty: React.ReactNode;
+  role?: boolean;
+}) {
+  return (
+    <DataTable
+      label="Projects"
+      rows={sortProjects(projects)}
+      rowKey={(p) => p.id}
+      columns={projectColumns(org, { role })}
+      empty={empty}
+    />
+  );
+}

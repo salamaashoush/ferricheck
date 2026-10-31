@@ -4,17 +4,16 @@ import { projectsQuery, tunnelQuery } from "#/api/queries";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
 import { SettingsCard } from "#/components/app/settings";
-import { Allowlist, useTunnelProject } from "./-parts";
+import { Allowlist } from "./-parts";
 
-export const Route = createFileRoute("/_app/$org/settings/tunnels/$tunnelId/allowlist")({
+export const Route = createFileRoute("/_app/$org/$project/settings/tunnels/$tunnelId/allowlist")({
   head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Tunnel", "Allowlist") }] }),
   pendingComponent: () => <PanelSkeleton shape="panel" />,
   component: AllowlistTab,
 });
 
 function AllowlistTab() {
-  const { org, tunnelId } = Route.useParams();
-  const project = useTunnelProject(org, tunnelId);
+  const { org, project, tunnelId } = Route.useParams();
   const { data: tunnel } = useSuspenseQuery(tunnelQuery(org, project, tunnelId));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const admin = projects.find((p) => p.id === tunnel.projectId)?.can.includes("tunnels.edit") ?? false;

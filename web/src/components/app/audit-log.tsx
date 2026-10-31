@@ -1,4 +1,5 @@
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Bot, Download, ScrollText, X } from "lucide-react";
 import { z } from "zod";
@@ -16,27 +17,22 @@ import { EmptyState } from "#/components/app/empty-state";
 import { DateRangeFilter, FacetFilter, FilterBar, parseDay } from "#/components/app/filter-bar";
 import { PageHeader } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
-import { PageSkeleton } from "#/components/app/skeletons";
 import { initials } from "#/components/app/app-sidebar";
 import { useAction } from "#/hooks/use-action";
 import { exact, stamp } from "#/lib/format";
 import { Button } from "#/components/ui/button";
 import { Switch } from "#/components/ui/switch";
 
-export const Route = createFileRoute("/_app/$org/settings/audit")({
-  validateSearch: z.object({
-    actor: z.string().optional(),
-    action: z.string().optional(),
-    target: z.string().optional(),
-    from: z.string().optional(),
-    to: z.string().optional(),
-    entry: z.string().optional(),
-  }),
-  staticData: { crumb: "Audit log" },
-  head: () => ({ meta: [{ title: "Audit log · ferricheck" }] }),
-  pendingComponent: () => <PageSkeleton template="settings" />,
-  component: Audit,
+export const auditSearch = z.object({
+  actor: z.string().optional(),
+  action: z.string().optional(),
+  target: z.string().optional(),
+  from: z.string().optional(),
+  to: z.string().optional(),
+  entry: z.string().optional(),
 });
+
+export type AuditSearch = z.infer<typeof auditSearch>;
 
 /** The first moment of a day in the viewer's zone, or of the day after it. */
 function dayBound(day: string | undefined, after = false): string | undefined {
@@ -46,11 +42,12 @@ function dayBound(day: string | undefined, after = false): string | undefined {
   return date.toISOString();
 }
 
-function exportUrl(org: string, filter: AuditFilter): string {
+function exportUrl(org: string, project: string | null, filter: AuditFilter): string {
   const query = new URLSearchParams(
     Object.entries(filter).filter((entry): entry is [string, string] => Boolean(entry[1])),
   ).toString();
-  return `/api/v1/orgs/${org}/audit/export${query ? `?${query}` : ""}`;
+  const base = project ? `/api/v1/orgs/${org}/projects/${project}/audit` : `/api/v1/orgs/${org}/audit`;
+  return `${base}/export${query ? `?${query}` : ""}`;
 }
 
 function Actor({ entry }: { entry: AuditEntry }) {
@@ -84,10 +81,23 @@ function Target({ org, target }: { org: string; target: ResolvedTarget }) {
   );
 }
 
-function Audit() {
-  const { org } = Route.useParams();
-  const search = Route.useSearch();
-  const navigate = useNavigate({ from: Route.fullPath });
+/**
+ * The audit log, newest first, with its filters in the page's search: the
+ * organization's, or with `project` that project's entries alone.
+ */
+export function AuditLog({
+  org,
+  project = null,
+  search,
+  onSearch,
+  description,
+}: {
+  org: string;
+  project?: string | null;
+  search: AuditSearch;
+  onSearch: (next: AuditSearch) => void;
+  description: ReactNode;
+}) {
   const filter: AuditFilter = {
     actor: search.actor,
     action: search.action,
@@ -95,14 +105,13 @@ function Audit() {
     from: dayBound(search.from),
     to: dayBound(search.to ?? search.from, true),
   };
-  const audit = useInfiniteQuery(auditQuery(org, filter));
+  const audit = useInfiniteQuery(auditQuery(org, filter, project));
   const members = useQuery(membersQuery(org));
   const apiKeys = useQuery(apiKeysQuery(org));
   const entries = audit.data?.pages.flatMap((page) => page.items);
   const resolve = useTargetNames(org, entries ?? []);
   const active = [search.actor, search.action, search.target, search.from || search.to].filter(Boolean).length;
-  const set = (change: Partial<typeof search>) =>
-    void navigate({ search: (previous) => ({ ...previous, ...change }), replace: true });
+  const set = (change: Partial<AuditSearch>) => onSearch({ ...search, ...change });
   const index = entries?.findIndex((e) => e.id === search.entry) ?? -1;
   const open = index >= 0 ? entries![index] : undefined;
   const show = (entry: AuditEntry | undefined) => entry && set({ entry: entry.id });
@@ -151,24 +160,13 @@ function Audit() {
 
   return (
     <>
-      <PageHeader
-        title="Audit log"
-        description={
-          <>
-            Who changed what, and how they signed in, newest first. Retention is set under{" "}
-            <Link to="/$org/settings/data" params={{ org }} className="text-link hover:underline">
-              Data
-            </Link>
-            .
-          </>
-        }
-      />
+      <PageHeader title="Audit log" description={description} />
       <FilterBar
         active={active}
-        onClear={() => void navigate({ search: {}, replace: true })}
+        onClear={() => onSearch({})}
         end={
           <Button variant="outline" asChild>
-            <a href={exportUrl(org, filter)} download>
+            <a href={exportUrl(org, project, filter)} download>
               <Download /> Export
             </a>
           </Button>
@@ -227,7 +225,7 @@ function Audit() {
               title="No entries match these filters"
               description="Widen the dates or clear a filter."
               action={
-                <Button variant="outline" size="sm" onClick={() => void navigate({ search: {}, replace: true })}>
+                <Button variant="outline" size="sm" onClick={() => onSearch({})}>
                   Clear filters
                 </Button>
               }
@@ -252,9 +250,11 @@ function Audit() {
           onOnlyThis={() => set({ target: open.target, entry: undefined })}
         />
       )}
-      <div className="mt-10">
-        <AuditStream org={org} />
-      </div>
+      {!project && (
+        <div className="mt-10">
+          <AuditStream org={org} />
+        </div>
+      )}
     </>
   );
 }

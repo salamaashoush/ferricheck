@@ -3,6 +3,7 @@ import {
   CalendarClock,
   ChevronDown,
   CircleAlert,
+  FolderPlus,
   KeyRound,
   ListChecks,
   Megaphone,
@@ -55,7 +56,7 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
   const incidents = project !== undefined && can.project(project, "incidents.respond");
   const monitoring = checks || incidents;
   const communicate = can.org("status_pages.edit") || can.org("alerts.edit");
-  const organization = can.org("members.manage") || can.org("keys.manage");
+  const organization = can.org("projects.create") || can.org("members.manage") || can.org("keys.manage");
   if (!monitoring && !communicate && !organization) return null;
   return (
     <DropdownMenu>
@@ -135,6 +136,14 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
           <>
             {(monitoring || communicate) && <DropdownMenuSeparator />}
             <DropdownMenuLabel className="type-label text-faint">Organization</DropdownMenuLabel>
+            {can.org("projects.create") && (
+              <DropdownMenuItem
+                onSelect={() => navigate({ to: "/$org/projects", params: { org }, search: { create: true } })}
+              >
+                <FolderPlus />
+                Project…
+              </DropdownMenuItem>
+            )}
             {can.org("members.manage") && (
               <DropdownMenuItem
                 onSelect={() => navigate({ to: "/$org/settings/members", params: { org }, search: { create: true } })}

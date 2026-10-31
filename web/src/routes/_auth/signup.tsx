@@ -48,7 +48,11 @@ function Signup() {
           }),
         );
         remember(queryClient, me);
-        await navigate({ to: landing(me, redirect) });
+        // A new organization names its first project before anything else.
+        const created = invitation ? undefined : me.organizations[0];
+        await navigate(
+          created ? { to: "/onboarding/$org", params: { org: created.slug } } : { to: landing(me, redirect) },
+        );
       } catch (cause) {
         setError(placeError(form, cause));
       }

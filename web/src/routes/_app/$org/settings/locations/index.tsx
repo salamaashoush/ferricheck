@@ -261,11 +261,7 @@ function Locations() {
                     description={
                       <>
                         Run checks from inside your own network, against services the internet cannot reach. Only need a
-                        few hosts? A{" "}
-                        <Link to="/$org/settings/tunnels" params={{ org }} className="text-link hover:underline">
-                          tunnel
-                        </Link>{" "}
-                        reaches them from the shared locations.
+                        few hosts? A tunnel, in a project's settings, reaches them from the shared locations.
                       </>
                     }
                     action={newLocation}

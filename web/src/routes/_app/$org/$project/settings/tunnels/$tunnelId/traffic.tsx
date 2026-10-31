@@ -5,17 +5,16 @@ import { tunnelQuery, tunnelStreamsQuery } from "#/api/queries";
 import { DataTable } from "#/components/app/data-table";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
-import { streamColumns, useTunnelProject } from "./-parts";
+import { streamColumns } from "./-parts";
 
-export const Route = createFileRoute("/_app/$org/settings/tunnels/$tunnelId/traffic")({
+export const Route = createFileRoute("/_app/$org/$project/settings/tunnels/$tunnelId/traffic")({
   head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Tunnel", "Traffic") }] }),
   pendingComponent: () => <PanelSkeleton />,
   component: TrafficTab,
 });
 
 function TrafficTab() {
-  const { org, tunnelId } = Route.useParams();
-  const project = useTunnelProject(org, tunnelId);
+  const { org, project, tunnelId } = Route.useParams();
   const { data: tunnel } = useSuspenseQuery(tunnelQuery(org, project, tunnelId));
   const streams = useQuery(tunnelStreamsQuery(org, project, tunnelId));
   return (

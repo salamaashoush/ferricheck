@@ -31,15 +31,18 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip
 import { clock, ms } from "#/lib/format";
 import { PART_LABEL, runParts } from "./-parts";
 import { useRunPage } from "./-shared";
+import { inProject } from "#/lib/moved";
 
 export const Route = createFileRoute("/_app/$org/$project/runs/$runId")({
   validateSearch: z.object({
     step: z.string().optional(),
     t: z.number().optional(),
   }),
-  loader: async ({ context, params }) => {
+  loader: async ({ context, params, location }) => {
     const [run] = await Promise.all([
-      context.queryClient.ensureQueryData(runQuery(params.org, params.project, params.runId)),
+      inProject(context, location, params, { kind: "run", id: params.runId }, () =>
+        context.queryClient.ensureQueryData(runQuery(params.org, params.project, params.runId)),
+      ),
       context.queryClient.ensureQueryData(locationNamesQuery(params.org)),
       context.queryClient.ensureQueryData(runContextQuery(params.org, params.project, params.runId)),
     ]);

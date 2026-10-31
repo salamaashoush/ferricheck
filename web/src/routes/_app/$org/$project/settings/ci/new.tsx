@@ -5,11 +5,11 @@ import { PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { PolicyForm, starting } from "#/components/app/trust-policies";
 
-export const Route = createFileRoute("/_app/$org/settings/projects/$projectId/trust-policies/new")({
+export const Route = createFileRoute("/_app/$org/$project/settings/ci/new")({
   loader: ({ context, params }) =>
     Promise.all([
-      context.queryClient.ensureQueryData(environmentsQuery(params.org, params.projectId)),
-      context.queryClient.ensureQueryData(trustPoliciesQuery(params.org, params.projectId)),
+      context.queryClient.ensureQueryData(environmentsQuery(params.org, params.project)),
+      context.queryClient.ensureQueryData(trustPoliciesQuery(params.org, params.project)),
     ]),
   staticData: { crumb: "New trust policy" },
   head: () => ({ meta: [{ title: "New trust policy · ferricheck" }] }),
@@ -18,9 +18,9 @@ export const Route = createFileRoute("/_app/$org/settings/projects/$projectId/tr
 });
 
 function NewPolicy() {
-  const { org, projectId } = Route.useParams();
-  const { data: environments } = useSuspenseQuery(environmentsQuery(org, projectId));
-  const { data } = useSuspenseQuery(trustPoliciesQuery(org, projectId));
+  const { org, project } = Route.useParams();
+  const { data: environments } = useSuspenseQuery(environmentsQuery(org, project));
+  const { data } = useSuspenseQuery(trustPoliciesQuery(org, project));
   return (
     <>
       <PageHeader
@@ -29,7 +29,7 @@ function NewPolicy() {
       />
       <PolicyForm
         org={org}
-        projectId={projectId}
+        project={project}
         environments={environments}
         presets={data.presets}
         grantable={data.grantableScopes}
