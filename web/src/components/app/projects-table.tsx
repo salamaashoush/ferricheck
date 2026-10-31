@@ -30,8 +30,7 @@ function plural(n: number, word: string) {
 
 /** Checks passing now out of every check the project has. */
 export function checksPassing(project: Project) {
-  const { checks, failingChecks, degradedChecks, pausedChecks } = project.counts;
-  return { passing: Math.max(0, checks - failingChecks - degradedChecks - pausedChecks), total: checks };
+  return { passing: project.counts.passingChecks, total: project.counts.checks };
 }
 
 /** The project's newest suite run: its status and when. */
