@@ -201,16 +201,16 @@ export function MoveChecksDialog({
             <FieldLabel>Environments</FieldLabel>
             <div className="flex flex-col gap-2">
               {used.map((env) => (
-                <div key={env.id} className="flex flex-wrap items-center gap-3">
-                  <span className="w-32 truncate font-mono type-meta">{env.name}</span>
-                  <span aria-hidden className="text-faint">
+                <div key={env.id} className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                  <span className="truncate font-mono type-meta sm:w-32">{env.name}</span>
+                  <span aria-hidden className="hidden text-faint sm:inline">
                     to
                   </span>
                   <Select
                     value={environments[env.name] ?? NONE}
                     onValueChange={(value) => setMapped((prev) => ({ ...prev, [env.name]: value }))}
                   >
-                    <SelectTrigger aria-label={`${env.name} in ${target?.name ?? to}`} className="w-56">
+                    <SelectTrigger aria-label={`${env.name} in ${target?.name ?? to}`} className="w-full sm:w-56">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
