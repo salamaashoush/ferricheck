@@ -161,6 +161,18 @@ enum Command {
   ferricheck channels list
   ferricheck channels test '#ops'")]
   Channels(alerting::ChannelsArgs),
+  /// The organization's escalation policies.
+  #[command(after_help = "Examples:
+  ferricheck policies list")]
+  Policies(alerting::PoliciesArgs),
+  /// Who is on call, and taking cover for a shift.
+  #[command(
+    name = "oncall",
+    after_help = "Examples:
+  ferricheck oncall list
+  ferricheck oncall override --schedule 'Payments primary' --member 'Ana Example' --from 2026-11-07T18:00:00Z --to 2026-11-08T09:00:00Z"
+  )]
+  OnCall(alerting::OnCallArgs),
   /// The delivery log: what was sent where, and what the far end answered.
   #[command(after_help = "Examples:
   ferricheck deliveries --failed
@@ -311,6 +323,8 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Maintenance(args) => alerting::maintenance(args, out).await,
     Command::Incidents(args) => alerting::incidents(args, out).await,
     Command::Channels(args) => alerting::channels(args, out).await,
+    Command::Policies(args) => alerting::policies(args, out).await,
+    Command::OnCall(args) => alerting::oncall(args, out).await,
     Command::Deliveries(args) => alerting::deliveries(args, out).await,
     Command::Locations(args) => locations::run(args, out).await,
     Command::Runners(args) => runners::run(args, out).await,

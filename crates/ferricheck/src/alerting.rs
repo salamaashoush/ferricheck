@@ -213,6 +213,159 @@ pub struct DeliveriesArgs {
   remote: Remote,
 }
 
+#[derive(Debug, clap::Args)]
+pub struct PoliciesArgs {
+  #[command(subcommand)]
+  command: PoliciesCommand,
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum PoliciesCommand {
+  /// The organization's escalation policies, their steps and repeats.
+  #[command(after_help = "Examples:
+  ferricheck policies list")]
+  List(InOrg),
+}
+
+#[derive(Debug, clap::Args)]
+pub struct OnCallArgs {
+  #[command(subcommand)]
+  command: OnCallCommand,
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum OnCallCommand {
+  /// Who is on call in each schedule now, until when, and who is next.
+  #[command(after_help = "Examples:
+  ferricheck oncall list")]
+  List(InOrg),
+  /// Put someone in a schedule's rotations on call for a while, over every
+  /// layer: to take cover for a shift.
+  #[command(after_help = "Examples:
+  ferricheck oncall override --schedule 'Payments primary' --member 'Ana Example' \\
+    --from 2026-11-07T18:00:00Z --to 2026-11-08T09:00:00Z")]
+  Override(OverrideArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct OverrideArgs {
+  /// The schedule, by name or id.
+  #[arg(long)]
+  schedule: String,
+  /// Someone in its rotations, by name.
+  #[arg(long)]
+  member: String,
+  /// RFC 3339.
+  #[arg(long)]
+  from: String,
+  /// RFC 3339.
+  #[arg(long)]
+  to: String,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+pub async fn policies(args: PoliciesArgs, out: Output) -> anyhow::Result<Value> {
+  let PoliciesCommand::List(args) = args.command;
+  let policies = args.remote.send(Method::GET, "escalation-policies", None).await?;
+  let rows: Vec<Vec<String>> = policies
+    .as_array()
+    .into_iter()
+    .flatten()
+    .map(|policy| {
+      vec![
+        text(&policy["name"]),
+        policy["steps"].as_array().map_or(0, Vec::len).to_string(),
+        policy["repeat"].as_i64().unwrap_or(0).to_string(),
+        policy["ackTimeoutMinutes"]
+          .as_i64()
+          .map_or_else(|| "-".to_owned(), |m| format!("{m} min")),
+        policy["routes"].as_i64().unwrap_or(0).to_string(),
+      ]
+    })
+    .collect();
+  if rows.is_empty() {
+    out.line("No escalation policies yet. Add one in Alerts, Escalation policies.");
+  } else {
+    out.line(table(
+      &["NAME", "STEPS", "REPEATS", "PAGES AGAIN AFTER ACK", "ROUTES"],
+      &rows,
+    ));
+  }
+  Ok(policies)
+}
+
+pub async fn oncall(args: OnCallArgs, out: Output) -> anyhow::Result<Value> {
+  match args.command {
+    OnCallCommand::List(args) => {
+      let schedules = args.remote.send(Method::GET, "schedules", None).await?;
+      let rows: Vec<Vec<String>> = schedules
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|schedule| {
+          let now = &schedule["onCall"];
+          let next = &schedule["next"];
+          vec![
+            text(&schedule["name"]),
+            now["name"].as_str().unwrap_or("nobody").to_owned(),
+            text(&now["until"]),
+            next["name"].as_str().unwrap_or("-").to_owned(),
+            if schedule["gap"].as_bool() == Some(true) {
+              "gap this week"
+            } else {
+              ""
+            }
+            .to_owned(),
+          ]
+        })
+        .collect();
+      if rows.is_empty() {
+        out.line("No on-call schedules yet. Add one in Alerts, On call.");
+      } else {
+        out.line(table(&["SCHEDULE", "ON CALL", "UNTIL", "NEXT", ""], &rows));
+      }
+      Ok(schedules)
+    },
+    OnCallCommand::Override(args) => {
+      let schedules = args.remote.send(Method::GET, "schedules", None).await?;
+      let schedule = find(&schedules, &args.schedule, "schedule")?;
+      let schedule = schedule.as_str().unwrap_or_default().to_owned();
+      let detail = args
+        .remote
+        .send(Method::GET, &format!("schedules/{schedule}"), None)
+        .await?;
+      let wanted = args.member.trim().to_lowercase();
+      let user = detail["layers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|layer| layer["members"].as_array().into_iter().flatten())
+        .find(|m| m["name"].as_str().is_some_and(|name| name.to_lowercase() == wanted))
+        .map(|m| m["userId"].clone())
+        .ok_or_else(|| {
+          Failure::new(
+            "not_found",
+            format!("nobody named `{}` is in its rotations", args.member),
+          )
+        })?;
+      let saved = args
+        .remote
+        .send(
+          Method::POST,
+          &format!("schedules/{schedule}/overrides"),
+          Some(&json!({ "userId": user, "startsAt": args.from, "endsAt": args.to })),
+        )
+        .await?;
+      out.line(format!(
+        "{} is on call in {} from {} to {}.",
+        args.member, args.schedule, args.from, args.to
+      ));
+      Ok(saved)
+    },
+  }
+}
+
 pub async fn channels(args: ChannelsArgs, out: Output) -> anyhow::Result<Value> {
   match args.command {
     ChannelsCommand::List(args) => list_channels(args, out).await,
