@@ -18,6 +18,7 @@ export function RunTests({
   org,
   project,
   runId,
+  checkId,
   tests,
   selected,
   onSelect,
@@ -26,6 +27,8 @@ export function RunTests({
   org: string;
   project: string;
   runId: string;
+  /** The check whose tests these are, whose page holds each test's history. */
+  checkId: string;
   tests: SuiteTest[];
   selected: string | undefined;
   onSelect: (testId: string | undefined) => void;
@@ -115,7 +118,10 @@ export function RunTests({
               <div className="flex flex-col gap-4 px-4 pb-6">
                 <Attempts attempts={open.attempts} artifactUrl={artifactUrl} describe={describe} />
                 <Button variant="outline" size="sm" className="self-start" asChild>
-                  <Link to="/$org/$project/suites/tests/$testId" params={{ org, project, testId: open.testId }}>
+                  <Link
+                    to="/$org/$project/checks/$checkId/tests/$testId"
+                    params={{ org, project, checkId, testId: open.testId }}
+                  >
                     History across runs
                   </Link>
                 </Button>

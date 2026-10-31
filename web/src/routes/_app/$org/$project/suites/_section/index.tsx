@@ -1,10 +1,11 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { SuitesSection, suitesSearch } from "#/components/app/sections/suites";
-import { PageSkeleton } from "#/components/app/skeletons";
+import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
+import { SuitesPanel, suitesSearch } from "#/components/app/sections/suites";
 
-export const Route = createFileRoute("/_app/$org/$project/suites/")({
+export const Route = createFileRoute("/_app/$org/$project/suites/_section/")({
   validateSearch: suitesSearch,
-  pendingComponent: () => <PageSkeleton template="list" />,
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches) }] }),
+  pendingComponent: () => <PanelSkeleton />,
   component: Suites,
 });
 
@@ -12,7 +13,7 @@ function Suites() {
   const { org, project } = Route.useParams();
   const navigate = useNavigate({ from: Route.fullPath });
   return (
-    <SuitesSection
+    <SuitesPanel
       org={org}
       project={project}
       search={Route.useSearch()}

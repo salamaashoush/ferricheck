@@ -60,8 +60,8 @@ function TestsTab() {
             grow: true,
             cell: (test) => (
               <Link
-                to="/$org/$project/suites/tests/$testId"
-                params={{ org, project, testId: test.testId }}
+                to="/$org/$project/checks/$checkId/tests/$testId"
+                params={{ org, project, checkId, testId: test.testId }}
                 className={`truncate ${rowLink}`}
               >
                 {testTitle(test.titlePath)}

@@ -10186,8 +10186,37 @@
             }
           },
           {
+            "name": "suite",
+            "in": "query",
+            "description": "One suite's runs.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "branch",
             "in": "query",
+            "description": "Branches starting with this.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commit",
+            "in": "query",
+            "description": "Commits starting with this.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "trigger",
+            "in": "query",
+            "description": "`push`, `pull_request`, `schedule`, `manual` or `local`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -10219,7 +10248,7 @@
         "tags": [
           "suites"
         ],
-        "summary": "Starts a suite run: its tests are grouped into units that the pool's\nworkers take as they free up. A CI build and attempt that already has a\nrun gets it back (`200`), so a retried step does not run the suite twice.",
+        "summary": "Starts a suite run: its tests are grouped into units that the\nlocation's workers take as they free up. A CI build and attempt that\nalready has a run doing the same work gets it back (`200`), so a\nretried step does not run the suite twice.",
         "operationId": "suites_create_suite_run",
         "parameters": [
           {
@@ -10373,6 +10402,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CancelSuiteRun"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -10695,13 +10740,72 @@
         }
       }
     },
-    "/api/v1/orgs/{org}/projects/{project}/tests/{id}": {
+    "/api/v1/orgs/{org}/projects/{project}/suites": {
       "get": {
         "tags": [
           "suites"
         ],
-        "summary": "A test's history across runs: how each ended, how long it took, and how\noften it was flaky. A browser check's tests read the same way, each of\nits retry chains one run.",
-        "operationId": "suites_get_test",
+        "summary": "The project's suites, failing ones first, each with its health on its\ndefault branch.",
+        "operationId": "suites_list_suites",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Part of the name or source.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "The default branch's latest verdict: `failed`, `passed`, `not_judged`,\n`cancelled`, `running` or `none`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Suite"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/suites/{id}": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "A suite with its health on its default branch and its settings.",
+        "operationId": "suites_get_suite",
         "parameters": [
           {
             "name": "org",
@@ -10734,11 +10838,302 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "$ref": "#/components/schemas/Suite"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Renames a suite, sets its default branch, or who it tells.",
+        "operationId": "suites_update_suite",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuiteUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suite"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/suites/{id}/tests": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "A suite's tests over its recent runs on a branch: the flaky, the\nfailing, or the slowest first.",
+        "operationId": "suites_suite_tests",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "description": "`flaky` (flaky or changing between passing and failing, most first),\n`failing` (failed at least once, most first), `slowest`, or `all` by\nfile; `flaky` by default.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "description": "The branch to read: the suite's default branch when absent, every\nbranch when empty.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "How many days back, 1 to 90; 30 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many tests, up to 500; 200 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteTests"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/tests/{id}": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "A test's history across runs: how each ended, how long it took, and how\noften it was flaky. A browser check's tests read the same way, each of\nits retry chains one run.",
+        "operationId": "suites_get_test",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "description": "The branch to read a suite test's history on: its suite's default\nbranch when absent, every branch when empty.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
                   "$ref": "#/components/schemas/TestDetail"
                 }
               }
             }
           }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/tests/{id}/mute": {
+      "post": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Mutes a suite's test: it still runs and records its attempts, and its\nfailures fail no run started while the mute lasts.",
+        "operationId": "suites_mute_test",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MuteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestMute"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Ends a test's mute before it runs out.",
+        "operationId": "suites_unmute_test",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
         }
       }
     },
@@ -13784,8 +14179,37 @@
             }
           },
           {
+            "name": "suite",
+            "in": "query",
+            "description": "One suite's runs.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "branch",
             "in": "query",
+            "description": "Branches starting with this.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commit",
+            "in": "query",
+            "description": "Commits starting with this.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "trigger",
+            "in": "query",
+            "description": "`push`, `pull_request`, `schedule`, `manual` or `local`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -13819,6 +14243,69 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Page_SuiteRunSummary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/suites": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "The suites of every project the caller reaches, or of those `project`\nnames, failing ones first.",
+        "operationId": "suites_list_org_suites",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Part of the name or source.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "The default branch's latest verdict: `failed`, `passed`, `not_judged`,\n`cancelled`, `running` or `none`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Suite"
+                  }
                 }
               }
             }
@@ -16130,6 +16617,15 @@
               "format": "uuid"
             },
             "description": "`run`: the queued jobs."
+          }
+        }
+      },
+      "CancelSuiteRun": {
+        "type": "object",
+        "properties": {
+          "ci": {
+            "type": "boolean",
+            "description": "The CI job running `ferricheck run` was cancelled."
           }
         }
       },
@@ -23101,6 +23597,27 @@
           }
         }
       },
+      "MuteInput": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Why, shown wherever the mute is."
+          },
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long, 1 to 90 days; 14 by default.",
+            "minimum": 0
+          }
+        }
+      },
       "Network": {
         "type": "object",
         "description": "The network a browser check's page is throttled to: a preset, or added\nlatency and bandwidth caps.",
@@ -23351,6 +23868,22 @@
           }
         }
       },
+      "NotifyInput": {
+        "type": "object",
+        "properties": {
+          "channelIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The organization's alert channels, by id."
+          },
+          "everyBranch": {
+            "type": "boolean"
+          }
+        }
+      },
       "ObjectKind": {
         "type": "string",
         "description": "The kinds of object [`resolve`] finds.",
@@ -23358,6 +23891,7 @@
           "check",
           "run",
           "incident",
+          "suite",
           "suite_run",
           "test",
           "session",
@@ -24663,14 +25197,20 @@
                 "id",
                 "projectId",
                 "projectSlug",
+                "suite",
                 "location",
                 "mode",
                 "source",
                 "ci",
                 "status",
+                "failing",
                 "counts",
+                "onlyFailed",
+                "browser",
+                "labels",
                 "createdAt",
-                "url"
+                "url",
+                "can"
               ],
               "properties": {
                 "id": {
@@ -24684,6 +25224,9 @@
                 "projectSlug": {
                   "type": "string"
                 },
+                "suite": {
+                  "$ref": "#/components/schemas/SuiteRef"
+                },
                 "environment": {
                   "type": [
                     "string",
@@ -24691,8 +25234,7 @@
                   ]
                 },
                 "location": {
-                  "type": "string",
-                  "description": "The pool's location slug."
+                  "$ref": "#/components/schemas/RunLocation"
                 },
                 "mode": {
                   "$ref": "#/components/schemas/SuiteMode"
@@ -24707,6 +25249,10 @@
                   "type": "string",
                   "description": "`running`, then `passed`, `failed`, `not_judged` (the platform could\nnot run some tests) or `cancelled`."
                 },
+                "failing": {
+                  "type": "boolean",
+                  "description": "Running with a test failed already."
+                },
                 "reason": {
                   "type": [
                     "string",
@@ -24714,8 +25260,49 @@
                   ],
                   "description": "Why it stopped early or was not judged."
                 },
+                "stoppedBy": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/StoppedBy"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "counts": {
                   "$ref": "#/components/schemas/SuiteCounts"
+                },
+                "rerunOf": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "The run whose files and tests this one ran again."
+                },
+                "onlyFailed": {
+                  "type": "boolean",
+                  "description": "It ran only the tests without a final pass before."
+                },
+                "prioritized": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Prioritized"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "browser": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 },
                 "createdAt": {
                   "type": "string",
@@ -24744,7 +25331,23 @@
                 },
                 "url": {
                   "type": "string",
-                  "description": "The run's page in the web app."
+                  "description": "The run's page in the web app, under its suite."
+                },
+                "role": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ProjectRole"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "can": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectAction"
+                  }
                 }
               }
             }
@@ -25117,6 +25720,24 @@
           },
           "theme": {
             "$ref": "#/components/schemas/Theme"
+          }
+        }
+      },
+      "Prioritized": {
+        "type": "object",
+        "description": "The tests put into the first units because they failed in an earlier\nrun of the suite.",
+        "required": [
+          "tests",
+          "from"
+        ],
+        "properties": {
+          "tests": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "from": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -26774,7 +27395,8 @@
         "type": "object",
         "required": [
           "projectId",
-          "projectSlug"
+          "projectSlug",
+          "path"
         ],
         "properties": {
           "projectId": {
@@ -26783,6 +27405,10 @@
           },
           "projectSlug": {
             "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "The object's page below its project's, such as\n`suites/{suite}/runs/{run}`."
           }
         }
       },
@@ -27247,6 +27873,60 @@
           }
         ]
       },
+      "RunBrief": {
+        "type": "object",
+        "description": "A run as a suite's summary names it.",
+        "required": [
+          "id",
+          "status",
+          "failing",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "description": "As a run's `status`."
+          },
+          "failing": {
+            "type": "boolean",
+            "description": "Running with a test failed already."
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit's subject."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "RunContext": {
         "type": "object",
         "description": "Where this run sits: what came before it at its location, what else ran\nat the same time, and what changed since the last pass.",
@@ -27591,6 +28271,27 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "RunLocation": {
+        "type": "object",
+        "description": "A location as a run names it.",
+        "required": [
+          "id",
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -29393,6 +30094,169 @@
           "interrupted"
         ]
       },
+      "StoppedBy": {
+        "type": "object",
+        "description": "Who or what stopped a run before its tests ran out.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`person`, `api_key`, `ci` (the CI job running it was cancelled) or\n`max_failures`."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Suite": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "projectSlug",
+          "projectName",
+          "source",
+          "name",
+          "status",
+          "runs",
+          "flakyTests",
+          "mutedTests",
+          "running",
+          "notify",
+          "createdAt",
+          "can",
+          "url"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectSlug": {
+            "type": "string"
+          },
+          "projectName": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "defaultBranch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where its health, flakiness and baselines are read; every branch\nuntil a run reports one or someone sets it."
+          },
+          "status": {
+            "type": "string",
+            "description": "The latest run's verdict on the default branch, or `none` before any."
+          },
+          "latestRun": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunBrief"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failingSince": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunBrief",
+                "description": "The first failed run since the default branch last passed, while it\nis failing."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "passRate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Over the last 30 days on the default branch: passed runs over passed\nand failed ones."
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs on the default branch in the last 30 days."
+          },
+          "flakyTests": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tests that were flaky in a default-branch run in the last 30 days."
+          },
+          "mutedTests": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tests muted now."
+          },
+          "medianMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The median default-branch run in the last 30 days, start to finish."
+          },
+          "running": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs of any branch running now."
+          },
+          "notify": {
+            "$ref": "#/components/schemas/SuiteNotify"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastRunAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "can": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectAction"
+            }
+          },
+          "url": {
+            "type": "string",
+            "description": "The suite's page in the web app."
+          }
+        }
+      },
       "SuiteAttempt": {
         "type": "object",
         "description": "One attempt of a test, in a suite run or in a monitor's retry chain.",
@@ -29469,9 +30333,30 @@
           }
         }
       },
+      "SuiteChannel": {
+        "type": "object",
+        "description": "A channel a suite tells.",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          }
+        }
+      },
       "SuiteCi": {
         "type": "object",
-        "description": "Where a run came from in CI. `buildId` and `attempt` together name at\nmost one run per project: starting it again returns that run.",
+        "description": "Where a run came from in CI. `buildId`, `attempt` and what the run does\ntogether name at most one run per project: starting it again returns\nthat run, while legs of one build that differ (a browser, labels,\nfiles) are runs of their own.",
         "properties": {
           "provider": {
             "type": [
@@ -29497,6 +30382,27 @@
               "string",
               "null"
             ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit's subject."
+          },
+          "pullRequest": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "trigger": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`push`, `pull_request`, `schedule`, `manual` or `local`."
           },
           "buildId": {
             "type": [
@@ -29529,6 +30435,7 @@
           "failed",
           "flaky",
           "skipped",
+          "muted",
           "pending"
         ],
         "properties": {
@@ -29553,6 +30460,11 @@
             "type": "integer",
             "format": "int64"
           },
+          "muted": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Failed while muted, which cannot fail the run."
+          },
           "pending": {
             "type": "integer",
             "format": "int64",
@@ -29567,6 +30479,47 @@
           "test",
           "bdd"
         ]
+      },
+      "SuiteNotify": {
+        "type": "object",
+        "description": "Who a suite tells when a run fails after not failing, or passes after\nfailing.",
+        "required": [
+          "channels",
+          "everyBranch"
+        ],
+        "properties": {
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuiteChannel"
+            }
+          },
+          "everyBranch": {
+            "type": "boolean",
+            "description": "Every branch, each against its own last verdict; otherwise the default\nbranch only."
+          }
+        }
+      },
+      "SuiteRef": {
+        "type": "object",
+        "description": "A suite as a run names it.",
+        "required": [
+          "id",
+          "name",
+          "source"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
       },
       "SuiteResult": {
         "type": "object",
@@ -29735,8 +30688,7 @@
             "required": [
               "manifest",
               "workdir",
-              "labels",
-              "browser",
+              "fingerprint",
               "workers",
               "env",
               "units",
@@ -29755,14 +30707,30 @@
                   "null"
                 ]
               },
-              "labels": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
+              "fingerprint": {
+                "type": "string",
+                "description": "What the run does, hashed: one CI build's runs differ in it."
               },
-              "browser": {
-                "type": "string"
+              "trustPolicy": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SuiteRunPolicy"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "baseline": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RunBrief",
+                    "description": "The latest settled run of the suite on its default branch before this\none, which its tests are compared with."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "maxFailures": {
                 "type": [
@@ -29842,6 +30810,23 @@
           }
         }
       },
+      "SuiteRunPolicy": {
+        "type": "object",
+        "description": "The CI trust policy whose exchanged token started a run.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "SuiteRunRequest": {
         "type": "object",
         "properties": {
@@ -29896,7 +30881,7 @@
               "string",
               "null"
             ],
-            "description": "What tests' identities are scoped to inside the project: a repository\nand directory, such as `acme/web:e2e`. Defaults to the repository and\nworkdir, or `default`."
+            "description": "The suite: a repository and directory, such as `acme/web:e2e`, which\ntests' identities are scoped to inside the project. Defaults to the\nrepository and workdir, or `default`. Its first run makes the suite."
           },
           "ci": {
             "$ref": "#/components/schemas/SuiteCi"
@@ -29906,7 +30891,7 @@
               "string",
               "null"
             ],
-            "description": "The pool to run on, by location slug. Defaults to a location with a\nworker online that runs suites, the organization's own first."
+            "description": "The location to run on, by slug. Defaults to one with a worker online\nthat runs suites, the organization's own first."
           },
           "labels": {
             "type": "array",
@@ -29976,7 +30961,7 @@
           },
           "onlyFailed": {
             "type": "boolean",
-            "description": "With `rerunOf`, only the tests that did not pass there."
+            "description": "Only the tests without a final pass: in `rerunOf`, or without it in\nthe previous attempt of this CI build (the same `ci.buildId` and the\nsame work), counting the attempts before that one reran."
           },
           "tunnel": {
             "type": [
@@ -29997,14 +30982,20 @@
           "id",
           "projectId",
           "projectSlug",
+          "suite",
           "location",
           "mode",
           "source",
           "ci",
           "status",
+          "failing",
           "counts",
+          "onlyFailed",
+          "browser",
+          "labels",
           "createdAt",
-          "url"
+          "url",
+          "can"
         ],
         "properties": {
           "id": {
@@ -30018,6 +31009,9 @@
           "projectSlug": {
             "type": "string"
           },
+          "suite": {
+            "$ref": "#/components/schemas/SuiteRef"
+          },
           "environment": {
             "type": [
               "string",
@@ -30025,8 +31019,7 @@
             ]
           },
           "location": {
-            "type": "string",
-            "description": "The pool's location slug."
+            "$ref": "#/components/schemas/RunLocation"
           },
           "mode": {
             "$ref": "#/components/schemas/SuiteMode"
@@ -30041,6 +31034,10 @@
             "type": "string",
             "description": "`running`, then `passed`, `failed`, `not_judged` (the platform could\nnot run some tests) or `cancelled`."
           },
+          "failing": {
+            "type": "boolean",
+            "description": "Running with a test failed already."
+          },
           "reason": {
             "type": [
               "string",
@@ -30048,8 +31045,49 @@
             ],
             "description": "Why it stopped early or was not judged."
           },
+          "stoppedBy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StoppedBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "counts": {
             "$ref": "#/components/schemas/SuiteCounts"
+          },
+          "rerunOf": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run whose files and tests this one ran again."
+          },
+          "onlyFailed": {
+            "type": "boolean",
+            "description": "It ran only the tests without a final pass before."
+          },
+          "prioritized": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Prioritized"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "browser": {
+            "type": "string"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "createdAt": {
             "type": "string",
@@ -30078,7 +31116,23 @@
           },
           "url": {
             "type": "string",
-            "description": "The run's page in the web app."
+            "description": "The run's page in the web app, under its suite."
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "can": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectAction"
+            }
           }
         }
       },
@@ -30092,7 +31146,8 @@
           "tags",
           "configProject",
           "outcome",
-          "attempts"
+          "attempts",
+          "muted"
         ],
         "properties": {
           "testId": {
@@ -30130,7 +31185,7 @@
           },
           "outcome": {
             "type": "string",
-            "description": "`passed`, `failed`, `flaky` (failed, then passed on a retry),\n`skipped`, or `pending` while it has no final result."
+            "description": "`passed`, `failed`, `flaky` (failed, then passed on a retry),\n`skipped`, `muted` (failed while muted, which fails nothing), or\n`pending` while it has no final result."
           },
           "durationMs": {
             "type": [
@@ -30151,6 +31206,142 @@
             "items": {
               "$ref": "#/components/schemas/SuiteAttempt"
             }
+          },
+          "muted": {
+            "type": "boolean",
+            "description": "Muted when the run started."
+          },
+          "onBaseline": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How it ended in the run's baseline: `passed`, `failed` or `absent`;\nnone without a baseline."
+          }
+        }
+      },
+      "SuiteTestStat": {
+        "type": "object",
+        "description": "A test of a suite over a window of its runs.",
+        "required": [
+          "testId",
+          "stableId",
+          "titlePath",
+          "file",
+          "runs",
+          "failed",
+          "flaky",
+          "failRate",
+          "flakeRate",
+          "transitions"
+        ],
+        "properties": {
+          "testId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "stableId": {
+            "type": "string"
+          },
+          "titlePath": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs with a verdict for the test."
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "flaky": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failRate": {
+            "type": "number",
+            "format": "double"
+          },
+          "flakeRate": {
+            "type": "number",
+            "format": "double"
+          },
+          "transitions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Times it went from passing to failing or back between consecutive\nruns."
+          },
+          "p50Ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "p95Ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "lastFailedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "mute": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TestMute"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SuiteTests": {
+        "type": "object",
+        "required": [
+          "days",
+          "items"
+        ],
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch read; none for every branch."
+          },
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuiteTestStat"
+            }
           }
         }
       },
@@ -30161,7 +31352,7 @@
           "ordinal",
           "status",
           "tests",
-          "expectedMs",
+          "plannedMs",
           "delivery"
         ],
         "properties": {
@@ -30181,9 +31372,10 @@
             "type": "integer",
             "minimum": 0
           },
-          "expectedMs": {
+          "plannedMs": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "How long it was planned to take, from its tests' recent passes."
           },
           "delivery": {
             "type": "integer",
@@ -30197,6 +31389,13 @@
             ],
             "format": "uuid",
             "description": "The lost unit whose tests this one runs again."
+          },
+          "runnerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           },
           "runner": {
             "type": [
@@ -30237,6 +31436,34 @@
               "null"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "SuiteUpdate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "defaultBranch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch its health is read on; an empty string reads every branch."
+          },
+          "notify": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotifyInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -30439,6 +31666,37 @@
               "null"
             ]
           },
+          "suiteId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The suite whose test it is; absent for a browser check's."
+          },
+          "suiteName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch the history and stats are read on, when one was asked\nfor or the suite has a default."
+          },
+          "mute": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TestMute"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "stats": {
             "$ref": "#/components/schemas/TestStats"
           },
@@ -30448,6 +31706,35 @@
               "$ref": "#/components/schemas/TestRun"
             },
             "description": "The test's recent runs, newest first."
+          }
+        }
+      },
+      "TestMute": {
+        "type": "object",
+        "description": "Why a test cannot fail a run for now, and who said so.",
+        "required": [
+          "reason",
+          "until",
+          "createdAt"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person or API key that muted it."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -30628,7 +31915,9 @@
           "passed",
           "failed",
           "flaky",
-          "flakeRate"
+          "flakeRate",
+          "failRate",
+          "transitions"
         ],
         "properties": {
           "runs": {
@@ -30653,6 +31942,16 @@
             "format": "double",
             "description": "Flaky runs over runs with a verdict for the test."
           },
+          "failRate": {
+            "type": "number",
+            "format": "double",
+            "description": "Failed runs over runs with a verdict for the test."
+          },
+          "transitions": {
+            "type": "integer",
+            "description": "Times it went from passing to failing or back between consecutive\nruns.",
+            "minimum": 0
+          },
           "medianMs": {
             "type": [
               "integer",
@@ -30660,6 +31959,20 @@
             ],
             "format": "int32",
             "description": "Median of the passing attempts."
+          },
+          "p95Ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "lastFailedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -31704,6 +33017,14 @@
             ],
             "format": "uuid"
           },
+          "suiteId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The suite of the suite run, whose page holds it."
+          },
           "sessionId": {
             "type": [
               "string",
@@ -31772,12 +33093,18 @@
         "type": "object",
         "description": "The suite run an ephemeral tunnel was opened for.",
         "required": [
-          "id"
+          "id",
+          "suiteId"
         ],
         "properties": {
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "suiteId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The suite the run belongs to, whose page holds it."
           },
           "branch": {
             "type": [

@@ -77,6 +77,7 @@ const TONE: Record<string, Tone> = {
   cancelled: "neutral",
   skipped: "neutral",
   interrupted: "neutral",
+  muted: "neutral",
   never_connected: "info",
   draining: "info",
   disconnected: "neutral",

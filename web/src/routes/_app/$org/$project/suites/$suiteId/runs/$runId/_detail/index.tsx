@@ -18,7 +18,7 @@ import { count, ms } from "#/lib/format";
 const FILTERS = ["failed", "flaky", "slow", "all"] as const;
 type Filter = (typeof FILTERS)[number];
 
-export const Route = createFileRoute("/_app/$org/$project/suites/$runId/_detail/")({
+export const Route = createFileRoute("/_app/$org/$project/suites/$suiteId/runs/$runId/_detail/")({
   validateSearch: z.object({
     filter: z.enum(FILTERS).optional(),
     test: z.string().optional(),
@@ -31,7 +31,7 @@ export const Route = createFileRoute("/_app/$org/$project/suites/$runId/_detail/
 function shown(tests: SuiteTest[], filter: Filter): SuiteTest[] {
   switch (filter) {
     case "failed":
-      return tests.filter((test) => test.outcome === "failed");
+      return tests.filter((test) => test.outcome === "failed" || test.outcome === "muted");
     case "flaky":
       return tests.filter((test) => test.outcome === "flaky");
     case "slow":
@@ -42,7 +42,7 @@ function shown(tests: SuiteTest[], filter: Filter): SuiteTest[] {
 }
 
 function TestsTab() {
-  const { org, project, runId } = Route.useParams();
+  const { org, project, suiteId, runId } = Route.useParams();
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const { data: run } = useSuspenseQuery(suiteRunQuery(org, project, runId));
@@ -56,6 +56,19 @@ function TestsTab() {
 
   const columns: Column<SuiteTest>[] = [
     { id: "outcome", header: "Outcome", width: "w-28", cell: (test) => <StatusBadge status={test.outcome} /> },
+    {
+      id: "baseline",
+      header: "On the default branch",
+      width: "w-44",
+      hideBelow: "md",
+      cell: (test) =>
+        test.outcome === "failed" &&
+        test.onBaseline && (
+          <span className={test.onBaseline === "failed" ? "text-muted-foreground" : TEXT.bad}>
+            {test.onBaseline === "failed" ? "Failing there too" : "New failure"}
+          </span>
+        ),
+    },
     {
       id: "test",
       header: "Test",
@@ -150,7 +163,10 @@ function TestsTab() {
               <div className="flex flex-col gap-4 px-4 pb-6">
                 <Attempts attempts={selected.attempts} artifactUrl={artifactUrl} />
                 <Button variant="outline" size="sm" className="self-start" asChild>
-                  <Link to="/$org/$project/suites/tests/$testId" params={{ org, project, testId: selected.testId }}>
+                  <Link
+                    to="/$org/$project/suites/$suiteId/tests/$testId"
+                    params={{ org, project, suiteId, testId: selected.testId }}
+                  >
                     History across runs
                   </Link>
                 </Button>

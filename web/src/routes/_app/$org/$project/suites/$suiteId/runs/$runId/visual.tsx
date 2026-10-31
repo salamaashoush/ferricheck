@@ -11,7 +11,7 @@ import { Button } from "#/components/ui/button";
 import { useAction } from "#/hooks/use-action";
 import { count } from "#/lib/format";
 
-export const Route = createFileRoute("/_app/$org/$project/suites/$runId/visual")({
+export const Route = createFileRoute("/_app/$org/$project/suites/$suiteId/runs/$runId/visual")({
   validateSearch: reviewSearch,
   loader: async ({ context, params }) => {
     const [run] = await Promise.all([
@@ -29,7 +29,7 @@ export const Route = createFileRoute("/_app/$org/$project/suites/$runId/visual")
 });
 
 function SuiteVisualReview() {
-  const { org, project, runId } = Route.useParams();
+  const { org, project, suiteId, runId } = Route.useParams();
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const queryClient = useQueryClient();
@@ -63,8 +63,8 @@ function SuiteVisualReview() {
       meta={[
         <Link
           key="run"
-          to="/$org/$project/suites/$runId"
-          params={{ org, project, runId }}
+          to="/$org/$project/suites/$suiteId/runs/$runId"
+          params={{ org, project, suiteId, runId }}
           className="text-link hover:underline"
         >
           {suiteRunName(run)}
