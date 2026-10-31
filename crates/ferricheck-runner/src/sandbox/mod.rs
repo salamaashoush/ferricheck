@@ -9,6 +9,8 @@
 //! `podman`, which take the same arguments for everything used here, so one
 //! code path serves both, and a runtime on another machine (`DOCKER_HOST`,
 //! a Podman connection) works as it does for the operator's own commands.
+//! On Kubernetes a job is a pod of its own made through `kubectl`, in a
+//! gVisor or Kata `RuntimeClass`, on the runner's node (`pod`).
 //!
 //! The container has no network, only loopback. Its main process, the
 //! sandbox's bridge, listens there on the port of the job's egress proxy and
@@ -20,6 +22,7 @@
 //! without a sandbox.
 
 mod container;
+pub mod pod;
 pub mod spec;
 
 use std::net::SocketAddr;
@@ -41,6 +44,7 @@ pub use spec::{Limits, Mount};
 pub enum RuntimeKind {
   Docker,
   Podman,
+  Kubernetes,
 }
 
 impl RuntimeKind {
@@ -48,6 +52,7 @@ impl RuntimeKind {
     match self {
       Self::Docker => "docker",
       Self::Podman => "podman",
+      Self::Kubernetes => "kubectl",
     }
   }
 }
@@ -55,13 +60,15 @@ impl RuntimeKind {
 #[derive(Debug, Clone, clap::Args)]
 pub struct SandboxConfig {
   /// Run every browser job in a fresh container of `--sandbox-image`, made
-  /// through this runtime: `docker` or `podman`. The runner then advertises
+  /// through this runtime: `docker`, `podman`, or `kubernetes` for a pod
+  /// per job made through `kubectl`. The runner then advertises
   /// `sandbox` isolation, which public pools require for work that runs
   /// customer code. Without it, jobs run as processes of the runner.
   #[arg(long = "sandbox", env = "FERRICHECK_SANDBOX", value_enum)]
   pub runtime: Option<RuntimeKind>,
 
-  /// The runtime's command, when it is not `docker` or `podman` on `PATH`.
+  /// The runtime's command, when it is not `docker`, `podman` or `kubectl`
+  /// on `PATH`.
   #[arg(long = "sandbox-cli", env = "FERRICHECK_SANDBOX_CLI")]
   pub cli: Option<PathBuf>,
 
@@ -98,14 +105,53 @@ pub struct SandboxConfig {
   #[arg(long = "sandbox-grace", env = "FERRICHECK_SANDBOX_GRACE", default_value_t = 60)]
   pub grace_secs: u64,
 
-  /// A seccomp profile to use instead of the runtime's default one.
+  /// A seccomp profile to use instead of the runtime's default one. On
+  /// Kubernetes, a path under the kubelet's seccomp directory.
   #[arg(long = "sandbox-seccomp", env = "FERRICHECK_SANDBOX_SECCOMP")]
   pub seccomp: Option<PathBuf>,
+
+  #[command(flatten)]
+  pub kubernetes: KubernetesConfig,
 
   /// The `uid:gid` jobs run as. The runner's own by default, so the job's
   /// directory is writable from both sides; never root.
   #[arg(long = "sandbox-user", env = "FERRICHECK_SANDBOX_USER")]
   pub user: Option<String>,
+}
+
+/// Where and how job pods are made, for `--sandbox kubernetes`. The Helm
+/// chart sets every one of these.
+#[derive(Debug, Clone, Default, clap::Args)]
+pub struct KubernetesConfig {
+  /// The namespace job pods are made in; the runner's own by default.
+  #[arg(long = "sandbox-namespace", env = "FERRICHECK_SANDBOX_NAMESPACE")]
+  pub namespace: Option<String>,
+
+  /// The `RuntimeClass` job pods run in: `gvisor`, `kata`, or whatever the
+  /// cluster calls its sandboxed runtime. Required: it is the isolation.
+  #[arg(long = "sandbox-runtime-class", env = "FERRICHECK_SANDBOX_RUNTIME_CLASS")]
+  pub runtime_class: Option<String>,
+
+  /// The node this runner runs on (`spec.nodeName`), where job pods run
+  /// so they can share its work directory.
+  #[arg(long = "sandbox-node", env = "FERRICHECK_SANDBOX_NODE")]
+  pub node: Option<String>,
+
+  /// This runner's pod (`metadata.name`), which owns its job pods.
+  #[arg(long = "sandbox-owner-pod", env = "FERRICHECK_SANDBOX_OWNER_POD")]
+  pub owner_pod: Option<String>,
+
+  /// This runner's pod's `metadata.uid`.
+  #[arg(long = "sandbox-owner-uid", env = "FERRICHECK_SANDBOX_OWNER_UID")]
+  pub owner_uid: Option<String>,
+
+  /// The network policy that must shut job pods in before any is made.
+  #[arg(
+    long = "sandbox-network-policy",
+    env = "FERRICHECK_SANDBOX_NETWORK_POLICY",
+    default_value = "ferricheck-sandbox-jobs"
+  )]
+  pub network_policy: String,
 }
 
 impl Default for SandboxConfig {
@@ -121,17 +167,43 @@ impl Default for SandboxConfig {
       grace_secs: 60,
       seccomp: None,
       user: None,
+      kubernetes: KubernetesConfig {
+        network_policy: "ferricheck-sandbox-jobs".to_owned(),
+        ..KubernetesConfig::default()
+      },
     }
   }
 }
 
-/// How a job's sandbox is made. A container runtime's command line today; a
-/// microVM backend (Firecracker) would be another variant answering the
-/// same three questions: how to start one from a [`Plan`], how to run a
-/// process in it, and how to destroy it.
+/// How a job's sandbox is made. Each variant answers the same three
+/// questions: how to start one from a [`Plan`], how to run a process in it,
+/// and how to destroy it.
 #[derive(Debug, Clone)]
 pub enum Backend {
+  /// A container runtime's command line.
   Container(Cli),
+  /// A pod per job, through `kubectl`.
+  Kubernetes(Kube),
+}
+
+/// Where job pods are made.
+#[derive(Debug, Clone)]
+pub struct Kube {
+  pub cli: Cli,
+  pub namespace: String,
+  pub runtime_class: String,
+  pub node: String,
+  pub owner: Option<pod::Owner>,
+  pub network_policy: String,
+}
+
+impl Backend {
+  fn cli(&self) -> &Cli {
+    match self {
+      Self::Container(cli) => cli,
+      Self::Kubernetes(kube) => &kube.cli,
+    }
+  }
 }
 
 /// A container runtime's command line.
@@ -162,6 +234,9 @@ const RUNTIME_ENV: &[&str] = &[
   "XDG_RUNTIME_DIR",
   "XDG_CONFIG_HOME",
   "XDG_DATA_HOME",
+  "KUBECONFIG",
+  "KUBERNETES_SERVICE_HOST",
+  "KUBERNETES_SERVICE_PORT",
 ];
 
 impl Cli {
@@ -228,11 +303,21 @@ impl Runtime {
       Some(user) => user.clone(),
       None => own_user()?,
     };
+    let cli = Cli {
+      kind,
+      path: config.cli.clone().unwrap_or_else(|| kind.program().into()),
+    };
+    let work_dir_owner = ferricheck_core::suite::sha256_hex(work_dir.as_os_str().as_encoded_bytes())[..16].to_owned();
+    let (backend, owner) = match kind {
+      RuntimeKind::Docker | RuntimeKind::Podman => (Backend::Container(cli), work_dir_owner),
+      RuntimeKind::Kubernetes => {
+        let kube = kube(&config.kubernetes, cli)?;
+        let owner = kube.owner.as_ref().map_or(work_dir_owner, |owner| owner.name.clone());
+        (Backend::Kubernetes(kube), owner)
+      },
+    };
     let runtime = Self {
-      backend: Backend::Container(Cli {
-        kind,
-        path: config.cli.clone().unwrap_or_else(|| kind.program().into()),
-      }),
+      backend,
       image,
       user,
       limits: Limits {
@@ -243,24 +328,22 @@ impl Runtime {
       },
       grace: Duration::from_secs(config.grace_secs),
       seccomp: config.seccomp.clone(),
-      owner: ferricheck_core::suite::sha256_hex(work_dir.as_os_str().as_encoded_bytes())[..16].to_owned(),
+      owner,
     };
-    spec::run_args(&runtime.spec("check", &[], 1, Duration::from_secs(1), runtime.limits))
+    runtime
+      .launch("check", &[], 1, Duration::from_secs(1), runtime.limits, &[])
       .map_err(|error| anyhow::anyhow!("{error}"))?;
     runtime.prepare().await?;
     Ok(Some(Arc::new(runtime)))
   }
 
-  fn cli(&self) -> &Cli {
-    match &self.backend {
-      Backend::Container(cli) => cli,
-    }
-  }
-
   /// Makes sure the runtime answers and has the image, and removes the
   /// containers an earlier run of this runner left.
   async fn prepare(&self) -> anyhow::Result<()> {
-    let cli = self.cli();
+    let cli = match &self.backend {
+      Backend::Container(cli) => cli,
+      Backend::Kubernetes(kube) => return self.prepare_kubernetes(kube).await,
+    };
     let version = cli.output(&["version"]).await?;
     if !version.status.success() {
       anyhow::bail!(
@@ -296,24 +379,110 @@ impl Runtime {
     Ok(())
   }
 
-  fn spec<'a>(
-    &'a self,
-    name: &'a str,
-    mounts: &'a [Mount],
+  /// Checks that the runner may make pods and exec into them, that the
+  /// network policy shuts job pods in, and removes the pods an earlier
+  /// run of this runner left. The image is the kubelet's to pull.
+  async fn prepare_kubernetes(&self, kube: &Kube) -> anyhow::Result<()> {
+    let ns = kube.namespace.as_str();
+    for (verb, resource) in [
+      ("create", "pods"),
+      ("delete", "pods"),
+      ("create", "pods/exec"),
+      ("get", "networkpolicies"),
+    ] {
+      let can = kube.cli.output(&["auth", "can-i", verb, resource, "-n", ns]).await?;
+      if String::from_utf8_lossy(&can.stdout).trim() != "yes" {
+        anyhow::bail!(
+          "the runner may not {verb} {resource} in the namespace {ns}: {}",
+          String::from_utf8_lossy(&can.stderr).trim()
+        );
+      }
+    }
+    let policy = kube
+      .cli
+      .output(&["get", "networkpolicy", &kube.network_policy, "-n", ns, "-o", "json"])
+      .await?;
+    if !policy.status.success() {
+      anyhow::bail!(
+        "no network policy {} in the namespace {ns} shuts job pods in, so none is started: {}",
+        kube.network_policy,
+        String::from_utf8_lossy(&policy.stderr).trim()
+      );
+    }
+    let policy: serde_json::Value = serde_json::from_slice(&policy.stdout).context("reading the network policy")?;
+    pod::isolates(&policy).map_err(|reason| {
+      anyhow::anyhow!(
+        "the network policy {} does not shut job pods in: {reason}",
+        kube.network_policy
+      )
+    })?;
+    let selector = format!("{OWNER_LABEL}={}", self.owner);
+    let removed = kube
+      .cli
+      .output(&[
+        "delete",
+        "pods",
+        "-n",
+        ns,
+        "-l",
+        &selector,
+        "--ignore-not-found",
+        "--wait=false",
+      ])
+      .await?;
+    if !removed.status.success() {
+      anyhow::bail!(
+        "removing the pods an earlier run left failed: {}",
+        String::from_utf8_lossy(&removed.stderr).trim()
+      );
+    }
+    tracing::info!(namespace = ns, runtime_class = kube.runtime_class, node = kube.node, image = self.image, user = self.user, limits = ?self.limits, "sandbox isolation in Kubernetes pods");
+    Ok(())
+  }
+
+  /// How the sandbox `name` is started, checked.
+  fn launch(
+    &self,
+    name: &str,
+    mounts: &[Mount],
     listen: u16,
     deadline: Duration,
     limits: Limits,
-  ) -> spec::Spec<'a> {
-    spec::Spec {
-      name,
-      image: &self.image,
-      user: &self.user,
-      limits,
-      mounts,
-      listen,
-      deadline,
-      labels: &[],
-      seccomp: self.seccomp.as_deref(),
+    labels: &[(&str, String)],
+  ) -> Result<container::Launch, spec::SpecError> {
+    match &self.backend {
+      Backend::Container(_) => spec::run_args(&spec::Spec {
+        name,
+        image: &self.image,
+        user: &self.user,
+        limits,
+        mounts,
+        listen,
+        deadline,
+        labels,
+        seccomp: self.seccomp.as_deref(),
+      })
+      .map(container::Launch::Run),
+      Backend::Kubernetes(kube) => {
+        let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let manifest = pod::manifest(&pod::PodSpec {
+          name,
+          namespace: &kube.namespace,
+          image: &self.image,
+          user: &self.user,
+          limits,
+          mounts,
+          listen,
+          deadline,
+          labels,
+          runtime_class: &kube.runtime_class,
+          node: &kube.node,
+          owner: kube.owner.as_ref(),
+          seccomp: self.seccomp.as_deref(),
+          token: &token,
+        })?;
+        Ok(container::Launch::Pod { manifest, token })
+      },
     }
   }
 
@@ -322,6 +491,35 @@ impl Runtime {
   pub fn image(&self) -> &str {
     &self.image
   }
+}
+
+/// Where job pods are made, from the runner's settings.
+fn kube(config: &KubernetesConfig, cli: Cli) -> anyhow::Result<Kube> {
+  let given = |value: &Option<String>| value.clone().filter(|value| !value.trim().is_empty());
+  let runtime_class = given(&config.runtime_class).context(
+    "a Kubernetes sandbox needs FERRICHECK_SANDBOX_RUNTIME_CLASS, the gVisor or Kata RuntimeClass jobs run in",
+  )?;
+  let node = given(&config.node)
+    .context("a Kubernetes sandbox needs FERRICHECK_SANDBOX_NODE, the runner's node (spec.nodeName)")?;
+  let namespace = match given(&config.namespace) {
+    Some(namespace) => namespace,
+    None => std::fs::read_to_string("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
+      .map(|namespace| namespace.trim().to_owned())
+      .context("set FERRICHECK_SANDBOX_NAMESPACE: the runner is not in a pod that knows its namespace")?,
+  };
+  let owner = match (given(&config.owner_pod), given(&config.owner_uid)) {
+    (Some(name), Some(uid)) => Some(pod::Owner { name, uid }),
+    (None, None) => None,
+    _ => anyhow::bail!("FERRICHECK_SANDBOX_OWNER_POD and FERRICHECK_SANDBOX_OWNER_UID go together"),
+  };
+  Ok(Kube {
+    cli,
+    namespace,
+    runtime_class,
+    node,
+    owner,
+    network_policy: config.network_policy.clone(),
+  })
 }
 
 /// The runner's own `uid:gid`, which jobs run as unless told otherwise.
@@ -365,20 +563,18 @@ impl Plan {
     let labels = [(OWNER_LABEL, runtime.owner.clone()), (JOB_LABEL, self.job.to_string())];
     // Without a proxy the bridge still listens, on a port nothing is told of.
     let listen = self.egress.map_or(NO_PROXY_PORT, |egress| egress.port());
-    let spec = spec::Spec {
-      labels: &labels,
-      ..runtime.spec(&name, mounts, listen, deadline, limits)
-    };
-    let args = spec::run_args(&spec).map_err(|error| anyhow::anyhow!("{error}"))?;
+    let launch = runtime
+      .launch(&name, mounts, listen, deadline, limits, &labels)
+      .map_err(|error| anyhow::anyhow!("{error}"))?;
     let disk = mounts
       .iter()
       .find(|mount| mount.writable)
       .map(|mount| (mount.path.clone(), limits.disk_mb));
     let container = Container::start(
-      runtime.cli(),
+      &runtime.backend,
       container::Start {
         name,
-        args,
+        launch,
         egress: self.egress,
         deadline,
         disk,

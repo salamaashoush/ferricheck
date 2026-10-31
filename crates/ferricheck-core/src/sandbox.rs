@@ -10,6 +10,16 @@ pub const PROGRAM: &str = "/usr/local/bin/ferricheck-sandbox";
 /// The bridge's first message, once it listens.
 pub const READY: &str = "ready";
 
+/// Where a bridge in a Kubernetes pod accepts the runner's connection: a
+/// pod has a network interface, so the bridge's pipe is a TCP connection
+/// from the runner rather than the runtime's standard streams.
+pub const BRIDGE_PORT: u16 = 7070;
+
+/// The variable holding the token the runner's connection must open with,
+/// so no other pod reaching the bridge's port is taken for the runner. The
+/// sandbox's `exec` removes it from what it starts.
+pub const TOKEN_ENV: &str = "FERRICHECK_SANDBOX_TOKEN";
+
 /// Where the ids of the streams the runner opens into a sandbox start; the
 /// bridge numbers its own from 1, so the two never meet.
 pub const RUNNER_STREAMS_FROM: u32 = 1 << 31;

@@ -37,7 +37,7 @@ impl Limits {
 
   /// Chromium keeps its renderers' shared memory in `/dev/shm`, whose
   /// default 64 MiB a page with large images exhausts.
-  fn shm_mb(self) -> u64 {
+  pub(super) fn shm_mb(self) -> u64 {
     (self.memory_mb / 4).clamp(64, 1024)
   }
 }
@@ -138,25 +138,27 @@ pub fn run_args(spec: &Spec<'_>) -> Result<Vec<OsString>, SpecError> {
   Ok(args)
 }
 
-fn check_user(user: &str) -> Result<(), SpecError> {
+pub(super) fn check_user(user: &str) -> Result<(u32, u32), SpecError> {
   let parsed = user
     .split_once(':')
     .and_then(|(uid, gid)| Some((uid.parse::<u32>().ok()?, gid.parse::<u32>().ok()?)));
   match parsed {
     Some((0, _)) => Err(SpecError::Root),
-    Some(_) => Ok(()),
+    Some(ids) => Ok(ids),
     None => Err(SpecError::User(user.to_owned())),
   }
 }
 
-fn bind(mount: &Mount) -> Result<String, SpecError> {
-  let path = mount
+pub(super) fn mount_path(mount: &Mount) -> Result<&str, SpecError> {
+  mount
     .path
     .to_str()
-    .filter(|path| mount.path.is_absolute() && !path.contains(','));
-  let Some(path) = path else {
-    return Err(SpecError::Path(mount.path.display().to_string()));
-  };
+    .filter(|path| mount.path.is_absolute() && !path.contains(','))
+    .ok_or_else(|| SpecError::Path(mount.path.display().to_string()))
+}
+
+fn bind(mount: &Mount) -> Result<String, SpecError> {
+  let path = mount_path(mount)?;
   let mut bind = format!("type=bind,source={path},target={path}");
   if !mount.writable {
     bind.push_str(",readonly");

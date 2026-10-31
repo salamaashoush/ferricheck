@@ -652,7 +652,8 @@ address policy. `job_runs_customer_code` in SQL and
   each browser job it creates a container of the job image through the
   `docker` or `podman` command line, which take the same arguments for
   everything used here and find a remote daemon as the operator's own
-  commands do; `sandbox::Backend` is the seam for a microVM backend. Every
+  commands do, or a pod per job on Kubernetes (below); `sandbox::Backend` is
+  the seam a microVM backend would join. Every
   ferridriver invocation of the job becomes `docker exec` of the image's
   `ferricheck-sandbox exec`, which reads the job's environment on standard
   input, so no value reaches a command line. The container sees no runner,
@@ -682,6 +683,19 @@ address policy. `job_runs_customer_code` in SQL and
   ends when the runner's pipe closes, so a crashed runner takes its
   containers with it, and a runner starting again removes any left under
   its label. One browser per job, never shared.
+- **On Kubernetes** (`sandbox/pod.rs`) the job is a pod in a gVisor or Kata
+  `RuntimeClass` made through `kubectl`, with the container's settings
+  translated: the same user, capabilities, read-only root, limits (as
+  Guaranteed requests and limits, an `emptyDir` scratch and memory-backed
+  `/dev/shm`) and deadline (`activeDeadlineSeconds`). A pod cannot be given
+  no network, so its bridge takes the pipe from one TCP connection the
+  runner opens to it on port 7070 and that starts with a token only the pod
+  and the runner know, and a NetworkPolicy the runner checks before making
+  any pod denies job pods every connection of their own and admits only
+  the runner's. The job's directory reaches the pod as a host path, so the
+  pod runs on the runner's node, and `ferricheck-sandbox exec --dir` sets
+  the directory `kubectl exec` cannot. Job pods are owned by the runner's
+  pod, so deleting it deletes them.
 
 ## Suites
 

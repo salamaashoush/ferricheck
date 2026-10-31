@@ -1,7 +1,8 @@
 //! One job's container: started with the bridge as its main process, the
-//! bridge's standard input and output carrying the job's connections, and
-//! destroyed when the job ends, when its deadline passes, or when it writes
-//! more than its disk allows.
+//! bridge's standard input and output (or, in a pod, the runner's TCP
+//! connection to it) carrying the job's connections, and destroyed when the
+//! job ends, when its deadline passes, or when it writes more than its disk
+//! allows.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -14,20 +15,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ferricheck_core::mux::{Control, Handlers, Pipe, Streams, drive, piped, pump};
-use ferricheck_core::sandbox::{PROGRAM, READY, RUNNER_STREAMS_FROM, encode_env};
+use ferricheck_core::sandbox::{BRIDGE_PORT, PROGRAM, READY, RUNNER_STREAMS_FROM, encode_env};
 use ferricheck_core::tunnel::{OPEN_TIMEOUT, Opened, Refusal, answer, connect, literal, refuse_open};
 use parking_lot::Mutex;
-use tokio::io::{AsyncBufReadExt as _, BufReader};
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use super::Cli;
+use super::{Backend, Kube, pod};
 
 /// How long a container has to start and say its bridge listens. The image
 /// is on the machine already, so this is the runtime's own start.
 const STARTUP: Duration = Duration::from_secs(60);
+/// The same for a pod, which the kubelet may still have to pull the image
+/// for; one that cannot be scheduled says so at once.
+const POD_STARTUP: Duration = Duration::from_mins(5);
+const POD_POLL: Duration = Duration::from_millis(250);
 /// Connections carried at once, both ways.
 const STREAMS: usize = 512;
 /// How long past its deadline the runner waits for the bridge to end the
@@ -40,7 +45,7 @@ const KEPT_LINES: usize = 20;
 /// A job's running container.
 pub struct Container {
   name: String,
-  cli: Cli,
+  backend: Backend,
   streams: Arc<Streams>,
   /// Cancelled once the container is destroyed or its bridge is gone.
   stop: CancellationToken,
@@ -53,10 +58,18 @@ pub struct Container {
   startup: std::sync::OnceLock<Duration>,
 }
 
-/// What a container is started with, beyond its arguments.
+/// How a sandbox is made.
+pub(super) enum Launch {
+  /// The arguments to the runtime's `run`.
+  Run(Vec<OsString>),
+  /// A pod's manifest, and the token its bridge waits for.
+  Pod { manifest: serde_json::Value, token: String },
+}
+
+/// What a container is started with.
 pub(super) struct Start {
   pub(super) name: String,
-  pub(super) args: Vec<OsString>,
+  pub(super) launch: Launch,
   /// Where every connection the job makes is handed: its egress proxy.
   /// Without one, every connection is refused.
   pub(super) egress: Option<SocketAddr>,
@@ -66,45 +79,60 @@ pub(super) struct Start {
 }
 
 impl Container {
-  pub(super) async fn start(cli: &Cli, start: Start) -> anyhow::Result<Arc<Self>> {
+  pub(super) async fn start(backend: &Backend, start: Start) -> anyhow::Result<Arc<Self>> {
     let began = Instant::now();
-    let mut child = cli
-      .command()
-      .args(&start.args)
-      .stdin(Stdio::piped())
-      .stdout(Stdio::piped())
-      .stderr(Stdio::piped())
-      .kill_on_drop(true)
-      .spawn()
-      .map_err(|error| anyhow::anyhow!("could not run {}: {error}", cli.path.display()))?;
-    let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
-      anyhow::bail!("the container runtime's standard streams were not opened");
-    };
-    let said = Arc::new(Mutex::new(Vec::new()));
-    tokio::spawn(log_lines(start.name.clone(), stderr, said.clone()));
     let (out, outgoing) = mpsc::channel(1024);
     let streams = Streams::numbered_from(out, STREAMS, RUNNER_STREAMS_FROM);
     let (texts, queued) = mpsc::channel(1);
     let stop = CancellationToken::new();
     let (ready, listening) = oneshot::channel();
-    spawn_bridge(
-      Bridge {
-        streams: streams.clone(),
-        egress: start.egress,
-        stop: stop.clone(),
-        ready,
+    let bridge = Bridge {
+      streams: streams.clone(),
+      egress: start.egress,
+      stop: stop.clone(),
+      ready,
+    };
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let (child, startup) = match (start.launch, backend) {
+      (Launch::Run(args), Backend::Container(cli)) => {
+        let mut child = cli
+          .command()
+          .args(&args)
+          .stdin(Stdio::piped())
+          .stdout(Stdio::piped())
+          .stderr(Stdio::piped())
+          .kill_on_drop(true)
+          .spawn()
+          .map_err(|error| anyhow::anyhow!("could not run {}: {error}", cli.path.display()))?;
+        let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+          anyhow::bail!("the container runtime's standard streams were not opened");
+        };
+        tokio::spawn(log_lines(start.name.clone(), stderr, said.clone()));
+        spawn_bridge(bridge, piped(stdout, stdin), outgoing, queued);
+        (Some(child), STARTUP)
       },
-      piped(stdout, stdin),
-      outgoing,
-      queued,
-    );
+      (Launch::Pod { manifest, token }, Backend::Kubernetes(kube)) => {
+        match open_pod(kube, &start.name, &manifest, &token).await {
+          Ok(connection) => {
+            let (read, write) = connection.into_split();
+            spawn_bridge(bridge, piped(read, write), outgoing, queued);
+            (None, POD_STARTUP.saturating_sub(began.elapsed()))
+          },
+          Err(error) => {
+            let _ = remove(backend, &start.name).status().await;
+            return Err(error);
+          },
+        }
+      },
+      _ => anyhow::bail!("this sandbox's launch does not fit its backend"),
+    };
     let container = Arc::new(Self {
       name: start.name,
-      cli: cli.clone(),
+      backend: backend.clone(),
       streams,
       stop: stop.clone(),
-      child: tokio::sync::Mutex::new(Some(child)),
+      child: tokio::sync::Mutex::new(child),
       _texts: texts,
       forwards: Mutex::new(HashMap::new()),
       destroyed: AtomicBool::new(false),
@@ -113,7 +141,7 @@ impl Container {
     let started = tokio::select! {
       result = listening => result.is_ok(),
       () = stop.cancelled() => false,
-      () = tokio::time::sleep(STARTUP) => false,
+      () = tokio::time::sleep(startup) => false,
     };
     if !started {
       container.destroy().await;
@@ -200,12 +228,32 @@ impl Container {
     std::thread::spawn(move || {
       let _ = writer.write_all(&payload);
     });
-    let mut command = self.cli.command();
+    let mut command = self.backend.cli().command();
+    match &self.backend {
+      Backend::Container(_) => {
+        command
+          .args(["exec", "--interactive", "--workdir"])
+          .arg(dir)
+          .arg(&self.name)
+          .args([PROGRAM, "exec", "--", program]);
+      },
+      Backend::Kubernetes(kube) => {
+        command
+          .args([
+            "exec",
+            "--stdin",
+            "--namespace",
+            &kube.namespace,
+            "--container",
+            pod::CONTAINER,
+            &self.name,
+          ])
+          .args(["--", PROGRAM, "exec", "--dir"])
+          .arg(dir)
+          .args(["--", program]);
+      },
+    }
     command
-      .args(["exec", "--interactive", "--workdir"])
-      .arg(dir)
-      .arg(&self.name)
-      .args([PROGRAM, "exec", "--", program])
       .args(args)
       .stdin(Stdio::from(reader))
       .stdout(Stdio::piped())
@@ -273,11 +321,7 @@ impl Container {
     if self.destroyed.swap(true, Ordering::SeqCst) {
       return;
     }
-    let mut remove = self.cli.command();
-    remove
-      .args(["rm", "--force", &self.name])
-      .stdout(Stdio::null())
-      .stderr(Stdio::null());
+    let mut remove = remove(&self.backend, &self.name);
     match tokio::time::timeout(Duration::from_secs(30), remove.status()).await {
       Ok(Ok(status)) if status.success() => {},
       outcome => tracing::warn!(container = self.name, ?outcome, "removing a job's container failed"),
@@ -295,15 +339,92 @@ impl Drop for Container {
       return;
     }
     self.stop.cancel();
-    let mut remove = self.cli.command();
-    remove
-      .args(["rm", "--force", &self.name])
-      .stdout(Stdio::null())
-      .stderr(Stdio::null());
+    let mut remove = remove(&self.backend, &self.name);
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
       runtime.spawn(async move {
         let _ = remove.status().await;
       });
+    }
+  }
+}
+
+/// The command that removes the sandbox `name` and waits until it is gone.
+fn remove(backend: &Backend, name: &str) -> Command {
+  let mut command = backend.cli().command();
+  match backend {
+    Backend::Container(_) => command.args(["rm", "--force", name]),
+    Backend::Kubernetes(kube) => command.args([
+      "delete",
+      "pod",
+      name,
+      "--namespace",
+      &kube.namespace,
+      "--ignore-not-found",
+      "--grace-period=1",
+    ]),
+  };
+  command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+  command
+}
+
+/// Makes the job's pod, waits for it to run, and opens the bridge's pipe:
+/// a connection to the pod that starts with the token its bridge waits for.
+async fn open_pod(kube: &Kube, name: &str, manifest: &serde_json::Value, token: &str) -> anyhow::Result<TcpStream> {
+  let began = Instant::now();
+  let mut create = kube.cli.command();
+  create
+    .args(["create", "--namespace", &kube.namespace, "--filename", "-"])
+    .stdin(Stdio::piped())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped())
+    .kill_on_drop(true);
+  let mut child = create
+    .spawn()
+    .map_err(|error| anyhow::anyhow!("could not run {}: {error}", kube.cli.path.display()))?;
+  if let Some(mut stdin) = child.stdin.take() {
+    stdin.write_all(&serde_json::to_vec(manifest)?).await?;
+  }
+  let created = tokio::time::timeout(Duration::from_secs(30), child.wait_with_output())
+    .await
+    .map_err(|_| anyhow::anyhow!("kubectl create did not finish"))??;
+  if !created.status.success() {
+    anyhow::bail!(
+      "the job's pod was not made: {}",
+      String::from_utf8_lossy(&created.stderr).trim()
+    );
+  }
+  let address = loop {
+    if began.elapsed() > POD_STARTUP {
+      anyhow::bail!("the job's pod did not start within {} seconds", POD_STARTUP.as_secs());
+    }
+    let status = kube
+      .cli
+      .output(&["get", "pod", name, "--namespace", &kube.namespace, "--output", "json"])
+      .await?;
+    if status.status.success() {
+      let status: serde_json::Value = serde_json::from_slice(&status.stdout)?;
+      match pod::started(&status) {
+        pod::Started::Running(ip) => break ip,
+        pod::Started::Failed(reason) => anyhow::bail!("the job's pod did not start: {reason}"),
+        pod::Started::Waiting => {},
+      }
+    }
+    tokio::time::sleep(POD_POLL).await;
+  };
+  let ip: std::net::IpAddr = address
+    .parse()
+    .map_err(|_| anyhow::anyhow!("the job's pod has the address {address}"))?;
+  loop {
+    match TcpStream::connect((ip, BRIDGE_PORT)).await {
+      Ok(mut connection) => {
+        connection.set_nodelay(true)?;
+        connection.write_all(format!("{token}\n").as_bytes()).await?;
+        return Ok(connection);
+      },
+      Err(error) if began.elapsed() > POD_STARTUP => {
+        anyhow::bail!("the job's pod at {ip} does not answer on {BRIDGE_PORT}: {error}");
+      },
+      Err(_) => tokio::time::sleep(POD_POLL).await,
     }
   }
 }
