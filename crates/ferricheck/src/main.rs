@@ -1,5 +1,6 @@
 //! `ferricheck`: the control plane, the runner, and their tooling in one binary.
 
+mod alerting;
 mod ci;
 mod deploy;
 mod ephemeral;
@@ -87,13 +88,15 @@ enum Command {
     #[arg(long, env = "DATABASE_URL")]
     database_url: String,
   },
-  /// Sync the checks declared in a file to a project.
+  /// Sync the checks, values, alert routes and maintenance windows declared
+  /// in a file to a project.
   #[command(after_help = "Examples:
   ferricheck deploy --dry-run
   ferricheck deploy --file monitoring/ferricheck.toml
   ferricheck deploy --yes --output json")]
   Deploy(deploy::DeployArgs),
-  /// Print a project's checks as a file `deploy` takes.
+  /// Print a project's checks, values, routes and windows as a file
+  /// `deploy` takes.
   #[command(after_help = "Examples:
   ferricheck export --project storefront > ferricheck.toml")]
   Export(deploy::ExportArgs),
@@ -139,6 +142,19 @@ enum Command {
   ferricheck projects create Storefront --slug storefront
   ferricheck projects archive storefront")]
   Projects(projects::ProjectsArgs),
+  /// A project's alert routes, beside the organization's it inherits.
+  #[command(after_help = "Examples:
+  ferricheck routes list --project storefront
+  ferricheck routes add --channel '#storefront' --tag checkout")]
+  Routes(alerting::RoutesArgs),
+  /// A project's maintenance windows, beside the organization's it inherits.
+  #[command(after_help = "Examples:
+  ferricheck maintenance list --project storefront")]
+  Maintenance(alerting::MaintenanceArgs),
+  /// The incidents inbox across the projects the credentials reach.
+  #[command(after_help = "Examples:
+  ferricheck incidents list --project storefront")]
+  Incidents(alerting::IncidentsArgs),
   /// List locations, and manage the keys runners join a private one with.
   #[command(after_help = "Examples:
   ferricheck locations list
@@ -267,6 +283,9 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Session(args) => session::run(args, out).await,
     Command::Visual(args) => visual::run(args, out).await,
     Command::Projects(args) => projects::run(args, out).await,
+    Command::Routes(args) => alerting::routes(args, out).await,
+    Command::Maintenance(args) => alerting::maintenance(args, out).await,
+    Command::Incidents(args) => alerting::incidents(args, out).await,
     Command::Locations(args) => locations::run(args, out).await,
     Command::Runners(args) => runners::run(args, out).await,
     Command::Openapi => {

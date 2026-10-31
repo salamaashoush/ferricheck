@@ -43,6 +43,28 @@
 //! [environments.staging.variables]
 //! BASE_URL = "https://staging.example.com"
 //! ```
+//!
+//! The project's alert routes and maintenance windows are declared beside
+//! its checks, each with a key, and kept like them: a deploy updates the
+//! ones of its keys and removes the keyed ones the file no longer lists.
+//! Channels and escalation policies are named as the organization names
+//! them; routes and windows narrow by tags, the same in every environment:
+//!
+//! ```toml
+//! [[alerts.route]]
+//! key = "on-call"
+//! policy = "Primary on call"
+//! tags = ["checkout"]
+//! remindMinutes = 30
+//!
+//! [[maintenance]]
+//! key = "weekly-deploy"
+//! name = "Weekly deploy"
+//! startsAt = 2026-11-03T22:00:00Z
+//! endsAt = 2026-11-03T22:30:00Z
+//! recurrence = "weekly"
+//! timezone = "Europe/Berlin"
+//! ```
 
 use std::path::{Path, PathBuf};
 
@@ -91,6 +113,10 @@ pub struct Declaration {
   /// Each environment's overlay: `{ "staging": { "variables": { ... } } }`.
   pub environments: Option<Value>,
   pub checks: Vec<Declared>,
+  /// The project's alerting as the API takes it: `{ "routes": [...] }`.
+  pub alerts: Option<Value>,
+  /// The project's maintenance windows.
+  pub maintenance: Option<Value>,
 }
 
 impl Declaration {
@@ -126,7 +152,7 @@ pub struct Declared {
 pub fn read(file: &Path) -> anyhow::Result<Declaration> {
   let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
   let table: toml::Table = toml::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
-  let mut declaration = serde_json::to_value(table)?;
+  let mut declaration = json_of(&toml::Value::Table(table));
   let base = file.parent().unwrap_or_else(|| Path::new("."));
   let checks = declaration
     .get_mut("check")
@@ -166,13 +192,39 @@ pub fn read(file: &Path) -> anyhow::Result<Declaration> {
     None => None,
     Some(name) => Some(name.as_str().context("environment must be a name")?.to_owned()),
   };
+  // The file writes one `[[alerts.route]]` per route, as it does `[[check]]`.
+  let alerts = match declaration.get_mut("alerts") {
+    None => None,
+    Some(Value::Object(alerts)) => {
+      if let Some(routes) = alerts.remove("route") {
+        alerts.insert("routes".to_owned(), routes);
+      }
+      Some(Value::Object(alerts.clone()))
+    },
+    Some(_) => anyhow::bail!("{}: alerts is a table, with [[alerts.route]] in it", file.display()),
+  };
   Ok(Declaration {
     project,
     environment,
     variables: declaration.get("variables").cloned(),
     environments: declaration.get("environments").cloned(),
     checks: resolved,
+    alerts,
+    maintenance: declaration.get("maintenance").cloned(),
   })
+}
+
+/// The file as JSON, its dates and times written as the API reads them.
+fn json_of(value: &toml::Value) -> Value {
+  match value {
+    toml::Value::String(s) => Value::String(s.clone()),
+    toml::Value::Integer(n) => Value::from(*n),
+    toml::Value::Float(f) => serde_json::Number::from_f64(*f).map_or(Value::Null, Value::Number),
+    toml::Value::Boolean(b) => Value::Bool(*b),
+    toml::Value::Datetime(when) => Value::String(when.to_string()),
+    toml::Value::Array(items) => Value::Array(items.iter().map(json_of).collect()),
+    toml::Value::Table(table) => Value::Object(table.iter().map(|(k, v)| (k.clone(), json_of(v))).collect()),
+  }
 }
 
 /// The declaration as the deploy endpoint takes it.
@@ -184,6 +236,8 @@ pub fn load(file: &Path) -> anyhow::Result<Value> {
     ("environment", declaration.environment.map(Value::String)),
     ("variables", declaration.variables),
     ("environments", declaration.environments),
+    ("alerts", declaration.alerts),
+    ("maintenance", declaration.maintenance),
   ] {
     if let Some(value) = value {
       body[key] = value;
@@ -239,6 +293,18 @@ pub async fn run(args: DeployArgs, out: Output) -> anyhow::Result<Value> {
   for (field, mark) in [("created", '+'), ("updated", '~'), ("deleted", '-'), ("unchanged", '=')] {
     for key in list(field) {
       out.line(format!("{mark} {key}"));
+    }
+  }
+  for (kind, field) in [("route", "routes"), ("window", "maintenance")] {
+    for (change, mark) in [("created", '+'), ("updated", '~'), ("deleted", '-')] {
+      for key in result[field][change]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+      {
+        out.line(format!("{mark} {kind} {key}"));
+      }
     }
   }
   let (created, updated, deleted) = (list("created").len(), list("updated").len(), list("deleted").len());
@@ -328,8 +394,9 @@ pub struct ExportArgs {
   remote: Remote,
 }
 
-/// Prints the project's checks as a declaration. The control plane gives
-/// every check a key on the way out, so deploying the file changes nothing.
+/// Prints the project's checks, routes and windows as a declaration. The
+/// control plane gives each a key on the way out, so deploying the file
+/// changes nothing.
 pub async fn export(args: ExportArgs, out: Output) -> anyhow::Result<Value> {
   let project = args.project.resolve(&args.remote).await?;
   let body = serde_json::json!({ "environment": args.environment });
@@ -382,6 +449,26 @@ pub fn to_toml(declaration: &Value) -> anyhow::Result<String> {
     }
   }
   file.insert("check".to_owned(), toml::Value::Array(checks));
+  if let Some(routes) = declaration["alerts"]["routes"]
+    .as_array()
+    .filter(|routes| !routes.is_empty())
+  {
+    let mut alerts = toml::Table::new();
+    alerts.insert(
+      "route".to_owned(),
+      toml::Value::Array(routes.iter().filter_map(toml_value).collect()),
+    );
+    file.insert("alerts".to_owned(), toml::Value::Table(alerts));
+  }
+  if let Some(windows) = declaration["maintenance"]
+    .as_array()
+    .filter(|windows| !windows.is_empty())
+  {
+    file.insert(
+      "maintenance".to_owned(),
+      toml::Value::Array(windows.iter().filter_map(toml_value).collect()),
+    );
+  }
   Ok(toml::to_string(&file)?)
 }
 
@@ -539,6 +626,52 @@ proxy = { server = "http://proxy.example.com:3128", username = "acme", password 
       .unwrap()
       .remove("graceSeconds");
     assert_eq!(loaded, expected, "{text}");
+    std::fs::remove_dir_all(dir).ok();
+  }
+
+  #[test]
+  fn routes_and_windows_read_back_as_they_were() {
+    let dir = std::env::temp_dir().join(format!("ferricheck-alerts-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+      dir.join("ferricheck.toml"),
+      r##"project = "web"
+
+[[alerts.route]]
+key = "on-call"
+policy = "Primary on call"
+tags = ["checkout"]
+remindMinutes = 30
+
+[[alerts.route]]
+key = "team"
+channel = "#web"
+
+[[maintenance]]
+key = "weekly-deploy"
+name = "Weekly deploy"
+startsAt = 2026-11-03T22:00:00Z
+endsAt = "2026-11-03T22:30:00Z"
+recurrence = "weekly"
+timezone = "Europe/Berlin"
+"##,
+    )
+    .unwrap();
+    let body = load(&dir.join("ferricheck.toml")).unwrap();
+    assert_eq!(body["alerts"]["routes"][0]["policy"], "Primary on call");
+    assert_eq!(body["alerts"]["routes"][1]["channel"], "#web");
+    assert!(body["alerts"].get("route").is_none());
+    assert_eq!(
+      body["maintenance"][0]["startsAt"], "2026-11-03T22:00:00Z",
+      "a TOML date and time is sent as the API reads it"
+    );
+
+    let mut exported = body.clone();
+    exported["checks"] = serde_json::json!([]);
+    let text = to_toml(&exported).unwrap();
+    assert!(text.contains("[[alerts.route]]"), "{text}");
+    std::fs::write(dir.join("ferricheck.toml"), &text).unwrap();
+    assert_eq!(load(&dir.join("ferricheck.toml")).unwrap(), exported, "{text}");
     std::fs::remove_dir_all(dir).ok();
   }
 }
