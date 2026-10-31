@@ -31692,6 +31692,17 @@
               "type": "string"
             },
             "description": "Whom the next step pages, by name."
+          },
+          "stopped": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunStop",
+                "description": "Why it stopped before its plan ran out, when something stopped it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -35685,6 +35696,39 @@
           "error"
         ]
       },
+      "RunStop": {
+        "type": "object",
+        "required": [
+          "reason",
+          "incidentId",
+          "number",
+          "title"
+        ],
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/StopReason"
+          },
+          "incidentId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The incident it was attached to."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "projectSlug": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null when that incident is in a project the caller does not reach."
+          }
+        }
+      },
       "RunStrategy": {
         "type": "string",
         "description": "Whether every location runs each interval, or one location in turn.",
@@ -37998,6 +38042,12 @@
           "passed",
           "failed",
           "interrupted"
+        ]
+      },
+      "StopReason": {
+        "type": "string",
+        "enum": [
+          "attached"
         ]
       },
       "StoppedBy": {

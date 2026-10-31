@@ -1680,9 +1680,11 @@ An incident is numbered per organization by a trigger on insert
 (`organizations.incident_count`), so INC-42 is unique without a sequence
 per tenant. `incidents.parent_id` attaches one to another; the API keeps it
 one level deep and calls `alerts::incident_attached` on the child in the
-same transaction: its escalation runs stop and its delayed pages are
-withdrawn, and an acknowledgement's timeout never re-arms an attached
-incident's runs. Acknowledging and resolving, by hand, from a respond link
+same transaction: its escalation runs stop with `stopped_for` naming the
+parent, its delayed pages are withdrawn, and an acknowledgement's timeout
+never re-arms a stopped run. `alerts::incident_detached` clears
+`stopped_for` and, for an incident still open, makes the run due at once at
+the step it had reached. Acknowledging and resolving, by hand, from a respond link
 or from an incident tool, all go through `incidents::acknowledge` and
 `incidents::resolve`, which take the resolution. Every
 change lands in `incident_events`, whose `kind` the web app maps to a line

@@ -50,6 +50,83 @@ pub struct PagingRun {
   pub held: bool,
   /// Whom the next step pages, by name.
   pub next: Vec<String>,
+  /// Why it stopped before its plan ran out, when something stopped it.
+  pub stopped: Option<RunStop>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+  /// The incident was attached to another, which pages for the outage.
+  Attached,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunStop {
+  pub reason: StopReason,
+  /// The incident it was attached to.
+  pub incident_id: Uuid,
+  pub number: i32,
+  pub title: String,
+  /// Null when that incident is in a project the caller does not reach.
+  pub project_slug: Option<String>,
+}
+
+/// Whom `targets` page, by name, with whoever is on call at `due_at`.
+async fn names(state: &AppState, targets: &[PlanTarget], due_at: Option<DateTime<Utc>>) -> ApiResult<Vec<String>> {
+  let mut next = Vec::new();
+  let mut conn = state.db.acquire().await?;
+  for target in targets.iter().copied() {
+    let name = match target {
+      PlanTarget::Channel(id) => {
+        sqlx::query_scalar!("SELECT name FROM alert_channels WHERE id = $1", id)
+          .fetch_optional(&mut *conn)
+          .await?
+      },
+      PlanTarget::Member(id) => {
+        sqlx::query_scalar!("SELECT name FROM users WHERE id = $1", id)
+          .fetch_optional(&mut *conn)
+          .await?
+      },
+      PlanTarget::Schedule(id) => {
+        let schedule = sqlx::query_scalar!("SELECT name FROM on_call_schedules WHERE id = $1", id)
+          .fetch_optional(&mut *conn)
+          .await?
+          .unwrap_or_default();
+        let at = due_at.unwrap_or_else(chrono::Utc::now);
+        match crate::oncall::on_call_at(&mut conn, id, at).await? {
+          Some(user) => sqlx::query_scalar!("SELECT name FROM users WHERE id = $1", user)
+            .fetch_optional(&mut *conn)
+            .await?
+            .map(|person| format!("{person} ({schedule})")),
+          None => Some(format!("nobody on call in {schedule}")),
+        }
+      },
+      PlanTarget::Admins => Some("Owners and admins".to_owned()),
+    };
+    next.extend(name);
+  }
+  Ok(next)
+}
+
+/// Why a run stopped: the incident it was attached to, named only as far as
+/// the caller reaches its project.
+fn stop(
+  access: &ProjectAccess,
+  incident: Option<((Uuid, i32), String)>,
+  project: Option<Uuid>,
+  slug: Option<String>,
+) -> Option<RunStop> {
+  let ((incident_id, number), title) = incident?;
+  let reached = project.is_some_and(|project| access.reachable().is_none_or(|reach| reach.contains(&project)));
+  Some(RunStop {
+    reason: StopReason::Attached,
+    incident_id,
+    number,
+    title,
+    project_slug: slug.filter(|_| reached),
+  })
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/paging", tag = "alerting",
@@ -72,8 +149,13 @@ async fn paging(
     return Err(ApiError::NotFound("incident"));
   }
   let rows = sqlx::query!(
-    "SELECT id, plan, round, next_step, due_at, held FROM escalation_runs
-     WHERE incident_id = $1 ORDER BY created_at, id",
+    r#"SELECT e.id, e.plan, e.round, e.next_step, e.due_at, e.held, e.stopped_for,
+              s.number AS "stopped_number?", s.title AS "stopped_title?", s.project_id AS "stopped_project?",
+              p.slug AS "stopped_project_slug?"
+       FROM escalation_runs e
+       LEFT JOIN incidents s ON s.id = e.stopped_for
+       LEFT JOIN projects p ON p.id = s.project_id
+       WHERE e.incident_id = $1 ORDER BY e.created_at, e.id"#,
     incident
   )
   .fetch_all(&state.db)
@@ -86,38 +168,7 @@ async fn paging(
       .and_then(|step| plan.steps.get(step))
       .map(|step| step.targets.clone())
       .unwrap_or_default();
-    let mut next = Vec::new();
-    let mut conn = state.db.acquire().await?;
-    for target in targets {
-      let name = match target {
-        PlanTarget::Channel(id) => {
-          sqlx::query_scalar!("SELECT name FROM alert_channels WHERE id = $1", id)
-            .fetch_optional(&mut *conn)
-            .await?
-        },
-        PlanTarget::Member(id) => {
-          sqlx::query_scalar!("SELECT name FROM users WHERE id = $1", id)
-            .fetch_optional(&mut *conn)
-            .await?
-        },
-        PlanTarget::Schedule(id) => {
-          let schedule = sqlx::query_scalar!("SELECT name FROM on_call_schedules WHERE id = $1", id)
-            .fetch_optional(&mut *conn)
-            .await?
-            .unwrap_or_default();
-          let at = row.due_at.unwrap_or_else(chrono::Utc::now);
-          match crate::oncall::on_call_at(&mut conn, id, at).await? {
-            Some(user) => sqlx::query_scalar!("SELECT name FROM users WHERE id = $1", user)
-              .fetch_optional(&mut *conn)
-              .await?
-              .map(|person| format!("{person} ({schedule})")),
-            None => Some(format!("nobody on call in {schedule}")),
-          }
-        },
-        PlanTarget::Admins => Some("Owners and admins".to_owned()),
-      };
-      next.extend(name);
-    }
+    let next = names(&state, &targets, row.due_at).await?;
     runs.push(PagingRun {
       id: row.id,
       policy_name: plan.policy_name.clone(),
@@ -128,6 +179,12 @@ async fn paging(
       due_at: row.due_at,
       held: row.held,
       next,
+      stopped: stop(
+        &access,
+        row.stopped_for.zip(row.stopped_number).zip(row.stopped_title),
+        row.stopped_project,
+        row.stopped_project_slug,
+      ),
     });
   }
   let filter = DeliveryFilter {

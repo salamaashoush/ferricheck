@@ -218,11 +218,11 @@ pub async fn incident_acknowledged(tx: &mut Transaction<'_, Postgres>, incident:
   let people = people_told(tx, incident, "acknowledged").await?;
   email_people(tx, incident, &people, "acknowledged").await?;
   channels.extend(subscribed(tx, incident, "acknowledged").await?);
-  // An attached incident's parent pages for the outage, so its own runs
-  // stay stopped rather than coming back after the timeout.
+  // A run stopped because the incident is attached to another stays
+  // stopped rather than coming back after the timeout: the parent pages.
   sqlx::query!(
     r#"UPDATE escalation_runs SET acknowledged_at = now(), held = false,
-         due_at = CASE WHEN (SELECT parent_id FROM incidents WHERE id = $1) IS NULL
+         due_at = CASE WHEN stopped_for IS NULL
                        THEN now() + make_interval(mins => (plan->>'ackTimeoutMinutes')::int) END
        WHERE incident_id = $1"#,
     incident
@@ -232,15 +232,33 @@ pub async fn incident_acknowledged(tx: &mut Transaction<'_, Postgres>, incident:
   notify(tx, incident, &channels, "acknowledged").await
 }
 
-/// Stops the incident's escalation without telling anyone, because the
-/// incident it was attached to pages for the outage now: its runs page
-/// nobody further and its delayed pages to people are withdrawn. Whoever
-/// was paged already still hears when it resolves.
-pub async fn incident_attached(tx: &mut Transaction<'_, Postgres>, incident: Uuid) -> sqlx::Result<()> {
+/// Stops the incident's escalation without telling anyone, because
+/// `parent`, which it was attached to, pages for the outage now: its runs
+/// record why and page nobody further, and its delayed pages to people are
+/// withdrawn. Whoever was paged already still hears when it resolves.
+pub async fn incident_attached(tx: &mut Transaction<'_, Postgres>, incident: Uuid, parent: Uuid) -> sqlx::Result<()> {
   withdraw(tx, incident, "attached to another incident before it went out").await?;
   sqlx::query!(
-    "UPDATE escalation_runs SET due_at = NULL, held = false WHERE incident_id = $1",
-    incident
+    "UPDATE escalation_runs SET due_at = NULL, held = false, stopped_for = $2 WHERE incident_id = $1",
+    incident,
+    parent,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
+}
+
+/// Resumes the escalation attaching stopped, now the incident is its own
+/// again: a run of an incident still open pages the step it had reached,
+/// and goes on by its plan. One acknowledged or resolved in the meantime
+/// stays stopped, as acknowledging and resolving leave it.
+pub async fn incident_detached(tx: &mut Transaction<'_, Postgres>, incident: Uuid) -> sqlx::Result<()> {
+  sqlx::query!(
+    r#"UPDATE escalation_runs e SET stopped_for = NULL,
+         due_at = CASE WHEN i.status = 'open' THEN now() END
+       FROM incidents i
+       WHERE i.id = e.incident_id AND e.incident_id = $1 AND e.stopped_for IS NOT NULL"#,
+    incident,
   )
   .execute(&mut **tx)
   .await?;

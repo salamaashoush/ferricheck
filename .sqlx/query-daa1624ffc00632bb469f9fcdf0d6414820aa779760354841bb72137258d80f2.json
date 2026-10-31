@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE escalation_runs e SET stopped_for = NULL,\n         due_at = CASE WHEN i.status = 'open' THEN now() END\n       FROM incidents i\n       WHERE i.id = e.incident_id AND e.incident_id = $1 AND e.stopped_for IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "daa1624ffc00632bb469f9fcdf0d6414820aa779760354841bb72137258d80f2"
+}

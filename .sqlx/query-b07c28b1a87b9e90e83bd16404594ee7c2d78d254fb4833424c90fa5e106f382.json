@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE escalation_runs SET due_at = NULL, held = false, stopped_for = $2 WHERE incident_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b07c28b1a87b9e90e83bd16404594ee7c2d78d254fb4833424c90fa5e106f382"
+}

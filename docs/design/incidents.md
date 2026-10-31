@@ -17,10 +17,14 @@ loops and the caches. This document is the product design the two serve.
 - **Attached incident.** An incident may be attached to one other open
   incident of the organization, its parent, in any project the person
   responds in. The child keeps its own lifecycle (a check's incident
-  still resolves when the check recovers) but stops paging: attaching
-  calls `alerts::incident_attached`, which stops its escalation runs and
-  withdraws its delayed pages, and acknowledging it later does not restart
-  them, so the parent pages for the outage. The parent
+  still resolves when the check recovers) but stops paging. Attaching
+  calls `alerts::incident_attached`, which stops its escalation runs,
+  recording that they stopped because it was attached to INC-n (the Paging
+  section, the API, the CLI and MCP all say so), and withdraws its delayed
+  pages; acknowledging it later does not restart them. The parent pages for
+  the outage. Detaching a child still open resumes each run at the step it
+  had reached; one acknowledged or resolved meanwhile resumes nothing. The
+  parent
   lists its children, publishing from it ticks the pages showing their
   checks, and its postmortem covers them. One level only: a parent is
   never itself attached, and an incident with children is not attached

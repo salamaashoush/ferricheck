@@ -10364,6 +10364,7 @@ export interface components {
             held: boolean;
             /** @description Whom the next step pages, by name. */
             next: string[];
+            stopped?: components["schemas"]["RunStop"] | null;
         };
         /**
          * @description Loads a page in Chromium under a performance trace and judges Core Web
@@ -11750,6 +11751,19 @@ export interface components {
         };
         /** @enum {string} */
         RunStatus: "passed" | "degraded" | "failed" | "error";
+        RunStop: {
+            reason: components["schemas"]["StopReason"];
+            /**
+             * Format: uuid
+             * @description The incident it was attached to.
+             */
+            incidentId: string;
+            /** Format: int32 */
+            number: number;
+            title: string;
+            /** @description Null when that incident is in a project the caller does not reach. */
+            projectSlug?: string | null;
+        };
         /**
          * @description Whether every location runs each interval, or one location in turn.
          * @enum {string}
@@ -12600,6 +12614,8 @@ export interface components {
         };
         /** @enum {string} */
         StepStatus: "passed" | "failed" | "interrupted";
+        /** @enum {string} */
+        StopReason: "attached";
         /** @description Who or what stopped a run before its tests ran out. */
         StoppedBy: {
             /**

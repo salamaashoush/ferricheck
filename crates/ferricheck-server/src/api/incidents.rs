@@ -948,6 +948,7 @@ async fn set_parent(
     sqlx::query!("UPDATE incidents SET parent_id = NULL WHERE id = $1", id)
       .execute(&mut **tx)
       .await?;
+    alerts::incident_detached(tx, id).await?;
     sqlx::query!(
       "INSERT INTO incident_events (incident_id, kind, body, author_id) VALUES ($1, 'detached', '', $2)",
       id,
@@ -1038,6 +1039,6 @@ async fn attach(
   .await?;
   // The parent pages for the outage now; the child's own escalation
   // and reminders would page the same people again.
-  alerts::incident_attached(tx, id).await?;
+  alerts::incident_attached(tx, id, parent).await?;
   Ok(target.project_id)
 }

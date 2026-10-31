@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE escalation_runs SET acknowledged_at = now(), held = false,\n         due_at = CASE WHEN stopped_for IS NULL\n                       THEN now() + make_interval(mins => (plan->>'ackTimeoutMinutes')::int) END\n       WHERE incident_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2953ab57ea583e84eb9fcb6e17f8c5418172585c41d8fff04fea2aa2740f7ecb"
+}

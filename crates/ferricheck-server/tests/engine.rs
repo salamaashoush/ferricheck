@@ -760,11 +760,9 @@ async fn acknowledging_stops_the_escalation(pool: PgPool) {
   );
 }
 
-#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn attaching_an_incident_stops_its_escalation(pool: PgPool) {
-  let setup = setup(pool, json!({})).await;
-  two_step_policy(&setup).await;
-  let incident = fail_at(&setup, setup.locations[0]).await.unwrap();
+/// Opens a parent by hand and attaches `incident` to it, answering the
+/// parent's id and number.
+async fn attach_to_new_parent(setup: &Setup, incident: Uuid) -> (String, i64) {
   let parent = setup
     .app
     .post(
@@ -774,16 +772,45 @@ async fn attaching_an_incident_stops_its_escalation(pool: PgPool) {
     )
     .await;
   assert_eq!(parent.status, StatusCode::CREATED, "{}", parent.body);
-  let attached = setup
+  set_parent(setup, incident, json!(parent.body["id"])).await;
+  (
+    parent.body["id"].as_str().unwrap().to_owned(),
+    parent.body["number"].as_i64().unwrap(),
+  )
+}
+
+async fn set_parent(setup: &Setup, incident: Uuid, parent: serde_json::Value) {
+  let changed = setup
     .app
     .request(
       axum::http::Method::PATCH,
       &format!("/api/v1/orgs/{}/projects/web/incidents/{incident}", setup.slug),
       Some(&setup.cookie),
-      Some(json!({ "parentId": parent.body["id"] })),
+      Some(json!({ "parentId": parent })),
     )
     .await;
-  assert_eq!(attached.status, StatusCode::OK, "{}", attached.body);
+  assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+}
+
+/// The incident's escalation runs as its Paging section reads them.
+async fn runs(setup: &Setup, incident: Uuid) -> Vec<serde_json::Value> {
+  let paging = setup
+    .app
+    .get(
+      &format!("/api/v1/orgs/{}/projects/web/incidents/{incident}/paging", setup.slug),
+      &setup.cookie,
+    )
+    .await;
+  assert_eq!(paging.status, StatusCode::OK, "{}", paging.body);
+  paging.body["runs"].as_array().unwrap().clone()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn attaching_an_incident_stops_its_escalation_and_says_why(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  two_step_policy(&setup).await;
+  let incident = fail_at(&setup, setup.locations[0]).await.unwrap();
+  let (parent, number) = attach_to_new_parent(&setup, incident).await;
   let before = outbox(&setup).await.len();
   age(&setup, incident, 11).await;
   escalate_due(&setup.app.state).await.unwrap();
@@ -792,6 +819,63 @@ async fn attaching_an_incident_stops_its_escalation(pool: PgPool) {
     before,
     "the parent pages for the outage now"
   );
+  let run = &runs(&setup, incident).await[0];
+  assert_eq!(run["dueAt"], serde_json::Value::Null);
+  assert_eq!(run["stopped"]["reason"], "attached");
+  assert_eq!(run["stopped"]["incidentId"], json!(parent));
+  assert_eq!(run["stopped"]["number"], number);
+  assert_eq!(run["stopped"]["projectSlug"], "web");
+
+  incident_post(&setup, incident, "acknowledge").await;
+  assert_eq!(
+    runs(&setup, incident).await[0]["dueAt"],
+    serde_json::Value::Null,
+    "acknowledging an attached incident does not start its runs again"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn detaching_an_open_incident_resumes_its_escalation_where_it_stopped(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  two_step_policy(&setup).await;
+  let incident = fail_at(&setup, setup.locations[0]).await.unwrap();
+  attach_to_new_parent(&setup, incident).await;
+  set_parent(&setup, incident, serde_json::Value::Null).await;
+  let run = &runs(&setup, incident).await[0];
+  assert_eq!(run["stopped"], serde_json::Value::Null);
+  assert_eq!(run["nextStep"], 1, "it resumes at the step it had reached");
+  assert!(run["dueAt"].is_string());
+  escalate_due(&setup.app.state).await.unwrap();
+  let pages: Vec<(String, String)> = sqlx::query_as(
+    "SELECT c.name, n.event FROM notifications n JOIN alert_channels c ON c.id = n.channel_id
+     WHERE n.incident_id = $1 ORDER BY n.id",
+  )
+  .bind(incident)
+  .fetch_all(&setup.app.state.db)
+  .await
+  .unwrap();
+  assert_eq!(
+    pages,
+    sent(&[("First line", "opened"), ("Second line", "escalated")]),
+    "the first step is not paged again; the second pages now"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn detaching_an_acknowledged_incident_resumes_nothing(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  two_step_policy(&setup).await;
+  let incident = fail_at(&setup, setup.locations[0]).await.unwrap();
+  attach_to_new_parent(&setup, incident).await;
+  incident_post(&setup, incident, "acknowledge").await;
+  set_parent(&setup, incident, serde_json::Value::Null).await;
+  let run = &runs(&setup, incident).await[0];
+  assert_eq!(run["stopped"], serde_json::Value::Null);
+  assert_eq!(run["dueAt"], serde_json::Value::Null);
+  let before = outbox(&setup).await.len();
+  age(&setup, incident, 11).await;
+  escalate_due(&setup.app.state).await.unwrap();
+  assert_eq!(outbox(&setup).await.len(), before);
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
