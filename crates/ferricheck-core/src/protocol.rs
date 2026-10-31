@@ -74,8 +74,14 @@ use crate::trace::TraceContext;
 
 /// 2: capabilities, offers and job tokens, heartbeats. 3: registration
 /// with a location key, session tokens, pause and drain in answers,
-/// goodbye. A request or answer without a version is the first protocol.
-pub const PROTOCOL_VERSION: u32 = 3;
+/// goodbye. 4: a run through a tunnel that had no agent for a connection
+/// it tried, and failed, is reported not judged (`tunnel_offline`), so only
+/// a runner of 4 or later is handed a job naming a tunnel. A request or
+/// answer without a version is the first protocol.
+pub const PROTOCOL_VERSION: u32 = 4;
+
+/// The first runner protocol that runs jobs through a tunnel.
+pub const TUNNEL_PROTOCOL: u32 = 4;
 
 const fn first_protocol() -> u32 {
   1
@@ -175,10 +181,6 @@ pub struct Capabilities {
   pub labels: Vec<String>,
   #[serde(default)]
   pub isolation: Isolation,
-  /// Whether it sends a job's traffic through the tunnel the job names.
-  /// A runner from before tunnels is never handed a job that names one.
-  #[serde(default)]
-  pub tunnels: bool,
   /// Whether it runs a browser check written as a plain script and asks
   /// the recorder for one. A runner from before plain scripts runs every
   /// script as a test file.
@@ -645,7 +647,7 @@ impl RunReport {
   /// The platform, not the check, kept this run from being judged.
   #[must_use]
   pub fn is_platform_error(&self) -> bool {
-    self.status == RunStatus::Error && self.cause == Some(ErrorCause::Platform)
+    self.status == RunStatus::Error && self.cause.is_some_and(ErrorCause::is_unjudged)
   }
 }
 

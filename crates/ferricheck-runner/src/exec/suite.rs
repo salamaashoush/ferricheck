@@ -512,7 +512,7 @@ fn outcome_of(
         seq,
       );
     },
-    Err((ErrorCause::Platform, error)) => return platform(started, error, seq),
+    Err((ErrorCause::Platform | ErrorCause::TunnelOffline, error)) => return platform(started, error, seq),
   };
   let log = secrets.redact(&first_lines(&format!("{}{}", finished.stderr, finished.stdout), 30));
   let (cause, error) = match finished.code {

@@ -25,7 +25,7 @@ use ferricheck_core::protocol::{
 };
 use ferricheck_core::session::{SessionEnd, SessionOutcome};
 use ferricheck_core::suite::{AttachedArtifact, UnitResults};
-use ferricheck_core::{BrowserName, CheckConfig, ErrorCause, Isolation, JobKind, Resource};
+use ferricheck_core::{BrowserName, CheckConfig, ErrorCause, Isolation, JobKind, Resource, RunStatus};
 use futures::StreamExt as _;
 use parking_lot::{Mutex, RwLock};
 use rustc_hash::FxHashMap;
@@ -325,7 +325,6 @@ impl Runner {
       } else {
         Isolation::Process
       },
-      tunnels: true,
       plain_scripts: true,
     }
   }
@@ -1174,7 +1173,7 @@ async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &Cancell
       () = stop.cancelled() => tracing::info!(job = %job.id, "session stopped"),
     },
     Task::Suite(task) => run_unit(runner, &ctx, plane, job, task, stop).await,
-    Task::Check { .. } | Task::Explore { .. } => run_check(runner, &ctx, plane, job, stop).await,
+    Task::Check { .. } | Task::Explore { .. } => run_check(runner, &ctx, plane, job, egress.as_ref(), stop).await,
   }
   if let Some(container) = sandbox {
     container.destroy().await;
@@ -1302,7 +1301,36 @@ async fn keep_screenshots(
   }
 }
 
-async fn run_check(runner: &Runner, ctx: &exec::Context, plane: &ControlPlane, job: &Job, stop: &CancellationToken) {
+/// A failed run through a tunnel that had no agent for a connection it
+/// tried says the agent was gone, not that the target was down: it is
+/// reported not judged, naming the tunnel. A run that failed otherwise, or
+/// the platform already spoiled, stays as it was.
+fn tunnel_verdict(job: &Job, egress: Option<&egress::Egress>, outcome: &mut exec::Outcome) {
+  let Some(tunnel) = &job.tunnel else {
+    return;
+  };
+  if !outcome.status.is_failure()
+    || outcome.cause == Some(ErrorCause::Platform)
+    || !egress.is_some_and(egress::Egress::missed_agent)
+  {
+    return;
+  }
+  outcome.status = RunStatus::Error;
+  outcome.cause = Some(ErrorCause::TunnelOffline);
+  outcome.error = Some(match outcome.error.take() {
+    Some(error) => format!("the tunnel {} had no agent connected, so: {error}", tunnel.name),
+    None => format!("the tunnel {} had no agent connected", tunnel.name),
+  });
+}
+
+async fn run_check(
+  runner: &Runner,
+  ctx: &exec::Context,
+  plane: &ControlPlane,
+  job: &Job,
+  egress: Option<&egress::Egress>,
+  stop: &CancellationToken,
+) {
   let browser = match browser_of(&job.task) {
     Some(name) => {
       let (probe_ctx, dir) = probe_place(runner, ctx, job.id);
@@ -1364,14 +1392,18 @@ async fn run_check(runner: &Runner, ctx: &exec::Context, plane: &ControlPlane, j
   if let Some(poster) = poster {
     poster.abort();
   }
-  let Some(outcome) = outcome.filter(|_| !stop.is_cancelled()) else {
+  let Some(mut outcome) = outcome.filter(|_| !stop.is_cancelled()) else {
     tracing::info!(job = %job.id, "stopped");
     return;
   };
+  tunnel_verdict(job, egress, &mut outcome);
   let trace = job.trace.clone().filter(|_| carried_trace(&job.task, &outcome));
   let (uploaded, missing) = upload_all(plane, job.id, &outcome.files).await;
-  // A run the platform spoiled says nothing about its tests either.
-  let mut results = outcome.results.filter(|_| outcome.cause != Some(ErrorCause::Platform));
+  // A run the platform or a missing agent spoiled says nothing about its
+  // tests either.
+  let mut results = outcome
+    .results
+    .filter(|_| !outcome.cause.is_some_and(ErrorCause::is_unjudged));
   if let Some(results) = results.as_mut() {
     attach(results, &uploaded);
     keep_screenshots(plane, job, visual.as_ref(), results).await;

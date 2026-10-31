@@ -73,7 +73,7 @@ async fn claim(app: &TestApp, runner: &str, capabilities: &Value) -> Vec<Value> 
     )
     .await;
   assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
-  assert_eq!(claimed.body["protocol"], 3);
+  assert_eq!(claimed.body["protocol"], 4);
   assert!(claimed.body["jobs"].as_array().unwrap().is_empty(), "{}", claimed.body);
   claimed.body["offers"].as_array().cloned().unwrap_or_default()
 }

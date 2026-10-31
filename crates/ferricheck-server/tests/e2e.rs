@@ -3334,7 +3334,8 @@ async fn private_site(name: &'static str) -> (SocketAddr, Arc<std::sync::atomic:
   (address, visits)
 }
 
-/// A tunnel of the project reaching `allowlist`; returns its id and token.
+/// A tunnel of the project reaching `allowlist`; returns its id and first
+/// key.
 async fn new_tunnel(
   app: &TestApp,
   cookie: &str,
@@ -3353,7 +3354,7 @@ async fn new_tunnel(
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
   (
     created.body["tunnel"]["id"].as_str().unwrap().to_owned(),
-    created.body["token"].as_str().unwrap().to_owned(),
+    created.body["key"]["token"].as_str().unwrap().to_owned(),
   )
 }
 
@@ -3368,11 +3369,12 @@ async fn start_agent(
   let mut agent = ferricheck_runner::tunnel::start(
     ferricheck_runner::tunnel::TunnelConfig {
       url: format!("http://{plane}").parse().unwrap(),
-      token: token.to_owned(),
-      name: name.to_owned(),
+      key: token.to_owned(),
+      name: Some(name.to_owned()),
       connections: 2,
       allow,
       ca_file: None,
+      health_addr: None,
     },
     shutdown.clone(),
   )
@@ -3407,7 +3409,10 @@ async fn streams_until(
   let url = format!("/api/v1/orgs/{org}/projects/web/tunnels/{tunnel}/streams");
   let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
   loop {
-    let streams = app.get(&url, cookie).await.body.as_array().cloned().unwrap_or_default();
+    let streams = app.get(&url, cookie).await.body["items"]
+      .as_array()
+      .cloned()
+      .unwrap_or_default();
     if streams.iter().any(&found) {
       return streams;
     }
@@ -3561,12 +3566,268 @@ test('reaches the office', async ({{ page, request }}) => {{
       .get(&format!("/api/v1/orgs/{org}/projects/web/tunnels"), &cookie)
       .await;
     let listed = &tunnels.body[0];
-    assert_eq!(listed["connected"], true, "{listed}");
-    assert_eq!(listed["agents"][0]["connections"], 2);
+    assert_eq!(listed["status"], "online", "{listed}");
+    assert_eq!(listed["agentsOnline"], 1, "{listed}");
+    assert_eq!(listed["sockets"], 2, "{listed}");
 
     shutdown.cancel();
     runner.await.unwrap().unwrap();
     agent.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+/// The runs of a check, newest first, once there are more than `after`.
+async fn runs_after(app: &TestApp, org: &str, check: &str, cookie: &str, after: usize) -> Vec<Value> {
+  let url = format!("/api/v1/orgs/{org}/projects/web/checks/{check}/runs");
+  let runs = eventually("another run", || async {
+    app.get(&url, cookie).await.body["items"]
+      .as_array()
+      .filter(|items| items.len() > after)
+      .map(|items| Value::Array(items.clone()))
+  })
+  .await;
+  runs.as_array().cloned().unwrap_or_default()
+}
+
+/// A browser check through a tunnel whose agent stopped is not judged: the
+/// run reads `error` with cause `tunnel_offline` and names the tunnel, no
+/// incident opens, and the check passes again once an agent is back.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_check_through_a_tunnel_with_no_agent_is_not_judged(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let (site, visits) = private_site("the office").await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let entry = format!("127.0.0.1:{}", site.port());
+    let (tunnel, key) = new_tunnel(&app, &cookie, &org, &project, "office", std::slice::from_ref(&entry)).await;
+    let first_agent = CancellationToken::new();
+    let agent = start_agent(plane, "office", &key, vec![entry.clone()], &first_agent).await;
+    let shutdown = CancellationToken::new();
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{plane}").parse().unwrap(),
+        location_key: None,
+        token: Some(token),
+        name: None,
+        concurrency: 2,
+        browsers: 1,
+        ferridriver: ferridriver(),
+        work_dir: None,
+        allow_private_targets: false,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+        egress_proxy: true,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
+      },
+      shutdown.clone(),
+    ));
+    let script = format!(
+      "import {{ test, expect }} from '@ferridriver/test';
+test('reaches the office', async ({{ page }}) => {{
+  await page.goto('http://{site}/');
+  await expect(page.locator('#where')).toHaveText('served by the office', {{ timeout: 3000 }});
+}});
+"
+    );
+    let created = app
+      .post(
+        &format!("/api/v1/orgs/{org}/projects/web/checks"),
+        &cookie,
+        json!({ "name": "Office", "kind": "browser", "config": { "script": script },
+                "intervalSeconds": 3600, "locations": [location], "tunnelId": tunnel }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let check = created.body["id"].as_str().unwrap().to_owned();
+    let passed = latest_run(&app, &org, &check, &cookie).await;
+    assert_eq!(passed["status"], "passed", "{passed}");
+
+    first_agent.cancel();
+    agent.await.unwrap().unwrap();
+    let tunnel_url = format!("/api/v1/orgs/{org}/projects/web/tunnels/{tunnel}");
+    eventually("the tunnel offline", || async {
+      let got = app.get(&tunnel_url, &cookie).await.body;
+      (got["status"] == "offline").then_some(got)
+    })
+    .await;
+    let before = visits.load(Ordering::SeqCst);
+    let run_now = format!("/api/v1/orgs/{org}/projects/web/checks/{check}/run");
+    let queued = app.post(&run_now, &cookie, json!({})).await;
+    assert_eq!(queued.status, StatusCode::ACCEPTED, "{}", queued.body);
+    let runs = runs_after(&app, &org, &check, &cookie, 1).await;
+    let unjudged = &runs[0];
+    assert_eq!(unjudged["status"], "error", "{unjudged}");
+    assert_eq!(unjudged["errorCause"], "tunnel_offline", "{unjudged}");
+    assert!(
+      unjudged["error"]
+        .as_str()
+        .unwrap()
+        .contains("the tunnel office had no agent"),
+      "{unjudged}"
+    );
+    assert_eq!(visits.load(Ordering::SeqCst), before, "nothing reached the office");
+    let detail = app
+      .get(
+        &format!(
+          "/api/v1/orgs/{org}/projects/web/runs/{}",
+          unjudged["id"].as_str().unwrap()
+        ),
+        &cookie,
+      )
+      .await;
+    assert_eq!(detail.body["tunnel"]["name"], "office", "{}", detail.body);
+    assert_eq!(detail.body["tunnel"]["id"], tunnel.as_str());
+    let traffic = eventually("the run's traffic", || async {
+      let got = app
+        .get(
+          &format!(
+            "/api/v1/orgs/{org}/projects/web/runs/{}/traffic",
+            unjudged["id"].as_str().unwrap()
+          ),
+          &cookie,
+        )
+        .await
+        .body;
+      (got["totals"]["connections"].as_i64().unwrap_or(0) > 0).then_some(got)
+    })
+    .await;
+    assert!(
+      traffic["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|stream| stream["outcome"] == "no_agent" && stream["port"] == site.port()),
+      "the run's traffic shows the office had no agent: {traffic}"
+    );
+    let state = app
+      .get(&format!("/api/v1/orgs/{org}/projects/web/checks/{check}"), &cookie)
+      .await;
+    assert!(
+      state.body["openIncident"].is_null(),
+      "no incident against the site: {}",
+      state.body
+    );
+    let incidents = app
+      .get(
+        &format!("/api/v1/orgs/{org}/projects/web/incidents?status=open"),
+        &cookie,
+      )
+      .await;
+    assert_eq!(incidents.body["items"], json!([]), "{}", incidents.body);
+    let tunnel_now = app.get(&tunnel_url, &cookie).await.body;
+    assert_eq!(tunnel_now["attention"], true, "its check makes the outage matter");
+    assert!(tunnel_now["recent"]["noAgent"].as_i64().unwrap() > 0, "{tunnel_now}");
+
+    let second_agent = CancellationToken::new();
+    let agent = start_agent(plane, "office", &key, vec![entry], &second_agent).await;
+    let queued = app.post(&run_now, &cookie, json!({})).await;
+    assert_eq!(queued.status, StatusCode::ACCEPTED, "{}", queued.body);
+    let runs = runs_after(&app, &org, &check, &cookie, 2).await;
+    assert_eq!(runs[0]["status"], "passed", "back with its agent: {}", runs[0]);
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+    second_agent.cancel();
+    agent.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+/// Rotation without an outage, with real agents: a second key, an agent on
+/// it, the first agent stopped with its goodbye and its key revoked, and
+/// every connection opened meanwhile reaches its target.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_tunnel_rotates_its_key_without_a_failed_connection(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let echo = tcp_server(None).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let entries = vec![echo.to_string()];
+    let (tunnel, old_key) = new_tunnel(&app, &cookie, &org, &project, "office", &entries).await;
+    let tunnel_id: uuid::Uuid = tunnel.parse().unwrap();
+    let old_agent = CancellationToken::new();
+    let old = start_agent(plane, "office", &old_key, entries.clone(), &old_agent).await;
+
+    let stop = CancellationToken::new();
+    let opener = {
+      let state = app.state.clone();
+      let stop = stop.clone();
+      tokio::spawn(async move {
+        let (mut opened, mut failed) = (0usize, Vec::new());
+        while !stop.is_cancelled() {
+          match state
+            .tunnels
+            .open(&state, tunnel_id, &echo.ip().to_string(), echo.port(), None)
+            .await
+          {
+            Ok(halves) => {
+              opened += 1;
+              drop(halves);
+            },
+            Err(refusal) => failed.push(refusal.reason),
+          }
+          tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        (opened, failed)
+      })
+    };
+
+    let base = format!("/api/v1/orgs/{org}/projects/web/tunnels/{tunnel}");
+    let made = app
+      .post(&format!("{base}/keys"), &cookie, json!({ "name": "2026-q4" }))
+      .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let new_key = made.body["token"].as_str().unwrap().to_owned();
+    let new_agent = CancellationToken::new();
+    let new = start_agent(plane, "office", &new_key, entries, &new_agent).await;
+    eventually("both agents online", || async {
+      let got = app.get(&base, &cookie).await.body;
+      (got["agentsOnline"] == 2).then_some(got)
+    })
+    .await;
+    old_agent.cancel();
+    old.await.unwrap().unwrap();
+    let keys = app.get(&format!("{base}/keys"), &cookie).await.body;
+    let default = keys
+      .as_array()
+      .unwrap()
+      .iter()
+      .find(|key| key["name"] == "default")
+      .unwrap()
+      .clone();
+    assert_eq!(default["agents"], 0, "no agent uses the old key now: {default}");
+    let revoked = app
+      .request(
+        Method::DELETE,
+        &format!("{base}/keys/{}?disconnect=true", default["id"].as_str().unwrap()),
+        Some(&cookie),
+        None,
+      )
+      .await;
+    assert_eq!(revoked.status, StatusCode::NO_CONTENT, "{}", revoked.body);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    stop.cancel();
+    let (opened, failed) = opener.await.unwrap();
+    assert!(opened > 10, "connections kept opening: {opened}");
+    assert!(
+      failed.is_empty(),
+      "no connection failed during the rotation: {failed:?}"
+    );
+    let after = app.get(&base, &cookie).await.body;
+    assert_eq!(after["status"], "online", "{after}");
+    assert_eq!(after["keys"], 1);
+    new_agent.cancel();
+    new.await.unwrap().unwrap();
   })
   .await;
 }
@@ -3622,7 +3883,7 @@ async fn sessions_reach_private_hosts_through_their_tunnel(_: PgPoolOptions, con
 
     let created = open("cdp", None).await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
-    assert_eq!(created.body["tunnelId"], tunnel.as_str());
+    assert_eq!(created.body["tunnel"]["id"], tunnel.as_str());
     let id = created.body["id"].as_str().unwrap().to_owned();
     let cdp = on_replica(created.body["connect"]["url"].as_str().unwrap(), plane);
     assert_eq!(settled(&app, &org, &id, &cookie).await["status"], "active");

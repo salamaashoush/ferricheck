@@ -13,8 +13,8 @@ use ferricheck_core::capture::{CaptureDirective, CaptureMode, CaptureState, Keep
 use ferricheck_core::protocol::{
   Artifact, ArtifactUpload, BrowserBuild, Capabilities, CheckSpec, ClaimRequest, ClaimResponse, EnvVar,
   HeartbeatRequest, HeartbeatResponse, Job, LiveStep, MAX_LABELS, MAX_LIVE_STEPS, Offer, PROTOCOL_VERSION,
-  RegisterRequest, RegisterResponse, Requirements, ResourceSlots, RunReport, Session, Slot, Task, UploadTarget,
-  valid_label,
+  RegisterRequest, RegisterResponse, Requirements, ResourceSlots, RunReport, Session, Slot, TUNNEL_PROTOCOL, Task,
+  UploadTarget, valid_label,
 };
 use ferricheck_core::session::SessionEnd;
 use ferricheck_core::tunnel::JobTunnel;
@@ -515,7 +515,6 @@ fn first_protocol_capabilities(capacity: u32) -> Capabilities {
     },
     labels: Vec::new(),
     isolation: Isolation::Process,
-    tunnels: false,
     plain_scripts: false,
   }
 }
@@ -1104,7 +1103,7 @@ struct Claimed {
   location_tls: serde_json::Value,
   tunnel_id: Option<Uuid>,
   tunnel_name: Option<String>,
-  runner_tunnels: bool,
+  runner_protocol: i16,
   runner_plain_scripts: bool,
 }
 
@@ -1126,8 +1125,7 @@ async fn build_all(state: &AppState, ids: &[Uuid]) -> ApiResult<Vec<Job>> {
               coalesce(ob.trace_propagation, true) AS "trace_propagation!", ob.trace_state AS "trace_state?",
               o.trace_capture, o.video_capture, j.browser_session_id, j.suite_unit_id, l.tls AS location_tls,
               j.tunnel_id, t.name AS "tunnel_name?",
-              coalesce((SELECT (r.capabilities->>'tunnels')::boolean FROM runners r WHERE r.id = j.runner_id), false)
-                AS "runner_tunnels!",
+              coalesce((SELECT r.protocol FROM runners r WHERE r.id = j.runner_id), 1::smallint) AS "runner_protocol!",
               coalesce((SELECT (r.capabilities->>'plainScripts')::boolean FROM runners r WHERE r.id = j.runner_id),
                        false) AS "runner_plain_scripts!"
        FROM jobs j JOIN organizations o ON o.id = j.org_id JOIN locations l ON l.id = j.location_id
@@ -1332,9 +1330,11 @@ fn tunnel_for(row: &Claimed) -> anyhow::Result<Option<JobTunnel>> {
     .tunnel_name
     .clone()
     .ok_or_else(|| anyhow::anyhow!("the tunnel it names was deleted or closed"))?;
-  if !row.runner_tunnels {
+  if u32::try_from(row.runner_protocol).unwrap_or(0) < TUNNEL_PROTOCOL {
     anyhow::bail!(
-      "it goes through the tunnel {name}, and the runner that took it is too old to use tunnels; upgrade it"
+      "it goes through the tunnel {name}, and the runner that took it speaks runner protocol {}, older than the {TUNNEL_PROTOCOL} a job through a tunnel needs. {}",
+      row.runner_protocol,
+      crate::engine::locations::UPGRADE
     );
   }
   Ok(Some(JobTunnel { id, name }))

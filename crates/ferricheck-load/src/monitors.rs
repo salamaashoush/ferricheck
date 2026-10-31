@@ -62,7 +62,7 @@ async fn lag(pool: &sqlx::PgPool, org: &str, from: Duration, to: Duration, now: 
   Ok(json!({
     "runs": rows.len(),
     "lateness": summary(&late),
-    "notRun": rows.iter().filter(|row| row.error_cause.as_deref() == Some("platform")).count(),
+    "notRun": rows.iter().filter(|row| matches!(row.error_cause.as_deref(), Some("platform" | "tunnel_offline"))).count(),
     "failed": rows.iter().filter(|row| row.status == "failed").count(),
   }))
 }

@@ -106,6 +106,8 @@ pub struct TunnelSocket {
   plane: ControlPlane,
   job: Uuid,
   live: tokio::sync::Mutex<Option<(Arc<Streams>, CancellationToken)>>,
+  /// Connections the tunnel had no agent for.
+  no_agent: std::sync::atomic::AtomicU32,
 }
 
 impl TunnelSocket {
@@ -115,7 +117,15 @@ impl TunnelSocket {
       plane,
       job,
       live: tokio::sync::Mutex::new(None),
+      no_agent: std::sync::atomic::AtomicU32::new(0),
     })
+  }
+
+  /// Whether a connection the job tried found no agent of its tunnel, so a
+  /// failure says the agent was gone rather than that the target was down.
+  #[must_use]
+  pub fn missed_agent(&self) -> bool {
+    self.no_agent.load(std::sync::atomic::Ordering::Relaxed) > 0
   }
 
   async fn streams(&self) -> anyhow::Result<Arc<Streams>> {
@@ -153,13 +163,17 @@ impl TunnelSocket {
   }
 
   async fn connect(&self, host: &str, port: u16) -> Result<Halves, Refusal> {
-    let streams = self.streams().await.map_err(|error| {
-      Refusal::new(
+    let opened = match self.streams().await {
+      Ok(streams) => connect(&streams, host, port, (None, None), TUNNEL_PATIENCE).await,
+      Err(error) => Err(Refusal::new(
         Opened::NoAgent,
         format!("the job's tunnel socket could not be opened: {error:#}"),
-      )
-    })?;
-    connect(&streams, host, port, (None, None), TUNNEL_PATIENCE).await
+      )),
+    };
+    if opened.as_ref().is_err_and(|refusal| refusal.opened == Opened::NoAgent) {
+      self.no_agent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    opened
   }
 }
 
@@ -305,10 +319,15 @@ fn same(given: &str, expected: &str) -> bool {
 pub struct Egress {
   settings: Settings,
   stop: CancellationToken,
+  tunnel: Option<Arc<TunnelSocket>>,
 }
 
 impl Egress {
   pub async fn start(upstream: Upstream) -> std::io::Result<Self> {
+    let tunnel = match &upstream {
+      Upstream::Tunnel(socket) => Some(socket.clone()),
+      Upstream::Direct(_) => None,
+    };
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let settings = Settings {
       address: listener.local_addr()?,
@@ -327,12 +346,19 @@ impl Egress {
     });
     let stop = CancellationToken::new();
     tokio::spawn(accept(listener, shared, stop.clone()));
-    Ok(Self { settings, stop })
+    Ok(Self { settings, stop, tunnel })
   }
 
   #[must_use]
   pub fn settings(&self) -> &Settings {
     &self.settings
+  }
+
+  /// Whether the job goes through a tunnel that had no agent for a
+  /// connection it tried.
+  #[must_use]
+  pub fn missed_agent(&self) -> bool {
+    self.tunnel.as_ref().is_some_and(|tunnel| tunnel.missed_agent())
   }
 }
 

@@ -166,9 +166,21 @@ text_enum!(
   /// no tests, one that does not compile) counts against it like a failure;
   /// the platform (a runner lost, a job that could not be prepared,
   /// ferridriver unable to start) says nothing about the target, so it is
-  /// retried elsewhere and kept out of incidents and uptime.
-  ErrorCause { Check = "check", Platform = "platform" }
+  /// retried elsewhere and kept out of incidents and uptime. A tunnel
+  /// with no agent for a connection the run tried (`tunnel_offline`) is
+  /// not judged either, and not retried elsewhere, since every location
+  /// goes through the same tunnel.
+  ErrorCause { Check = "check", Platform = "platform", TunnelOffline = "tunnel_offline" }
 );
+
+impl ErrorCause {
+  /// The run says nothing about the target, so it is shown and never
+  /// judged.
+  #[must_use]
+  pub const fn is_unjudged(self) -> bool {
+    !matches!(self, Self::Check)
+  }
+}
 
 text_enum!(Trigger { Schedule = "schedule", Manual = "manual", Api = "api", Retry = "retry", Draft = "draft" });
 
