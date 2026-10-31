@@ -98,8 +98,8 @@ export function SuitesPanel({
             onChange={(status) => set({ status })}
             items={[
               { value: "all", label: "All" },
-              { value: "failed", label: "Failing", tone: "bad" },
-              { value: "passed", label: "Passing", tone: "ok" },
+              { value: "failed", label: "Failed", tone: "bad" },
+              { value: "passed", label: "Passed", tone: "ok" },
               { value: "none", label: "No runs", tone: "neutral" },
             ]}
           />

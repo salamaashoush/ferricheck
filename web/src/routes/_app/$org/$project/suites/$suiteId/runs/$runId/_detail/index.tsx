@@ -57,19 +57,6 @@ function TestsTab() {
   const columns: Column<SuiteTest>[] = [
     { id: "outcome", header: "Outcome", width: "w-28", cell: (test) => <StatusBadge status={test.outcome} /> },
     {
-      id: "baseline",
-      header: "On the default branch",
-      width: "w-44",
-      hideBelow: "md",
-      cell: (test) =>
-        test.outcome === "failed" &&
-        test.onBaseline && (
-          <span className={test.onBaseline === "failed" ? "text-muted-foreground" : TEXT.bad}>
-            {test.onBaseline === "failed" ? "Failing there too" : "New failure"}
-          </span>
-        ),
-    },
-    {
       id: "test",
       header: "Test",
       grow: true,
@@ -89,10 +76,19 @@ function TestsTab() {
       id: "detail",
       header: "Failure or file",
       hideBelow: "lg",
-      width: "w-96 max-w-96",
+      // Beside the run's rail the main column is narrow at 1280: the test's
+      // name keeps the room it needs to read.
+      width: "w-56 max-w-56 2xl:w-96 2xl:max-w-96",
       cell: (test) =>
         test.error && test.outcome !== "passed" && test.outcome !== "flaky" ? (
-          <Truncate className={TEXT.bad}>{test.error.split("\n")[0]}</Truncate>
+          <Truncate className={TEXT.bad}>
+            {test.outcome === "failed" && test.onBaseline && (
+              <span className={test.onBaseline === "failed" ? "text-muted-foreground" : "font-medium"}>
+                {test.onBaseline === "failed" ? "Fails on the default branch too · " : "New failure · "}
+              </span>
+            )}
+            {test.error.split("\n")[0]}
+          </Truncate>
         ) : (
           <Truncate className="font-mono type-meta text-muted-foreground">
             {test.line ? `${test.file}:${test.line}` : test.file}
@@ -103,7 +99,7 @@ function TestsTab() {
       id: "attempts",
       header: "Attempts",
       align: "end",
-      hideBelow: "sm",
+      hideBelow: "2xl",
       cell: (test) => (test.attempts.length > 1 ? count(test.attempts.length) : null),
     },
     { id: "duration", header: "Duration", align: "end", cell: (test) => ms(test.durationMs) },

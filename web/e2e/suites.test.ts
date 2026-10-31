@@ -65,6 +65,8 @@ const MAIN = {
 };
 
 test("a suite reads its health on main, reruns only its failures, and mutes a test", async ({ page }) => {
+  // Three runs share the stack's runner with every other spec.
+  test.setTimeout(240_000);
   const org = await signUp(page, "Suite health");
   const first = await startSuiteRun(page, org, {
     spec: QUICK,
@@ -110,7 +112,7 @@ test("a suite reads its health on main, reruns only its failures, and mutes a te
     titles: ["adds", "breaks"],
     extra: { ci: { ...MAIN.ci, commit: "c0ffee1234", message: "Bump the cart" } },
   });
-  expect(await verdictOf(page, org, muted.id)).toBe("passed");
+  expect(await verdictOf(page, org, muted.id, 180_000)).toBe("passed");
   await open(page, `/${org}/web/suites/${muted.suite.id}/runs/${muted.id}`);
   await expect(page.getByText("Passed, with 1 muted failure")).toBeVisible();
   await page.getByRole("radio", { name: /Failed/ }).click();

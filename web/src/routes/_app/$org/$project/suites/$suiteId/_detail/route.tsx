@@ -85,9 +85,11 @@ function SuiteDetail() {
         title={suite.name}
         badge={<StatusBadge status={status} label={suiteStatusLabel(status)} />}
         meta={[
-          <span key="source" className="font-mono type-meta">
-            {suite.source}
-          </span>,
+          suite.name !== suite.source && (
+            <span key="source" className="font-mono type-meta">
+              {suite.source}
+            </span>
+          ),
           suite.defaultBranch && <span key="branch">Default branch {suite.defaultBranch}</span>,
           suite.lastRunAt && (
             <span key="last">
