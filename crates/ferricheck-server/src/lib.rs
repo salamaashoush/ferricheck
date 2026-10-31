@@ -18,6 +18,8 @@ pub mod issuer;
 pub mod limiter;
 pub mod mail;
 pub mod mcp;
+#[cfg(test)]
+mod migration_policy;
 pub mod notify;
 pub mod oauth_client;
 pub mod oidc;

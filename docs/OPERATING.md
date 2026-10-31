@@ -213,6 +213,186 @@ Kubernetes form of the Docker sandbox:
 - The image is the kubelet's to pull; the first job on a node waits for it,
   so pin it by digest and pre-pull it on runner nodes.
 
+## Backup and restore
+
+Three things hold ferricheck's state, and a restore needs all three to
+agree:
+
+- **Postgres**: every organization, check, run, incident and sealed secret.
+- **The artifact store** (`FERRICHECK_STORAGE`): traces, videos,
+  screenshots, suite files and visual baselines. Runs and their verdicts
+  live in Postgres; an artifact lost leaves its run without the file.
+- **The operator keys** (`FERRICHECK_SECRET_KEY`, and
+  `FERRICHECK_SECRET_KEYS_PREVIOUS` during a rotation). Every organization's
+  data key is wrapped under one, so a database restored without the key
+  that wrapped it holds secrets nothing can open.
+
+### Postgres
+
+Run Postgres with continuous WAL archiving and take a base backup daily, so
+it can be restored to any moment (point-in-time recovery). A managed
+database (RDS, Cloud SQL, Azure) does this when its backups are on; on
+your own servers use pgBackRest or WAL-G, or `archive_command` as below.
+Add a nightly logical dump on top: it restores into any Postgres 18, and is
+what you hand to a fresh cluster.
+
+Point-in-time recovery, as drilled on a scratch server (Postgres 18,
+`wal_level=replica`, `archive_mode=on`,
+`archive_command='test ! -f /archive/%f && cp %p /archive/%f'`,
+`archive_timeout=5`). A base backup was taken, a check was created, the
+target time noted, and the check deleted through the API:
+
+```bash
+pg_basebackup -U ferricheck -D /var/lib/postgresql/base --checkpoint=fast --wal-method=none
+# stop the server, then on the base backup:
+touch /var/lib/postgresql/base/recovery.signal
+postgres -D /var/lib/postgresql/base \
+  -c "restore_command=cp /archive/%f %p" \
+  -c "recovery_target_time=2026-10-31 21:38:05+00" \
+  -c recovery_target_action=promote
+```
+
+Postgres logged `starting point-in-time recovery to 2026-10-31 21:38:05+00`,
+`recovery stopping before commit of transaction 919` (the delete) and
+`selected new timeline ID: 2`, and the control plane started on it listed
+the deleted check again.
+
+A logical dump and restore, as drilled into a new database:
+
+```bash
+pg_dump -U ferricheck --format=custom --file=ferricheck.dump ferricheck
+createdb -U ferricheck ferricheck_restored
+pg_restore -U ferricheck --no-owner --exit-on-error --dbname=ferricheck_restored ferricheck.dump
+```
+
+The drill's database held an organization, a secret variable (an API key)
+and an HTTP check that sends it. A control plane started on the restored
+database with the same `FERRICHECK_SECRET_KEY` answered `/readyz` ready and
+the check passed, so the secret was opened; started with another key it
+answered `503` ("a data key is wrapped under an operator key this replica
+lacks"). Restore into a new database rather than over the old one, point
+`DATABASE_URL` at it, and start the control plane: it applies any
+migrations the dump predates.
+
+Keep backups in another account or region than the database, encrypted,
+for at least as long as `FERRICHECK_RETENTION_DAYS`. Practise the restore
+each quarter; a backup never restored is a hope.
+
+### The artifact store
+
+On S3 or a compatible store, turn on bucket versioning with a lifecycle rule
+expiring noncurrent versions after 30 days, and replicate the bucket to a
+second region for a disaster. With `file://` storage, back up the directory
+with the database's schedule. ferricheck deletes artifacts as runs age out,
+so a restored database pointing at an older bucket only lacks files for
+runs newer than the bucket's copy; their runs say the file is missing.
+
+### The operator keys
+
+Keep `FERRICHECK_SECRET_KEY` and any previous keys in a secret manager
+(Vault, AWS Secrets Manager, a sealed Kubernetes Secret) apart from the
+database backups, and record which backup each key opens: a backup taken
+before a rotation needs the key that was active then. `ferricheck keys
+status` lists the operator keys data keys are wrapped under, by their
+8-byte id. The Helm chart keeps a Secret it made when the release is
+uninstalled; one of your own (`secrets.existingSecret`) is never touched.
+
+## Disaster recovery
+
+What each failure loses, and what brings it back:
+
+- **A control plane replica**: nothing. The others take its background
+  work at once (it is all claimed with `FOR UPDATE SKIP LOCKED`), runners
+  and tunnel agents reconnect through the balancer, and a browser session
+  it relayed reconnects through another replica.
+- **Every replica**: no checks run and no alerts go out while they are down;
+  scheduled runs that fall due meanwhile are recorded as not run (not
+  judged). Nothing stored is lost.
+- **A runner or a pool's runners**: its jobs' leases lapse after 90 seconds
+  and the work goes to another runner, at most three times. A location
+  without runners alerts its organization.
+- **The artifact store**: runs keep running and are judged; their files
+  are not kept until the store is back.
+- **Postgres**: everything since the last recoverable point. With WAL
+  archiving that is seconds; with nightly dumps alone, a day.
+- **The operator key**: every secret. Variables, channel credentials, store
+  credentials and TOTP secrets must be entered again; nothing else is lost.
+
+Bring things back in this order:
+
+1. Postgres, restored to the latest point (above), with the operator keys
+   that opened it.
+2. The artifact store, or an empty bucket in its place.
+3. The migration (`ferricheck migrate`, the Helm hook or the compose
+   `migrate` service), then the control plane replicas. Wait for `/readyz`.
+4. The web app and the proxy in front of it.
+5. Runners and tunnel agents. They register again with their keys; scale
+   public pools back to their warm floor first.
+6. Check that every location has runners again and the queue drains.
+
+## Upgrading the control plane
+
+Upgrade the control plane before runners, one replica at a time. The
+migration runs first: the Helm chart's pre-upgrade Job, the compose
+`migrate` service, or `ferricheck migrate`. While the rollout lasts, the
+replicas of the release before run on the new schema. So every migration
+follows **expand, then contract**:
+
+- A migration may add tables, columns that are nullable or have a default,
+  indexes (`CREATE INDEX CONCURRENTLY` on a large table), constraints the
+  previous release's writes already satisfy, and functions and triggers
+  that leave its reads and writes working.
+- Removing or reshaping anything the previous release reads or writes
+  (dropping or renaming a table or column, changing a column's type, making
+  one required) waits for the next release, once no running code uses it.
+  Such a migration starts with a `-- contract:` comment saying which
+  release stopped using what it removes.
+- Moving data happens in the release that reads both shapes, in batches
+  small enough to hold no long lock.
+
+`migration_policy` in `ferricheck-server` (part of `just test`) fails when a
+migration contracts without that comment. The migrations written before
+the first release that contract (0020, 0023, 0026, 0036, 0038, 0039, 0042,
+0043, 0044, 0049, 0050, 0080, 0083, 0085 to 0089, 0092 to 0095 and 0097)
+are listed as such: every install starts from an empty schema, so none of
+them ever runs beside an older release's replicas. Every other migration in
+the tree only expands.
+
+Each replica also applies pending migrations when it starts, under the
+migrator's lock, so a replica started before the migration finished waits
+for it rather than running on half a schema.
+
+## Operator key rotation
+
+The operator key wraps each organization's data key, the web push signing
+key and TOTP secrets; values are sealed under the data keys, so rotating
+the operator key rewraps a few rows per organization and touches no
+value. As drilled on a scratch database:
+
+1. Make a key: `openssl rand -base64 32`. Store it beside the current one.
+2. **First deploy**: add the new key to `FERRICHECK_SECRET_KEYS_PREVIOUS` on
+   every replica and on the migration (the Helm Secret's
+   `secret-keys-previous`, or `.env` in the compose directory). Every
+   replica can now open what the new key will wrap. Wait for the rollout to
+   finish.
+3. **Second deploy**: make the new key `FERRICHECK_SECRET_KEY` and the old
+   one `FERRICHECK_SECRET_KEYS_PREVIOUS`. Each replica rewraps data keys,
+   TOTP secrets and push keys under the new key every 15 seconds; in the
+   drill one rewrap pass did it.
+4. Run `ferricheck keys status` with the new key (it reads `DATABASE_URL`,
+   `FERRICHECK_SECRET_KEY` and `FERRICHECK_SECRET_KEYS_PREVIOUS`). When it
+   says "Nothing is under an earlier operator key", remove the old key from
+   `FERRICHECK_SECRET_KEYS_PREVIOUS` in a third deploy.
+5. Keep the old key with the backups taken before step 3.
+
+A replica missing a key that still wraps a data key fails `/readyz`, so a
+deploy that forgets one stops at its first pod instead of failing runs.
+
+An organization's own data key is rotated by its admins (Settings, Data,
+Encryption, or `POST /api/v1/orgs/{org}/encryption/rotate`): new values are
+sealed under the new key at once, and the old key's values move in the
+background before it is deleted.
+
 ## Private locations inside a company network
 
 A private location is a set of runners you run; they only call out to the
@@ -821,19 +1001,8 @@ them after the run's job is deleted.
   unless `FERRICHECK_ALLOW_PRIVATE_EGRESS` is set for a self-hosted install
   that alerts internal services.
 - `/metrics` is unauthenticated; expose it only to your scraper.
-- Rotate `FERRICHECK_SECRET_KEY` in two deploys. First add the new key to
-  `FERRICHECK_SECRET_KEYS_PREVIOUS` on every replica (and `ferricheck
-  migrate`), so all of them can open what it will wrap. Then make it
-  `FERRICHECK_SECRET_KEY` and move the old one to
-  `FERRICHECK_SECRET_KEYS_PREVIOUS`. Within a minute the replicas have
-  rewrapped every organization's data key; `ferricheck keys status` says
-  when nothing is left under the old key, which can then leave the
-  configuration. A replica started without a key that still wraps a data
-  key fails `/readyz` rather than failing runs.
-- An organization's own key is rotated by its admins on Settings, Data,
-  Encryption (or `POST /api/v1/orgs/{org}/encryption/rotate`): a new key
-  seals from that moment and the old one's values move over in the
-  background.
+- Rotate `FERRICHECK_SECRET_KEY` in two deploys, as Operator key rotation
+  describes; an organization's own data key is rotated by its admins.
 
 ## API rate limits
 
