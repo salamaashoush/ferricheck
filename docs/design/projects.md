@@ -3,10 +3,10 @@
 How ferricheck models projects, who reaches each one and with what role,
 and what each screen shows of it. `DESIGN.md` holds the components;
 `ARCHITECTURE.md` (Tenancy and auth) holds how a request is checked. This
-document is the product design the two serve. It is built in five phases;
-the first four (the access model, the project in the path, projects as the
-navigation, and the project's lifecycle) are built, and the fifth is
-described as it is meant to be.
+document is the product design the two serve, built in five phases: the
+access model, the project in the path, projects as the navigation, the
+project's lifecycle, and what a project inherits from the organization
+with the aggregates across projects.
 
 ## What a project is
 
@@ -122,7 +122,7 @@ every project role over every project route the API documents.
 | `visual.review` | member | `visual:approve` |
 | `values.edit` | admin | `secrets:write` |
 | `tunnels.edit` | admin | `tunnels:write` |
-| `alerts.edit` (the project's maintenance windows) | admin | `alerting:write` |
+| `alerts.edit` (the project's alert routes and maintenance windows) | admin | `alerting:write` |
 | `project.edit` | admin | `admin` |
 | `project.archive` (and bringing it back) | admin | `admin` |
 | `access.edit` | admin | `admin` |
@@ -137,15 +137,15 @@ every project role over every project route the API documents.
 | `members.manage`, `keys.manage`, `sso.manage`, `locations.manage`, `audit.read` | admin | `admin` |
 | `values.edit` (organization values) | admin | `secrets:write` |
 | `channels.edit`, `status_pages.edit` | admin | `alerting:write`, `status_pages:write` |
-| `alerts.edit` (routes, escalation, organization-wide maintenance) | member | `alerting:write` |
+| `alerts.edit` (organization-wide routes and maintenance, escalation) | admin | `alerting:write` |
 | `notices.post` | member | `status_pages:write` |
 
 An incident no check raised is opened in a project, with
 `incidents.respond` there, like every other incident. What belongs to the
-organization and no project (a status page, an organization-wide
-maintenance window) reaches everyone but guests. Guests still read the
-organization-wide settings project work refers to (locations, members,
-channel names) and change none of them.
+organization and no project (a status page) reaches everyone but guests.
+Guests still read the organization-wide settings project work refers to
+(locations, members, channel names, and the organization's routes and
+windows their projects inherit) and change none of them.
 
 ## Screens
 
@@ -164,9 +164,11 @@ own that takes over the sidebar (DESIGN.md, Settings swap):
 - **Variables and secrets**: the project's values, then the organization's
   shared values read-only, "Overridden here" on a name the project sets.
 - **Browser files**, **Tunnels** and **CI** (trust policies).
-- **Routes**: the alert routes for the project or one of its checks, then
-  the organization's routes for every project, read-only and linked to
-  organization settings.
+- **Routes**: the project's alert routes (every check, its checks with a
+  tag, or one check), changed by its admins, then "From Acme": the
+  organization's routes, which cover every project, read-only and linked to
+  organization settings. A route a deploy file declares says "Managed by
+  deploy".
 
 Nothing about one project lives in organization settings. Access reads:
 
@@ -269,6 +271,49 @@ reaches those projects and nothing else.
 Create an API key takes an organization role (admin, member, viewer,
 guest), optional project memberships, and either every scope those hold or
 only some.
+
+### What a project inherits, and the aggregates
+
+```
+Storefront / Settings / Routes
+Routes
++--------------------------------------------------------------------+
+| Storefront's routes                                  [+ Add route] |
+| Sends to                         For                  When         |
+| Storefront team                  Tagged checkout      Opened, ...  |
+| Escalation: Primary  [Managed by deploy]  Every check  Opened ...  |
++--------------------------------------------------------------------+
++--------------------------------------------------------------------+
+| From Acme                                                          |
+| Operations                       Every project's checks  Opened    |
+|--------------------------------------------------------------------|
+| Read-only here. Change them in organization settings.              |
++--------------------------------------------------------------------+
+```
+
+- **Routes and maintenance windows** belong to a project or to the
+  organization. A project's cover its checks: every one, those carrying a
+  tag, or (a route) one check or (a window) the checks it names. The
+  organization's cover every project's checks, or those carrying a tag in
+  any project; naming one check is its project's business. A project's
+  Routes page and its Maintenance page list its own, then the
+  organization's under "From Acme", read-only, linked to where they
+  change. The alerting engine pages an incident's project's routes and the
+  organization's; a run is in maintenance under its project's windows or
+  the organization's.
+- **The incidents inbox** (`/$org/incidents`) lists the incidents of every
+  project the person reaches, with a Project facet; each row opens the
+  incident in its project. Open incident there asks which project (those
+  where the person holds `incidents.respond`), since an incident is always
+  a project's.
+- **Reports** have a Project facet, and a project's overview links to its
+  own report ("SLA report").
+- **The audit log**: every entry about a project names it. The
+  organization's log has a Project column and facet; a project's Audit log
+  is the same log filtered to it.
+- **The deploy file** declares the project's routes (`[[alerts.route]]`)
+  and windows (`[[maintenance]]`) beside its checks, each with a key, and
+  `export` writes them back.
 
 ### The project in the URL
 
@@ -407,7 +452,21 @@ other paths to them and no `projectId` in a body or query string.
   `keyId` and a `role` sets a membership; `DELETE .../members/{member}`
   removes one. `POST .../api-keys` makes a guest key for the project alone.
 - A project's maintenance list holds its own windows and then the
-  organization's, which cover it too; it changes only its own.
+  organization's, which cover it too; it changes only its own. Its alert
+  routes are the same: `GET|POST .../projects/{project}/alert-routes` and
+  `GET|PUT|DELETE .../alert-routes/{id}` (`alerts.edit` in the project),
+  listing its own and then the organization's (`projectId` null). The
+  organization's routes and windows are at `/orgs/{org}/alert-routes` and
+  `/orgs/{org}/maintenance`, for the organization's admins. A route names a
+  channel or an escalation policy of the organization, `checkId` only in a
+  project and never beside `tags`; a window names `checkIds` only in a
+  project. Each carries `key`, set on one a deploy file declares. Another
+  project's id under this one, and the organization's under a project, is
+  404; a delete of nothing is 404 too.
+- `GET /incidents`, `GET /reports/sla` (and `.csv`) and `GET /audit` (and
+  its export) take `project`, repeated for more than one, each a slug or id
+  the caller reaches (404 otherwise); without it they cover every project
+  the caller reaches.
 - `GET /orgs/{org}` carries the caller's `role`, `can` and the
   organization's `membersCreateProjects`. Members, invitations and keys
   carry `projects`, each a `projectId` and a `role`.
@@ -415,7 +474,8 @@ other paths to them and no `projectId` in a body or query string.
   event, and the stream shows a subscriber only those of projects it
   reaches. `project.updated` on every project write (visual settings
   included), `access.updated` on a membership, default access or member
-  role change.
+  role change, `alerting.updated` on a route or window write (an
+  organization's reaching every subscriber).
 - Unchanged: the runner protocol (`/runner/v1/*`), the tunnel socket,
   heartbeat pings, public status pages and the CI token exchange.
 
@@ -438,7 +498,43 @@ other paths to them and no `projectId` in a body or query string.
 - Every MCP tool about a project's objects takes `project`, a slug, and
   nothing else to name it. `list_projects` answers each project's role and
   counts; `get_project` answers one; `move_checks` takes `dry_run` and
-  answers the move's plan.
+  answers the move's plan. `list_alert_routes`, `create_alert_route`,
+  `update_alert_route`, `delete_alert_route` and the same four for
+  maintenance windows work on a project's (the lists include the
+  organization's, inherited); a route names its channel or policy by name
+  or id. `list_org_incidents` reads the inbox, optionally for some
+  projects. A tool whose request named a project by a slug it had before
+  ends its answer with the control plane's warning.
+- `ferricheck routes list|add|remove` and `ferricheck maintenance
+  list|add|remove` work on a project's, listing the organization's beside
+  them; `ferricheck incidents list` reads the inbox, `--project` repeated
+  for a facet.
+- **The deploy file** holds the project's routes and windows:
+
+  ```toml
+  [[alerts.route]]
+  key = "on-call"
+  policy = "Primary on call"
+  tags = ["checkout"]
+  remindMinutes = 30
+
+  [[maintenance]]
+  key = "weekly-deploy"
+  name = "Weekly deploy"
+  startsAt = 2026-11-03T22:00:00Z
+  endsAt = 2026-11-03T22:30:00Z
+  recurrence = "weekly"
+  timezone = "Europe/Berlin"
+  ```
+
+  A deploy creates or updates the project's route or window of each key
+  and, unless `--no-prune`, removes its keyed ones the file leaves out;
+  routes and windows made in the web app have no key and stay. Channels
+  and policies are named as the organization names them (a name two share
+  is refused). Changing any needs `alerts.edit`, a project admin. The
+  answer adds `routes` and `maintenance`, each `created`, `updated`,
+  `unchanged`, `deleted` by key. `export` writes the project's keyed ones
+  and gives a key to each made in the web app that a file can declare.
 
 ## Schema
 
@@ -473,6 +569,21 @@ other paths to them and no `projectId` in a body or query string.
   `alerting.rs` `windows_and_incidents_migrate_into_projects` proves the
   windows and incidents move as described.
 
+- Migration 0042 gives routes and windows their owner: `alert_routes`
+  scope is `project_id` (none for the organization's) with `check_id`
+  only beside a project and never with tags, and foreign keys `(org_id,
+  project_id)` to projects and `(project_id, check_id)` to checks;
+  `maintenance_window_checks.project_id`, with foreign keys to the window
+  in that project and the check in it, so an organization window names no
+  check and a check moving to another project must leave this one's
+  windows and routes first; `key` on both, unique in a project and only on
+  a project's; `alert_routes.created_at`. An organization route for one
+  check became that check's project's; an organization window naming
+  checks split into a window per project it named (the organization's
+  keeping its tags, or going when it had none). Audit entries naming a
+  project only in their data got their `project_id`. `alerting.rs`
+  `windows_and_routes_naming_checks_move_to_their_projects` proves it.
+
 - Migration 0041 adds `projects.archived_at`, `deleted_at` and who did
   each (`archived_by_user` or `_key`, `deleted_by_user` or `_key`, as a
   muted check names its muter); `checks.paused_with_project`, set on the
@@ -497,7 +608,9 @@ other paths to them and no `projectId` in a body or query string.
   marks it deleted and frees its slugs. Reach leaves deleted projects out
   for everyone, owners and admins included (their reach names the live
   projects while any deleted one waits), so every list, aggregate, event
-  and URL drops it at once; public status pages hide its components.
+  and URL drops it at once; public status pages hide its components, and
+  saving a page's layout meanwhile keeps them where they were, so they
+  come back with the project.
 - **Restore** brings back the slugs no project took meanwhile; its own
   taken, it needs another. A project archived when deleted comes back
   archived; otherwise its paused checks resume.
@@ -586,10 +699,8 @@ Left open for navigation, and decided in phase 3:
   server.
 - **The organization's sidebar** lists All projects beside Overview, so the
   list page has a place in the navigation in both states.
-- **Project routes stay organization routes** until phase 5: the project's
-  Routes page lists the organization's routes for the project or its
-  checks and edits them for whoever holds the organization's
-  `alerts.edit`, and lists every-project routes read-only.
+- **Project routes stayed organization routes** until phase 5, which made
+  them the project's.
 - **No one removes themselves from the Members page**: removing a member
   is a members admin's, and the API refuses it for one's own membership;
   leaving is its own request (phase 4).
@@ -634,6 +745,34 @@ Left open by the proposal for the lifecycle, and decided in phase 4:
 - **Archived projects stay out of the switcher's lists and the overview**,
   as retired products, and in All projects, its search and their URLs.
 
+Left open for inheritance and the aggregates, and decided in phase 5:
+
+- **Organization routes and windows narrow by tag, never by check.** Tags
+  span projects ("every check tagged critical pages on-call" is the NOC's),
+  while a check is one project's, so naming one belongs to its project.
+  Routes and windows take the same shape at both levels, and the schema
+  holds it.
+- **Organization-wide alerting is the organization admins'**: the
+  organization's `alerts.edit` moved from member to admin, since a route or
+  window there pages or silences every project, and a member now changes
+  their project's own where they are its admin. Escalation policies share
+  the action.
+- **Moving a check removes this project's routes naming it**, as it already
+  took the check out of this project's windows, with a warning in the
+  plan; the target's admins did not make them.
+- **A deploy file narrows routes and windows by tags, not checks.** They
+  are the project's, not an environment's, and a check's key names one
+  check in each environment, so a file deployed to each environment
+  declares the same routes every time. A route for one check stays the web
+  app's and export leaves it out.
+- **An absent `[alerts]` or `[[maintenance]]` declares none**, as an
+  absent check does: a deploy removes the keyed ones, and only a file ever
+  made them keyed.
+- **Facets go to the API, repeated**: `project` names one project per
+  value, and an unreachable one is 404, so a facet never quietly widens.
+- **The old-slug warning reaches agents** as a last text block in the
+  tool's answer, so the structured result keeps its schema.
+
 ## Phases
 
 1. **The access model** (built): the rule, `project_members`, guests,
@@ -651,6 +790,7 @@ Left open by the proposal for the lifecycle, and decided in phase 4:
    moved-object resolution through `/resolve` and `/$org/go/$kind/$id`.
 4. **Lifecycle** (built): archive, soft delete with restore and purge, slug
    aliases, moving checks between projects, leaving an organization.
-5. **Inheritance and aggregates**: project routes and maintenance with
-   inherited organization ones, the incidents inbox, report facets, the
-   audit log per project.
+5. **Inheritance and aggregates** (built): project routes and maintenance
+   with inherited organization ones, the incidents inbox with its project
+   facet, report facets, the audit log per project, `[alerts]` and
+   `[[maintenance]]` in the deploy file, and the CLI and MCP for them.

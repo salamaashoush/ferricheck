@@ -634,8 +634,11 @@ the incident's title; the check it belongs to is a link in the meta row.
 
 SLA reports: PageHeader with the CSV export as its one outline
 action; a FilterBar with a Month chip, a Custom range chip (the one
-date-range control), a Target chip and a Time zone chip (a searchable
-single-value FacetFilter, UTC when unset), all in the URL; a StatStrip of four
+date-range control), a Target chip, a Project chip (the projects whose
+checks it covers, every one the person reaches when unset; a project's
+overview opens it set to that project from its "SLA report" action) and a
+Time zone chip (a searchable single-value FacetFilter, UTC when unset), all
+in the URL; a StatStrip of four
 (availability, error budget left, checks meeting the target, downtime);
 then "By tag" and "By check" DataTables sharing the figure columns. A
 missed target is the only colour: the availability value in `bad` text and
@@ -745,6 +748,18 @@ Owners manage owners and billing; …                  (type-prose)
   rule in the footer hint.
 - Read-only cards explain why in the hint ("Only owners and admins can
   change this.") and render their controls disabled (`readOnly`).
+- **Inherited from the organization**: a project page listing what the
+  organization holds for every project (its routes, its maintenance
+  windows) shows the project's own first, then a card or Section titled
+  "From Acme" with the organization's, rows without actions, and a sentence
+  linking to where they change ("Read-only here. Change them in
+  organization settings."). The two never share one table: an inherited
+  row with an edit menu would offer what the API refuses.
+- **Managed by deploy**: a route or window a deploy file declares carries
+  an outline Badge "Managed by deploy" beside its name, the key in its
+  tooltip; its editor, like a deployed check's, opens with a `warn`
+  InlineAlert naming the key and saying the next deploy replaces what is
+  changed here.
 - Instructions and snippets (connecting an agent, running a tunnel) are a
   card with CodeBlocks and no footer action.
 - A danger card (`tone="danger"`) is last: red border, tinted footer, the
@@ -1208,6 +1223,11 @@ is in the URL (`?entry=`), so a link lands on it.
   zone.
 - Every value lives in the URL (arrays for facets), so a filtered view
   can be linked and Back undoes a filter.
+- **Project** is the facet of the organization's aggregates (the incidents
+  inbox, reports, the audit log) and of nothing else: a project's own pages
+  are scoped by the path. It offers the projects the person reaches, shows
+  only past one, and the API filters by it, so a page loaded later holds
+  the same projects.
 - One line from `md`: chips are as wide as their label, search gives way
   first, and if a list still has too many chips they scroll sideways
   rather than wrap. No native date inputs, no selects in a filter bar.

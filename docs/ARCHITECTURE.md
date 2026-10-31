@@ -131,11 +131,11 @@ archived". It resolves:
   roles. A project the caller does not reach answers 404, so its contents
   stay unknown; aggregates (overview, the incident inbox, reports, status
   pages, the event stream) filter by the reach. What belongs to the
-  organization and no project (a status page, an organization-wide
-  maintenance window) reaches everyone but guests, who reach only the
-  projects they were given; a status page shows only its components in projects the
+  organization and no project (a status page) reaches everyone but guests,
+  who reach only the projects they were given; a status page shows only its components in projects the
   caller reaches. A guest still reads organization-wide settings that
-  project work refers to (locations, members, alert channels) and changes
+  project work refers to (locations, members, alert channels, the
+  organization's routes and windows its projects inherit) and changes
   none: every organization action needs member at least. Every event
   carries the `projectId` it is about, or none for an organization event,
   so the stream drops events of projects the subscriber does not reach
@@ -1190,9 +1190,13 @@ path, still succeeds, and a stray hard delete of a location fails.
 
 ## Alerting
 
-A route covers the whole organization, a project, a check, or the checks
-carrying any of its tags, and sends to a channel or to an escalation
-policy: ordered steps, each paging its channels once the incident has been
+A route is a project's, covering its checks (every one, those carrying any
+of its tags, or one check), or the organization's, covering every project's
+(every one, or those with its tags); an incident is announced through its
+project's routes and the organization's. The schema holds the shape: a
+route names a check only beside its project, through a foreign key to the
+check in that project. A route sends to a channel or to an escalation
+policy, both the organization's: ordered steps, each paging its channels once the incident has been
 open for the step's delay. A route can also remind every N minutes while
 the incident stays open and unacknowledged. `incident_alerts` holds what
 each route still owes an open incident (the next step and when, the next
@@ -1203,9 +1207,11 @@ goes to every channel already paged, then the rows are deleted.
 
 A maintenance window is a project's, covering that project's checks, or
 the organization's, covering every project's; it covers every check in
-its reach, or the checks it names (rows of `maintenance_window_checks`,
-so a deleted check leaves its windows) and those carrying any of its
-tags. `maintenance_covers` is the one test the notifier and the run
+its reach, or those carrying any of its tags and, a project's, the checks
+it names (rows of `maintenance_window_checks` carrying the window's
+project, with foreign keys to the window and the check in that project,
+so a deleted check leaves its windows and an organization window names
+none). A route or window a deploy file declares carries its `key`. `maintenance_covers` is the one test the notifier and the run
 recorder ask.
 
 SLA reports read the hourly rollup, which counts runs inside maintenance

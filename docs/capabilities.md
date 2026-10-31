@@ -173,6 +173,16 @@ cap counts the jobs a location's runners hold, offered or running, and is
 read without locking the location, so two runners asking at once may pass
 it by one claim's batch.
 
+## Who hears about a run
+
+| Capability | Where it is set | API | Test |
+|---|---|---|---|
+| A project's alert routes, beside the organization's it inherits | Project settings, Routes; `[[alerts.route]]` in a deploy file; `ferricheck routes`; the MCP tools `list_alert_routes`, `create_alert_route`, `update_alert_route`, `delete_alert_route` | `.../projects/{project}/alert-routes` | `inheritance.rs` `an_incident_notifies_its_projects_routes_and_the_organizations`, `project_admins_edit_their_projects_routes_and_windows_only`, `web/e2e/inheritance.test.ts` |
+| Routes for every project | Organization settings, Alerts, Routes | `/orgs/{org}/alert-routes` | same tests |
+| A project's maintenance windows, beside the organization's | Project, Maintenance; `[[maintenance]]` in a deploy file; `ferricheck maintenance`; the MCP tools `list_maintenance_windows` and the rest | `.../projects/{project}/maintenance` | `inheritance.rs` `an_organization_window_silences_every_project_and_a_projects_only_its_own`, `web/e2e/inheritance.test.ts` |
+| Routes and windows as code, idempotent and exported | `ferricheck deploy`, `ferricheck export` | `.../deploy`, `.../export` | `inheritance.rs` `deploying_routes_and_windows_is_idempotent_and_prunes`, `crates/ferricheck/src/deploy.rs` `routes_and_windows_read_back_as_they_were` |
+| The incidents inbox across projects | All incidents, Project facet; `ferricheck incidents list`; the MCP tool `list_org_incidents` | `GET /orgs/{org}/incidents?project=` | `inheritance.rs` `the_inbox_lists_the_projects_each_person_reaches`, `web/e2e/inheritance.test.ts` |
+
 ## Every surface takes the same shape
 
 `conformance.rs` `deploys_and_agents_set_the_same_options` deploys a check
