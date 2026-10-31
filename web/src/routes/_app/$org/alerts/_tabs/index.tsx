@@ -3,7 +3,7 @@ import { checksQuery, routesQuery } from "#/api/queries";
 import { RoutesPanel, routesSearch } from "#/components/app/alert-routes";
 import { PanelSkeleton } from "#/components/app/detail-tabs";
 
-export const Route = createFileRoute("/_app/$org/alerts/")({
+export const Route = createFileRoute("/_app/$org/alerts/_tabs/")({
   validateSearch: routesSearch,
   loaderDeps: ({ search }) => ({ project: search.project ?? [] }),
   loader: ({ context, params, deps }) =>

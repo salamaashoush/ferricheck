@@ -1,18 +1,17 @@
 import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
-import { channelsQuery, deliveriesQuery, orgQuery } from "#/api/queries";
-import { DeliveriesPanel, deliveriesSearch } from "#/components/app/alert-channels";
+import { deliveriesQuery, orgQuery } from "#/api/queries";
+import { DeliveriesPanel, deliveriesSearch, deliveryFilters } from "#/components/app/deliveries";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 
-export const Route = createFileRoute("/_app/$org/alerts/deliveries")({
+export const Route = createFileRoute("/_app/$org/alerts/_tabs/deliveries")({
   validateSearch: deliveriesSearch,
-  loaderDeps: ({ search }) => ({ channel: search.channel }),
+  loaderDeps: ({ search }) => ({ search }),
   loader: async ({ context, params, deps }) => {
     const organization = await context.queryClient.ensureQueryData(orgQuery(params.org));
     if (!organization.can.includes("alerts.read")) throw notFound();
-    await Promise.all([
-      context.queryClient.ensureQueryData(channelsQuery(params.org)),
-      context.queryClient.ensureInfiniteQueryData(deliveriesQuery(params.org, deps.channel)),
-    ]);
+    await context.queryClient.ensureInfiniteQueryData(
+      deliveriesQuery(params.org, null, deliveryFilters(deps.search, null)),
+    );
   },
   head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Deliveries") }] }),
   pendingComponent: () => <PanelSkeleton />,
@@ -21,13 +20,13 @@ export const Route = createFileRoute("/_app/$org/alerts/deliveries")({
 
 function Deliveries() {
   const { org } = Route.useParams();
-  const { channel } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   return (
     <DeliveriesPanel
       org={org}
-      channel={channel}
-      onChannel={(next) => void navigate({ search: (prev) => ({ ...prev, channel: next }), replace: true })}
+      project={null}
+      search={Route.useSearch()}
+      onSearch={(patch) => void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true })}
     />
   );
 }

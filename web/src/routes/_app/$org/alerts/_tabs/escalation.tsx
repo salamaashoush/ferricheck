@@ -4,7 +4,7 @@ import { channelsQuery, escalationPoliciesQuery, orgQuery } from "#/api/queries"
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { EscalationPanel } from "#/components/app/escalation-policies";
 
-export const Route = createFileRoute("/_app/$org/alerts/escalation")({
+export const Route = createFileRoute("/_app/$org/alerts/_tabs/escalation")({
   validateSearch: z.object({ create: z.boolean().optional() }),
   loader: async ({ context, params }) => {
     const organization = await context.queryClient.ensureQueryData(orgQuery(params.org));

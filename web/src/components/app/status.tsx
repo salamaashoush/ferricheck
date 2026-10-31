@@ -28,7 +28,10 @@ const TONE: Record<string, Tone> = {
   online: "ok",
   published: "ok",
   connected: "ok",
+  delivered: "ok",
+  healthy: "ok",
   degraded: "warn",
+  retrying: "warn",
   acknowledged: "warn",
   minor: "warn",
   partial: "warn",
@@ -83,6 +86,9 @@ const TONE: Record<string, Tone> = {
   removed: "neutral",
   closed: "neutral",
   empty: "neutral",
+  not_sent: "neutral",
+  off: "neutral",
+  untested: "info",
 };
 
 export const DOT: Record<Tone, string> = {
@@ -128,6 +134,12 @@ const LABEL: Record<string, string> = {
   live: "Live",
   ended: "Ended",
   no_runner: "No runner",
+  retrying: "Retrying",
+  delivered: "Delivered",
+  not_sent: "Not sent",
+  healthy: "Healthy",
+  untested: "Untested",
+  off: "Off",
 };
 
 /**

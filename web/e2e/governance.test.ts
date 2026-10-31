@@ -17,7 +17,8 @@ test("a Jira channel is added and the audit log finds it by what changed", async
   const channels = page.getByRole("table", { name: "Channels" });
   await expect(channels.getByText("acme.atlassian.net, project OPS")).toBeVisible();
 
-  await page.getByRole("button", { name: "Edit Ops tickets" }).click();
+  await page.getByRole("button", { name: "Actions for Ops tickets" }).click();
+  await page.getByRole("menuitem", { name: "Edit…" }).click();
   await expect(dialog.getByLabel("Project key")).toHaveValue("OPS");
   await expect(dialog.getByLabel("API token")).toHaveValue("");
   await expect(dialog.getByText("Set and never shown").first()).toBeVisible();
@@ -53,7 +54,8 @@ test("a webhook subscribes to events and rotates its signing secret", async ({ p
   await dialog.getByRole("button", { name: "Add channel" }).click();
   await expect(page.getByRole("table", { name: "Channels" }).getByText("example.com, signed; 2 events")).toBeVisible();
 
-  await page.getByRole("button", { name: "Edit Automation" }).click();
+  await page.getByRole("button", { name: "Actions for Automation" }).click();
+  await page.getByRole("menuitem", { name: "Edit…" }).click();
   await expect(dialog.getByRole("checkbox", { name: "Audit log entry" })).toBeChecked();
   await dialog.getByRole("button", { name: "Rotate" }).click();
   await expect(dialog.getByText("New signing secret")).toBeVisible();

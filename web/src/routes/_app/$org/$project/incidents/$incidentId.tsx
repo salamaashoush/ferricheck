@@ -2,6 +2,7 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import {
+  BellOff,
   BellRing,
   CheckCheck,
   CircleAlert,
@@ -21,6 +22,7 @@ import { DialogField, FormDialog } from "#/components/app/dialog";
 import { InlineAlert, ActionError } from "#/components/app/inline-alert";
 import { InlineSelect } from "#/components/app/inline-select";
 import { KeyValue } from "#/components/app/key-value";
+import { IncidentPaging } from "#/components/app/incident-paging";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { KindIcon, SEVERITIES, StatusBadge, StatusDot, statusLabel } from "#/components/app/status";
@@ -63,6 +65,8 @@ const EVENTS: Record<
   reminded: { icon: BellRing, verb: () => "sent a reminder" },
   acknowledged: { icon: Hand, verb: () => "acknowledged", tone: "warn" },
   unacknowledged: { icon: Siren, verb: () => "reopened the incident", tone: "bad" },
+  paged: { icon: BellRing, verb: () => "paged" },
+  page_failed: { icon: BellOff, verb: () => "could not deliver a page", tone: "bad" },
   assigned: {
     icon: UserRound,
     verb: (event) => (event.body ? `assigned ${event.body}` : "unassigned the incident"),
@@ -339,6 +343,7 @@ function IncidentDetail() {
               />
             </Panel>
           </Section>
+          <IncidentPaging org={org} project={project} incident={incident.id} />
           <Section id="details" title="Details">
             <Panel className="p-4">
               <KeyValue

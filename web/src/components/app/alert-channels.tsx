@@ -1,30 +1,38 @@
 import { Link } from "@tanstack/react-router";
-import { useInfiniteQuery, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { BellRing, Pencil, Plus, RotateCw, Send, Trash2 } from "lucide-react";
+import { BellRing, MoreHorizontal, Pencil, Plus, Power, RotateCw, Send, Trash2 } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { channelQuery, channelsQuery, deliveriesQuery, keys, orgQuery } from "#/api/queries";
-import { DataTable, LoadMore, Truncate, aboveRowLink } from "#/components/app/data-table";
+import { channelQuery, channelsQuery, escalationPoliciesQuery, keys, orgQuery, routesQuery } from "#/api/queries";
+import { DataTable, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
+import type { Column } from "#/components/app/data-table";
 import { PanelToolbar } from "#/components/app/detail-tabs";
 import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
-import { FacetFilter } from "#/components/app/filter-bar";
+import { FilterBar } from "#/components/app/filter-bar";
 import { retireServerError, useAppForm, withForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { SecretReveal } from "#/components/app/secret-reveal";
-import { StatusBadge, statusLabel } from "#/components/app/status";
+import { StatusBadge } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
+import { SegmentedControl } from "#/components/app/toolbar";
 import { useAction } from "#/hooks/use-action";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "#/components/ui/dropdown-menu";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Skeleton } from "#/components/ui/skeleton";
-import { Switch } from "#/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 
 type ChannelConfig = Schemas["ChannelConfig"];
@@ -686,28 +694,62 @@ function RotateSecret({ org, channel, rotatingUntil }: { org: string; channel: s
   );
 }
 
-/**
- * Where incidents are announced, the organization's: editable at
- * organization level by those who manage alerting, read-only inside a
- * project with a link to where they change.
- */
-export function ChannelsPanel({ org, project }: { org: string; project: string | null }) {
-  const can = useRights(org);
-  const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const { data: channels } = useSuspenseQuery(channelsQuery(org));
-  const editable = project === null && can.org("channels.edit");
-  const [creating, setCreating] = useCreateDialog();
-  const [editing, setEditing] = useState<{ open: boolean; item?: Schemas["Channel"] }>({ open: false });
+export const channelsSearch = z.object({
+  create: z.boolean().optional(),
+  show: z.enum(["all", "failing", "off", "deleted"]).optional().catch(undefined),
+});
+export type ChannelsSearch = z.infer<typeof channelsSearch>;
+
+type Channel = Schemas["Channel"];
+
+/** "3 routes, 1 policy", or nothing when nothing uses it. */
+export function usedByText(used: Channel["usedBy"]): string {
+  const parts = [
+    used.routes && `${used.routes} ${used.routes === 1 ? "route" : "routes"}`,
+    used.policies && `${used.policies} ${used.policies === 1 ? "policy" : "policies"}`,
+    used.locationAlerts && "location alerts",
+  ].filter(Boolean);
+  return parts.join(", ");
+}
+
+/** A channel's health as a badge; off says why when ferricheck switched it off. */
+export function ChannelHealth({ channel }: { channel: Channel }) {
+  const badge = <StatusBadge status={channel.health.status} />;
+  const why =
+    channel.health.status === "failing" && channel.health.since ? (
+      <>
+        Failing since <Timestamp iso={channel.health.since} absolute />
+        {channel.lastDelivery?.error ? `: ${channel.lastDelivery.error}` : ""}
+      </>
+    ) : channel.disabledReason ? (
+      `Switched off: ${channel.disabledReason}`
+    ) : null;
+  if (!why) return badge;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className={`inline-flex ${aboveRowLink}`} tabIndex={0}>
+          {badge}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{why}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** The channel's row actions, for those who manage channels. */
+export function useChannelActions(org: string) {
   const invalidates = [
     [...keys.org(org), "channels"],
     [...keys.org(org), "alert-routes"],
+    [...keys.org(org), "deliveries"],
   ];
   const test = useAction(
     (id: string) => unwrap(api.POST("/api/v1/orgs/{org}/channels/{id}/test", { params: { path: { org, id } } })),
-    { success: "Test alert delivered", invalidates: [[...keys.org(org), "notifications"]] },
+    { success: "Test alert delivered", invalidates },
   );
   const toggle = useAction(
-    (channel: Schemas["Channel"]) =>
+    (channel: Channel) =>
       unwrap(
         api.PATCH("/api/v1/orgs/{org}/channels/{id}", {
           params: { path: { org, id: channel.id } },
@@ -720,20 +762,211 @@ export function ChannelsPanel({ org, project }: { org: string; project: string |
     (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/channels/{id}", { params: { path: { org, id } } })),
     { success: "Channel deleted", invalidates, inline: true },
   );
+  const restore = useAction(
+    (id: string) => unwrap(api.POST("/api/v1/orgs/{org}/channels/{id}/restore", { params: { path: { org, id } } })),
+    { success: "Channel restored, switched off", invalidates },
+  );
+  return { test, toggle, remove, restore };
+}
+
+/** Deleting: what is kept, and what stops the delete. */
+export const DELETE_CHANNEL =
+  "It stops sending at once. Its deliveries are kept and it can be restored for 30 days. A channel a route, an escalation policy or an open incident uses cannot be deleted.";
+
+function ChannelMenu({ org, channel, onEdit }: { org: string; channel: Channel; onEdit: (channel: Channel) => void }) {
+  const { test, toggle, remove } = useChannelActions(org);
+  const [removing, setRemoving] = useState(false);
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${channel.name}`} className={aboveRowLink}>
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem disabled={test.isPending} onSelect={() => test.mutate(channel.id)}>
+            <Send /> Send test
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => onEdit(channel)}>
+            <Pencil /> Edit…
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => toggle.mutate(channel)}>
+            <Power /> {channel.enabled ? "Turn off" : "Turn on"}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
+            <Trash2 /> Delete…
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <ConfirmDialog
+        open={removing}
+        onOpenChange={setRemoving}
+        title={`Delete ${channel.name}?`}
+        description={DELETE_CHANNEL}
+        action="Delete channel"
+        onConfirm={() => remove.mutateAsync(channel.id)}
+      />
+    </>
+  );
+}
+
+/**
+ * Where alerts are announced, the organization's: health first, each row
+ * opening the channel's page. At organization level those who manage
+ * channels add, test, edit, switch off, delete and restore them; inside a
+ * project the tab lists only the channels its routes reach, read-only.
+ */
+export function ChannelsPanel({
+  org,
+  project,
+  search,
+  onSearch,
+}: {
+  org: string;
+  project: string | null;
+  search: ChannelsSearch;
+  onSearch: (patch: Partial<ChannelsSearch>) => void;
+}) {
+  const can = useRights(org);
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const { data: channels } = useSuspenseQuery(channelsQuery(org));
+  const editable = project === null && can.org("channels.edit");
+  const deleted = useQuery({ ...channelsQuery(org, true), enabled: editable });
+  const routes = useQuery({ ...routesQuery(org, project), enabled: project !== null });
+  const policies = useQuery({ ...escalationPoliciesQuery(org), enabled: project !== null });
+  const [creating, setCreating] = useCreateDialog();
+  const [editing, setEditing] = useState<{ open: boolean; item?: Channel }>({ open: false });
+  const { restore } = useChannelActions(org);
+  const show = search.show ?? "all";
+  const reached = new Set<string>();
+  for (const route of routes.data ?? []) {
+    if (route.channelId) reached.add(route.channelId);
+    const policy = route.policyId && policies.data?.find((p) => p.id === route.policyId);
+    for (const step of (policy && policy.steps) || []) for (const target of step.targets) reached.add(target.channel);
+  }
+  const mine = project === null ? channels : channels.filter((c) => reached.has(c.id));
+  const counts = {
+    all: mine.length,
+    failing: mine.filter((c) => c.health.status === "failing").length,
+    off: mine.filter((c) => c.health.status === "off").length,
+  };
+  const rows = show === "deleted" ? deleted.data : mine.filter((c) => show === "all" || c.health.status === show);
   const add = editable && (
     <Button size="sm" onClick={() => setCreating(true)}>
       <Plus /> Add channel
     </Button>
   );
+  const columns: Column<Channel>[] = [
+    {
+      id: "status",
+      header: "Status",
+      width: "w-28",
+      cell: (channel) =>
+        channel.deletedAt ? <StatusBadge status="off" label="Deleted" /> : <ChannelHealth channel={channel} />,
+    },
+    {
+      id: "name",
+      header: "Channel",
+      width: "w-56 max-w-56",
+      cell: (channel) =>
+        channel.deletedAt ? (
+          <Truncate className="font-medium">{channel.name}</Truncate>
+        ) : (
+          <Link
+            to="/$org/alerts/channels/$channelId"
+            params={{ org, channelId: channel.id }}
+            className={`block max-w-full ${rowLink}`}
+          >
+            <Truncate className="font-medium">{channel.name}</Truncate>
+          </Link>
+        ),
+    },
+    {
+      id: "kind",
+      header: "Kind",
+      width: "w-40",
+      hideBelow: "sm",
+      cell: (channel) => <span className="text-muted-foreground">{kindSpec(channel.kind).label}</span>,
+    },
+    {
+      id: "summary",
+      header: "Sends to",
+      grow: true,
+      hideBelow: "md",
+      cell: (channel) => (
+        <Truncate className="text-muted-foreground">
+          {channel.summary}
+          {channel.events.length > 0 && `; ${channel.events.length} event${channel.events.length === 1 ? "" : "s"}`}
+        </Truncate>
+      ),
+    },
+    {
+      id: "used",
+      header: "Used by",
+      width: "w-44",
+      hideBelow: "lg",
+      cell: (channel) => <Truncate className="text-muted-foreground">{usedByText(channel.usedBy)}</Truncate>,
+    },
+    show === "deleted"
+      ? {
+          id: "deleted",
+          header: "Deleted",
+          align: "end",
+          width: "w-32",
+          cell: (channel) =>
+            channel.deletedAt && <Timestamp iso={channel.deletedAt} className="text-muted-foreground" />,
+        }
+      : {
+          id: "last",
+          header: "Last delivery",
+          align: "end",
+          width: "w-36",
+          cell: (channel) =>
+            channel.lastDelivery && (
+              <span className="flex items-center justify-end gap-2 text-muted-foreground">
+                {channel.lastDelivery.responseStatus != null && (
+                  <span className="font-mono type-meta tabular-nums">{channel.lastDelivery.responseStatus}</span>
+                )}
+                <Timestamp iso={channel.lastDelivery.at} />
+              </span>
+            ),
+        },
+    ...(editable
+      ? [
+          {
+            id: "actions",
+            header: <span className="sr-only">Actions</span>,
+            width: show === "deleted" ? "w-28" : "w-10",
+            cell: (channel: Channel) =>
+              channel.deletedAt ? (
+                <div className={`flex justify-end ${aboveRowLink}`}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={restore.isPending}
+                    onClick={() => restore.mutate(channel.id)}
+                  >
+                    Restore
+                  </Button>
+                </div>
+              ) : (
+                <ChannelMenu org={org} channel={channel} onEdit={(item) => setEditing({ open: true, item })} />
+              ),
+          },
+        ]
+      : []),
+  ];
   return (
     <>
       <PanelToolbar
         description={
           project === null ? (
-            "Where incidents are announced: chat, email, paging tools and webhooks. Routes choose which incidents each hears about."
+            "Where alerts are announced: chat, email, paging tools and webhooks. Routes and escalation policies choose what each hears."
           ) : (
             <>
-              {organization.name}'s channels, which this project's routes send to. Read-only here. Change them in{" "}
+              {organization.name}'s channels this project's routes reach. Read-only here. Change them in{" "}
               <Link to="/$org/alerts/channels" params={{ org }} className="text-link hover:underline">
                 {organization.name}'s Alerts
               </Link>
@@ -744,114 +977,52 @@ export function ChannelsPanel({ org, project }: { org: string; project: string |
       >
         {channels.length > 0 && add}
       </PanelToolbar>
+      {(mine.length > 0 || show !== "all" || (deleted.data?.length ?? 0) > 0) && (
+        <FilterBar>
+          <SegmentedControl
+            label="Health"
+            value={show}
+            onChange={(next) => onSearch({ show: next === "all" ? undefined : next })}
+            items={[
+              { value: "all", label: "All", count: counts.all },
+              { value: "failing", label: "Failing", count: counts.failing, tone: "bad" },
+              { value: "off", label: "Off", count: counts.off, tone: "neutral" },
+              ...(editable ? [{ value: "deleted" as const, label: "Recently deleted" }] : []),
+            ]}
+          />
+        </FilterBar>
+      )}
       <DataTable
         label="Channels"
-        rows={channels}
+        rows={rows}
+        loading={show === "deleted" && deleted.isPending}
         rowKey={(c) => c.id}
+        columns={columns}
         empty={
-          <EmptyState
-            icon={BellRing}
-            title="No alert channels yet"
-            description="A channel is where incidents are announced; without one, incidents open and nobody hears. Add Slack, email, PagerDuty or a webhook."
-            action={add}
-          />
+          show === "deleted" ? (
+            <EmptyState icon={BellRing} title="Nothing deleted in the last 30 days." />
+          ) : show !== "all" ? (
+            <EmptyState
+              title={`No channel is ${show === "off" ? "off" : "failing"}.`}
+              action={
+                <Button variant="outline" size="sm" onClick={() => onSearch({ show: undefined })}>
+                  Clear filters
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={BellRing}
+              title={project === null ? "No alert channels yet" : "No channel hears about this project yet"}
+              description={
+                project === null
+                  ? "A channel is where incidents are announced; without one, incidents open and nobody hears. Add Slack, email, PagerDuty or a webhook."
+                  : "Add a route to a channel or an escalation policy under Routes."
+              }
+              action={add}
+            />
+          )
         }
-        columns={[
-          {
-            id: "name",
-            header: "Channel",
-            width: "w-56 max-w-56",
-            cell: (channel) => (
-              <span className="flex min-w-0 items-center gap-2">
-                <Truncate className="font-medium">{channel.name}</Truncate>
-                {channel.disabledReason && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span className="shrink-0" tabIndex={0}>
-                        <StatusBadge status="failed" label="Off" />
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent>{channel.disabledReason}</TooltipContent>
-                  </Tooltip>
-                )}
-              </span>
-            ),
-          },
-          {
-            id: "summary",
-            header: "Sends to",
-            grow: true,
-            hideBelow: "md",
-            cell: (channel) => (
-              <Truncate className="text-muted-foreground">
-                {channel.summary}
-                {channel.events.length > 0 &&
-                  `; ${channel.events.length} event${channel.events.length === 1 ? "" : "s"}`}
-              </Truncate>
-            ),
-          },
-          {
-            id: "kind",
-            header: "Kind",
-            width: "w-48",
-            hideBelow: "sm",
-            cell: (channel) => <span className="text-muted-foreground">{kindSpec(channel.kind).label}</span>,
-          },
-          {
-            id: "enabled",
-            header: "Enabled",
-            width: "w-24",
-            cell: (channel) =>
-              editable ? (
-                <Switch
-                  checked={channel.enabled}
-                  onCheckedChange={() => toggle.mutate(channel)}
-                  aria-label={`Send alerts to ${channel.name}`}
-                />
-              ) : (
-                <span className="text-muted-foreground">{channel.enabled ? "On" : "Off"}</span>
-              ),
-          },
-          ...(editable
-            ? [
-                {
-                  id: "actions",
-                  header: <span className="sr-only">Actions</span>,
-                  width: "w-40",
-                  cell: (channel: Schemas["Channel"]) => (
-                    <div className={`flex justify-end gap-1 ${aboveRowLink}`}>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => test.mutate(channel.id)}
-                        disabled={test.isPending}
-                      >
-                        <Send /> Test
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`Edit ${channel.name}`}
-                        onClick={() => setEditing({ open: true, item: channel })}
-                      >
-                        <Pencil />
-                      </Button>
-                      <ConfirmDialog
-                        title={`Delete ${channel.name}?`}
-                        description="It stops sending at once. Its deliveries are kept and it can be restored for 30 days. A channel a route, an escalation policy or an open incident uses cannot be deleted."
-                        action="Delete channel"
-                        onConfirm={() => remove.mutateAsync(channel.id)}
-                      >
-                        <Button variant="ghost" size="icon-sm" aria-label={`Delete ${channel.name}`}>
-                          <Trash2 />
-                        </Button>
-                      </ConfirmDialog>
-                    </div>
-                  ),
-                },
-              ]
-            : []),
-        ]}
       />
       {editable && (
         <>
@@ -864,170 +1035,6 @@ export function ChannelsPanel({ org, project }: { org: string; project: string |
           />
         </>
       )}
-    </>
-  );
-}
-
-export const deliveriesSearch = z.object({ channel: z.string().optional() });
-
-/** What each channel answered, newest first, with a replay for each that went out. */
-export function DeliveriesPanel({
-  org,
-  channel,
-  onChannel,
-}: {
-  org: string;
-  channel: string | undefined;
-  onChannel: (channel: string | undefined) => void;
-}) {
-  const { data: channels } = useSuspenseQuery(channelsQuery(org));
-  const can = useRights(org);
-  const deliveries = useInfiniteQuery(deliveriesQuery(org, channel));
-  const rows = deliveries.data?.pages.flatMap((page) => page.items);
-  const replay = useAction(
-    (id: string) => unwrap(api.POST("/api/v1/orgs/{org}/notifications/{id}/replay", { params: { path: { org, id } } })),
-    { success: "Queued again", invalidates: [[...keys.org(org), "notifications"]] },
-  );
-  const replays = can.org("channels.edit");
-  return (
-    <>
-      <PanelToolbar description="What each channel answered. Failed deliveries retry with backoff for about two hours; a replay sends one again under the same webhook-id.">
-        {channels.length > 1 && (
-          <FacetFilter
-            title="Channel"
-            multiple={false}
-            options={channels.map((c) => ({ value: c.id, label: c.name }))}
-            value={channel ? [channel] : []}
-            onChange={(next) => onChannel(next[0])}
-          />
-        )}
-      </PanelToolbar>
-      <DataTable
-        label="Deliveries"
-        density="compact"
-        rows={rows}
-        loading={deliveries.isPending}
-        error={deliveries.error}
-        onRetry={() => void deliveries.refetch()}
-        rowKey={(d) => d.id}
-        empty={
-          channel ? (
-            <EmptyState
-              title="Nothing delivered to this channel yet."
-              action={
-                <Button variant="outline" size="sm" onClick={() => onChannel(undefined)}>
-                  Clear filters
-                </Button>
-              }
-            />
-          ) : (
-            <EmptyState
-              icon={Send}
-              title="Nothing delivered yet"
-              description="Every alert a channel is sent shows here with what it answered. Test a channel to see the first."
-              action={
-                channels.length > 0 && (
-                  <Button asChild size="sm">
-                    <Link to="/$org/alerts/channels" params={{ org }}>
-                      Test a channel
-                    </Link>
-                  </Button>
-                )
-              }
-            />
-          )
-        }
-        footer={
-          rows && (
-            <LoadMore
-              shown={rows.length}
-              hasMore={!!deliveries.hasNextPage}
-              loading={deliveries.isFetchingNextPage}
-              onLoad={() => void deliveries.fetchNextPage()}
-            />
-          )
-        }
-        columns={[
-          {
-            id: "channel",
-            header: "Channel",
-            width: "w-48 max-w-48",
-            cell: (d) => <Truncate>{d.channelName}</Truncate>,
-          },
-          {
-            id: "event",
-            header: "Event",
-            width: "w-48",
-            cell: (d) => (
-              <span className={d.event.includes(".") ? "font-mono type-meta" : undefined}>
-                {d.event.includes(".") ? d.event : statusLabel(d.event)}
-                {d.replayOf && <span className="text-faint"> (replay)</span>}
-              </span>
-            ),
-          },
-          {
-            id: "status",
-            header: "Status",
-            grow: true,
-            cell: (d) => {
-              const detail = d.lastError ?? d.responseExcerpt;
-              return (
-                <div className="flex min-w-0 items-center gap-3">
-                  <StatusBadge status={d.status} />
-                  {d.responseStatus !== null && d.responseStatus !== undefined && (
-                    <span className="font-mono type-meta tabular-nums">{d.responseStatus}</span>
-                  )}
-                  {detail && (
-                    <Truncate className={`type-meta ${d.lastError ? "text-bad-foreground" : "text-faint"}`}>
-                      {detail}
-                    </Truncate>
-                  )}
-                </div>
-              );
-            },
-          },
-          {
-            id: "latency",
-            header: "Time",
-            align: "end",
-            hideBelow: "sm",
-            cell: (d) => (
-              <span className="text-muted-foreground tabular-nums">
-                {d.latencyMs !== null && d.latencyMs !== undefined ? `${d.latencyMs} ms` : ""}
-              </span>
-            ),
-          },
-          {
-            id: "when",
-            header: "When",
-            align: "end",
-            cell: (d) => <Timestamp iso={d.createdAt} className="text-muted-foreground" />,
-          },
-          ...(replays
-            ? [
-                {
-                  id: "replay",
-                  header: <span className="sr-only">Replay</span>,
-                  width: "w-10",
-                  cell: (d: Schemas["Delivery"]) =>
-                    d.event !== "test" &&
-                    d.status !== "pending" && (
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`Replay this ${d.event} delivery to ${d.channelName}`}
-                        title="Send again"
-                        disabled={replay.isPending}
-                        onClick={() => replay.mutate(d.id)}
-                      >
-                        <RotateCw />
-                      </Button>
-                    ),
-                },
-              ]
-            : []),
-        ]}
-      />
     </>
   );
 }

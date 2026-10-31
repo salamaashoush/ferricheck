@@ -14,7 +14,8 @@ test("an alert channel is edited without its secret leaving the server", async (
   await dialog.getByRole("button", { name: "Add channel" }).click();
   await expect(page.getByText("example.com, signed")).toBeVisible();
 
-  await page.getByRole("button", { name: "Edit Deploy hook" }).click();
+  await page.getByRole("button", { name: "Actions for Deploy hook" }).click();
+  await page.getByRole("menuitem", { name: "Edit…" }).click();
   await expect(dialog.getByText("The URL is set and never shown")).toBeVisible();
   await expect(dialog.getByLabel("URL")).toHaveValue("");
   await expect(dialog.getByLabel("Signing secret")).toHaveValue("");
@@ -24,7 +25,8 @@ test("an alert channel is edited without its secret leaving the server", async (
   await expect(channels.getByText("Release hook")).toBeVisible();
   await expect(channels.getByText("example.com, signed")).toBeVisible();
 
-  await page.getByRole("button", { name: "Edit Release hook" }).click();
+  await page.getByRole("button", { name: "Actions for Release hook" }).click();
+  await page.getByRole("menuitem", { name: "Edit…" }).click();
   await dialog.getByLabel("URL").fill("http://example.com/hook");
   await dialog.getByRole("button", { name: "Save channel" }).click();
   await expect(dialog.getByText("webhook URLs must use https")).toBeVisible();

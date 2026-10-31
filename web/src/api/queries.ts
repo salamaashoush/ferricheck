@@ -606,10 +606,12 @@ export const incidentQuery = (org: string, project: string, id: string) =>
       ),
   });
 
-export const channelsQuery = (org: string) =>
+/** The organization's channels, or with `deleted` those deleted and still restorable. */
+export const channelsQuery = (org: string, deleted = false) =>
   queryOptions({
-    queryKey: [...keys.org(org), "channels"],
-    queryFn: () => load(api.GET("/api/v1/orgs/{org}/channels", { params: { path: { org } } })),
+    queryKey: [...keys.org(org), "channels", deleted ? "deleted" : "list"],
+    queryFn: () =>
+      load(api.GET("/api/v1/orgs/{org}/channels", { params: { path: { org }, query: deleted ? { deleted } : {} } })),
   });
 
 export const channelQuery = (org: string, id: string) =>
@@ -677,20 +679,50 @@ export const slaReportQuery = (org: string, query: SlaParams) =>
       ),
   });
 
-export const deliveriesQuery = (org: string, channel?: string) =>
+/** What the delivery log is narrowed to; every value as the API takes it. */
+export type DeliveryFilters = {
+  status?: string[];
+  kind?: string[];
+  channel?: string;
+  incident?: string;
+  project?: string[];
+  since?: string;
+  until?: string;
+};
+
+/** The delivery log of the organization, or of `project`, newest first. */
+export const deliveriesQuery = (org: string, project: string | null, filters: DeliveryFilters) =>
   infiniteQueryOptions({
-    queryKey: [...keys.org(org), "notifications", channel ?? "all"],
-    queryFn: ({ pageParam }) =>
-      load(
-        api.GET("/api/v1/orgs/{org}/notifications", {
-          params: {
-            path: { org },
-            query: { before: pageParam, limit: 50, channel },
-          },
-        }),
-      ),
+    queryKey: [...keys.org(org), "deliveries", project ?? "org", filters],
+    queryFn: ({ pageParam }: { pageParam: string | undefined }) => {
+      const query = { ...filters, before: pageParam, limit: 50 };
+      if (project) {
+        return load(
+          api.GET("/api/v1/orgs/{org}/projects/{project}/deliveries", { params: { path: { org, project }, query } }),
+        );
+      }
+      return load(api.GET("/api/v1/orgs/{org}/deliveries", { params: { path: { org }, query } }));
+    },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+
+export const deliveryQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "deliveries", "one", id],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/deliveries/{id}", { params: { path: { org, id } } })),
+  });
+
+/** Whom an incident is paging and what reached them. */
+export const incidentPagingQuery = (org: string, project: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.incidents(org), "detail", id, "paging"],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/incidents/{id}/paging", {
+          params: { path: { org, project, id } },
+        }),
+      ),
   });
 
 /** A project's windows then the organization's, or with `project` null the organization's then every reached project's. */

@@ -1,9 +1,9 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { FolderPlus, MapPin, Megaphone, Search } from "lucide-react";
+import { BellRing, FolderPlus, MapPin, Megaphone, Search } from "lucide-react";
 import type { Schemas } from "#/api/client";
-import { checksQuery, locationsQuery, orgQuery, projectsQuery, statusPagesQuery } from "#/api/queries";
+import { channelsQuery, checksQuery, locationsQuery, orgQuery, projectsQuery, statusPagesQuery } from "#/api/queries";
 import { recentProjects, sectionIcon } from "#/components/app/nav";
 import { settingsIcon, useSettingsGroups } from "#/components/app/settings-nav";
 import { KindIcon, StatusDot, projectTone } from "#/components/app/status";
@@ -29,8 +29,8 @@ function useShortcut() {
 
 /**
  * Find (⌘K or Ctrl K): the checks of the level the page is at, the
- * projects (an archived one only when searched for), the locations and
- * status pages, every section and each of its tabs, and the settings the
+ * projects (an archived one only when searched for), the locations,
+ * status pages and alert channels, every section and each of its tabs, and the settings the
  * caller may read, from the same declaration as the sidebar and the
  * settings menus. The objects load only once Find opens.
  */
@@ -48,6 +48,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
   const checks = useQuery({ ...checksQuery(org, slug ?? null), enabled: open });
   const locations = useQuery({ ...locationsQuery(org), enabled: open });
   const statusPages = useQuery({ ...statusPagesQuery(org), enabled: open });
+  const channels = useQuery({ ...channelsQuery(org), enabled: open && organization.can.includes("alerts.read") });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "k" && (event.metaKey || event.ctrlKey)) {
@@ -174,6 +175,20 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
                 >
                   <Megaphone />
                   {statusPage.title}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+          {channels.data && channels.data.length > 0 && (
+            <CommandGroup heading="Channels">
+              {channels.data.map((channel) => (
+                <CommandItem
+                  key={channel.id}
+                  value={`Channel ${channel.name}`}
+                  onSelect={() => go(`/${org}/alerts/channels/${channel.id}`)}
+                >
+                  <BellRing />
+                  {channel.name}
                 </CommandItem>
               ))}
             </CommandGroup>

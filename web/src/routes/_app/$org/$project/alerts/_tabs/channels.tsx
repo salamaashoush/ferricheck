@@ -1,11 +1,10 @@
-import { createFileRoute, notFound } from "@tanstack/react-router";
-import { z } from "zod";
+import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
 import { channelsQuery, orgQuery } from "#/api/queries";
-import { ChannelsPanel } from "#/components/app/alert-channels";
+import { ChannelsPanel, channelsSearch } from "#/components/app/alert-channels";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 
-export const Route = createFileRoute("/_app/$org/$project/alerts/channels")({
-  validateSearch: z.object({ create: z.boolean().optional() }),
+export const Route = createFileRoute("/_app/$org/$project/alerts/_tabs/channels")({
+  validateSearch: channelsSearch,
   loader: async ({ context, params }) => {
     const organization = await context.queryClient.ensureQueryData(orgQuery(params.org));
     if (!organization.can.includes("alerts.read")) throw notFound();
@@ -18,5 +17,13 @@ export const Route = createFileRoute("/_app/$org/$project/alerts/channels")({
 
 function Channels() {
   const { org, project } = Route.useParams();
-  return <ChannelsPanel org={org} project={project} />;
+  const navigate = useNavigate({ from: Route.fullPath });
+  return (
+    <ChannelsPanel
+      org={org}
+      project={project}
+      search={Route.useSearch()}
+      onSearch={(patch) => void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true })}
+    />
+  );
 }
