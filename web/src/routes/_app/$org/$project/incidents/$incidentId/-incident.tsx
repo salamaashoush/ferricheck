@@ -8,6 +8,7 @@ import {
   MapPinCheck,
   Megaphone,
   MessageSquare,
+  NotebookPen,
   Pencil,
   Siren,
   UserRound,
@@ -54,6 +55,14 @@ export const EVENTS: Record<
   renamed: { icon: Pencil, verb: (event) => `renamed the incident to ${event.body}`, quiet: true },
   comment: { icon: MessageSquare, verb: () => "commented" },
   status_update: { icon: Megaphone, verb: (event) => `posted a status update on ${event.body}`, quiet: true },
+  postmortem: {
+    icon: NotebookPen,
+    verb: (event) =>
+      event.body === "published"
+        ? "published the public postmortem"
+        : `marked the postmortem ${statusLabel(event.body).toLowerCase()}`,
+    quiet: true,
+  },
   resolved: { icon: CircleCheck, verb: () => "resolved", tone: "ok" },
 };
 

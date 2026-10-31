@@ -1,7 +1,7 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { MessageSquare } from "lucide-react";
+import { MessageSquare, Star } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import { incidentQuery, keys } from "#/api/queries";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
@@ -32,6 +32,16 @@ function TimelineTab() {
       ),
     { invalidates: [keys.incidents(org)], onSuccess: () => setComment(""), inline: true },
   );
+  const mark = useAction(
+    ({ event, key }: { event: string; key: boolean }) =>
+      unwrap(
+        api.PUT("/api/v1/orgs/{org}/projects/{project}/incidents/{id}/events/{event}/key", {
+          params: { path: { org, project, id: incidentId, event } },
+          body: { key },
+        }),
+      ),
+    { invalidates: [keys.incidents(org)] },
+  );
   const runLink = (runId: string) => (
     <Link
       to="/$org/$project/runs/$runId"
@@ -55,6 +65,18 @@ function TimelineTab() {
               <>
                 <span className="font-medium">{event.author ?? "ferricheck"}</span>{" "}
                 <span className="text-muted-foreground">{kind.verb(event)}</span>
+                {(event.key || incident.can.includes("edit")) && (
+                  <button
+                    type="button"
+                    disabled={!incident.can.includes("edit") || mark.isPending}
+                    onClick={() => mark.mutate({ event: event.id, key: !event.key })}
+                    aria-pressed={event.key}
+                    aria-label={event.key ? "Key event; unmark it" : "Mark as a key event for the postmortem"}
+                    className="ml-1.5 inline-flex size-5 items-center justify-center rounded-sm align-[-4px] text-faint hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:hover:text-faint aria-pressed:text-warn-foreground"
+                  >
+                    <Star className={event.key ? "size-3.5 fill-current" : "size-3.5"} aria-hidden />
+                  </button>
+                )}
               </>
             ),
             body:

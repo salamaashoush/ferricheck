@@ -11,7 +11,7 @@ import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FormDialog } from "#/components/app/dialog";
 import { retireServerError, useAppForm, withForm } from "#/components/app/form";
-import { Page, PageHeader } from "#/components/app/page";
+import { PanelToolbar } from "#/components/app/detail-tabs";
 import { KindIcon, SEVERITIES, StatusBadge, statusLabel } from "#/components/app/status";
 import type { CheckKind, Severity } from "#/components/app/status";
 import { Elapsed, Timestamp } from "#/components/app/time";
@@ -113,6 +113,20 @@ function columns(org: string, projectName: Map<string, string> | null): Column<I
       align: "end",
       width: "w-28",
       cell: (i) => <Elapsed from={i.openedAt} to={i.resolvedAt} />,
+    },
+    {
+      id: "postmortem",
+      header: "Postmortem",
+      hideBelow: "2xl",
+      width: "w-32",
+      cell: (i) =>
+        i.postmortem === "none" ? null : (
+          <StatusBadge
+            status={i.postmortem}
+            label={statusLabel(i.postmortem)}
+            tone={i.postmortem === "completed" ? "ok" : "neutral"}
+          />
+        ),
     },
     {
       id: "assignee",
@@ -387,23 +401,20 @@ export function IncidentList({
   };
   const reach = projects.length === 1 ? "the project you reach" : `the ${projects.length} projects you reach`;
   return (
-    <Page>
-      <PageHeader
-        title="Incidents"
+    <>
+      <PanelToolbar
         description={
           project
-            ? "Opened when a check crosses its failure threshold, or by hand; resolved when it recovers."
+            ? "Newest first. Each opens with its timeline, status updates and postmortem."
             : "Every project's incidents you can see, newest first. Each opens in its project."
         }
-        actions={
-          openIn &&
-          can.project(openIn, "incidents.respond") && (
-            <Button onClick={() => setOpening(true)}>
-              <Plus /> Open incident
-            </Button>
-          )
-        }
-      />
+      >
+        {openIn && can.project(openIn, "incidents.respond") && (
+          <Button onClick={() => setOpening(true)}>
+            <Plus /> Open incident
+          </Button>
+        )}
+      </PanelToolbar>
       {openIn && (
         <OpenIncidentDialog
           key={openIn}
@@ -486,6 +497,6 @@ export function IncidentList({
           )
         }
       />
-    </Page>
+    </>
   );
 }

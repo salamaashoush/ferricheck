@@ -68,6 +68,11 @@ export const ALERT_TABS: readonly Tab[] = [
   { key: "deliveries", label: "Deliveries", path: "deliveries", level: "organization", gate: { member: true } },
 ];
 
+export const INCIDENT_TABS: readonly Tab[] = [
+  { key: "incidents", label: "Incidents", path: "" },
+  { key: "follow-ups", label: "Follow-ups", path: "follow-ups" },
+];
+
 export const VARIABLE_TABS: readonly Tab[] = [
   { key: "variables", label: "Variables", path: "" },
   { key: "secrets", label: "Secrets", path: "secrets" },
@@ -79,7 +84,7 @@ export const SIDEBAR: readonly Entry[] = [
   { key: "home", label: "Projects", projectLabel: "Overview", path: "", group: 0 },
   { key: "checks", label: "Checks", path: "checks", group: 1 },
   { key: "runs", label: "Runs", path: "runs", group: 1 },
-  { key: "incidents", label: "Incidents", path: "incidents", group: 1 },
+  { key: "incidents", label: "Incidents", path: "incidents", group: 1, tabs: INCIDENT_TABS },
   { key: "maintenance", label: "Maintenance", path: "maintenance", group: 1 },
   { key: "alerts", label: "Alerts", path: "alerts", group: 1, tabs: ALERT_TABS },
   { key: "suites", label: "Suites", path: "suites", group: 2 },

@@ -35,6 +35,7 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
     case "incident.resolved":
       return [
         keys.incidents(org),
+        [...keys.org(org), "follow-ups"],
         keys.checks(org),
         [...keys.org(org), "overview"],
         [...keys.org(org), "projects"],

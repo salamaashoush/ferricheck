@@ -139,6 +139,8 @@ const LABEL: Record<string, string> = {
   partial_outage: "Partial outage",
   major_outage: "Major outage",
   in_progress: "In progress",
+  in_review: "In review",
+  wont_do: "Won't do",
 };
 
 /**

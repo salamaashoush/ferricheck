@@ -322,3 +322,58 @@ test("a reader subscribes by email, confirms, hears an update and unsubscribes i
   await open(page, `/${org}/status-pages/${statusPage.id}/subscribers`);
   await expect(page.getByText("No subscribers yet")).toBeVisible();
 });
+
+test("a postmortem gathers key events and follow-ups and publishes under the report", async ({ page }) => {
+  const org = await signUp(page, "Postmortem");
+  const statusPage = await send<{ id: string; slug: string }>(page, "post", `/api/v1/orgs/${org}/status-pages`, {
+    title: `Postmortem status ${unique()}`,
+  });
+  await send(page, "patch", `/api/v1/orgs/${org}/status-pages/${statusPage.id}`, { published: true });
+  const incident = await send(page, "post", `/api/v1/orgs/${org}/projects/web/incidents`, {
+    title: "Card declines spiking",
+    note: "Support reports declines since 14:05.",
+  });
+  const report = await send(page, "post", `/api/v1/orgs/${org}/status-pages/${statusPage.id}/reports`, {
+    title: "Card payments failing",
+    state: "investigating",
+    message: "We are looking into failed card payments.",
+    incidentIds: [incident.id],
+  });
+
+  await open(page, `/${org}/web/incidents/${incident.id}`);
+  const timeline = page.getByRole("list", { name: "Timeline" });
+  await timeline.getByRole("button", { name: "Mark as a key event for the postmortem" }).first().click();
+  await expect(timeline.getByRole("button", { name: "Key event; unmark it" })).toBeVisible();
+
+  await page.getByRole("navigation", { name: "Incident" }).getByRole("link", { name: "Postmortem" }).click();
+  await expect(page.getByRole("region", { name: "Key events" }).getByText("opened the incident")).toBeVisible();
+  await page.getByRole("button", { name: "Start postmortem" }).click();
+  await expect(page.getByText("Postmortem saved")).toBeVisible();
+
+  await page.getByRole("button", { name: "Add follow-up" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("What changes").fill("Alert on the acquirer's error rate");
+  await dialog.getByRole("button", { name: "Add follow-up" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "Follow-ups" }).getByText("Alert on the acquirer's error rate"),
+  ).toBeVisible();
+
+  await page
+    .getByRole("textbox", { name: "Public postmortem" })
+    .fill("Our card acquirer failed; we now fail over to a second one.");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Save first, then publish.")).toHaveCount(0);
+  await page.getByRole("button", { name: "Publish to status pages" }).click();
+  await expect(page.getByText("Published on the status pages")).toBeVisible();
+
+  await open(page, `/status/${statusPage.slug}/incidents/${report.id}`);
+  await expect(page.getByRole("region", { name: "What we learned" })).toContainText("fail over to a second one");
+
+  await open(page, `/${org}/incidents/follow-ups`);
+  const table = page.getByRole("table", { name: "Follow-ups" });
+  await expect(table.getByText("Alert on the acquirer's error rate")).toBeVisible();
+  await table.getByRole("combobox", { name: "State of Alert on the acquirer's error rate" }).click();
+  await page.getByRole("option", { name: "Done" }).click();
+  await expect(table.getByText("Alert on the acquirer's error rate")).toHaveCount(0);
+});

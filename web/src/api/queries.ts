@@ -604,6 +604,40 @@ export const incidentsQuery = (org: string, project: string | null, filter: Inci
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
+export const followUpsQuery = (
+  org: string,
+  project: string | null,
+  filter: { state?: Schemas["FollowUpState"]; projects?: readonly string[] } = {},
+) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.org(org), "follow-ups", project ?? "all", filter],
+    queryFn: ({ pageParam }) => {
+      const query = { before: pageParam, limit: 50, state: filter.state };
+      return project
+        ? load(
+            api.GET("/api/v1/orgs/{org}/projects/{project}/follow-ups", { params: { path: { org, project }, query } }),
+          )
+        : load(
+            api.GET("/api/v1/orgs/{org}/follow-ups", {
+              params: { path: { org }, query: { ...query, project: [...(filter.projects ?? [])] } },
+            }),
+          );
+    },
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+
+export const postmortemQuery = (org: string, project: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.incidents(org), "postmortem", id],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/incidents/{id}/postmortem", {
+          params: { path: { org, project, id } },
+        }),
+      ),
+  });
+
 export const incidentQuery = (org: string, project: string, id: string) =>
   queryOptions({
     queryKey: [...keys.incidents(org), "detail", id],

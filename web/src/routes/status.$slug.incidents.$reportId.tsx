@@ -35,6 +35,12 @@ function Report() {
         </div>
         <h2 className="mt-1 type-title">{report.title}</h2>
         {names.length > 0 && <p className="mt-1 text-muted-foreground">Affects {names.join(", ")}</p>}
+        {report.postmortem && (
+          <section aria-label="What we learned" className="mt-6 rounded-lg border bg-card px-4 py-3">
+            <h3 className="type-heading">What we learned</h3>
+            <p className="mt-1 max-w-[72ch] type-prose whitespace-pre-wrap">{report.postmortem}</p>
+          </section>
+        )}
         <ol aria-label="Updates" className="mt-6 flex flex-col gap-5 border-l pl-5">
           {report.updates.map((update) => (
             <li key={`${update.createdAt}-${update.state}`} className="flex flex-col gap-1">

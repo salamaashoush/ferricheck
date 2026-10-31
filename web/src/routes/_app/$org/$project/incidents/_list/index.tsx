@@ -1,10 +1,10 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { IncidentList, incidentsSearch } from "#/components/app/incident-list";
-import { PageSkeleton } from "#/components/app/skeletons";
+import { PanelSkeleton } from "#/components/app/detail-tabs";
 
-export const Route = createFileRoute("/_app/$org/$project/incidents/")({
+export const Route = createFileRoute("/_app/$org/$project/incidents/_list/")({
   validateSearch: incidentsSearch,
-  pendingComponent: () => <PageSkeleton template="list" />,
+  pendingComponent: () => <PanelSkeleton />,
   component: Incidents,
 });
 

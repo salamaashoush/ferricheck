@@ -379,6 +379,11 @@ function IncidentDetail() {
                 params: tabParams,
                 count: incident.reports.length || undefined,
               },
+              {
+                label: "Postmortem",
+                to: "/$org/$project/incidents/$incidentId/postmortem",
+                params: tabParams,
+              },
             ]}
           >
             <Outlet />
