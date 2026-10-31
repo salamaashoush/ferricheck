@@ -129,9 +129,15 @@ function CheckDetail() {
           </span>,
           check.kind !== "heartbeat" && schedule(check),
           environment && (
-            <span key="environment" className="font-mono type-meta">
-              in {environment.name}
-            </span>
+            <Link
+              key="environment"
+              to="/$org/$project/variables"
+              params={{ org, project }}
+              search={{ environment: environment.name }}
+              className="hover:text-foreground"
+            >
+              in <span className="font-mono type-meta">{environment.name}</span>
+            </Link>
           ),
           tunnel && (
             <Link

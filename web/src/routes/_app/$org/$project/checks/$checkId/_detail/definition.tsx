@@ -22,7 +22,17 @@ function DefinitionTab() {
   const { data: check } = useSuspenseQuery(checkQuery(org, project, checkId));
   return (
     <>
-      <PanelToolbar description={`What the check does, as saved in version ${check.version}.`}>
+      <PanelToolbar
+        description={
+          <>
+            What the check does, as saved in version {check.version}. The values it reads by name are the project's{" "}
+            <Link to="/$org/$project/variables" params={{ org, project }} className="text-link hover:underline">
+              variables and secrets
+            </Link>
+            .
+          </>
+        }
+      >
         <Button variant="outline" size="sm" asChild>
           <Link to="/$org/$project/checks/$checkId/edit" params={{ org, project, checkId }}>
             <Pencil /> Edit definition

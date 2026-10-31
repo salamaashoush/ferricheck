@@ -370,6 +370,14 @@ function IncidentDetail() {
                   ...(incident.lastRunId
                     ? [{ label: "Latest run", value: runLink(incident.lastRunId, "View run") }]
                     : []),
+                  {
+                    label: "Announced by",
+                    value: (
+                      <Link to="/$org/$project/alerts" params={{ org, project }} className="text-link hover:underline">
+                        The project's alert routes
+                      </Link>
+                    ),
+                  },
                 ]}
               />
             </Panel>
