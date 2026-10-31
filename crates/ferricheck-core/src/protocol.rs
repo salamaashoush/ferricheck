@@ -499,6 +499,9 @@ pub enum Task {
   Session(crate::session::SessionTask),
   /// Run a unit of a suite run (see [`crate::suite`]).
   Suite(Box<crate::suite::SuiteTask>),
+  /// List a suite's tests from its shipped files, for a client that cannot
+  /// run ferridriver itself (see [`crate::suite::ListingTask`]).
+  Listing(Box<crate::suite::ListingTask>),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -319,7 +319,7 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     ["archive" | "unarchive" | "impact"] | ["slugs" | "audit", ..] => Need::Scope(Admin),
     ["checks", "{id}", "run"] | ["batches"] | ["jobs", "{id}", "cancel"] if !read => Need::Scope(RunsTrigger),
     ["runs", "{id}", "diagnose"] => Need::Scope(IncidentsWrite),
-    ["suite-runs", ..] | ["tests", "{id}"] => pick(ChecksRead, SuitesRun),
+    ["suite-runs" | "suite-listings", ..] | ["tests", "{id}"] => pick(ChecksRead, SuitesRun),
     // Deciding on a screenshot rewrites the baseline others compare against.
     ["visual", ..] => pick(ChecksRead, VisualApprove),
     // Connecting to a session, whatever the method, drives its browser.

@@ -1995,6 +1995,13 @@ const ROWS: &[Row] = &[
   (
     Some("suites.run"),
     "POST",
+    "/projects/{project}/suite-listings",
+    "/projects/{project}/suite-listings",
+    Some(r#"{"manifest": "{digest}", "location": "office"}"#),
+  ),
+  (
+    Some("suites.run"),
+    "POST",
     "/projects/{project}/suite-runs/{id}/cancel",
     "/projects/{project}/suite-runs/{suite_run}/cancel",
     None,

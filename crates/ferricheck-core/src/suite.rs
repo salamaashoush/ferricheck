@@ -532,6 +532,47 @@ pub struct UnitOutcome {
   pub duration_ms: u64,
 }
 
+/// Listing a suite on a worker: what `ferricheck run` does with ferridriver
+/// on the developer's machine, for a client with none, such as an agent
+/// that only speaks MCP. Listing loads the specs, so it runs where a unit
+/// would, sandboxed alike.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ListingTask {
+  pub mode: SuiteMode,
+  /// The manifest's digest.
+  pub manifest: String,
+  /// The config's directory inside the tree; empty for its root.
+  pub workdir: String,
+  /// The config file in `workdir`, when ferridriver is not to find it.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub config: Option<String>,
+}
+
+/// How a listing ended: the listing's blob, or why there is none.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ListingOutcome {
+  /// The digest of ferridriver's listing, uploaded as a blob.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub listing: Option<String>,
+  /// Tests listed.
+  #[serde(default)]
+  pub tests: u32,
+  /// Problems that keep the suite from running as listed, one line each:
+  /// undefined steps, files that did not load.
+  #[serde(default)]
+  pub problems: Vec<String>,
+  /// Set when no listing could be made: the suite's fault (`check`) or the
+  /// worker's (`platform`).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cause: Option<ErrorCause>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub error: Option<String>,
+}
+
 /// Blobs a worker asks for, answered as a pack.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

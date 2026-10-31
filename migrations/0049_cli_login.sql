@@ -32,3 +32,15 @@ ALTER TABLE oauth_requests
 ALTER TABLE oauth_grants
   ALTER COLUMN redirect_uri DROP NOT NULL,
   ADD COLUMN device_name text;
+
+-- A suite listed on a worker, for a client that cannot run ferridriver
+-- (an agent that only speaks MCP). Listing loads the specs, so it is
+-- customer code, sandboxed where the location requires it.
+ALTER TABLE jobs DROP CONSTRAINT jobs_kind_check;
+ALTER TABLE jobs ADD CONSTRAINT jobs_kind_check CHECK (kind IN ('run', 'trial', 'session', 'suite', 'listing'));
+
+CREATE OR REPLACE FUNCTION job_runs_customer_code(kind text, browser text) RETURNS boolean
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT kind IN ('suite', 'session', 'recording', 'listing')
+      OR (kind IN ('run', 'trial') AND browser IS NOT NULL)
+$$;

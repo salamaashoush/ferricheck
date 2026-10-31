@@ -10286,6 +10286,112 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/suite-listings": {
+      "post": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Asks a worker to list a suite whose files and manifest are uploaded.",
+        "operationId": "suites_start",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteListing"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/suite-listings/{id}": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "A listing at once, or with `waitSeconds` once a worker has made it.",
+        "operationId": "suites_read",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "waitSeconds",
+            "in": "query",
+            "description": "Hold the request until it has settled, for up to this many seconds\n(at most 25), instead of answering at once.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteListing"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/suite-runs": {
       "get": {
         "tags": [
@@ -21668,7 +21774,8 @@
           "trial",
           "recording",
           "suite",
-          "session"
+          "session",
+          "listing"
         ]
       },
       "JobView": {
@@ -22127,6 +22234,58 @@
             "minimum": 0
           }
         }
+      },
+      "ListingRequest": {
+        "type": "object",
+        "required": [
+          "manifest"
+        ],
+        "properties": {
+          "manifest": {
+            "type": "string",
+            "description": "The manifest's digest, uploaded first."
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SuiteMode",
+                "description": "`test` for specs (the default), `bdd` for Cucumber features."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workdir": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The config's directory inside the tree; empty for its root."
+          },
+          "config": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The config file in `workdir`, when ferridriver is not to find it."
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A location's slug; the first the project may use with a worker\nonline that runs suites when left out."
+          }
+        }
+      },
+      "ListingStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "listed",
+          "failed"
+        ]
       },
       "LiveStatus": {
         "type": "string",
@@ -29924,6 +30083,49 @@
             "type": "integer",
             "format": "int64",
             "description": "No final result yet."
+          }
+        }
+      },
+      "SuiteListing": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "tests",
+          "problems"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ListingStatus"
+          },
+          "listing": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The listing's digest, for `listing` when starting the suite run."
+          },
+          "tests": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What keeps the suite from running as listed, one line each."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

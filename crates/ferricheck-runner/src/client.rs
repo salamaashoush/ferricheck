@@ -519,6 +519,23 @@ impl ControlPlane {
   }
 
   /// Retries transient failures: losing a finished result costs a rerun.
+  /// What a listing job listed (`ListingOutcome`).
+  pub async fn listing(&self, job: Uuid, outcome: &ferricheck_core::suite::ListingOutcome) -> anyhow::Result<()> {
+    let response = self
+      .authed(self.http.post(self.url(&format!("runner/v1/jobs/{job}/listing"))?))
+      .json(outcome)
+      .send()
+      .await?;
+    if !response.status().is_success() {
+      anyhow::bail!(
+        "the control plane refused the listing: {} {}",
+        response.status(),
+        response.text().await.unwrap_or_default()
+      );
+    }
+    Ok(())
+  }
+
   pub async fn report(&self, job: Uuid, report: &RunReport) -> anyhow::Result<()> {
     let url = self.url(&format!("runner/v1/jobs/{job}/report"))?;
     let mut delay = Duration::from_millis(500);

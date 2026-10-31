@@ -3278,6 +3278,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/suite-listings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Asks a worker to list a suite whose files and manifest are uploaded. */
+        post: operations["suites_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/suite-listings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A listing at once, or with `waitSeconds` once a worker has made it. */
+        get: operations["suites_read"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/suite-runs": {
         parameters: {
             query?: never;
@@ -6924,7 +6958,7 @@ export interface components {
          */
         Isolation: "process" | "sandbox";
         /** @enum {string} */
-        JobKind: "run" | "trial" | "recording" | "suite" | "session";
+        JobKind: "run" | "trial" | "recording" | "suite" | "session" | "listing";
         JobView: {
             /** Format: uuid */
             id: string;
@@ -7106,6 +7140,22 @@ export interface components {
             /** Format: int32 */
             repeatEachIndex?: number;
         };
+        ListingRequest: {
+            /** @description The manifest's digest, uploaded first. */
+            manifest: string;
+            mode?: components["schemas"]["SuiteMode"] | null;
+            /** @description The config's directory inside the tree; empty for its root. */
+            workdir?: string | null;
+            /** @description The config file in `workdir`, when ferridriver is not to find it. */
+            config?: string | null;
+            /**
+             * @description A location's slug; the first the project may use with a worker
+             *     online that runs suites when left out.
+             */
+            location?: string | null;
+        };
+        /** @enum {string} */
+        ListingStatus: "pending" | "listed" | "failed";
         /** @enum {string} */
         LiveStatus: "running" | "passed" | "failed";
         /** @description A step of a test as it runs, for someone watching it from the editor. */
@@ -9974,6 +10024,18 @@ export interface components {
              * @description No final result yet.
              */
             pending: number;
+        };
+        SuiteListing: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["ListingStatus"];
+            /** @description The listing's digest, for `listing` when starting the suite run. */
+            listing?: string | null;
+            /** Format: int32 */
+            tests: number;
+            /** @description What keeps the suite from running as listed, one line each. */
+            problems: string[];
+            error?: string | null;
         };
         /**
          * @description Which ferridriver command runs a suite: `test` for JS/TS specs, `bdd`
@@ -17272,6 +17334,61 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    suites_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListingRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteListing"];
+                };
+            };
+        };
+    };
+    suites_read: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Hold the request until it has settled, for up to this many seconds
+                 *     (at most 25), instead of answering at once.
+                 */
+                waitSeconds?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteListing"];
+                };
             };
         };
     };

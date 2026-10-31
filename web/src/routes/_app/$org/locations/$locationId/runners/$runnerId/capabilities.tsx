@@ -27,6 +27,7 @@ const KINDS: Record<Schemas["JobKind"], string> = {
   recording: "recordings",
   suite: "suites",
   session: "browser sessions",
+  listing: "suite listings",
 };
 
 function Capabilities({ runner }: { runner: Runner }) {
