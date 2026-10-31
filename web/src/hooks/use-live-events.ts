@@ -79,6 +79,7 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
         [...keys.org(org), "maintenance"],
         [...keys.org(org), "channels"],
         [...keys.org(org), "escalation-policies"],
+        [...keys.org(org), "schedules"],
         [...keys.org(org), "deliveries"],
       ];
     case "visual.updated":

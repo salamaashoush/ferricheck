@@ -669,6 +669,38 @@ export const escalationPolicyQuery = (org: string, id: string) =>
       ),
   });
 
+export const schedulesQuery = (org: string, deleted = false) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "schedules", deleted ? "deleted" : "list"],
+    queryFn: () =>
+      load(api.GET("/api/v1/orgs/{org}/schedules", { params: { path: { org }, query: deleted ? { deleted } : {} } })),
+  });
+
+export const scheduleQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "schedules", id],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/schedules/{id}", { params: { path: { org, id } } })),
+  });
+
+/** A schedule's shifts from `from` to `to`, both ISO instants. */
+export const shiftsQuery = (org: string, id: string, from: string, to: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "schedules", id, "shifts", from, to],
+    queryFn: () =>
+      load(api.GET("/api/v1/orgs/{org}/schedules/{id}/shifts", { params: { path: { org, id }, query: { from, to } } })),
+  });
+
+/** How the signed-in person is paged: their rules and the browsers push reaches. */
+export const myPagingQuery = queryOptions({
+  queryKey: ["me", "paging"],
+  queryFn: () => load(api.GET("/api/v1/me/paging")),
+});
+
+export const myShiftsQuery = queryOptions({
+  queryKey: ["me", "shifts"],
+  queryFn: () => load(api.GET("/api/v1/me/shifts")),
+});
+
 /** Who hears when a check fails: the routes covering it and whom each reaches first. */
 export const checkAlertingQuery = (org: string, project: string, id: string) =>
   queryOptions({

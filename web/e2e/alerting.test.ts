@@ -212,3 +212,162 @@ test("a viewer reads channels and changes nothing; a guest has routes only", asy
   expect(refused?.status()).toBe(404);
   await guest.context.close();
 });
+
+test("a schedule puts its rotation on call, a member takes cover and a policy pages it", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const org = await signUp(page, "Rota");
+  const anaEmail = `ana-${unique()}@example.com`;
+  const ana = await join(browser, baseURL, await invite(page, org, anaEmail, "member"), anaEmail, "Ana Example");
+
+  await open(page, `/${org}/alerts/on-call`);
+  await expect(page.getByText("No on-call schedules yet")).toBeVisible();
+  await page.getByRole("link", { name: "New schedule" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "New schedule" })).toBeVisible();
+  await page.getByLabel("Name").first().fill("Payments primary");
+  await page.getByLabel("First handoff, time").fill("00:00");
+  await page.getByRole("combobox", { name: "Rotation 1 shift length" }).click();
+  await page.getByRole("option", { name: "A day" }).click();
+  for (const person of ["Salama", "Ana Example"]) {
+    await page.getByRole("button", { name: "Add to Rotation 1 members" }).click();
+    await page.getByPlaceholder("Find a member").fill(person);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: `Remove ${person}` })).toBeVisible();
+    await expect(page.getByPlaceholder("Find a member")).toHaveCount(0);
+  }
+  const order = page.getByRole("list", { name: "Rotation 1 members" });
+  await expect(order.getByRole("listitem")).toHaveText([/Salama/, /Ana Example/]);
+  await page.getByRole("button", { name: "Create schedule" }).click();
+
+  await expect(page.getByRole("heading", { level: 1, name: "Payments primary" })).toBeVisible();
+  await expect(page.getByText(/^Salama on call until/)).toBeVisible();
+  const handoffs = page.getByRole("table", { name: "Who is on call" });
+  await expect(handoffs.getByRole("row").nth(1)).toContainText("Salama");
+  await expect(handoffs.getByRole("row").nth(2)).toContainText("Ana Example");
+
+  // Someone in the rotation takes cover themselves, and changes nothing else.
+  const schedulePath = new URL(page.url()).pathname;
+  await open(ana.page, schedulePath);
+  await expect(ana.page.getByRole("link", { name: "Edit rotations" })).toHaveCount(0);
+  await ana.page.getByRole("button", { name: "Take cover" }).click();
+  await ana.page.getByRole("dialog").getByRole("button", { name: "Take cover" }).click();
+  await expect(ana.page.getByRole("table", { name: "Overrides" }).getByRole("row").nth(1)).toContainText("Ana Example");
+  await ana.context.close();
+
+  await open(page, `/${org}/alerts/escalation/new`);
+  await page.getByLabel("Name").fill("Payments");
+  const find = page.getByPlaceholder("Find a schedule, member or channel");
+  await page.getByRole("button", { name: "Who step 1 pages" }).click();
+  await find.fill("Payments primary");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Remove Payments primary" })).toBeVisible();
+  await expect(find).toHaveCount(0);
+  await page.getByRole("button", { name: "Add step" }).click();
+  await page.getByRole("button", { name: "Who step 2 pages" }).click();
+  await find.fill("Ana Example");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Create policy" }).click();
+  await expect(
+    page
+      .getByRole("table", { name: "Escalation policies" })
+      .getByText("whoever is on call in Payments primary at once, then Ana Example after 15 min"),
+  ).toBeVisible();
+
+  await open(page, `${schedulePath}/used-by`);
+  await expect(page.getByRole("table", { name: "Used by" }).getByText("Payments")).toBeVisible();
+  await page.getByRole("button", { name: "More actions for Payments primary" }).click();
+  await page.getByRole("menuitem", { name: "Delete…" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete schedule" }).click();
+  await expect(page.getByRole("alertdialog").getByText(/escalation polic/i)).toBeVisible();
+});
+
+test("a person chooses how they are paged and subscribes to their shifts", async ({ page }) => {
+  const org = await signUp(page, "Pager");
+  const me = (await (await page.request.get("/api/v1/me")).json()) as { user: { id: string } };
+  const made = await page.request.post(`/api/v1/orgs/${org}/schedules`, {
+    headers: origin(page),
+    data: {
+      name: "Night desk",
+      layers: [
+        {
+          name: "Weekly",
+          startsAt: new Date(Date.now() - 3_600_000).toISOString(),
+          shiftMinutes: 10080,
+          members: [me.user.id],
+        },
+      ],
+    },
+  });
+  expect(made.status()).toBe(201);
+
+  await open(page, "/account");
+  const card = page.locator("#paging");
+  await card.getByRole("combobox", { name: "Urgent: email", exact: true }).click();
+  await page.getByRole("option", { name: "After 5 minutes" }).click();
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Paging saved")).toBeVisible();
+  await page.reload();
+  await expect(page.locator("#paging").getByRole("combobox", { name: "Urgent: email", exact: true })).toHaveText(
+    "After 5 minutes",
+  );
+
+  const shifts = page.locator("#on-call");
+  await expect(shifts.getByRole("table", { name: "Your shifts" }).getByText("Night desk")).toBeVisible();
+  await shifts.getByRole("button", { name: "Subscribe in a calendar" }).click();
+  await expect(shifts.getByRole("textbox", { name: "Calendar link" })).toHaveValue(/\/api\/v1\/calendar\/fcc_/);
+});
+
+test("a viewer reads schedules and changes nothing; a guest has none", async ({ page, browser, baseURL }) => {
+  const org = await signUp(page, "Watchers");
+  const me = (await (await page.request.get("/api/v1/me")).json()) as { user: { id: string } };
+  const projects = (await (await page.request.get(`/api/v1/orgs/${org}/projects`)).json()) as { id: string }[];
+  const made = await page.request.post(`/api/v1/orgs/${org}/schedules`, {
+    headers: origin(page),
+    data: {
+      name: "Weekend desk",
+      layers: [
+        {
+          name: "Weekly",
+          startsAt: new Date(Date.now() - 3_600_000).toISOString(),
+          shiftMinutes: 10080,
+          members: [me.user.id],
+        },
+      ],
+    },
+  });
+  expect(made.status()).toBe(201);
+  const schedule = ((await made.json()) as { id: string }).id;
+
+  const viewerEmail = `vw-${unique()}@example.com`;
+  const viewer = await join(
+    browser,
+    baseURL,
+    await invite(page, org, viewerEmail, "viewer"),
+    viewerEmail,
+    "Vi Example",
+  );
+  await open(viewer.page, `/${org}/alerts/on-call`);
+  const rows = viewer.page.getByRole("table", { name: "Schedules" });
+  await expect(rows.getByRole("row", { name: /Weekend desk/ })).toContainText("Salama");
+  await expect(viewer.page.getByRole("link", { name: "New schedule" })).toHaveCount(0);
+  await expect(viewer.page.getByRole("button", { name: "Actions for Weekend desk" })).toHaveCount(0);
+  await rows.getByRole("link", { name: "Weekend desk" }).click();
+  await expect(viewer.page.getByRole("heading", { level: 1, name: "Weekend desk" })).toBeVisible();
+  await expect(viewer.page.getByRole("link", { name: "Edit rotations" })).toHaveCount(0);
+  await expect(viewer.page.getByRole("button", { name: /Take cover|Add override/ })).toHaveCount(0);
+  await viewer.context.close();
+
+  const guestEmail = `gu-${unique()}@example.com`;
+  const guest = await join(
+    browser,
+    baseURL,
+    await inviteGuest(page, org, guestEmail, projects[0]!.id, "member"),
+    guestEmail,
+    "Gu Example",
+  );
+  expect((await open(guest.page, `/${org}/web/alerts/on-call`))?.status()).toBe(404);
+  expect((await open(guest.page, `/${org}/alerts/on-call/${schedule}`))?.status()).toBe(404);
+  await guest.context.close();
+});

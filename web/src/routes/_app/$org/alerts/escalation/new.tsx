@@ -1,6 +1,6 @@
 import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { channelsQuery, orgQuery } from "#/api/queries";
+import { channelsQuery, membersQuery, orgQuery, schedulesQuery } from "#/api/queries";
 import { FormPage } from "#/components/app/form-page";
 import { PolicyForm } from "#/components/app/policy-form";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -10,7 +10,11 @@ export const Route = createFileRoute("/_app/$org/alerts/escalation/new")({
   loader: async ({ context, params }) => {
     const organization = await context.queryClient.ensureQueryData(orgQuery(params.org));
     if (!organization.can.includes("alerts.edit")) throw notFound();
-    await context.queryClient.ensureQueryData(channelsQuery(params.org));
+    await Promise.all([
+      context.queryClient.ensureQueryData(channelsQuery(params.org)),
+      context.queryClient.ensureQueryData(schedulesQuery(params.org)),
+      context.queryClient.ensureQueryData(membersQuery(params.org)),
+    ]);
   },
   pendingComponent: () => <PageSkeleton template="form" />,
   component: NewPolicy,

@@ -9,6 +9,7 @@ import { titleOf } from "#/lib/trail";
 import { DataTable, Truncate } from "#/components/app/data-table";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { Page, PageHeader } from "#/components/app/page";
+import { MyOnCall, PagingRules, PushBrowsers } from "#/components/app/paging-settings";
 import { LeaveOrganization } from "#/components/app/project-lifecycle";
 import { RadioCards } from "#/components/app/radio-cards";
 import { CardGuard, SettingsCard, useDraft } from "#/components/app/settings";
@@ -287,7 +288,7 @@ function AccountSettings({ org }: { org?: string }) {
       <SettingsCard
         title="Email"
         description="What ferricheck sends you besides alerts."
-        hint="Alert channels are set per organization."
+        hint="How you are paged is below."
       >
         <Field orientation="horizontal" className="justify-between">
           <div className="flex flex-col gap-1">
@@ -302,6 +303,9 @@ function AccountSettings({ org }: { org?: string }) {
           />
         </Field>
       </SettingsCard>
+      <PagingRules />
+      <PushBrowsers />
+      <MyOnCall />
       <Sessions />
       {organization && <LeaveOrganization org={organization.slug} name={organization.name} />}
     </>

@@ -125,9 +125,12 @@ import { Route as AppOrgAlertsTabsSplatRouteImport } from './routes/_app/$org/al
 import { Route as AppOrgAlertsTabsChannelsRouteImport } from './routes/_app/$org/alerts/_tabs/channels'
 import { Route as AppOrgAlertsTabsDeliveriesRouteImport } from './routes/_app/$org/alerts/_tabs/deliveries'
 import { Route as AppOrgAlertsTabsEscalationRouteImport } from './routes/_app/$org/alerts/_tabs/escalation'
+import { Route as AppOrgAlertsTabsOnCallRouteImport } from './routes/_app/$org/alerts/_tabs/on-call'
 import { Route as AppOrgAlertsChannelsChannelIdRouteRouteImport } from './routes/_app/$org/alerts/channels/$channelId/route'
 import { Route as AppOrgAlertsEscalationPolicyIdRouteImport } from './routes/_app/$org/alerts/escalation/$policyId'
 import { Route as AppOrgAlertsEscalationNewRouteImport } from './routes/_app/$org/alerts/escalation/new'
+import { Route as AppOrgAlertsOnCallScheduleIdRouteRouteImport } from './routes/_app/$org/alerts/on-call/$scheduleId/route'
+import { Route as AppOrgAlertsOnCallNewRouteImport } from './routes/_app/$org/alerts/on-call/new'
 import { Route as AppOrgGoKindIdRouteImport } from './routes/_app/$org/go/$kind/$id'
 import { Route as AppOrgLocationsLocationIdDetailRouteRouteImport } from './routes/_app/$org/locations/$locationId/_detail/route'
 import { Route as AppOrgSettingsSsoIndexRouteImport } from './routes/_app/$org/settings/sso/index'
@@ -141,6 +144,7 @@ import { Route as AppOrgProjectAlertsTabsSplatRouteImport } from './routes/_app/
 import { Route as AppOrgProjectAlertsTabsChannelsRouteImport } from './routes/_app/$org/$project/alerts/_tabs/channels'
 import { Route as AppOrgProjectAlertsTabsDeliveriesRouteImport } from './routes/_app/$org/$project/alerts/_tabs/deliveries'
 import { Route as AppOrgProjectAlertsTabsEscalationRouteImport } from './routes/_app/$org/$project/alerts/_tabs/escalation'
+import { Route as AppOrgProjectAlertsTabsOnCallRouteImport } from './routes/_app/$org/$project/alerts/_tabs/on-call'
 import { Route as AppOrgProjectChecksCheckIdDetailRouteRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/route'
 import { Route as AppOrgProjectChecksCheckIdEditRouteImport } from './routes/_app/$org/$project/checks/$checkId/edit'
 import { Route as AppOrgProjectChecksCheckIdVisualRouteImport } from './routes/_app/$org/$project/checks/$checkId/visual'
@@ -168,6 +172,8 @@ import { Route as AppOrgProjectSuitesRunIdVisualRouteImport } from './routes/_ap
 import { Route as AppOrgProjectSuitesTestsTestIdRouteImport } from './routes/_app/$org/$project/suites/tests/$testId'
 import { Route as AppOrgProjectTunnelsTunnelIdDetailRouteRouteImport } from './routes/_app/$org/$project/tunnels/$tunnelId/_detail/route'
 import { Route as AppOrgAlertsChannelsChannelIdDetailRouteRouteImport } from './routes/_app/$org/alerts/channels/$channelId/_detail/route'
+import { Route as AppOrgAlertsOnCallScheduleIdDetailRouteRouteImport } from './routes/_app/$org/alerts/on-call/$scheduleId/_detail/route'
+import { Route as AppOrgAlertsOnCallScheduleIdRotationsRouteImport } from './routes/_app/$org/alerts/on-call/$scheduleId/rotations'
 import { Route as AppOrgLocationsLocationIdDetailIndexRouteImport } from './routes/_app/$org/locations/$locationId/_detail/index'
 import { Route as AppOrgLocationsLocationIdDetailSplatRouteImport } from './routes/_app/$org/locations/$locationId/_detail/$'
 import { Route as AppOrgLocationsLocationIdDetailKeysRouteImport } from './routes/_app/$org/locations/$locationId/_detail/keys'
@@ -197,6 +203,9 @@ import { Route as AppOrgProjectTunnelsTunnelIdAgentsNewRouteImport } from './rou
 import { Route as AppOrgAlertsChannelsChannelIdDetailIndexRouteImport } from './routes/_app/$org/alerts/channels/$channelId/_detail/index'
 import { Route as AppOrgAlertsChannelsChannelIdDetailSplatRouteImport } from './routes/_app/$org/alerts/channels/$channelId/_detail/$'
 import { Route as AppOrgAlertsChannelsChannelIdDetailUsedByRouteImport } from './routes/_app/$org/alerts/channels/$channelId/_detail/used-by'
+import { Route as AppOrgAlertsOnCallScheduleIdDetailIndexRouteImport } from './routes/_app/$org/alerts/on-call/$scheduleId/_detail/index'
+import { Route as AppOrgAlertsOnCallScheduleIdDetailSplatRouteImport } from './routes/_app/$org/alerts/on-call/$scheduleId/_detail/$'
+import { Route as AppOrgAlertsOnCallScheduleIdDetailUsedByRouteImport } from './routes/_app/$org/alerts/on-call/$scheduleId/_detail/used-by'
 import { Route as AppOrgLocationsLocationIdRunnersRunnerIdIndexRouteImport } from './routes/_app/$org/locations/$locationId/runners/$runnerId/index'
 import { Route as AppOrgLocationsLocationIdRunnersRunnerIdSplatRouteImport } from './routes/_app/$org/locations/$locationId/runners/$runnerId/$'
 import { Route as AppOrgLocationsLocationIdRunnersRunnerIdCapabilitiesRouteImport } from './routes/_app/$org/locations/$locationId/runners/$runnerId/capabilities'
@@ -824,6 +833,11 @@ const AppOrgAlertsTabsEscalationRoute =
     path: '/escalation',
     getParentRoute: () => AppOrgAlertsTabsRouteRoute,
   } as any)
+const AppOrgAlertsTabsOnCallRoute = AppOrgAlertsTabsOnCallRouteImport.update({
+  id: '/on-call',
+  path: '/on-call',
+  getParentRoute: () => AppOrgAlertsTabsRouteRoute,
+} as any)
 const AppOrgAlertsChannelsChannelIdRouteRoute =
   AppOrgAlertsChannelsChannelIdRouteRouteImport.update({
     id: '/channels/$channelId',
@@ -842,6 +856,17 @@ const AppOrgAlertsEscalationNewRoute =
     path: '/escalation/new',
     getParentRoute: () => AppOrgAlertsRouteRoute,
   } as any)
+const AppOrgAlertsOnCallScheduleIdRouteRoute =
+  AppOrgAlertsOnCallScheduleIdRouteRouteImport.update({
+    id: '/on-call/$scheduleId',
+    path: '/on-call/$scheduleId',
+    getParentRoute: () => AppOrgAlertsRouteRoute,
+  } as any)
+const AppOrgAlertsOnCallNewRoute = AppOrgAlertsOnCallNewRouteImport.update({
+  id: '/on-call/new',
+  path: '/on-call/new',
+  getParentRoute: () => AppOrgAlertsRouteRoute,
+} as any)
 const AppOrgGoKindIdRoute = AppOrgGoKindIdRouteImport.update({
   id: '/go/$kind/$id',
   path: '/go/$kind/$id',
@@ -915,6 +940,12 @@ const AppOrgProjectAlertsTabsEscalationRoute =
   AppOrgProjectAlertsTabsEscalationRouteImport.update({
     id: '/escalation',
     path: '/escalation',
+    getParentRoute: () => AppOrgProjectAlertsTabsRouteRoute,
+  } as any)
+const AppOrgProjectAlertsTabsOnCallRoute =
+  AppOrgProjectAlertsTabsOnCallRouteImport.update({
+    id: '/on-call',
+    path: '/on-call',
     getParentRoute: () => AppOrgProjectAlertsTabsRouteRoute,
   } as any)
 const AppOrgProjectChecksCheckIdDetailRouteRoute =
@@ -1074,6 +1105,17 @@ const AppOrgAlertsChannelsChannelIdDetailRouteRoute =
   AppOrgAlertsChannelsChannelIdDetailRouteRouteImport.update({
     id: '/_detail',
     getParentRoute: () => AppOrgAlertsChannelsChannelIdRouteRoute,
+  } as any)
+const AppOrgAlertsOnCallScheduleIdDetailRouteRoute =
+  AppOrgAlertsOnCallScheduleIdDetailRouteRouteImport.update({
+    id: '/_detail',
+    getParentRoute: () => AppOrgAlertsOnCallScheduleIdRouteRoute,
+  } as any)
+const AppOrgAlertsOnCallScheduleIdRotationsRoute =
+  AppOrgAlertsOnCallScheduleIdRotationsRouteImport.update({
+    id: '/rotations',
+    path: '/rotations',
+    getParentRoute: () => AppOrgAlertsOnCallScheduleIdRouteRoute,
   } as any)
 const AppOrgLocationsLocationIdDetailIndexRoute =
   AppOrgLocationsLocationIdDetailIndexRouteImport.update({
@@ -1249,6 +1291,24 @@ const AppOrgAlertsChannelsChannelIdDetailUsedByRoute =
     path: '/used-by',
     getParentRoute: () => AppOrgAlertsChannelsChannelIdDetailRouteRoute,
   } as any)
+const AppOrgAlertsOnCallScheduleIdDetailIndexRoute =
+  AppOrgAlertsOnCallScheduleIdDetailIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgAlertsOnCallScheduleIdDetailRouteRoute,
+  } as any)
+const AppOrgAlertsOnCallScheduleIdDetailSplatRoute =
+  AppOrgAlertsOnCallScheduleIdDetailSplatRouteImport.update({
+    id: '/$',
+    path: '/$',
+    getParentRoute: () => AppOrgAlertsOnCallScheduleIdDetailRouteRoute,
+  } as any)
+const AppOrgAlertsOnCallScheduleIdDetailUsedByRoute =
+  AppOrgAlertsOnCallScheduleIdDetailUsedByRouteImport.update({
+    id: '/used-by',
+    path: '/used-by',
+    getParentRoute: () => AppOrgAlertsOnCallScheduleIdDetailRouteRoute,
+  } as any)
 const AppOrgLocationsLocationIdRunnersRunnerIdIndexRoute =
   AppOrgLocationsLocationIdRunnersRunnerIdIndexRouteImport.update({
     id: '/',
@@ -1360,6 +1420,7 @@ export interface FileRoutesByFullPath {
   '/$org/$project/suites/$runId': typeof AppOrgProjectSuitesRunIdRouteRouteWithChildren
   '/$org/$project/tunnels/$tunnelId': typeof AppOrgProjectTunnelsTunnelIdRouteRouteWithChildren
   '/$org/alerts/channels/$channelId': typeof AppOrgAlertsChannelsChannelIdRouteRouteWithChildren
+  '/$org/alerts/on-call/$scheduleId': typeof AppOrgAlertsOnCallScheduleIdRouteRouteWithChildren
   '/$org/$project/checks/new': typeof AppOrgProjectChecksNewRoute
   '/$org/$project/drafts/$draftId': typeof AppOrgProjectDraftsDraftIdRoute
   '/$org/$project/incidents/$incidentId': typeof AppOrgProjectIncidentsIncidentIdRoute
@@ -1375,8 +1436,10 @@ export interface FileRoutesByFullPath {
   '/$org/alerts/channels': typeof AppOrgAlertsTabsChannelsRoute
   '/$org/alerts/deliveries': typeof AppOrgAlertsTabsDeliveriesRoute
   '/$org/alerts/escalation': typeof AppOrgAlertsTabsEscalationRoute
+  '/$org/alerts/on-call': typeof AppOrgAlertsTabsOnCallRoute
   '/$org/alerts/escalation/$policyId': typeof AppOrgAlertsEscalationPolicyIdRoute
   '/$org/alerts/escalation/new': typeof AppOrgAlertsEscalationNewRoute
+  '/$org/alerts/on-call/new': typeof AppOrgAlertsOnCallNewRoute
   '/$org/go/$kind/$id': typeof AppOrgGoKindIdRoute
   '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
@@ -1402,6 +1465,7 @@ export interface FileRoutesByFullPath {
   '/$org/$project/alerts/channels': typeof AppOrgProjectAlertsTabsChannelsRoute
   '/$org/$project/alerts/deliveries': typeof AppOrgProjectAlertsTabsDeliveriesRoute
   '/$org/$project/alerts/escalation': typeof AppOrgProjectAlertsTabsEscalationRoute
+  '/$org/$project/alerts/on-call': typeof AppOrgProjectAlertsTabsOnCallRoute
   '/$org/$project/checks/$checkId/edit': typeof AppOrgProjectChecksCheckIdEditRoute
   '/$org/$project/checks/$checkId/visual': typeof AppOrgProjectChecksCheckIdVisualRoute
   '/$org/$project/runs/$runId/$': typeof AppOrgProjectRunsRunIdSplatRoute
@@ -1422,6 +1486,7 @@ export interface FileRoutesByFullPath {
   '/$org/$project/settings/ci/new': typeof AppOrgProjectSettingsCiNewRoute
   '/$org/$project/suites/$runId/visual': typeof AppOrgProjectSuitesRunIdVisualRoute
   '/$org/$project/suites/tests/$testId': typeof AppOrgProjectSuitesTestsTestIdRoute
+  '/$org/alerts/on-call/$scheduleId/rotations': typeof AppOrgAlertsOnCallScheduleIdRotationsRoute
   '/$org/locations/$locationId/$': typeof AppOrgLocationsLocationIdDetailSplatRoute
   '/$org/locations/$locationId/keys': typeof AppOrgLocationsLocationIdDetailKeysRoute
   '/$org/locations/$locationId/queue': typeof AppOrgLocationsLocationIdDetailQueueRoute
@@ -1450,6 +1515,8 @@ export interface FileRoutesByFullPath {
   '/$org/$project/tunnels/$tunnelId/agents/new': typeof AppOrgProjectTunnelsTunnelIdAgentsNewRoute
   '/$org/alerts/channels/$channelId/$': typeof AppOrgAlertsChannelsChannelIdDetailSplatRoute
   '/$org/alerts/channels/$channelId/used-by': typeof AppOrgAlertsChannelsChannelIdDetailUsedByRoute
+  '/$org/alerts/on-call/$scheduleId/$': typeof AppOrgAlertsOnCallScheduleIdDetailSplatRoute
+  '/$org/alerts/on-call/$scheduleId/used-by': typeof AppOrgAlertsOnCallScheduleIdDetailUsedByRoute
   '/$org/locations/$locationId/runners/$runnerId/$': typeof AppOrgLocationsLocationIdRunnersRunnerIdSplatRoute
   '/$org/locations/$locationId/runners/$runnerId/capabilities': typeof AppOrgLocationsLocationIdRunnersRunnerIdCapabilitiesRoute
   '/$org/locations/$locationId/runners/$runnerId/connections': typeof AppOrgLocationsLocationIdRunnersRunnerIdConnectionsRoute
@@ -1457,6 +1524,7 @@ export interface FileRoutesByFullPath {
   '/$org/$project/suites/$runId/': typeof AppOrgProjectSuitesRunIdDetailIndexRoute
   '/$org/$project/tunnels/$tunnelId/': typeof AppOrgProjectTunnelsTunnelIdDetailIndexRoute
   '/$org/alerts/channels/$channelId/': typeof AppOrgAlertsChannelsChannelIdDetailIndexRoute
+  '/$org/alerts/on-call/$scheduleId/': typeof AppOrgAlertsOnCallScheduleIdDetailIndexRoute
   '/$org/locations/$locationId/runners/$runnerId/': typeof AppOrgLocationsLocationIdRunnersRunnerIdIndexRoute
 }
 export interface FileRoutesByTo {
@@ -1515,6 +1583,7 @@ export interface FileRoutesByTo {
   '/$org/$project/suites/$runId': typeof AppOrgProjectSuitesRunIdDetailIndexRoute
   '/$org/$project/tunnels/$tunnelId': typeof AppOrgProjectTunnelsTunnelIdDetailIndexRoute
   '/$org/alerts/channels/$channelId': typeof AppOrgAlertsChannelsChannelIdDetailIndexRoute
+  '/$org/alerts/on-call/$scheduleId': typeof AppOrgAlertsOnCallScheduleIdDetailIndexRoute
   '/$org/$project/checks/new': typeof AppOrgProjectChecksNewRoute
   '/$org/$project/drafts/$draftId': typeof AppOrgProjectDraftsDraftIdRoute
   '/$org/$project/incidents/$incidentId': typeof AppOrgProjectIncidentsIncidentIdRoute
@@ -1530,8 +1599,10 @@ export interface FileRoutesByTo {
   '/$org/alerts/channels': typeof AppOrgAlertsTabsChannelsRoute
   '/$org/alerts/deliveries': typeof AppOrgAlertsTabsDeliveriesRoute
   '/$org/alerts/escalation': typeof AppOrgAlertsTabsEscalationRoute
+  '/$org/alerts/on-call': typeof AppOrgAlertsTabsOnCallRoute
   '/$org/alerts/escalation/$policyId': typeof AppOrgAlertsEscalationPolicyIdRoute
   '/$org/alerts/escalation/new': typeof AppOrgAlertsEscalationNewRoute
+  '/$org/alerts/on-call/new': typeof AppOrgAlertsOnCallNewRoute
   '/$org/go/$kind/$id': typeof AppOrgGoKindIdRoute
   '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
@@ -1555,6 +1626,7 @@ export interface FileRoutesByTo {
   '/$org/$project/alerts/channels': typeof AppOrgProjectAlertsTabsChannelsRoute
   '/$org/$project/alerts/deliveries': typeof AppOrgProjectAlertsTabsDeliveriesRoute
   '/$org/$project/alerts/escalation': typeof AppOrgProjectAlertsTabsEscalationRoute
+  '/$org/$project/alerts/on-call': typeof AppOrgProjectAlertsTabsOnCallRoute
   '/$org/$project/checks/$checkId/edit': typeof AppOrgProjectChecksCheckIdEditRoute
   '/$org/$project/checks/$checkId/visual': typeof AppOrgProjectChecksCheckIdVisualRoute
   '/$org/$project/runs/$runId/$': typeof AppOrgProjectRunsRunIdSplatRoute
@@ -1575,6 +1647,7 @@ export interface FileRoutesByTo {
   '/$org/$project/settings/ci/new': typeof AppOrgProjectSettingsCiNewRoute
   '/$org/$project/suites/$runId/visual': typeof AppOrgProjectSuitesRunIdVisualRoute
   '/$org/$project/suites/tests/$testId': typeof AppOrgProjectSuitesTestsTestIdRoute
+  '/$org/alerts/on-call/$scheduleId/rotations': typeof AppOrgAlertsOnCallScheduleIdRotationsRoute
   '/$org/locations/$locationId/$': typeof AppOrgLocationsLocationIdDetailSplatRoute
   '/$org/locations/$locationId/keys': typeof AppOrgLocationsLocationIdDetailKeysRoute
   '/$org/locations/$locationId/queue': typeof AppOrgLocationsLocationIdDetailQueueRoute
@@ -1601,6 +1674,8 @@ export interface FileRoutesByTo {
   '/$org/$project/tunnels/$tunnelId/agents/new': typeof AppOrgProjectTunnelsTunnelIdAgentsNewRoute
   '/$org/alerts/channels/$channelId/$': typeof AppOrgAlertsChannelsChannelIdDetailSplatRoute
   '/$org/alerts/channels/$channelId/used-by': typeof AppOrgAlertsChannelsChannelIdDetailUsedByRoute
+  '/$org/alerts/on-call/$scheduleId/$': typeof AppOrgAlertsOnCallScheduleIdDetailSplatRoute
+  '/$org/alerts/on-call/$scheduleId/used-by': typeof AppOrgAlertsOnCallScheduleIdDetailUsedByRoute
   '/$org/locations/$locationId/runners/$runnerId/$': typeof AppOrgLocationsLocationIdRunnersRunnerIdSplatRoute
   '/$org/locations/$locationId/runners/$runnerId/capabilities': typeof AppOrgLocationsLocationIdRunnersRunnerIdCapabilitiesRoute
   '/$org/locations/$locationId/runners/$runnerId/connections': typeof AppOrgLocationsLocationIdRunnersRunnerIdConnectionsRoute
@@ -1697,6 +1772,7 @@ export interface FileRoutesById {
   '/_app/$org/$project/suites/$runId': typeof AppOrgProjectSuitesRunIdRouteRouteWithChildren
   '/_app/$org/$project/tunnels/$tunnelId': typeof AppOrgProjectTunnelsTunnelIdRouteRouteWithChildren
   '/_app/$org/alerts/channels/$channelId': typeof AppOrgAlertsChannelsChannelIdRouteRouteWithChildren
+  '/_app/$org/alerts/on-call/$scheduleId': typeof AppOrgAlertsOnCallScheduleIdRouteRouteWithChildren
   '/_app/$org/locations/$locationId/_detail': typeof AppOrgLocationsLocationIdDetailRouteRouteWithChildren
   '/_app/$org/$project/checks/new': typeof AppOrgProjectChecksNewRoute
   '/_app/$org/$project/drafts/$draftId': typeof AppOrgProjectDraftsDraftIdRoute
@@ -1713,8 +1789,10 @@ export interface FileRoutesById {
   '/_app/$org/alerts/_tabs/channels': typeof AppOrgAlertsTabsChannelsRoute
   '/_app/$org/alerts/_tabs/deliveries': typeof AppOrgAlertsTabsDeliveriesRoute
   '/_app/$org/alerts/_tabs/escalation': typeof AppOrgAlertsTabsEscalationRoute
+  '/_app/$org/alerts/_tabs/on-call': typeof AppOrgAlertsTabsOnCallRoute
   '/_app/$org/alerts/escalation/$policyId': typeof AppOrgAlertsEscalationPolicyIdRoute
   '/_app/$org/alerts/escalation/new': typeof AppOrgAlertsEscalationNewRoute
+  '/_app/$org/alerts/on-call/new': typeof AppOrgAlertsOnCallNewRoute
   '/_app/$org/go/$kind/$id': typeof AppOrgGoKindIdRoute
   '/_app/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/_app/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
@@ -1739,11 +1817,13 @@ export interface FileRoutesById {
   '/_app/$org/$project/suites/$runId/_detail': typeof AppOrgProjectSuitesRunIdDetailRouteRouteWithChildren
   '/_app/$org/$project/tunnels/$tunnelId/_detail': typeof AppOrgProjectTunnelsTunnelIdDetailRouteRouteWithChildren
   '/_app/$org/alerts/channels/$channelId/_detail': typeof AppOrgAlertsChannelsChannelIdDetailRouteRouteWithChildren
+  '/_app/$org/alerts/on-call/$scheduleId/_detail': typeof AppOrgAlertsOnCallScheduleIdDetailRouteRouteWithChildren
   '/_app/$org/locations/$locationId/runners/$runnerId': typeof AppOrgLocationsLocationIdRunnersRunnerIdRouteRouteWithChildren
   '/_app/$org/$project/alerts/_tabs/$': typeof AppOrgProjectAlertsTabsSplatRoute
   '/_app/$org/$project/alerts/_tabs/channels': typeof AppOrgProjectAlertsTabsChannelsRoute
   '/_app/$org/$project/alerts/_tabs/deliveries': typeof AppOrgProjectAlertsTabsDeliveriesRoute
   '/_app/$org/$project/alerts/_tabs/escalation': typeof AppOrgProjectAlertsTabsEscalationRoute
+  '/_app/$org/$project/alerts/_tabs/on-call': typeof AppOrgProjectAlertsTabsOnCallRoute
   '/_app/$org/$project/checks/$checkId/edit': typeof AppOrgProjectChecksCheckIdEditRoute
   '/_app/$org/$project/checks/$checkId/visual': typeof AppOrgProjectChecksCheckIdVisualRoute
   '/_app/$org/$project/runs/$runId/$': typeof AppOrgProjectRunsRunIdSplatRoute
@@ -1764,6 +1844,7 @@ export interface FileRoutesById {
   '/_app/$org/$project/settings/ci/new': typeof AppOrgProjectSettingsCiNewRoute
   '/_app/$org/$project/suites/$runId/visual': typeof AppOrgProjectSuitesRunIdVisualRoute
   '/_app/$org/$project/suites/tests/$testId': typeof AppOrgProjectSuitesTestsTestIdRoute
+  '/_app/$org/alerts/on-call/$scheduleId/rotations': typeof AppOrgAlertsOnCallScheduleIdRotationsRoute
   '/_app/$org/locations/$locationId/_detail/$': typeof AppOrgLocationsLocationIdDetailSplatRoute
   '/_app/$org/locations/$locationId/_detail/keys': typeof AppOrgLocationsLocationIdDetailKeysRoute
   '/_app/$org/locations/$locationId/_detail/queue': typeof AppOrgLocationsLocationIdDetailQueueRoute
@@ -1792,6 +1873,8 @@ export interface FileRoutesById {
   '/_app/$org/$project/tunnels/$tunnelId/agents/new': typeof AppOrgProjectTunnelsTunnelIdAgentsNewRoute
   '/_app/$org/alerts/channels/$channelId/_detail/$': typeof AppOrgAlertsChannelsChannelIdDetailSplatRoute
   '/_app/$org/alerts/channels/$channelId/_detail/used-by': typeof AppOrgAlertsChannelsChannelIdDetailUsedByRoute
+  '/_app/$org/alerts/on-call/$scheduleId/_detail/$': typeof AppOrgAlertsOnCallScheduleIdDetailSplatRoute
+  '/_app/$org/alerts/on-call/$scheduleId/_detail/used-by': typeof AppOrgAlertsOnCallScheduleIdDetailUsedByRoute
   '/_app/$org/locations/$locationId/runners/$runnerId/$': typeof AppOrgLocationsLocationIdRunnersRunnerIdSplatRoute
   '/_app/$org/locations/$locationId/runners/$runnerId/capabilities': typeof AppOrgLocationsLocationIdRunnersRunnerIdCapabilitiesRoute
   '/_app/$org/locations/$locationId/runners/$runnerId/connections': typeof AppOrgLocationsLocationIdRunnersRunnerIdConnectionsRoute
@@ -1799,6 +1882,7 @@ export interface FileRoutesById {
   '/_app/$org/$project/suites/$runId/_detail/': typeof AppOrgProjectSuitesRunIdDetailIndexRoute
   '/_app/$org/$project/tunnels/$tunnelId/_detail/': typeof AppOrgProjectTunnelsTunnelIdDetailIndexRoute
   '/_app/$org/alerts/channels/$channelId/_detail/': typeof AppOrgAlertsChannelsChannelIdDetailIndexRoute
+  '/_app/$org/alerts/on-call/$scheduleId/_detail/': typeof AppOrgAlertsOnCallScheduleIdDetailIndexRoute
   '/_app/$org/locations/$locationId/runners/$runnerId/': typeof AppOrgLocationsLocationIdRunnersRunnerIdIndexRoute
 }
 export interface FileRouteTypes {
@@ -1889,6 +1973,7 @@ export interface FileRouteTypes {
     | '/$org/$project/suites/$runId'
     | '/$org/$project/tunnels/$tunnelId'
     | '/$org/alerts/channels/$channelId'
+    | '/$org/alerts/on-call/$scheduleId'
     | '/$org/$project/checks/new'
     | '/$org/$project/drafts/$draftId'
     | '/$org/$project/incidents/$incidentId'
@@ -1904,8 +1989,10 @@ export interface FileRouteTypes {
     | '/$org/alerts/channels'
     | '/$org/alerts/deliveries'
     | '/$org/alerts/escalation'
+    | '/$org/alerts/on-call'
     | '/$org/alerts/escalation/$policyId'
     | '/$org/alerts/escalation/new'
+    | '/$org/alerts/on-call/new'
     | '/$org/go/$kind/$id'
     | '/$org/settings/sso/provider'
     | '/$org/status-pages/$pageId/$'
@@ -1931,6 +2018,7 @@ export interface FileRouteTypes {
     | '/$org/$project/alerts/channels'
     | '/$org/$project/alerts/deliveries'
     | '/$org/$project/alerts/escalation'
+    | '/$org/$project/alerts/on-call'
     | '/$org/$project/checks/$checkId/edit'
     | '/$org/$project/checks/$checkId/visual'
     | '/$org/$project/runs/$runId/$'
@@ -1951,6 +2039,7 @@ export interface FileRouteTypes {
     | '/$org/$project/settings/ci/new'
     | '/$org/$project/suites/$runId/visual'
     | '/$org/$project/suites/tests/$testId'
+    | '/$org/alerts/on-call/$scheduleId/rotations'
     | '/$org/locations/$locationId/$'
     | '/$org/locations/$locationId/keys'
     | '/$org/locations/$locationId/queue'
@@ -1979,6 +2068,8 @@ export interface FileRouteTypes {
     | '/$org/$project/tunnels/$tunnelId/agents/new'
     | '/$org/alerts/channels/$channelId/$'
     | '/$org/alerts/channels/$channelId/used-by'
+    | '/$org/alerts/on-call/$scheduleId/$'
+    | '/$org/alerts/on-call/$scheduleId/used-by'
     | '/$org/locations/$locationId/runners/$runnerId/$'
     | '/$org/locations/$locationId/runners/$runnerId/capabilities'
     | '/$org/locations/$locationId/runners/$runnerId/connections'
@@ -1986,6 +2077,7 @@ export interface FileRouteTypes {
     | '/$org/$project/suites/$runId/'
     | '/$org/$project/tunnels/$tunnelId/'
     | '/$org/alerts/channels/$channelId/'
+    | '/$org/alerts/on-call/$scheduleId/'
     | '/$org/locations/$locationId/runners/$runnerId/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -2044,6 +2136,7 @@ export interface FileRouteTypes {
     | '/$org/$project/suites/$runId'
     | '/$org/$project/tunnels/$tunnelId'
     | '/$org/alerts/channels/$channelId'
+    | '/$org/alerts/on-call/$scheduleId'
     | '/$org/$project/checks/new'
     | '/$org/$project/drafts/$draftId'
     | '/$org/$project/incidents/$incidentId'
@@ -2059,8 +2152,10 @@ export interface FileRouteTypes {
     | '/$org/alerts/channels'
     | '/$org/alerts/deliveries'
     | '/$org/alerts/escalation'
+    | '/$org/alerts/on-call'
     | '/$org/alerts/escalation/$policyId'
     | '/$org/alerts/escalation/new'
+    | '/$org/alerts/on-call/new'
     | '/$org/go/$kind/$id'
     | '/$org/settings/sso/provider'
     | '/$org/status-pages/$pageId/$'
@@ -2084,6 +2179,7 @@ export interface FileRouteTypes {
     | '/$org/$project/alerts/channels'
     | '/$org/$project/alerts/deliveries'
     | '/$org/$project/alerts/escalation'
+    | '/$org/$project/alerts/on-call'
     | '/$org/$project/checks/$checkId/edit'
     | '/$org/$project/checks/$checkId/visual'
     | '/$org/$project/runs/$runId/$'
@@ -2104,6 +2200,7 @@ export interface FileRouteTypes {
     | '/$org/$project/settings/ci/new'
     | '/$org/$project/suites/$runId/visual'
     | '/$org/$project/suites/tests/$testId'
+    | '/$org/alerts/on-call/$scheduleId/rotations'
     | '/$org/locations/$locationId/$'
     | '/$org/locations/$locationId/keys'
     | '/$org/locations/$locationId/queue'
@@ -2130,6 +2227,8 @@ export interface FileRouteTypes {
     | '/$org/$project/tunnels/$tunnelId/agents/new'
     | '/$org/alerts/channels/$channelId/$'
     | '/$org/alerts/channels/$channelId/used-by'
+    | '/$org/alerts/on-call/$scheduleId/$'
+    | '/$org/alerts/on-call/$scheduleId/used-by'
     | '/$org/locations/$locationId/runners/$runnerId/$'
     | '/$org/locations/$locationId/runners/$runnerId/capabilities'
     | '/$org/locations/$locationId/runners/$runnerId/connections'
@@ -2225,6 +2324,7 @@ export interface FileRouteTypes {
     | '/_app/$org/$project/suites/$runId'
     | '/_app/$org/$project/tunnels/$tunnelId'
     | '/_app/$org/alerts/channels/$channelId'
+    | '/_app/$org/alerts/on-call/$scheduleId'
     | '/_app/$org/locations/$locationId/_detail'
     | '/_app/$org/$project/checks/new'
     | '/_app/$org/$project/drafts/$draftId'
@@ -2241,8 +2341,10 @@ export interface FileRouteTypes {
     | '/_app/$org/alerts/_tabs/channels'
     | '/_app/$org/alerts/_tabs/deliveries'
     | '/_app/$org/alerts/_tabs/escalation'
+    | '/_app/$org/alerts/_tabs/on-call'
     | '/_app/$org/alerts/escalation/$policyId'
     | '/_app/$org/alerts/escalation/new'
+    | '/_app/$org/alerts/on-call/new'
     | '/_app/$org/go/$kind/$id'
     | '/_app/$org/settings/sso/provider'
     | '/_app/$org/status-pages/$pageId/$'
@@ -2267,11 +2369,13 @@ export interface FileRouteTypes {
     | '/_app/$org/$project/suites/$runId/_detail'
     | '/_app/$org/$project/tunnels/$tunnelId/_detail'
     | '/_app/$org/alerts/channels/$channelId/_detail'
+    | '/_app/$org/alerts/on-call/$scheduleId/_detail'
     | '/_app/$org/locations/$locationId/runners/$runnerId'
     | '/_app/$org/$project/alerts/_tabs/$'
     | '/_app/$org/$project/alerts/_tabs/channels'
     | '/_app/$org/$project/alerts/_tabs/deliveries'
     | '/_app/$org/$project/alerts/_tabs/escalation'
+    | '/_app/$org/$project/alerts/_tabs/on-call'
     | '/_app/$org/$project/checks/$checkId/edit'
     | '/_app/$org/$project/checks/$checkId/visual'
     | '/_app/$org/$project/runs/$runId/$'
@@ -2292,6 +2396,7 @@ export interface FileRouteTypes {
     | '/_app/$org/$project/settings/ci/new'
     | '/_app/$org/$project/suites/$runId/visual'
     | '/_app/$org/$project/suites/tests/$testId'
+    | '/_app/$org/alerts/on-call/$scheduleId/rotations'
     | '/_app/$org/locations/$locationId/_detail/$'
     | '/_app/$org/locations/$locationId/_detail/keys'
     | '/_app/$org/locations/$locationId/_detail/queue'
@@ -2320,6 +2425,8 @@ export interface FileRouteTypes {
     | '/_app/$org/$project/tunnels/$tunnelId/agents/new'
     | '/_app/$org/alerts/channels/$channelId/_detail/$'
     | '/_app/$org/alerts/channels/$channelId/_detail/used-by'
+    | '/_app/$org/alerts/on-call/$scheduleId/_detail/$'
+    | '/_app/$org/alerts/on-call/$scheduleId/_detail/used-by'
     | '/_app/$org/locations/$locationId/runners/$runnerId/$'
     | '/_app/$org/locations/$locationId/runners/$runnerId/capabilities'
     | '/_app/$org/locations/$locationId/runners/$runnerId/connections'
@@ -2327,6 +2434,7 @@ export interface FileRouteTypes {
     | '/_app/$org/$project/suites/$runId/_detail/'
     | '/_app/$org/$project/tunnels/$tunnelId/_detail/'
     | '/_app/$org/alerts/channels/$channelId/_detail/'
+    | '/_app/$org/alerts/on-call/$scheduleId/_detail/'
     | '/_app/$org/locations/$locationId/runners/$runnerId/'
   fileRoutesById: FileRoutesById
 }
@@ -3152,6 +3260,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgAlertsTabsEscalationRouteImport
       parentRoute: typeof AppOrgAlertsTabsRouteRoute
     }
+    '/_app/$org/alerts/_tabs/on-call': {
+      id: '/_app/$org/alerts/_tabs/on-call'
+      path: '/on-call'
+      fullPath: '/$org/alerts/on-call'
+      preLoaderRoute: typeof AppOrgAlertsTabsOnCallRouteImport
+      parentRoute: typeof AppOrgAlertsTabsRouteRoute
+    }
     '/_app/$org/alerts/channels/$channelId': {
       id: '/_app/$org/alerts/channels/$channelId'
       path: '/channels/$channelId'
@@ -3171,6 +3286,20 @@ declare module '@tanstack/react-router' {
       path: '/escalation/new'
       fullPath: '/$org/alerts/escalation/new'
       preLoaderRoute: typeof AppOrgAlertsEscalationNewRouteImport
+      parentRoute: typeof AppOrgAlertsRouteRoute
+    }
+    '/_app/$org/alerts/on-call/$scheduleId': {
+      id: '/_app/$org/alerts/on-call/$scheduleId'
+      path: '/on-call/$scheduleId'
+      fullPath: '/$org/alerts/on-call/$scheduleId'
+      preLoaderRoute: typeof AppOrgAlertsOnCallScheduleIdRouteRouteImport
+      parentRoute: typeof AppOrgAlertsRouteRoute
+    }
+    '/_app/$org/alerts/on-call/new': {
+      id: '/_app/$org/alerts/on-call/new'
+      path: '/on-call/new'
+      fullPath: '/$org/alerts/on-call/new'
+      preLoaderRoute: typeof AppOrgAlertsOnCallNewRouteImport
       parentRoute: typeof AppOrgAlertsRouteRoute
     }
     '/_app/$org/go/$kind/$id': {
@@ -3262,6 +3391,13 @@ declare module '@tanstack/react-router' {
       path: '/escalation'
       fullPath: '/$org/$project/alerts/escalation'
       preLoaderRoute: typeof AppOrgProjectAlertsTabsEscalationRouteImport
+      parentRoute: typeof AppOrgProjectAlertsTabsRouteRoute
+    }
+    '/_app/$org/$project/alerts/_tabs/on-call': {
+      id: '/_app/$org/$project/alerts/_tabs/on-call'
+      path: '/on-call'
+      fullPath: '/$org/$project/alerts/on-call'
+      preLoaderRoute: typeof AppOrgProjectAlertsTabsOnCallRouteImport
       parentRoute: typeof AppOrgProjectAlertsTabsRouteRoute
     }
     '/_app/$org/$project/checks/$checkId/_detail': {
@@ -3452,6 +3588,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/$org/alerts/channels/$channelId'
       preLoaderRoute: typeof AppOrgAlertsChannelsChannelIdDetailRouteRouteImport
       parentRoute: typeof AppOrgAlertsChannelsChannelIdRouteRoute
+    }
+    '/_app/$org/alerts/on-call/$scheduleId/_detail': {
+      id: '/_app/$org/alerts/on-call/$scheduleId/_detail'
+      path: ''
+      fullPath: '/$org/alerts/on-call/$scheduleId'
+      preLoaderRoute: typeof AppOrgAlertsOnCallScheduleIdDetailRouteRouteImport
+      parentRoute: typeof AppOrgAlertsOnCallScheduleIdRouteRoute
+    }
+    '/_app/$org/alerts/on-call/$scheduleId/rotations': {
+      id: '/_app/$org/alerts/on-call/$scheduleId/rotations'
+      path: '/rotations'
+      fullPath: '/$org/alerts/on-call/$scheduleId/rotations'
+      preLoaderRoute: typeof AppOrgAlertsOnCallScheduleIdRotationsRouteImport
+      parentRoute: typeof AppOrgAlertsOnCallScheduleIdRouteRoute
     }
     '/_app/$org/locations/$locationId/_detail/': {
       id: '/_app/$org/locations/$locationId/_detail/'
@@ -3656,6 +3806,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgAlertsChannelsChannelIdDetailUsedByRouteImport
       parentRoute: typeof AppOrgAlertsChannelsChannelIdDetailRouteRoute
     }
+    '/_app/$org/alerts/on-call/$scheduleId/_detail/': {
+      id: '/_app/$org/alerts/on-call/$scheduleId/_detail/'
+      path: '/'
+      fullPath: '/$org/alerts/on-call/$scheduleId/'
+      preLoaderRoute: typeof AppOrgAlertsOnCallScheduleIdDetailIndexRouteImport
+      parentRoute: typeof AppOrgAlertsOnCallScheduleIdDetailRouteRoute
+    }
+    '/_app/$org/alerts/on-call/$scheduleId/_detail/$': {
+      id: '/_app/$org/alerts/on-call/$scheduleId/_detail/$'
+      path: '/$'
+      fullPath: '/$org/alerts/on-call/$scheduleId/$'
+      preLoaderRoute: typeof AppOrgAlertsOnCallScheduleIdDetailSplatRouteImport
+      parentRoute: typeof AppOrgAlertsOnCallScheduleIdDetailRouteRoute
+    }
+    '/_app/$org/alerts/on-call/$scheduleId/_detail/used-by': {
+      id: '/_app/$org/alerts/on-call/$scheduleId/_detail/used-by'
+      path: '/used-by'
+      fullPath: '/$org/alerts/on-call/$scheduleId/used-by'
+      preLoaderRoute: typeof AppOrgAlertsOnCallScheduleIdDetailUsedByRouteImport
+      parentRoute: typeof AppOrgAlertsOnCallScheduleIdDetailRouteRoute
+    }
     '/_app/$org/locations/$locationId/runners/$runnerId/': {
       id: '/_app/$org/locations/$locationId/runners/$runnerId/'
       path: '/'
@@ -3692,6 +3863,7 @@ interface AppOrgProjectAlertsTabsRouteRouteChildren {
   AppOrgProjectAlertsTabsChannelsRoute: typeof AppOrgProjectAlertsTabsChannelsRoute
   AppOrgProjectAlertsTabsDeliveriesRoute: typeof AppOrgProjectAlertsTabsDeliveriesRoute
   AppOrgProjectAlertsTabsEscalationRoute: typeof AppOrgProjectAlertsTabsEscalationRoute
+  AppOrgProjectAlertsTabsOnCallRoute: typeof AppOrgProjectAlertsTabsOnCallRoute
   AppOrgProjectAlertsTabsIndexRoute: typeof AppOrgProjectAlertsTabsIndexRoute
 }
 
@@ -3703,6 +3875,7 @@ const AppOrgProjectAlertsTabsRouteRouteChildren: AppOrgProjectAlertsTabsRouteRou
       AppOrgProjectAlertsTabsDeliveriesRoute,
     AppOrgProjectAlertsTabsEscalationRoute:
       AppOrgProjectAlertsTabsEscalationRoute,
+    AppOrgProjectAlertsTabsOnCallRoute: AppOrgProjectAlertsTabsOnCallRoute,
     AppOrgProjectAlertsTabsIndexRoute: AppOrgProjectAlertsTabsIndexRoute,
   }
 
@@ -4179,6 +4352,7 @@ interface AppOrgAlertsTabsRouteRouteChildren {
   AppOrgAlertsTabsChannelsRoute: typeof AppOrgAlertsTabsChannelsRoute
   AppOrgAlertsTabsDeliveriesRoute: typeof AppOrgAlertsTabsDeliveriesRoute
   AppOrgAlertsTabsEscalationRoute: typeof AppOrgAlertsTabsEscalationRoute
+  AppOrgAlertsTabsOnCallRoute: typeof AppOrgAlertsTabsOnCallRoute
   AppOrgAlertsTabsIndexRoute: typeof AppOrgAlertsTabsIndexRoute
 }
 
@@ -4187,6 +4361,7 @@ const AppOrgAlertsTabsRouteRouteChildren: AppOrgAlertsTabsRouteRouteChildren = {
   AppOrgAlertsTabsChannelsRoute: AppOrgAlertsTabsChannelsRoute,
   AppOrgAlertsTabsDeliveriesRoute: AppOrgAlertsTabsDeliveriesRoute,
   AppOrgAlertsTabsEscalationRoute: AppOrgAlertsTabsEscalationRoute,
+  AppOrgAlertsTabsOnCallRoute: AppOrgAlertsTabsOnCallRoute,
   AppOrgAlertsTabsIndexRoute: AppOrgAlertsTabsIndexRoute,
 }
 
@@ -4231,19 +4406,63 @@ const AppOrgAlertsChannelsChannelIdRouteRouteWithChildren =
     AppOrgAlertsChannelsChannelIdRouteRouteChildren,
   )
 
+interface AppOrgAlertsOnCallScheduleIdDetailRouteRouteChildren {
+  AppOrgAlertsOnCallScheduleIdDetailSplatRoute: typeof AppOrgAlertsOnCallScheduleIdDetailSplatRoute
+  AppOrgAlertsOnCallScheduleIdDetailUsedByRoute: typeof AppOrgAlertsOnCallScheduleIdDetailUsedByRoute
+  AppOrgAlertsOnCallScheduleIdDetailIndexRoute: typeof AppOrgAlertsOnCallScheduleIdDetailIndexRoute
+}
+
+const AppOrgAlertsOnCallScheduleIdDetailRouteRouteChildren: AppOrgAlertsOnCallScheduleIdDetailRouteRouteChildren =
+  {
+    AppOrgAlertsOnCallScheduleIdDetailSplatRoute:
+      AppOrgAlertsOnCallScheduleIdDetailSplatRoute,
+    AppOrgAlertsOnCallScheduleIdDetailUsedByRoute:
+      AppOrgAlertsOnCallScheduleIdDetailUsedByRoute,
+    AppOrgAlertsOnCallScheduleIdDetailIndexRoute:
+      AppOrgAlertsOnCallScheduleIdDetailIndexRoute,
+  }
+
+const AppOrgAlertsOnCallScheduleIdDetailRouteRouteWithChildren =
+  AppOrgAlertsOnCallScheduleIdDetailRouteRoute._addFileChildren(
+    AppOrgAlertsOnCallScheduleIdDetailRouteRouteChildren,
+  )
+
+interface AppOrgAlertsOnCallScheduleIdRouteRouteChildren {
+  AppOrgAlertsOnCallScheduleIdDetailRouteRoute: typeof AppOrgAlertsOnCallScheduleIdDetailRouteRouteWithChildren
+  AppOrgAlertsOnCallScheduleIdRotationsRoute: typeof AppOrgAlertsOnCallScheduleIdRotationsRoute
+}
+
+const AppOrgAlertsOnCallScheduleIdRouteRouteChildren: AppOrgAlertsOnCallScheduleIdRouteRouteChildren =
+  {
+    AppOrgAlertsOnCallScheduleIdDetailRouteRoute:
+      AppOrgAlertsOnCallScheduleIdDetailRouteRouteWithChildren,
+    AppOrgAlertsOnCallScheduleIdRotationsRoute:
+      AppOrgAlertsOnCallScheduleIdRotationsRoute,
+  }
+
+const AppOrgAlertsOnCallScheduleIdRouteRouteWithChildren =
+  AppOrgAlertsOnCallScheduleIdRouteRoute._addFileChildren(
+    AppOrgAlertsOnCallScheduleIdRouteRouteChildren,
+  )
+
 interface AppOrgAlertsRouteRouteChildren {
   AppOrgAlertsTabsRouteRoute: typeof AppOrgAlertsTabsRouteRouteWithChildren
   AppOrgAlertsChannelsChannelIdRouteRoute: typeof AppOrgAlertsChannelsChannelIdRouteRouteWithChildren
+  AppOrgAlertsOnCallScheduleIdRouteRoute: typeof AppOrgAlertsOnCallScheduleIdRouteRouteWithChildren
   AppOrgAlertsEscalationPolicyIdRoute: typeof AppOrgAlertsEscalationPolicyIdRoute
   AppOrgAlertsEscalationNewRoute: typeof AppOrgAlertsEscalationNewRoute
+  AppOrgAlertsOnCallNewRoute: typeof AppOrgAlertsOnCallNewRoute
 }
 
 const AppOrgAlertsRouteRouteChildren: AppOrgAlertsRouteRouteChildren = {
   AppOrgAlertsTabsRouteRoute: AppOrgAlertsTabsRouteRouteWithChildren,
   AppOrgAlertsChannelsChannelIdRouteRoute:
     AppOrgAlertsChannelsChannelIdRouteRouteWithChildren,
+  AppOrgAlertsOnCallScheduleIdRouteRoute:
+    AppOrgAlertsOnCallScheduleIdRouteRouteWithChildren,
   AppOrgAlertsEscalationPolicyIdRoute: AppOrgAlertsEscalationPolicyIdRoute,
   AppOrgAlertsEscalationNewRoute: AppOrgAlertsEscalationNewRoute,
+  AppOrgAlertsOnCallNewRoute: AppOrgAlertsOnCallNewRoute,
 }
 
 const AppOrgAlertsRouteRouteWithChildren =

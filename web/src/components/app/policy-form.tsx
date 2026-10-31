@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { channelsQuery, keys } from "#/api/queries";
+import { channelsQuery, keys, membersQuery, schedulesQuery } from "#/api/queries";
 import { Errors } from "#/components/app/check-form/shared";
 import { ActionBar, LeaveGuard } from "#/components/app/form-page";
 import { FormSection, clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
@@ -22,27 +22,56 @@ import { Spinner } from "#/components/ui/spinner";
 type Policy = Schemas["EscalationPolicy"];
 type Target = Schemas["Target"];
 
-/** A target as the form keeps it: `channel:<id>`. */
+/** A target as the form keeps it: `channel:<id>`, `schedule:<id>` or `member:<id>`. */
 type TargetKey = string;
 
 export type TargetOption = { key: TargetKey; group: string; label: string; status?: string };
 
-const keyOf = (target: Target): TargetKey => `channel:${target.channel}`;
+const keyOf = (target: Target): TargetKey =>
+  "channel" in target
+    ? `channel:${target.channel}`
+    : "schedule" in target
+      ? `schedule:${target.schedule}`
+      : `member:${target.member}`;
 
 function targetOf(key: TargetKey): Target {
-  const [, id] = key.split(":");
-  return { channel: id! };
+  const [kind, id] = key.split(":");
+  return kind === "schedule" ? { schedule: id! } : kind === "member" ? { member: id! } : { channel: id! };
 }
 
 /** Everyone a step can page, grouped as the picker lists them. */
 export function useTargetOptions(org: string): TargetOption[] {
   const { data: channels } = useSuspenseQuery(channelsQuery(org));
-  return channels.map((channel) => ({
-    key: `channel:${channel.id}`,
-    group: "Channels",
-    label: channel.name,
-    status: channel.health.status,
-  }));
+  const { data: schedules } = useSuspenseQuery(schedulesQuery(org));
+  const { data: members } = useSuspenseQuery(membersQuery(org));
+  return [
+    ...schedules.map((schedule) => ({
+      key: `schedule:${schedule.id}`,
+      group: "Schedules",
+      label: schedule.name,
+      status: schedule.onCall ? undefined : "failing",
+    })),
+    ...members
+      .filter((member) => !member.suspended && member.role !== "guest")
+      .map((member) => ({ key: `member:${member.userId}`, group: "Members", label: member.name })),
+    ...channels.map((channel) => ({
+      key: `channel:${channel.id}`,
+      group: "Channels",
+      label: channel.name,
+      status: channel.health.status,
+    })),
+  ];
+}
+
+/** Names a policy's targets, for its sentence. */
+export function useTargetNames(org: string) {
+  const options = useTargetOptions(org);
+  return (target: Target) => {
+    const key = keyOf(target);
+    const found = options.find((option) => option.key === key);
+    if (found) return found.group === "Schedules" ? `whoever is on call in ${found.label}` : found.label;
+    return key.startsWith("member:") ? "someone who left" : `a deleted ${key.split(":")[0]}`;
+  };
 }
 
 /** "Ops Slack at once, then PagerDuty after 15 min; repeats twice". */
@@ -74,6 +103,7 @@ function TargetPicker({
   invalid?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const chosen = value.map(
     (key) => options.find((option) => option.key === key) ?? { key, group: "", label: "Deleted" },
   );
@@ -104,7 +134,7 @@ function TargetPicker({
         </PopoverTrigger>
         <PopoverContent className="w-72 p-0" align="start">
           <Command>
-            <CommandInput placeholder="Find a channel" />
+            <CommandInput placeholder="Find a schedule, member or channel" value={query} onValueChange={setQuery} />
             <CommandList>
               <CommandEmpty>Nothing matches.</CommandEmpty>
               {groups.map((group) => (
@@ -117,6 +147,7 @@ function TargetPicker({
                         value={`${option.group} ${option.label}`}
                         onSelect={() => {
                           onChange([...value, option.key]);
+                          setQuery("");
                           setOpen(false);
                         }}
                       >

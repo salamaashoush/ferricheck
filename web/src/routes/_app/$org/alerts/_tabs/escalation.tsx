@@ -1,6 +1,6 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { z } from "zod";
-import { channelsQuery, escalationPoliciesQuery, orgQuery } from "#/api/queries";
+import { channelsQuery, escalationPoliciesQuery, orgQuery, membersQuery, schedulesQuery } from "#/api/queries";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { EscalationPanel } from "#/components/app/escalation-policies";
 
@@ -11,6 +11,8 @@ export const Route = createFileRoute("/_app/$org/alerts/_tabs/escalation")({
     if (!organization.can.includes("alerts.read")) throw notFound();
     await Promise.all([
       context.queryClient.ensureQueryData(channelsQuery(params.org)),
+      context.queryClient.ensureQueryData(schedulesQuery(params.org)),
+      context.queryClient.ensureQueryData(membersQuery(params.org)),
       context.queryClient.ensureQueryData(escalationPoliciesQuery(params.org)),
     ]);
   },

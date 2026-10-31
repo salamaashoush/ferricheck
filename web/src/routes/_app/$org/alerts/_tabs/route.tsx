@@ -13,7 +13,7 @@ function Alerts() {
       entry={sectionEntry("alerts")}
       org={org}
       project={null}
-      description="How people hear about incidents: routes choose which go where, channels are where they are announced, and escalation policies page a second line when nobody responds."
+      description="How people hear about incidents: routes choose which go where, channels are where they are announced, escalation policies page people in turn until someone responds, and schedules say who is on call."
     >
       <Outlet />
     </SectionPage>

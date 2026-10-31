@@ -843,7 +843,8 @@ export function ChannelsPanel({
   for (const route of routes.data ?? []) {
     if (route.channelId) reached.add(route.channelId);
     const policy = route.policyId && policies.data?.find((p) => p.id === route.policyId);
-    for (const step of (policy && policy.steps) || []) for (const target of step.targets) reached.add(target.channel);
+    for (const step of (policy && policy.steps) || [])
+      for (const target of step.targets) if ("channel" in target) reached.add(target.channel);
   }
   const mine = project === null ? channels : channels.filter((c) => reached.has(c.id));
   const counts = {

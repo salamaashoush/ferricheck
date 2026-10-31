@@ -3,7 +3,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { MoreHorizontal, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { channelsQuery, escalationPolicyQuery, orgQuery } from "#/api/queries";
+import { channelsQuery, escalationPolicyQuery, orgQuery, membersQuery, schedulesQuery } from "#/api/queries";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { DELETE_POLICY, useDeletePolicy } from "#/components/app/escalation-policies";
 import { Page, PageHeader } from "#/components/app/page";
@@ -24,6 +24,8 @@ export const Route = createFileRoute("/_app/$org/alerts/escalation/$policyId")({
     const [policy] = await Promise.all([
       context.queryClient.ensureQueryData(escalationPolicyQuery(params.org, params.policyId)),
       context.queryClient.ensureQueryData(channelsQuery(params.org)),
+      context.queryClient.ensureQueryData(schedulesQuery(params.org)),
+      context.queryClient.ensureQueryData(membersQuery(params.org)),
     ]);
     return { crumb: policy.name };
   },

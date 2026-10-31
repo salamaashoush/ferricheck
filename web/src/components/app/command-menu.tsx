@@ -1,9 +1,17 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { BellRing, FolderPlus, MapPin, Megaphone, Search } from "lucide-react";
+import { BellRing, CalendarDays, FolderPlus, MapPin, Megaphone, Search } from "lucide-react";
 import type { Schemas } from "#/api/client";
-import { channelsQuery, checksQuery, locationsQuery, orgQuery, projectsQuery, statusPagesQuery } from "#/api/queries";
+import {
+  channelsQuery,
+  checksQuery,
+  locationsQuery,
+  orgQuery,
+  projectsQuery,
+  schedulesQuery,
+  statusPagesQuery,
+} from "#/api/queries";
 import { recentProjects, sectionIcon } from "#/components/app/nav";
 import { settingsIcon, useSettingsGroups } from "#/components/app/settings-nav";
 import { KindIcon, StatusDot, projectTone } from "#/components/app/status";
@@ -30,7 +38,7 @@ function useShortcut() {
 /**
  * Find (⌘K or Ctrl K): the checks of the level the page is at, the
  * projects (an archived one only when searched for), the locations,
- * status pages and alert channels, every section and each of its tabs, and the settings the
+ * status pages, alert channels and on-call schedules, every section and each of its tabs, and the settings the
  * caller may read, from the same declaration as the sidebar and the
  * settings menus. The objects load only once Find opens.
  */
@@ -49,6 +57,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
   const locations = useQuery({ ...locationsQuery(org), enabled: open });
   const statusPages = useQuery({ ...statusPagesQuery(org), enabled: open });
   const channels = useQuery({ ...channelsQuery(org), enabled: open && organization.can.includes("alerts.read") });
+  const schedules = useQuery({ ...schedulesQuery(org), enabled: open && organization.can.includes("alerts.read") });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "k" && (event.metaKey || event.ctrlKey)) {
@@ -189,6 +198,20 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
                 >
                   <BellRing />
                   {channel.name}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+          {schedules.data && schedules.data.length > 0 && (
+            <CommandGroup heading="On-call schedules">
+              {schedules.data.map((schedule) => (
+                <CommandItem
+                  key={schedule.id}
+                  value={`Schedule ${schedule.name}`}
+                  onSelect={() => go(`/${org}/alerts/on-call/${schedule.id}`)}
+                >
+                  <CalendarDays />
+                  {schedule.name}
                 </CommandItem>
               ))}
             </CommandGroup>

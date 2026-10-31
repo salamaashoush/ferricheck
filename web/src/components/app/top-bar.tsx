@@ -5,6 +5,7 @@ import {
   Braces,
   Cable,
   CalendarClock,
+  CalendarDays,
   Check,
   ChevronDown,
   ChevronsUpDown,
@@ -349,6 +350,7 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
     can.org("channels.edit") &&
       go("channel", "New channel…", <BellRing />, `/${org}/alerts/channels`, { create: true }),
     can.org("alerts.edit") && go("policy", "New escalation policy", <Siren />, `/${org}/alerts/escalation/new`),
+    can.org("alerts.edit") && go("schedule", "New on-call schedule", <CalendarDays />, `/${org}/alerts/on-call/new`),
   ].filter(Boolean);
   const testing = [
     inProject("New session…", <MonitorPlay />, "sessions.run", runners, (p) =>
