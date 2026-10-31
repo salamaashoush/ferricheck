@@ -17,7 +17,8 @@ import { DetailTabs, PanelToolbar } from "#/components/app/detail-tabs";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { Page, PageHeader } from "#/components/app/page";
+import { CopyButton } from "#/components/app/code-block";
+import { Page, PageHeader, Panel } from "#/components/app/page";
 import { StatStrip } from "#/components/app/stat";
 import { StatusBadge, StatusDot } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
@@ -31,6 +32,40 @@ import {
 } from "#/components/ui/dropdown-menu";
 
 type Detail = Schemas["ChannelDetail"];
+
+/** Where an incident tool sends back what happens there, and whether it does. */
+function Inbound({ inbound, kind }: { inbound: NonNullable<Detail["inbound"]>; kind: string }) {
+  const tool = kindSpec(kind).label;
+  return (
+    <Panel className="flex flex-col gap-3 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="type-body font-medium">Acknowledgements and resolutions from {tool}</h2>
+        {inbound.configured ? (
+          inbound.receivedAt ? (
+            <span className="type-meta text-muted-foreground">
+              Last heard <Timestamp iso={inbound.receivedAt} />
+            </span>
+          ) : (
+            <StatusBadge status="untested" label="Nothing heard yet" />
+          )
+        ) : (
+          <StatusBadge status="off" label="Not set up" />
+        )}
+      </div>
+      <p className="type-meta text-muted-foreground">
+        {inbound.configured
+          ? `Acknowledging or resolving the alert in ${tool} does the same to the incident here.`
+          : `Give ${tool}'s webhook this address, then add its signing secret under Edit, so acknowledging or resolving there does the same here.`}
+      </p>
+      <div className="flex items-center gap-2">
+        <code className="min-w-0 flex-1 truncate rounded-md border bg-sunken px-2.5 py-1.5 font-mono type-meta">
+          {inbound.url}
+        </code>
+        <CopyButton value={inbound.url} label="Copy address" />
+      </div>
+    </Panel>
+  );
+}
 
 /** The one thing about the channel that needs a look, if anything does. */
 function Condition({
@@ -192,6 +227,7 @@ export function ChannelPage({ org, channelId }: { org: string; channelId: string
           onToggle={() => toggle.mutate(channel)}
           onRestore={() => restore.mutate(channel.id)}
         />
+        {channel.inbound && !channel.deletedAt && <Inbound inbound={channel.inbound} kind={channel.kind} />}
         <StatStrip
           items={[
             { label: "Delivered", value: stats.delivered, sub: "last 7 days" },

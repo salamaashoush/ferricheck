@@ -1366,6 +1366,13 @@ export const scimTokensQuery = (org: string) =>
       ),
   });
 
+/** The incident a respond link stands for, and whom it acts as. */
+export const respondQuery = (token: string) =>
+  queryOptions({
+    queryKey: ["respond", token],
+    queryFn: () => load(api.GET("/api/v1/respond/{token}", { params: { path: { token } } })),
+  });
+
 export const publicStatusQuery = (slug: string) =>
   queryOptions({
     queryKey: ["public-status", slug],

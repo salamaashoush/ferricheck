@@ -133,7 +133,8 @@ type Extra =
   | "apiToken"
   | "projectKey"
   | "issueType"
-  | "resolveTransitionId";
+  | "resolveTransitionId"
+  | "inboundSecret";
 
 const EXTRAS: Partial<
   Record<
@@ -141,12 +142,28 @@ const EXTRAS: Partial<
     { name: Extra; label: string; placeholder?: string; secret?: boolean; optional?: boolean; hint?: string }[]
   >
 > = {
+  pagerduty: [
+    {
+      name: "inboundSecret",
+      label: "Signing secret",
+      secret: true,
+      optional: true,
+      hint: "To take acknowledgements and resolutions back: add a v3 webhook in PagerDuty to the address on this channel's page, and paste its signing secret here.",
+    },
+  ],
   jsm: [
     {
       name: "apiKey",
       label: "API key",
       secret: true,
       hint: "From an API integration under Operations in Jira Service Management.",
+    },
+    {
+      name: "inboundSecret",
+      label: "Signing secret",
+      secret: true,
+      optional: true,
+      hint: "To take acknowledgements and closes back: add an outgoing Webhook integration to the address on this channel's page with the header Authorization: Bearer and a secret of 16 characters or more, and enter the same secret here.",
     },
   ],
   incident_io: [
@@ -157,6 +174,13 @@ const EXTRAS: Partial<
       hint: "The last part of the HTTP alert source's URL.",
     },
     { name: "token", label: "Alert source secret", secret: true },
+    {
+      name: "inboundSecret",
+      label: "Signing secret",
+      secret: true,
+      optional: true,
+      hint: "To take acknowledgements and resolutions back: add a webhook endpoint in incident.io to the address on this channel's page, for escalation status updated and alert resolved, and paste its signing secret here.",
+    },
   ],
   servicenow: [
     { name: "instanceUrl", label: "Instance URL", placeholder: "https://acme.service-now.com" },
@@ -223,13 +247,18 @@ function buildConfig(v: ChannelValues): ChannelConfig {
     case "email":
       return { kind: v.kind, to: recipients(v.value) };
     case "pagerduty":
-      return { kind: v.kind, routingKey: t(v.value) };
+      return { kind: v.kind, routingKey: t(v.value), inboundSecret: t(v.inboundSecret) || null };
     case "webhook":
       return { kind: v.kind, url: t(v.value), secret: t(v.secret) || null };
     case "jsm":
-      return { kind: v.kind, apiKey: t(v.apiKey) };
+      return { kind: v.kind, apiKey: t(v.apiKey), inboundSecret: t(v.inboundSecret) || null };
     case "incident_io":
-      return { kind: v.kind, alertSourceConfigId: t(v.alertSourceConfigId), token: t(v.token) };
+      return {
+        kind: v.kind,
+        alertSourceConfigId: t(v.alertSourceConfigId),
+        token: t(v.token),
+        inboundSecret: t(v.inboundSecret) || null,
+      };
     case "servicenow":
       return { kind: v.kind, instanceUrl: t(v.instanceUrl), username: t(v.username), password: t(v.password) };
     case "jira":
@@ -254,7 +283,7 @@ function buildPatch(v: ChannelValues): ChannelPatch {
     case "email":
       return { kind: v.kind, to: recipients(v.value) };
     case "pagerduty":
-      return { kind: v.kind, routingKey: given(v.value) };
+      return { kind: v.kind, routingKey: given(v.value), inboundSecret: given(v.inboundSecret) };
     case "webhook":
       return {
         kind: v.kind,
@@ -262,9 +291,14 @@ function buildPatch(v: ChannelValues): ChannelPatch {
         ...(v.stopSigning ? { secret: null } : v.secret.trim() ? { secret: v.secret.trim() } : {}),
       };
     case "jsm":
-      return { kind: v.kind, apiKey: given(v.apiKey) };
+      return { kind: v.kind, apiKey: given(v.apiKey), inboundSecret: given(v.inboundSecret) };
     case "incident_io":
-      return { kind: v.kind, alertSourceConfigId: given(v.alertSourceConfigId), token: given(v.token) };
+      return {
+        kind: v.kind,
+        alertSourceConfigId: given(v.alertSourceConfigId),
+        token: given(v.token),
+        inboundSecret: given(v.inboundSecret),
+      };
     case "servicenow":
       return {
         kind: v.kind,
@@ -317,6 +351,7 @@ const CHANNEL_DEFAULTS: ChannelValues = {
   projectKey: "",
   issueType: "",
   resolveTransitionId: "",
+  inboundSecret: "",
 };
 
 /** What the browser may see of a stored channel, as form values. */
@@ -458,24 +493,42 @@ export function ChannelDialog({
               // A credential is write-only once stored: the field starts blank and blank keeps it.
               const keeps = detail !== undefined && kind === detail.kind && kind !== "email";
               const extras = EXTRAS[kind];
+              const held = (name: Extra) =>
+                keeps && (name !== "inboundSecret" || (stored !== undefined && "inbound" in stored && stored.inbound));
               return (
                 <>
                   <form.AppField name="name">
                     {(field) => <field.TextField label="Name" placeholder={`${spec.label} on-call`} />}
                   </form.AppField>
-                  {extras ? (
+                  {(!extras || kind === "pagerduty") && (
+                    <form.AppField name="value">
+                      {(field) => (
+                        <field.TextField
+                          label={spec.field}
+                          placeholder={keeps ? SET : spec.placeholder}
+                          autoComplete="off"
+                          description={
+                            keeps
+                              ? `The ${spec.noun} is set and never shown. Leave this blank to keep it, or enter a new one to replace it.`
+                              : spec.hint
+                          }
+                        />
+                      )}
+                    </form.AppField>
+                  )}
+                  {extras && (
                     <>
-                      {spec.hint && <FieldDescription>{spec.hint}</FieldDescription>}
+                      {kind !== "pagerduty" && spec.hint && <FieldDescription>{spec.hint}</FieldDescription>}
                       {extras.map((extra) => (
                         <form.AppField key={extra.name} name={extra.name}>
                           {(field) =>
                             extra.secret ? (
                               <field.PasswordField
-                                label={extra.label}
                                 autoComplete="new-password"
-                                placeholder={keeps ? SET : extra.placeholder}
+                                label={extra.optional ? `${extra.label} (optional)` : extra.label}
+                                placeholder={held(extra.name) ? SET : extra.placeholder}
                                 description={
-                                  keeps
+                                  held(extra.name)
                                     ? "Set and never shown. Leave this blank to keep it, or enter a new one to replace it."
                                     : extra.hint
                                 }
@@ -492,21 +545,6 @@ export function ChannelDialog({
                         </form.AppField>
                       ))}
                     </>
-                  ) : (
-                    <form.AppField name="value">
-                      {(field) => (
-                        <field.TextField
-                          label={spec.field}
-                          placeholder={keeps ? SET : spec.placeholder}
-                          autoComplete="off"
-                          description={
-                            keeps
-                              ? `The ${spec.noun} is set and never shown. Leave this blank to keep it, or enter a new one to replace it.`
-                              : spec.hint
-                          }
-                        />
-                      )}
-                    </form.AppField>
                   )}
                   {kind === "webhook" && (
                     <>

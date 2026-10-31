@@ -47,6 +47,7 @@ import { Route as AppOrgVariablesRouteRouteImport } from './routes/_app/$org/var
 import { Route as AppOnboardingIndexRouteImport } from './routes/_app/onboarding/index'
 import { Route as AppOnboardingOrgRouteImport } from './routes/_app/onboarding/$org'
 import { Route as AuthLoginMfaRouteImport } from './routes/_auth/login_.mfa'
+import { Route as AuthRespondTokenRouteImport } from './routes/_auth/respond.$token'
 import { Route as AppOrgProjectIndexRouteImport } from './routes/_app/$org/$project/index'
 import { Route as AppOrgProjectAlertsRouteRouteImport } from './routes/_app/$org/$project/alerts/route'
 import { Route as AppOrgProjectChecksRouteRouteImport } from './routes/_app/$org/$project/checks/route'
@@ -397,6 +398,11 @@ const AppOnboardingOrgRoute = AppOnboardingOrgRouteImport.update({
 const AuthLoginMfaRoute = AuthLoginMfaRouteImport.update({
   id: '/login_/mfa',
   path: '/login/mfa',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthRespondTokenRoute = AuthRespondTokenRouteImport.update({
+  id: '/respond/$token',
+  path: '/respond/$token',
   getParentRoute: () => AuthRoute,
 } as any)
 const AppOrgProjectIndexRoute = AppOrgProjectIndexRouteImport.update({
@@ -1369,6 +1375,7 @@ export interface FileRoutesByFullPath {
   '/$org/usage': typeof AppOrgUsageRoute
   '/onboarding/$org': typeof AppOnboardingOrgRoute
   '/login/mfa': typeof AuthLoginMfaRoute
+  '/respond/$token': typeof AuthRespondTokenRoute
   '/$org/': typeof AppOrgIndexRoute
   '/onboarding/': typeof AppOnboardingIndexRoute
   '/$org/$project/alerts': typeof AppOrgProjectAlertsRouteRouteWithChildren
@@ -1547,6 +1554,7 @@ export interface FileRoutesByTo {
   '/$org/usage': typeof AppOrgUsageRoute
   '/onboarding/$org': typeof AppOnboardingOrgRoute
   '/login/mfa': typeof AuthLoginMfaRoute
+  '/respond/$token': typeof AuthRespondTokenRoute
   '/$org': typeof AppOrgIndexRoute
   '/onboarding': typeof AppOnboardingIndexRoute
   '/$org/$project/alerts': typeof AppOrgProjectAlertsTabsIndexRoute
@@ -1719,6 +1727,7 @@ export interface FileRoutesById {
   '/_app/$org/usage': typeof AppOrgUsageRoute
   '/_app/onboarding/$org': typeof AppOnboardingOrgRoute
   '/_auth/login_/mfa': typeof AuthLoginMfaRoute
+  '/_auth/respond/$token': typeof AuthRespondTokenRoute
   '/_app/$org/': typeof AppOrgIndexRoute
   '/_app/onboarding/': typeof AppOnboardingIndexRoute
   '/_app/$org/$project/alerts': typeof AppOrgProjectAlertsRouteRouteWithChildren
@@ -1922,6 +1931,7 @@ export interface FileRouteTypes {
     | '/$org/usage'
     | '/onboarding/$org'
     | '/login/mfa'
+    | '/respond/$token'
     | '/$org/'
     | '/onboarding/'
     | '/$org/$project/alerts'
@@ -2100,6 +2110,7 @@ export interface FileRouteTypes {
     | '/$org/usage'
     | '/onboarding/$org'
     | '/login/mfa'
+    | '/respond/$token'
     | '/$org'
     | '/onboarding'
     | '/$org/$project/alerts'
@@ -2271,6 +2282,7 @@ export interface FileRouteTypes {
     | '/_app/$org/usage'
     | '/_app/onboarding/$org'
     | '/_auth/login_/mfa'
+    | '/_auth/respond/$token'
     | '/_app/$org/'
     | '/_app/onboarding/'
     | '/_app/$org/$project/alerts'
@@ -2712,6 +2724,13 @@ declare module '@tanstack/react-router' {
       path: '/login/mfa'
       fullPath: '/login/mfa'
       preLoaderRoute: typeof AuthLoginMfaRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/_auth/respond/$token': {
+      id: '/_auth/respond/$token'
+      path: '/respond/$token'
+      fullPath: '/respond/$token'
+      preLoaderRoute: typeof AuthRespondTokenRouteImport
       parentRoute: typeof AuthRoute
     }
     '/_app/$org/$project/': {
@@ -4828,6 +4847,7 @@ interface AuthRouteChildren {
   AuthSignupRoute: typeof AuthSignupRoute
   AuthVerifyEmailRoute: typeof AuthVerifyEmailRoute
   AuthLoginMfaRoute: typeof AuthLoginMfaRoute
+  AuthRespondTokenRoute: typeof AuthRespondTokenRoute
 }
 
 const AuthRouteChildren: AuthRouteChildren = {
@@ -4838,6 +4858,7 @@ const AuthRouteChildren: AuthRouteChildren = {
   AuthSignupRoute: AuthSignupRoute,
   AuthVerifyEmailRoute: AuthVerifyEmailRoute,
   AuthLoginMfaRoute: AuthLoginMfaRoute,
+  AuthRespondTokenRoute: AuthRespondTokenRoute,
 }
 
 const AuthRouteWithChildren = AuthRoute._addFileChildren(AuthRouteChildren)

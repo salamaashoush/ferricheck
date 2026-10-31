@@ -1,4 +1,5 @@
 import { apiUrl, expect, invite, inviteGuest, join, open, origin, signUp, test, unique } from "./support";
+import { mailUrl } from "./stack";
 
 test("an incident opened by hand is owned, raised and resolved with a note", async ({ page }) => {
   const org = await signUp(page, "Manual");
@@ -370,4 +371,70 @@ test("a viewer reads schedules and changes nothing; a guest has none", async ({ 
   expect((await open(guest.page, `/${org}/web/alerts/on-call`))?.status()).toBe(404);
   expect((await open(guest.page, `/${org}/alerts/on-call/${schedule}`))?.status()).toBe(404);
   await guest.context.close();
+});
+
+test("the person paged acknowledges and resolves from the link in their email", async ({ page, browser, baseURL }) => {
+  const org = await signUp(page, "Respond");
+  const me = (await (await page.request.get("/api/v1/me")).json()) as { user: { id: string; email: string } };
+  const policy = await page.request.post(`/api/v1/orgs/${org}/escalation-policies`, {
+    headers: origin(page),
+    data: { name: "Me first", steps: [{ delayMinutes: 0, targets: [{ member: me.user.id }] }] },
+  });
+  expect(policy.status()).toBe(201);
+  const route = await page.request.post(`/api/v1/orgs/${org}/alert-routes`, {
+    headers: origin(page),
+    data: { policyId: ((await policy.json()) as { id: string }).id, events: ["opened"] },
+  });
+  expect(route.status()).toBe(201);
+  const opened = await page.request.post(`/api/v1/orgs/${org}/projects/web/incidents`, {
+    headers: origin(page),
+    data: { title: "Checkout returns 502" },
+  });
+  expect(opened.status()).toBe(201);
+
+  let link = "";
+  await expect
+    .poll(async () => {
+      const messages = (await (await page.request.get(`${mailUrl}/messages?to=${me.user.email}`)).json()) as {
+        text: string;
+      }[];
+      link = messages.map((m) => m.text.match(/\/respond\/fcp_[\w-]+/)?.[0]).find(Boolean) ?? "";
+      return link;
+    })
+    .toMatch(/^\/respond\/fcp_/);
+
+  // The link is the credential: a browser with no session responds as the person paged.
+  const context = await browser.newContext({ baseURL });
+  const phone = await context.newPage();
+  await open(phone, link);
+  await expect(phone.getByRole("heading", { level: 1, name: "Checkout returns 502" })).toBeVisible();
+  await expect(phone.getByText(/^You respond as Salama/)).toBeVisible();
+  await phone.getByRole("button", { name: "Acknowledge" }).click();
+  await expect(phone.getByText(/by Salama$/)).toBeVisible();
+  await expect(phone.getByRole("button", { name: "Acknowledge" })).toHaveCount(0);
+  await phone.getByLabel("What fixed it").fill("Rolled back the payment SDK.");
+  await phone.getByRole("button", { name: "Resolve" }).click();
+  await expect(phone.getByText("Nobody is paged for it any more.", { exact: false })).toBeVisible();
+  await context.close();
+});
+
+test("an incident tool's channel gives the address it sends acknowledgements back to", async ({ page }) => {
+  const org = await signUp(page, "Twoway");
+  const created = await page.request.post(`/api/v1/orgs/${org}/channels`, {
+    headers: origin(page),
+    data: { name: "PagerDuty", routeAll: false, config: { kind: "pagerduty", routingKey: "a".repeat(32) } },
+  });
+  expect(created.status()).toBe(201);
+  const channel = ((await created.json()) as { id: string }).id;
+  await open(page, `/${org}/alerts/channels/${channel}`);
+  await expect(page.getByRole("heading", { name: "Acknowledgements and resolutions from PagerDuty" })).toBeVisible();
+  await expect(page.getByText("Not set up")).toBeVisible();
+  await expect(page.getByText(new RegExp(`/api/v1/inbound/${channel}$`))).toBeVisible();
+
+  await page.getByRole("button", { name: "Edit" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Signing secret (optional)").fill("a signing secret from PagerDuty");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("Nothing heard yet")).toBeVisible();
 });
