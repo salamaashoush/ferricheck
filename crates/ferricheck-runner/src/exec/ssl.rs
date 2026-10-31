@@ -43,7 +43,7 @@ async fn handshake(
     }
   };
   let server_name = ServerName::try_from(name.to_owned())
-    .map_err(|_| (FailureKind::Runner, format!("`{name}` is not a host name to verify")))?;
+    .map_err(|_| (FailureKind::Runner, format!("{name} is not a host name to verify")))?;
   let config = ctx.tls.trusting(material).map_err(|e| {
     (
       FailureKind::Runner,

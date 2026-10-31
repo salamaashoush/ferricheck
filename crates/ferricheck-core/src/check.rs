@@ -167,11 +167,11 @@ fn unescape(text: &str, out: &mut Vec<u8>) -> Result<(), String> {
       Some('x') => {
         let hex: String = chars.by_ref().take(2).collect();
         if hex.len() != 2 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
-          return Err(format!("`\\x{hex}` is not a byte; write two hex digits, as \\x0d"));
+          return Err(format!("\\x{hex} is not a byte; write two hex digits, as \\x0d"));
         }
         out.push(u8::from_str_radix(&hex, 16).map_err(|e| e.to_string())?);
       },
-      Some(other) => return Err(format!("`\\{other}` is not an escape; write \\\\ for a backslash")),
+      Some(other) => return Err(format!("\\{other} is not an escape; write \\\\ for a backslash")),
       None => return Err("the payload ends in a lone backslash; write \\\\ for one".to_owned()),
     }
   }
@@ -316,12 +316,12 @@ fn validate_metric_budgets(budgets: &mut [MetricBudget]) -> Result<(), ConfigErr
     }
     let bounds = [budget.min, budget.max];
     if bounds.iter().all(Option::is_none) || bounds.iter().flatten().any(|bound| !bound.is_finite()) {
-      return Err(invalid(format!("`{}` needs a finite min, max or both", budget.name)));
+      return Err(invalid(format!("{} needs a finite min, max or both", budget.name)));
     }
     if let (Some(min), Some(max)) = (budget.min, budget.max)
       && min > max
     {
-      return Err(invalid(format!("`{}` has a min above its max", budget.name)));
+      return Err(invalid(format!("{} has a min above its max", budget.name)));
     }
   }
   if let Some(twice) = budgets
@@ -329,7 +329,7 @@ fn validate_metric_budgets(budgets: &mut [MetricBudget]) -> Result<(), ConfigErr
     .enumerate()
     .find(|(i, budget)| budgets[..*i].iter().any(|other| other.name == budget.name))
   {
-    return Err(invalid(format!("`{}` has two budgets", twice.1.name)));
+    return Err(invalid(format!("{} has two budgets", twice.1.name)));
   }
   Ok(())
 }
@@ -619,7 +619,7 @@ impl BrowserContext {
     {
       return Err(ConfigError::Invalid {
         field: "config.context.locale".to_owned(),
-        message: format!("`{locale}` is not a locale such as en-GB"),
+        message: format!("{locale} is not a locale such as en-GB"),
       });
     }
     if let Some(zone) = &self.timezone
@@ -627,7 +627,7 @@ impl BrowserContext {
     {
       return Err(ConfigError::Invalid {
         field: "config.context.timezone".to_owned(),
-        message: format!("`{zone}` is not a time zone such as Europe/Berlin"),
+        message: format!("{zone} is not a time zone such as Europe/Berlin"),
       });
     }
     if let Some(base) = &self.base_url {
@@ -639,7 +639,7 @@ impl BrowserContext {
     if let Some(header) = self.extra_headers.iter().find(|h| !is_token(h.name.trim())) {
       return Err(ConfigError::Invalid {
         field: "config.context.extraHeaders".to_owned(),
-        message: format!("`{}` is not a valid header name", header.name),
+        message: format!("{} is not a valid header name", header.name),
       });
     }
     if let Some(network) = &self.network {
@@ -731,7 +731,7 @@ pub(crate) fn http_url(text: &str) -> Result<(), String> {
   let probe = text.replace("{{", "x").replace("}}", "x");
   let url = url::Url::parse(&probe).map_err(|e| e.to_string())?;
   if !matches!(url.scheme(), "http" | "https") {
-    return Err(format!("scheme `{}` is not http or https", url.scheme()));
+    return Err(format!("scheme {} is not http or https", url.scheme()));
   }
   Ok(())
 }
@@ -1015,7 +1015,7 @@ pub enum ConfigError {
   Period,
   #[error("a budget's maximum must be a finite number of zero or more")]
   Budget,
-  #[error("config does not match kind `{kind}`: {reason}")]
+  #[error("config does not match kind {kind}: {reason}")]
   Shape { kind: CheckKind, reason: String },
   #[error("{message}")]
   Invalid { field: String, message: String },
@@ -1046,7 +1046,7 @@ fn validate_request(config: &mut HttpConfig, prefix: &str) -> Result<(), ConfigE
   if !METHODS.contains(&config.method.as_str()) {
     return Err(ConfigError::Invalid {
       field: format!("{prefix}.method"),
-      message: format!("unsupported HTTP method `{}`", config.method),
+      message: format!("unsupported HTTP method {}", config.method),
     });
   }
   // Placeholders can stand anywhere, so the shape is checked with them filled.
@@ -1143,7 +1143,7 @@ impl CheckConfig {
         {
           return Err(ConfigError::Invalid {
             field: "config.nameserver".to_owned(),
-            message: format!("`{server}` is not an IP address, with or without a port"),
+            message: format!("{server} is not an IP address, with or without a port"),
           });
         }
         check_assertions(&config.assertions, DNS_SOURCES, "config.assertions")?;
@@ -1180,7 +1180,7 @@ impl CheckConfig {
               return Err(ConfigError::Invalid {
                 field: format!("{prefix}.extract"),
                 message: format!(
-                  "`{}` must be a new name like TOKEN, taken from a JSON path, a header, the body or the status",
+                  "{} must be a new name like TOKEN, taken from a JSON path, a header, the body or the status",
                   extract.name
                 ),
               });
@@ -1248,7 +1248,7 @@ fn validate_trace_hosts(hosts: &mut Vec<String>) -> Result<(), ConfigError> {
   }) {
     return Err(ConfigError::Invalid {
       field: "config.traceHosts".to_owned(),
-      message: format!("`{bad}` is not a host name such as app.example.com or *.example.com"),
+      message: format!("{bad} is not a host name such as app.example.com or *.example.com"),
     });
   }
   Ok(())

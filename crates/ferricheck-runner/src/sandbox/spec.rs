@@ -72,7 +72,7 @@ pub struct Spec<'a> {
 pub enum SpecError {
   #[error("the sandbox would run as root; give it a uid:gid other than 0")]
   Root,
-  #[error("`{0}` is not a uid:gid pair")]
+  #[error("{0} is not a uid:gid pair")]
   User(String),
   #[error("{0} cannot be mounted: a mount needs an absolute path without commas")]
   Path(String),

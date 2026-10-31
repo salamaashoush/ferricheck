@@ -49,7 +49,7 @@ impl Storage {
     } else if spec.starts_with("s3://") {
       Self::s3(AmazonS3Builder::from_env().with_url(spec))
     } else {
-      bail!("unsupported storage `{spec}`: use file:// or s3://");
+      bail!("unsupported storage {spec}: use file:// or s3://");
     }
   }
 

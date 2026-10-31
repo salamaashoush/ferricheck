@@ -285,9 +285,9 @@ pub fn glob(pattern: &str, text: &str) -> bool {
 pub enum Refusal {
   #[error("the token is not a signed JWT: {0}")]
   Malformed(String),
-  #[error("the token is signed with `{0}`; only asymmetric signatures (RS, PS, ES, EdDSA) are accepted")]
+  #[error("the token is signed with {0}; only asymmetric signatures (RS, PS, ES, EdDSA) are accepted")]
   Algorithm(String),
-  #[error("the token was issued by `{0}`, which no trust policy here trusts")]
+  #[error("the token was issued by {0}, which no trust policy here trusts")]
   UnknownIssuer(String),
   #[error("the token's audience does not match the trust policy's: {0}")]
   Audience(String),
@@ -391,7 +391,7 @@ async fn fetch_keys(http: &reqwest::Client, issuer: &str) -> Result<CoreJsonWebK
     serde_json::from_slice(response.body()).map_err(|e| Refusal::Keys(format!("{url}: {e}")))?;
   if discovery.issuer.trim_end_matches('/') != issuer.trim_end_matches('/') {
     return Err(Refusal::Keys(format!(
-      "the discovery document names the issuer `{}`, not `{issuer}`",
+      "the discovery document names the issuer {}, not {issuer}",
       discovery.issuer
     )));
   }

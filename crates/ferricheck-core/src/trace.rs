@@ -49,7 +49,7 @@ pub fn valid_state(state: &str) -> Result<(), String> {
   }
   for member in members {
     let Some((key, value)) = member.split_once('=') else {
-      return Err(format!("`{member}` is not key=value"));
+      return Err(format!("{member} is not key=value"));
     };
     let key_ok = !key.is_empty()
       && key.len() <= 256
@@ -65,7 +65,7 @@ pub fn valid_state(state: &str) -> Result<(), String> {
       && !value.ends_with(' ');
     if !key_ok || !value_ok {
       return Err(format!(
-        "`{member}` is not a tracestate member: keys are lowercase letters, digits and _-*/@, values printable without , or ="
+        "{member} is not a tracestate member: keys are lowercase letters, digits and _-*/@, values printable without , or ="
       ));
     }
   }

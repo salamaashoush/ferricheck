@@ -207,7 +207,7 @@ pub(crate) fn validate_file_reference(name: &str, field: &str) -> Result<(), Con
   } else {
     Err(invalid(
       field,
-      format!("`{name}` is not a file name such as signed-in or checkout.har"),
+      format!("{name} is not a file name such as signed-in or checkout.har"),
     ))
   }
 }
@@ -243,11 +243,11 @@ impl Proxy {
     }
     let probe = self.server.replace("{{", "x").replace("}}", "x");
     let url = url::Url::parse(&probe)
-      .map_err(|e| invalid("proxy.server", format!("`{}` is not a proxy address: {e}", self.server)))?;
+      .map_err(|e| invalid("proxy.server", format!("{} is not a proxy address: {e}", self.server)))?;
     if !PROXY_SCHEMES.contains(&url.scheme()) {
       return Err(invalid(
         "proxy.server",
-        format!("scheme `{}` is not http, https, socks4 or socks5", url.scheme()),
+        format!("scheme {} is not http, https, socks4 or socks5", url.scheme()),
       ));
     }
     if url.host_str().is_none_or(str::is_empty) {
@@ -344,18 +344,18 @@ impl BrowserFileKind {
       Self::StorageState => {
         let cookies = value["cookies"]
           .as_array()
-          .ok_or("a storage state has a `cookies` list, as context.storageState() writes it")?;
+          .ok_or("a storage state has a cookies list, as context.storageState() writes it")?;
         let origins = value["origins"].as_array().map_or(&[][..], Vec::as_slice);
         for cookie in cookies {
           let (Some(_), Some(domain)) = (cookie["name"].as_str(), cookie["domain"].as_str()) else {
-            return Err("every cookie has a `name` and a `domain`".to_owned());
+            return Err("every cookie has a name and a domain".to_owned());
           };
           hosts.insert(domain.trim_start_matches('.').to_owned());
         }
         for origin in origins {
           let origin = origin["origin"]
             .as_str()
-            .ok_or("every entry of `origins` names its `origin`")?;
+            .ok_or("every entry of origins names its origin")?;
           if let Some(host) = url::Url::parse(origin)
             .ok()
             .and_then(|url| url.host_str().map(str::to_owned))
@@ -369,17 +369,17 @@ impl BrowserFileKind {
       Self::Har => {
         let entries = value["log"]["entries"]
           .as_array()
-          .ok_or("a HAR archive has `log.entries`, as a browser's network panel exports it")?;
+          .ok_or("a HAR archive has log.entries, as a browser's network panel exports it")?;
         // What ferridriver's replay reads of each entry, so an archive it
         // cannot parse is refused here rather than failing every run.
         for (index, entry) in entries.iter().enumerate() {
           let at = |what: &str| format!("entry {} has no {what}", index + 1);
-          let url = entry["request"]["url"].as_str().ok_or_else(|| at("`request.url`"))?;
+          let url = entry["request"]["url"].as_str().ok_or_else(|| at("request.url"))?;
           entry["request"]["method"]
             .as_str()
-            .ok_or_else(|| at("`request.method`"))?;
+            .ok_or_else(|| at("request.method"))?;
           if !entry["response"]["status"].is_i64() {
-            return Err(at("numeric `response.status`"));
+            return Err(at("numeric response.status"));
           }
           let headers = &entry["response"]["headers"];
           if !headers.is_null()
@@ -389,7 +389,7 @@ impl BrowserFileKind {
                 .all(|header| header["name"].is_string() && header["value"].is_string())
             })
           {
-            return Err(at("`response.headers` list of names and values"));
+            return Err(at("response.headers list of names and values"));
           }
           if let Some(host) = url::Url::parse(url)
             .ok()
@@ -554,7 +554,7 @@ mod tests {
     let url_only = r#"{"log":{"entries":[{"request":{"url":"https://api.example.com/"}}]}}"#;
     assert_eq!(
       BrowserFileKind::Har.summarize(url_only).unwrap_err(),
-      "entry 1 has no `request.method`",
+      "entry 1 has no request.method",
       "what ferridriver's replay cannot parse is refused"
     );
     let no_status =

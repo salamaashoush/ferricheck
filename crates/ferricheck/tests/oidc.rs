@@ -273,7 +273,7 @@ async fn commands_without_a_key_exchange_the_ci_jobs_id_token(_: PgPoolOptions, 
   ];
   let denied = export(&base, &org, &feature).await;
   assert_eq!(denied.code, 1);
-  assert!(denied.stderr.contains("requires `ref`"), "{}", denied.stderr);
+  assert!(denied.stderr.contains("requires ref"), "{}", denied.stderr);
 
   let nothing = export(&base, &org, &[]).await;
   assert_eq!(nothing.code, 1);

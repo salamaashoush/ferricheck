@@ -38,7 +38,7 @@ fn resolver(config: &DnsConfig, ctx: &Context) -> Result<(TokioResolver, Option<
     return Ok((resolver, None));
   };
   let address =
-    ferricheck_core::net::nameserver(server).ok_or_else(|| format!("`{server}` is not a nameserver address"))?;
+    ferricheck_core::net::nameserver(server).ok_or_else(|| format!("{server} is not a nameserver address"))?;
   if !ctx.policy.allows(address.ip()) {
     return Err(format!("{address} is an address this runner may not reach"));
   }

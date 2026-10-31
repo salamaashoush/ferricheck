@@ -17,7 +17,7 @@ pub enum ApiError {
   /// Authenticated, and refused by a policy that says why in its own words.
   #[error("{0}")]
   Denied(String),
-  #[error("this API key lacks the `{0}` scope")]
+  #[error("this API key lacks the {0} scope")]
   MissingScope(crate::scopes::Scope),
   #[error("this organization requires two-factor authentication; turn it on in your account's security settings")]
   MfaRequired,

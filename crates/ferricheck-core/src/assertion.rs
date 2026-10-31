@@ -82,11 +82,11 @@ pub struct Observed<'a> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum AssertionError {
-  #[error("`{0}` needs a property")]
+  #[error("{0} needs a property")]
   MissingProperty(&'static str),
-  #[error("invalid JSONPath `{path}`: {reason}")]
+  #[error("invalid JSONPath {path}: {reason}")]
   JsonPath { path: String, reason: String },
-  #[error("invalid regular expression `{pattern}`: {reason}")]
+  #[error("invalid regular expression {pattern}: {reason}")]
   Regex { pattern: String, reason: String },
 }
 

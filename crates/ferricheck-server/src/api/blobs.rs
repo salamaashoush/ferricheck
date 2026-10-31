@@ -72,7 +72,7 @@ pub(crate) async fn missing(state: &AppState, org: uuid::Uuid, digests: Vec<Stri
     return Err(ApiError::invalid("digests", "too many digests in one request"));
   }
   if let Some(bad) = request.digests.iter().find(|digest| !valid_digest(digest)) {
-    return Err(ApiError::invalid("digests", format!("`{bad}` is not a SHA-256 digest")));
+    return Err(ApiError::invalid("digests", format!("{bad} is not a SHA-256 digest")));
   }
   let present = sqlx::query_scalar!(
     "SELECT digest FROM blobs WHERE org_id = $1 AND digest = ANY($2)",

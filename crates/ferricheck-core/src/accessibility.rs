@@ -184,7 +184,7 @@ impl AccessibilityConfig {
     if let Some(bad) = self.tags.iter().find(|tag| !is_name(tag, b"-_.")) {
       return Err(invalid(
         "tags",
-        format!("`{bad}` is not an axe-core tag such as wcag2aa or best-practice"),
+        format!("{bad} is not an axe-core tag such as wcag2aa or best-practice"),
       ));
     }
     normalize(&mut self.ignore_rules);
@@ -198,7 +198,7 @@ impl AccessibilityConfig {
     {
       return Err(invalid(
         "ignoreRules",
-        format!("`{bad}` is not an axe-core rule id such as color-contrast"),
+        format!("{bad} is not an axe-core rule id such as color-contrast"),
       ));
     }
     if let Some(minimums) = self.page_quality

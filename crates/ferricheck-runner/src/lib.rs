@@ -355,7 +355,7 @@ fn labels(given: &[String]) -> anyhow::Result<Vec<String>> {
     .collect();
   if let Some(bad) = labels.iter().find(|label| !valid_label(label)) {
     anyhow::bail!(
-      "`{bad}` is not a valid label: use lowercase letters, digits and `:._-/`, starting with a letter or digit"
+      "{bad} is not a valid label: use lowercase letters, digits and :._-/, starting with a letter or digit"
     );
   }
   labels.sort();

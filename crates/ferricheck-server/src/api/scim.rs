@@ -393,7 +393,7 @@ fn parse_filter(filter: &str, allowed: &[&str]) -> ScimResult<(String, String)> 
     ScimError::new(
       StatusCode::BAD_REQUEST,
       Some("invalidFilter"),
-      format!("unsupported filter `{filter}`"),
+      format!("unsupported filter {filter}"),
     )
   };
   let mut parts = filter.trim().splitn(3, ' ');
@@ -902,7 +902,7 @@ async fn patch_user(
             return Err(ScimError::new(
               StatusCode::BAD_REQUEST,
               Some("noTarget"),
-              format!("unsupported path `{other}`"),
+              format!("unsupported path {other}"),
             ));
           },
         };
@@ -1074,7 +1074,7 @@ fn member_ids(value: &Value) -> ScimResult<Vec<Uuid>> {
       member["value"]
         .as_str()
         .and_then(|id| id.parse().ok())
-        .ok_or_else(|| ScimError::invalid("a member is `{ \"value\": \"<user id>\" }`"))
+        .ok_or_else(|| ScimError::invalid("a member is { \"value\": \"<user id>\" }"))
     })
     .collect()
 }
@@ -1292,7 +1292,7 @@ async fn patch_group(
         return Err(ScimError::new(
           StatusCode::BAD_REQUEST,
           Some("noTarget"),
-          format!("unsupported operation `{} {}`", operation.op, path.unwrap_or("")),
+          format!("unsupported operation {} {}", operation.op, path.unwrap_or("")),
         ));
       },
     }

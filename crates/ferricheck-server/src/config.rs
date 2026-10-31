@@ -156,7 +156,7 @@ fn runner_version(text: &str) -> Result<String, String> {
   if ferricheck_core::protocol::version_parts(version).is_some() {
     Ok(version.to_owned())
   } else {
-    Err(format!("`{text}` is not a version such as 0.9.0"))
+    Err(format!("{text} is not a version such as 0.9.0"))
   }
 }
 

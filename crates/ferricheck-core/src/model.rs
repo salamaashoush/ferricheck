@@ -36,7 +36,7 @@ macro_rules! text_enum {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("unknown {kind} `{value}`")]
+#[error("unknown {kind} {value}")]
 pub struct UnknownVariant {
   pub kind: &'static str,
   pub value: String,

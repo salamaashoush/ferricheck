@@ -151,7 +151,7 @@ impl ChannelConfig {
         for address in to {
           address
             .parse::<lettre::Address>()
-            .map_err(|_| ("to", format!("`{address}` is not an email address")))?;
+            .map_err(|_| ("to", format!("{address} is not an email address")))?;
         }
         Ok(())
       },
@@ -228,7 +228,7 @@ impl ChannelConfig {
         }
         email
           .parse::<lettre::Address>()
-          .map_err(|_| ("email", format!("`{email}` is not an email address")))?;
+          .map_err(|_| ("email", format!("{email} is not an email address")))?;
         given("apiToken", "API token", api_token, 500)?;
         let key_ok = project_key.len() <= 10
           && project_key.starts_with(|c: char| c.is_ascii_uppercase())

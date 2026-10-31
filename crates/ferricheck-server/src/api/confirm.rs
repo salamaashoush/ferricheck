@@ -74,7 +74,7 @@ pub fn require(
   };
   let message = format!(
     "{summary} Nothing was changed.{expired_note} Show this plan to whoever you act for, then send the same request \
-     with `confirmation` set to the token within 10 minutes."
+     with confirmation set to the token within 10 minutes."
   );
   Err(ApiError::ConfirmationRequired {
     message,

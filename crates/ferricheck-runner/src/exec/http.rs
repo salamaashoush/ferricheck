@@ -363,7 +363,7 @@ async fn follow(config: &HttpConfig, secrets: &Secrets, sending: &Sending<'_>, o
     },
   };
   let Ok(mut method) = config.method.parse::<Method>() else {
-    out.failure = Some((FailureKind::Runner, format!("invalid method `{}`", config.method)));
+    out.failure = Some((FailureKind::Runner, format!("invalid method {}", config.method)));
     return;
   };
   let mut body = config.body.as_deref().map(|b| secrets.render(b));
@@ -423,7 +423,7 @@ async fn follow(config: &HttpConfig, secrets: &Secrets, sending: &Sending<'_>, o
       Err(error) => {
         out.failure = Some((
           FailureKind::Runner,
-          secrets.redact(&format!("invalid redirect to `{location}`: {error}")),
+          secrets.redact(&format!("invalid redirect to {location}: {error}")),
         ));
         return;
       },
@@ -471,7 +471,7 @@ async fn once(
   let https = match url.scheme() {
     "https" => true,
     "http" => false,
-    other => anyhow::bail!("unsupported scheme `{other}`"),
+    other => anyhow::bail!("unsupported scheme {other}"),
   };
   let host = url
     .host_str()

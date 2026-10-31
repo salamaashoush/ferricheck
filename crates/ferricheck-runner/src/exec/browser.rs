@@ -847,7 +847,7 @@ fn nothing_listed(style: ScriptStyle, duration_ms: u32) -> Outcome {
     ScriptStyle::Test => Outcome::error(
       duration_ms,
       "the script defines no tests: a test file declares them with test(), and a script of steps alone runs as a \
-       plain script (style `script`)"
+       plain script (style script)"
         .to_owned(),
     ),
     ScriptStyle::Script => Outcome::platform_error(

@@ -124,7 +124,7 @@ pub enum AgentMessage {
 
 /// Why an allowlist entry could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("`{entry}`: {reason}")]
+#[error("{entry}: {reason}")]
 pub struct EntryError {
   pub entry: String,
   pub reason: String,

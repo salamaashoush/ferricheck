@@ -275,7 +275,7 @@ fn read_output(stdout: &str, stderr: &str) -> Result<Loaded, Unjudged> {
         .map_or_else(|| output.error.to_string(), str::to_owned);
       if message.contains(AXE_MISSING) {
         return Err(Unjudged::Platform(format!(
-          "this runner cannot audit accessibility until `ferridriver install axe` runs on it: {message}"
+          "this runner cannot audit accessibility until ferridriver install axe runs on it: {message}"
         )));
       }
       Err(Unjudged::Failed(format!(

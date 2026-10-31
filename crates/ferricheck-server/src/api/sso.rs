@@ -431,7 +431,7 @@ async fn txt_records(state: &AppState, name: &str) -> Result<Vec<String>, String
       .map_err(|e| e.to_string())?,
     Some(server) => {
       let address =
-        ferricheck_core::net::nameserver(server).ok_or_else(|| format!("`{server}` is not a nameserver address"))?;
+        ferricheck_core::net::nameserver(server).ok_or_else(|| format!("{server} is not a nameserver address"))?;
       let mut nameserver = NameServerConfig::udp_and_tcp(address.ip());
       for connection in &mut nameserver.connections {
         connection.port = address.port();

@@ -205,20 +205,20 @@ impl Manifest {
     }
     for (at, file) in self.files.iter().enumerate() {
       if !valid_path(&file.path) {
-        return Err(format!("`{}` is not a relative path inside the tree", file.path));
+        return Err(format!("{} is not a relative path inside the tree", file.path));
       }
       if !valid_digest(&file.digest) {
-        return Err(format!("`{}` names an invalid digest", file.path));
+        return Err(format!("{} names an invalid digest", file.path));
       }
       if file.size > MAX_BLOB {
         return Err(format!(
-          "`{}` is over the {} MiB file limit",
+          "{} is over the {} MiB file limit",
           file.path,
           MAX_BLOB / (1024 * 1024)
         ));
       }
       if at > 0 && self.files[at - 1].path >= file.path {
-        return Err(format!("`{}` is out of order or listed twice", file.path));
+        return Err(format!("{} is out of order or listed twice", file.path));
       }
       // A file that is also a directory of another would make
       // materializing the tree fail halfway.
@@ -227,7 +227,7 @@ impl Manifest {
         .get(at + 1)
         .is_some_and(|next| next.path.starts_with(&format!("{}/", file.path)))
       {
-        return Err(format!("`{}` is both a file and a directory", file.path));
+        return Err(format!("{} is both a file and a directory", file.path));
       }
     }
     Ok(())
