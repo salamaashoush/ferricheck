@@ -47,8 +47,34 @@ pub struct SessionTask {
   pub user_agent: Option<String>,
   /// The longest the session may run.
   pub max_seconds: u32,
+  /// The longest it may be extended to while it runs, the plan's longest
+  /// session.
+  #[serde(default)]
+  pub extendable_to: u32,
   /// How long it may go with no client connected and nothing sent to it.
   pub idle_seconds: u32,
+  /// What to keep for the session's replay; `None` keeps nothing.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub replay: Option<ReplayLimits>,
+  /// A storage state (`{ cookies, origins }`) the browser starts from. Its
+  /// values are redacted from everything the runner reports.
+  #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub storage_state: Option<serde_json::Value>,
+  /// A draft's exploration: open the page, report what is on it, and end.
+  #[serde(default)]
+  pub explore: bool,
+}
+
+/// What a session's replay may hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayLimits {
+  /// The most its frames may take, the plan's video limit.
+  pub max_bytes: u64,
+  /// The least time between two frames kept, unless input came between.
+  pub frame_interval_ms: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +129,98 @@ pub struct SessionOutcome {
   /// ferridriver's recorded actions, in order.
   #[serde(default)]
   pub actions: Vec<serde_json::Value>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub error: Option<String>,
+  /// A draft's exploration: the page's title, URL and accessibility
+  /// snapshot, which the model writes the check from.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub snapshot: Option<String>,
+  /// What the replay kept, uploaded through the job's artifact routes.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub evidence: Option<SessionEvidence>,
+}
+
+/// A session's replay as kept: the artifacts and what they hold.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SessionEvidence {
+  pub artifacts: Vec<crate::protocol::Artifact>,
+  pub frames: u32,
+  /// Frames stopped at the size limit before the session ended.
+  #[serde(default)]
+  pub truncated: bool,
+  pub pages: u32,
+  pub console: u32,
+  pub requests: u32,
+  pub duration_ms: u64,
+}
+
+/// The artifact holding a replay's frames, one stored JPEG entry each.
+pub const REPLAY_FRAMES: &str = "replay.zip";
+
+/// The content type [`REPLAY_FRAMES`] is uploaded as, which holds it to the
+/// plan's video limit.
+pub const REPLAY_CONTENT_TYPE: &str = "application/vnd.ferricheck.replay+zip";
+
+/// The entry in [`REPLAY_FRAMES`] holding frame `n`.
+#[must_use]
+pub fn frame_entry(n: u32) -> String {
+  format!("frames/{n:06}.jpg")
+}
+/// The artifact holding a replay's index, pages, console and network.
+pub const EVIDENCE_LOG: &str = "evidence.json.gz";
+
+/// What [`EVIDENCE_LOG`] holds. Times are milliseconds from `started_at`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct EvidenceLog {
+  pub started_at: chrono::DateTime<chrono::Utc>,
+  #[serde(default)]
+  pub frames: Vec<crate::detail::Frame>,
+  /// Frames stopped at the size limit.
+  #[serde(default)]
+  pub truncated: bool,
+  #[serde(default)]
+  pub pages: Vec<PageEvent>,
+  #[serde(default)]
+  pub console: Vec<crate::detail::ConsoleEntry>,
+  #[serde(default)]
+  pub network: Vec<crate::detail::NetworkEntry>,
+}
+
+/// A page opened, navigated or closed during a session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PageEvent {
+  pub at_ms: u32,
+  pub kind: PageEventKind,
+  /// The tab, numbered in the order the session opened them.
+  pub page: u32,
+  pub url: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PageEventKind {
+  Opened,
+  Navigated,
+  Closed,
+}
+
+/// The storage state a runner read out of a session's browser for the
+/// request the control plane named, or why it could not.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedState {
+  pub request: Uuid,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub state: Option<serde_json::Value>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub error: Option<String>,
 }

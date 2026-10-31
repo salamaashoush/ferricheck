@@ -160,6 +160,16 @@ pub enum RecorderCommand {
   Stop,
   /// End the recording and keep nothing. Only the control plane sends it.
   Cancel,
+  /// The session's hard limit moved. Only the control plane sends it.
+  Extend {
+    #[serde(rename = "maxSeconds")]
+    max_seconds: u32,
+  },
+  /// Read the browser's storage state for `request`. Only the control
+  /// plane sends it.
+  SaveState {
+    request: uuid::Uuid,
+  },
 }
 
 const fn first_click() -> u32 {
@@ -197,6 +207,9 @@ impl RecorderCommand {
       Self::InsertText { text } => !text.is_empty() && text.chars().count() <= MAX_INSERT_TEXT,
       Self::Mode { .. } | Self::Assert { .. } | Self::Stop => true,
       Self::Cancel => return Err("a recording is cancelled through the API, not the socket".to_owned()),
+      Self::Extend { .. } | Self::SaveState { .. } => {
+        return Err(format!("{} is asked for through the API, not the socket", self.name()));
+      },
     };
     if ok {
       Ok(())
@@ -218,6 +231,8 @@ impl RecorderCommand {
       Self::Assert { .. } => "assert",
       Self::Stop => "stop",
       Self::Cancel => "cancel",
+      Self::Extend { .. } => "extend",
+      Self::SaveState { .. } => "save_state",
     }
   }
 }
@@ -268,6 +283,15 @@ pub enum RunnerEvent {
   /// A command the browser could not carry out.
   Notice {
     message: String,
+  },
+  /// When the session ends by itself unless something happens: idle in
+  /// `idle_ms` (none while a client keeps it busy), at its limit in
+  /// `limit_ms`. Sent when it starts and whenever either moves.
+  Deadlines {
+    #[serde(default, rename = "idleMs", skip_serializing_if = "Option::is_none")]
+    idle_ms: Option<u64>,
+    #[serde(rename = "limitMs")]
+    limit_ms: u64,
   },
 }
 

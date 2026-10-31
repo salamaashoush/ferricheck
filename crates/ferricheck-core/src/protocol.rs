@@ -78,10 +78,20 @@ use crate::trace::TraceContext;
 /// it tried, and failed, is reported not judged (`tunnel_offline`), so only
 /// a runner of 4 or later is handed a job naming a tunnel. A request or
 /// answer without a version is the first protocol.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// The first runner protocol that runs jobs through a tunnel.
 pub const TUNNEL_PROTOCOL: u32 = 4;
+
+/// The first runner protocol that hosts sessions as they are now: every
+/// kind on a served browser, with a replay, a starting state and the
+/// draft's exploration.
+pub const SESSION_PROTOCOL: u32 = 5;
+
+fn known_kinds<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<JobKind>, D::Error> {
+  let names = Vec::<String>::deserialize(deserializer)?;
+  Ok(names.iter().filter_map(|name| name.parse().ok()).collect())
+}
 
 const fn first_protocol() -> u32 {
   1
@@ -159,7 +169,10 @@ pub struct ClaimRequest {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
-  /// The kinds of job it runs.
+  /// The kinds of job it runs. Kinds this control plane no longer has
+  /// (an older runner's `explore`) are left out rather than refused, so
+  /// that runner still takes the work it can do.
+  #[serde(deserialize_with = "known_kinds")]
   pub kinds: Vec<JobKind>,
   /// The browsers that launched when asked, with their versions.
   #[serde(default)]
@@ -481,8 +494,6 @@ pub enum Task {
     #[serde(flatten)]
     spec: Box<CheckSpec>,
   },
-  /// Open a page and report what is on it, for the AI author.
-  Explore { url: String, browser: BrowserName },
   /// Keep a browser for someone elsewhere to drive, relayed through the
   /// control plane (see [`crate::session`]).
   Session(crate::session::SessionTask),
@@ -670,9 +681,6 @@ pub struct RunDetail {
   pub web_vitals: Option<WebVitals>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub insights: Vec<InsightSummary>,
-  /// Explore jobs: the page's accessibility snapshot.
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub snapshot: Option<String>,
   /// Executor output, trimmed.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub log: Option<String>,

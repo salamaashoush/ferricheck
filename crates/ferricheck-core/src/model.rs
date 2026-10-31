@@ -189,7 +189,6 @@ text_enum!(IncidentStatus { Open = "open", Acknowledged = "acknowledged", Resolv
 text_enum!(JobKind {
   Run = "run",
   Trial = "trial",
-  Explore = "explore",
   /// What runners from before sessions advertise for recordings. Nothing
   /// is queued as this kind any more; it is read so their claims parse.
   Recording = "recording",
@@ -203,9 +202,9 @@ text_enum!(JobKind {
 impl JobKind {
   /// What a runner of the first protocol, which advertises nothing, can
   /// run: everything that existed before it stopped being current.
-  pub const FIRST_PROTOCOL: &'static [Self] = &[Self::Run, Self::Trial, Self::Explore, Self::Recording];
+  pub const FIRST_PROTOCOL: &'static [Self] = &[Self::Run, Self::Trial, Self::Recording];
   /// What a current runner runs.
-  pub const CURRENT: &'static [Self] = &[Self::Run, Self::Trial, Self::Explore, Self::Suite, Self::Session];
+  pub const CURRENT: &'static [Self] = &[Self::Run, Self::Trial, Self::Suite, Self::Session];
 
   /// Whether a job of this kind runs code its organization chose, and so
   /// needs a sandbox on a pool shared between organizations. A suite runs
@@ -218,7 +217,7 @@ impl JobKind {
   #[must_use]
   pub const fn runs_customer_code(self, uses_browser: bool) -> bool {
     match self {
-      Self::Suite | Self::Session | Self::Recording | Self::Explore => true,
+      Self::Suite | Self::Session | Self::Recording => true,
       Self::Run | Self::Trial => uses_browser,
     }
   }
