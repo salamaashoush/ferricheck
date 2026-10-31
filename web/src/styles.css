@@ -331,6 +331,11 @@
   ::selection {
     background-color: var(--selection);
   }
+  /* Help under a field keeps the 72-character measure however wide the field
+     runs (DESIGN.md, Text measures). */
+  [data-slot="field-description"] {
+    max-width: 72ch;
+  }
   @media (prefers-reduced-motion: reduce) {
     *,
     ::before,
