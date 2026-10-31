@@ -420,6 +420,7 @@ test("a status page takes a logo, an accent and a time zone, and a custom domain
   const org = await signUp(page, "Look");
   const created = await send<{ id: string; slug: string }>(page, "post", `/api/v1/orgs/${org}/status-pages`, {
     title: "Look status",
+    slug: `look-${unique()}`,
   });
   await send(page, "patch", `/api/v1/orgs/${org}/status-pages/${created.id}`, { published: true });
   await open(page, `/${org}/status-pages/${created.id}/settings`);
@@ -450,4 +451,44 @@ test("a status page takes a logo, an accent and a time zone, and a custom domain
   const byHost = await page.request.get(`${baseURL}/`, { headers: { host: `status.${created.slug}.invalid` } });
   expect(byHost.status()).toBe(404);
   expect(await byHost.text()).toContain("This status page does not exist");
+});
+
+test("a maintenance window is announced on a status page, shown scheduled, and stopped", async ({ page }) => {
+  const org = await signUp(page, "Announce");
+  const created = await send<{ id: string; slug: string }>(page, "post", `/api/v1/orgs/${org}/status-pages`, {
+    title: "Announce status",
+    slug: `announce-${unique()}`,
+  });
+  await send(page, "patch", `/api/v1/orgs/${org}/status-pages/${created.id}`, { published: true });
+  await send(page, "post", `/api/v1/orgs/${org}/status-pages/${created.id}/components`, { name: "Card payments" });
+  const starts = new Date(Date.now() + 2 * 3_600_000);
+  await send(page, "post", `/api/v1/orgs/${org}/maintenance`, {
+    name: "Database upgrade",
+    startsAt: starts.toISOString(),
+    endsAt: new Date(starts.getTime() + 3_600_000).toISOString(),
+  });
+  await open(page, `/${org}/status-pages/${created.id}`);
+  await page.getByRole("button", { name: "Announce maintenance" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("combobox", { name: "Maintenance window" })).toContainText("Database upgrade");
+  await dialog.getByRole("checkbox", { name: "Card payments" }).check();
+  await dialog.getByLabel("Message").fill("Card payments are read only for an hour.");
+  await dialog.getByRole("button", { name: "Announce" }).click();
+  const announced = page.getByRole("table", { name: "Announced maintenance" });
+  await expect(announced.getByRole("row").filter({ hasText: "Database upgrade" })).toContainText("Card payments");
+
+  await open(page, `/status/${created.slug}`);
+  const card = page.getByRole("article", { name: "Database upgrade" });
+  await expect(card.getByText("Scheduled", { exact: true })).toBeVisible();
+  await expect(card.getByText("Affects Card payments")).toBeVisible();
+
+  await open(page, `/${org}/status-pages/${created.id}`);
+  await page.getByRole("button", { name: "Stop announcing" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Stop announcing" }).click();
+  await expect(page.getByRole("table", { name: "Announced maintenance" })).toHaveCount(0);
+  // The public copy is cached until this replica hears of the change.
+  await expect(async () => {
+    await open(page, `/status/${created.slug}`);
+    await expect(page.getByRole("article", { name: "Database upgrade" })).toHaveCount(0, { timeout: 1000 });
+  }).toPass();
 });

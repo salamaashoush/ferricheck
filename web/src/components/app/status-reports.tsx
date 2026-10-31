@@ -269,7 +269,7 @@ export function NewReportDialog({
   );
 }
 
-function NotifyField({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+export function NotifyField({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
   return (
     <label className="flex cursor-pointer items-start gap-3">
       <Checkbox checked={checked} onCheckedChange={(next) => onChange(next === true)} className="mt-0.5" />

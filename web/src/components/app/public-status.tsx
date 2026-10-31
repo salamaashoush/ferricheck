@@ -168,7 +168,12 @@ export function ReportCard({ report, slug, preview }: { report: PublicReport; sl
           {report.title}
         </Link>
       </h2>
-      {report.components.length > 0 && (
+      {maintenance && report.startsAt && report.endsAt && (
+        <p className="type-meta text-muted-foreground">
+          <Timestamp iso={report.startsAt} absolute /> to <Timestamp iso={report.endsAt} absolute />
+        </p>
+      )}
+      {report.components.length > 0 ? (
         <p className="type-meta text-muted-foreground">
           Affects{" "}
           {report.components.map((c, index) => (
@@ -178,6 +183,10 @@ export function ReportCard({ report, slug, preview }: { report: PublicReport; sl
             </span>
           ))}
         </p>
+      ) : (
+        report.affected.length > 0 && (
+          <p className="type-meta text-muted-foreground">Affects {report.affected.join(", ")}</p>
+        )
       )}
       {latest && (
         <div className="mt-2">

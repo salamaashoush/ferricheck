@@ -1,10 +1,11 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { CalendarClock, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { CalendarClock, Megaphone, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { checksQuery, keys, maintenanceQuery, orgQuery } from "#/api/queries";
+import { AnnounceDialog } from "#/components/app/announce-maintenance";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { DataTable, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
@@ -135,6 +136,8 @@ export function MaintenanceList({
             width: "w-10",
             cell: (window: Window) => (
               <WindowActions
+                org={org}
+                announce={can.org("status_reports.post")}
                 window={window}
                 link={windowLink(org, window)}
                 onRemove={() => remove.mutateAsync(window)}
@@ -239,16 +242,22 @@ export function MaintenanceList({
 }
 
 function WindowActions({
+  org,
+  announce,
   window,
   link,
   onRemove,
 }: {
+  org: string;
+  /** Whether the caller may tell readers of the organization's status pages. */
+  announce: boolean;
   window: Window;
   link: ReturnType<typeof windowLink>;
   onRemove: () => Promise<unknown>;
 }) {
   const navigate = useNavigate();
   const [removing, setRemoving] = useState(false);
+  const [announcing, setAnnouncing] = useState(false);
   return (
     <>
       <DropdownMenu>
@@ -261,6 +270,11 @@ function WindowActions({
           <DropdownMenuItem onSelect={() => void navigate(link)}>
             <Pencil /> Edit
           </DropdownMenuItem>
+          {announce && (
+            <DropdownMenuItem onSelect={() => setAnnouncing(true)}>
+              <Megaphone /> Announce on a status page…
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
             <Trash2 /> Remove window…
@@ -275,6 +289,7 @@ function WindowActions({
         action="Remove window"
         onConfirm={onRemove}
       />
+      {announce && <AnnounceDialog org={org} window={window} open={announcing} onOpenChange={setAnnouncing} />}
     </>
   );
 }

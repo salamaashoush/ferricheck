@@ -1041,6 +1041,17 @@ export const statusComponentsQuery = (org: string, page: string) =>
       ),
   });
 
+export const announcementsQuery = (org: string, page: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "status-pages", page, "announcements"],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/status-pages/{id}/announcements", {
+          params: { path: { org, id: page } },
+        }),
+      ),
+  });
+
 export const statusReportsQuery = (org: string, page: string, open?: boolean) =>
   infiniteQueryOptions({
     queryKey: [...keys.org(org), "status-pages", page, "reports", open ?? "all"],

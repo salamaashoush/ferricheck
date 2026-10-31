@@ -1,10 +1,16 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Megaphone, Plus } from "lucide-react";
+import { useInfiniteQuery, useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { CalendarClock, Megaphone, Plus } from "lucide-react";
 import { z } from "zod";
+import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { statusPageQuery, statusReportsQuery } from "#/api/queries";
-import { DataTable, LoadMore, Truncate, rowLink } from "#/components/app/data-table";
+import { announcementsQuery, keys, statusComponentsQuery, statusPageQuery, statusReportsQuery } from "#/api/queries";
+import { AnnounceDialog } from "#/components/app/announce-maintenance";
+import { ConfirmDialog } from "#/components/app/dialog";
+import { Section } from "#/components/app/page";
+import { useAction } from "#/hooks/use-action";
+import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
@@ -40,9 +46,15 @@ function ReportsTab() {
   const [creating, setCreating] = useCreateDialog();
   const reports = useInfiniteQuery(statusReportsQuery(org, pageId, state === "all" ? undefined : state === "open"));
   const rows = reports.data?.pages.flatMap((result) => result.items);
+  const [announcing, setAnnouncing] = useState(false);
   const create = post && (
     <Button onClick={() => setCreating(true)}>
       <Plus /> New status report
+    </Button>
+  );
+  const announce = post && (
+    <Button variant="outline" onClick={() => setAnnouncing(true)}>
+      <CalendarClock /> Announce maintenance
     </Button>
   );
   const columns: Column<Report>[] = [
@@ -100,9 +112,11 @@ function ReportsTab() {
   ];
   return (
     <>
-      <PanelToolbar description="What your users read about each outage, update by update.">
+      <PanelToolbar description="What your users read about each outage and maintenance, update by update.">
+        {announce}
         {rows && rows.length > 0 && create}
       </PanelToolbar>
+      <Announcements org={org} page={pageId} edit={post} />
       <FilterBar>
         <SegmentedControl
           label="State"
@@ -146,6 +160,7 @@ function ReportsTab() {
           />
         }
       />
+      {post && <AnnounceDialog org={org} page={page} open={announcing} onOpenChange={setAnnouncing} />}
       {post && (
         <NewReportDialog
           org={org}
@@ -161,5 +176,104 @@ function ReportsTab() {
         />
       )}
     </>
+  );
+}
+
+type Announcement = Schemas["Announcement"];
+
+/** The maintenance windows announced on the page, each with the occurrence it tells now. */
+function Announcements({ org, page, edit }: { org: string; page: string; edit: boolean }) {
+  const announcements = useQuery(announcementsQuery(org, page));
+  const components = useQuery(statusComponentsQuery(org, page));
+  const [stopping, setStopping] = useState<Announcement>();
+  const stop = useAction(
+    (announcement: Announcement) =>
+      unwrap(
+        api.DELETE("/api/v1/orgs/{org}/status-pages/{id}/announcements/{announcement}", {
+          params: { path: { org, id: page, announcement: announcement.id } },
+        }),
+      ),
+    { success: (_, a) => `Stopped announcing ${a.title}`, invalidates: [[...keys.org(org), "status-pages"]] },
+  );
+  const rows = announcements.data ?? [];
+  if (rows.length === 0) return null;
+  const names = new Map((components.data ?? []).map((c) => [c.id, c.name]));
+  const columns: Column<Announcement>[] = [
+    {
+      id: "title",
+      header: "Maintenance",
+      grow: true,
+      cell: (a) =>
+        a.reportId ? (
+          <ReportLink org={org} page={page} report={a.reportId} className={`truncate ${rowLink}`}>
+            {a.title}
+          </ReportLink>
+        ) : (
+          <Truncate className="font-medium">{a.title}</Truncate>
+        ),
+    },
+    {
+      id: "window",
+      header: "Window",
+      width: "w-48 max-w-48",
+      hideBelow: "lg",
+      cell: (a) => <Truncate className="text-muted-foreground">{a.windowName ?? "Removed"}</Truncate>,
+    },
+    {
+      id: "next",
+      header: "Runs",
+      width: "w-56",
+      hideBelow: "sm",
+      cell: (a) =>
+        a.startsAt ? (
+          <span className="text-muted-foreground">
+            <Timestamp iso={a.startsAt} absolute />
+          </span>
+        ) : (
+          <span className="text-faint">—</span>
+        ),
+    },
+    {
+      id: "components",
+      header: "Components",
+      width: "w-56 max-w-56",
+      hideBelow: "md",
+      cell: (a) => (
+        <Truncate className="text-muted-foreground">
+          {a.componentIds
+            .map((id) => names.get(id) ?? "")
+            .filter(Boolean)
+            .join(", ") || "None"}
+        </Truncate>
+      ),
+    },
+    ...(edit
+      ? [
+          {
+            id: "stop",
+            header: <span className="sr-only">Actions</span>,
+            align: "end",
+            width: "w-36",
+            cell: (a: Announcement) => (
+              <Button variant="ghost" size="sm" className={aboveRowLink} onClick={() => setStopping(a)}>
+                Stop announcing
+              </Button>
+            ),
+          } satisfies Column<Announcement>,
+        ]
+      : []),
+  ];
+  return (
+    <Section id="announced" title="Announced maintenance">
+      <DataTable label="Announced maintenance" rows={rows} rowKey={(a) => a.id} columns={columns} />
+      <ConfirmDialog
+        open={Boolean(stopping)}
+        onOpenChange={(open) => !open && setStopping(undefined)}
+        title={`Stop announcing ${stopping?.title ?? ""}?`}
+        description="The occurrence the page tells now is marked cancelled, and later ones are not announced. The window keeps silencing alerts."
+        action="Stop announcing"
+        onConfirm={() => (stopping ? stop.mutateAsync(stopping) : undefined)}
+      />
+    </Section>
   );
 }
