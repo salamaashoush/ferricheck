@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO location_projects (location_id, org_id, project_id) SELECT $1, $2, unnest($3::uuid[])\n     ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c5feb086be874663155b8911d09815b908040187e0d97f04c1400f3a897e5b05"
+}

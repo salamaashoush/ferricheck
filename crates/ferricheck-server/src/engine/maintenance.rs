@@ -357,7 +357,7 @@ pub async fn purge_deleted_projects(state: &AppState) -> anyhow::Result<usize> {
       .fetch_all(&mut *tx)
       .await?;
     let trials = sqlx::query_scalar!(
-      "SELECT j.id FROM jobs j WHERE j.org_id = $1 AND j.check_id IS NULL AND j.kind <> 'suite' AND job_project(j) = $2",
+      "SELECT j.id FROM jobs j WHERE j.org_id = $1 AND j.check_id IS NULL AND j.kind <> 'suite' AND j.project_id = $2",
       org,
       id,
     )

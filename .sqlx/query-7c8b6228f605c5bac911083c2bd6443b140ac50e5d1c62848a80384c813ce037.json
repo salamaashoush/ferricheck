@@ -1,0 +1,78 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2, payload = payload - $3::text,\n                       platform_error = true\n       WHERE id IN (\n         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now()\n           AND (delivery >= $1 OR kind = 'session') AND kind NOT IN ('run', 'suite')\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, draft_id, browser_session_id, project_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "draft_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "draft_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "browser_session_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "browser_session_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "project_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int2",
+        "Jsonb",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "7c8b6228f605c5bac911083c2bd6443b140ac50e5d1c62848a80384c813ce037"
+}

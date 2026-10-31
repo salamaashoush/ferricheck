@@ -27,8 +27,9 @@ use crate::api::runner::LOCATION_KEY_PREFIX;
 use crate::api::runs::RunSummary;
 use crate::api::types::{Cursor, Page, required, slugify};
 use crate::auth::{Actor, OrgAccess};
+use crate::auth::{ProjectAccess, resolve_project};
 use crate::crypto::{hash_token, new_token};
-use crate::engine::locations::{CONTROL_PLANE_VERSION, CalledOff, call_off, unsupported};
+use crate::engine::locations::{CONTROL_PLANE_VERSION, CalledOff, Waiting, call_off, unsupported};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
 use crate::events::{nudge_runners, publish, wake_location};
@@ -44,6 +45,8 @@ pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(list, create))
     .routes(routes!(get, update, delete))
+    .routes(routes!(get_grant, set_grant))
+    .routes(routes!(project_locations))
     .routes(routes!(location_checks))
     .routes(routes!(install))
     .routes(routes!(list_runners, create_runner))
@@ -169,6 +172,33 @@ pub struct Location {
   /// Set on a deleted location, listed only when asked for with
   /// `deleted=true`, so history can still name it.
   pub deleted_at: Option<DateTime<Utc>>,
+  /// The projects whose work the location runs.
+  pub grant: LocationGrant,
+}
+
+/// Which projects a location runs the work of: every project, or chosen
+/// ones. A project it does not run cannot pick it for a check, a test, a
+/// suite run, a session or a draft, and its runners are never offered that
+/// project's work.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationGrant {
+  /// Every project of the organization: the default, and always so for a
+  /// shared location.
+  pub all_projects: bool,
+  /// Otherwise the projects chosen, those the caller reaches, by name.
+  pub projects: Vec<GrantedProject>,
+  /// Chosen projects the caller does not reach, counted but not named.
+  pub hidden_projects: i64,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GrantedProject {
+  pub id: Uuid,
+  pub slug: String,
+  pub name: String,
+  pub archived: bool,
 }
 
 /// Workers to keep running whatever the queue, by time window, so a burst
@@ -277,6 +307,7 @@ struct LocationRow {
   ever_connected: bool,
   checks: i64,
   exclusive_checks: i64,
+  all_projects: bool,
 }
 
 impl From<LocationRow> for Location {
@@ -348,11 +379,26 @@ impl From<LocationRow> for Location {
       paused_at: row.paused_at,
       created_at: row.created_at,
       deleted_at: row.deleted_at,
+      grant: LocationGrant {
+        all_projects: row.all_projects,
+        projects: Vec::new(),
+        hidden_projects: 0,
+      },
     }
   }
 }
 
-async fn locations(state: &AppState, org: Uuid, only: Option<Uuid>, deleted: bool) -> ApiResult<Vec<Location>> {
+/// Which of an organization's locations to list.
+#[derive(Debug, Clone, Copy, Default)]
+struct Listing {
+  only: Option<Uuid>,
+  deleted: bool,
+  /// Only those that run this project's work.
+  project: Option<Uuid>,
+}
+
+async fn locations(state: &AppState, access: &OrgAccess, listing: Listing) -> ApiResult<Vec<Location>> {
+  let org = access.org_id;
   let rows = sqlx::query_as!(
     LocationRow,
     r#"SELECT l.id, l.slug, l.name, l.region, l.org_id IS NOT NULL AS "private!",
@@ -371,7 +417,8 @@ async fn locations(state: &AppState, org: Uuid, only: Option<Uuid>, deleted: boo
               EXISTS (SELECT 1 FROM runners r WHERE r.location_id = l.id AND r.last_seen_at IS NOT NULL)
                 OR EXISTS (SELECT 1 FROM location_keys k WHERE k.location_id = l.id AND k.last_used_at IS NOT NULL)
                 AS "ever_connected!",
-              coalesce(c.checks, 0) AS "checks!", coalesce(c.exclusive, 0) AS "exclusive_checks!"
+              coalesce(c.checks, 0) AS "checks!", coalesce(c.exclusive, 0) AS "exclusive_checks!",
+              l.all_projects
        FROM locations l
        LEFT JOIN LATERAL (
          SELECT count(*) FILTER (WHERE r.online) AS online,
@@ -394,12 +441,23 @@ async fn locations(state: &AppState, org: Uuid, only: Option<Uuid>, deleted: boo
          WHERE cl.location_id = l.id AND ch.org_id = $1
        ) c ON true
        WHERE (l.org_id IS NULL OR l.org_id = $1) AND l.id <> $2 AND ($3::uuid IS NULL OR l.id = $3)
-         AND (l.deleted_at IS NULL OR $4)
+         AND (l.deleted_at IS NULL OR $4) AND ($5::uuid IS NULL OR location_grants(l.id, $5))
        ORDER BY l.org_id NULLS FIRST, l.name"#,
     org,
     CONTROL_PLANE_LOCATION,
-    only,
-    deleted,
+    listing.only,
+    listing.deleted,
+    listing.project,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let granted = sqlx::query!(
+    r#"SELECT g.location_id, p.id, p.slug, p.name, p.archived_at IS NOT NULL AS "archived!"
+       FROM location_projects g JOIN projects p ON p.id = g.project_id
+       WHERE g.org_id = $1 AND p.deleted_at IS NULL AND ($2::uuid IS NULL OR g.location_id = $2)
+       ORDER BY p.name, p.id"#,
+    org,
+    listing.only,
   )
   .fetch_all(&state.db)
   .await?;
@@ -413,18 +471,37 @@ async fn locations(state: &AppState, org: Uuid, only: Option<Uuid>, deleted: boo
           .iter()
           .filter(|version| unsupported(version, minimum).is_some())
           .count();
-        Location {
+        let mut location = Location {
           unsupported_runners: i64::try_from(unsupported).unwrap_or(i64::MAX),
           min_runner_version: minimum.map(str::to_owned),
           ..Location::from(row)
+        };
+        if !location.grant.all_projects {
+          for project in granted.iter().filter(|project| project.location_id == location.id) {
+            if access.role_in(project.id).is_some() {
+              location.grant.projects.push(GrantedProject {
+                id: project.id,
+                slug: project.slug.clone(),
+                name: project.name.clone(),
+                archived: project.archived,
+              });
+            } else {
+              location.grant.hidden_projects += 1;
+            }
+          }
         }
+        location
       })
       .collect(),
   )
 }
 
-async fn one(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Location> {
-  locations(state, org, Some(id), false)
+async fn one(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Location> {
+  let listing = Listing {
+    only: Some(id),
+    ..Listing::default()
+  };
+  locations(state, access, listing)
     .await?
     .pop()
     .ok_or(ApiError::NotFound("location"))
@@ -446,7 +523,11 @@ async fn list(
   access: OrgAccess,
   Query(query): Query<LocationQuery>,
 ) -> ApiResult<Json<Vec<Location>>> {
-  Ok(Json(locations(&state, access.org_id, None, query.deleted).await?))
+  let listing = Listing {
+    deleted: query.deleted,
+    ..Listing::default()
+  };
+  Ok(Json(locations(&state, &access, listing).await?))
 }
 
 /// The location a path names by its ID or by its slug. A slug is unique per
@@ -477,7 +558,247 @@ async fn get(
 ) -> ApiResult<Json<Location>> {
   let (_, id) = path;
   let id = location_id(&state.db, access.org_id, &id).await?;
-  Ok(Json(one(&state, access.org_id, id).await?))
+  Ok(Json(one(&state, &access, id).await?))
+}
+
+/// The locations a project may use: the shared ones and the
+/// organization's that run every project's work or were granted to this
+/// one. Its check form, suites, sessions and drafts pick from these.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/locations", tag = "locations",
+  params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Vec<Location>)))]
+async fn project_locations(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Vec<Location>>> {
+  let listing = Listing {
+    project: Some(access.project_id),
+    ..Listing::default()
+  };
+  Ok(Json(locations(&state, &access.org, listing).await?))
+}
+
+/// Which projects the location runs the work of.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/grant", tag = "locations",
+  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")),
+  responses((status = 200, body = LocationGrant)))]
+async fn get_grant(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, String)>,
+) -> ApiResult<Json<LocationGrant>> {
+  let (_, id) = path;
+  let id = location_id(&state.db, access.org_id, &id).await?;
+  Ok(Json(one(&state, &access, id).await?.grant))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationGrantInput {
+  /// Every project of the organization may use the location.
+  pub all_projects: bool,
+  /// Otherwise the projects that may, by slug or id; none leaves the
+  /// location to no project until one is chosen.
+  #[serde(default)]
+  pub projects: Vec<String>,
+}
+
+/// Sets which projects a private location runs the work of. Narrowing it is
+/// refused with `409` while checks of a project it would no longer run use
+/// it, naming those projects and how many checks each has here; otherwise
+/// the work of those projects queued or running here is called off. A
+/// deleted project's grant is kept for its restore, and a shared location
+/// always runs every project's work.
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/locations/{id}/grant", tag = "locations",
+  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")),
+  request_body = LocationGrantInput, responses((status = 200, body = LocationGrant), (status = 409)))]
+async fn set_grant(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, String)>,
+  Json(input): Json<LocationGrantInput>,
+) -> ApiResult<Json<LocationGrant>> {
+  let (_, id) = path;
+  let id = location_id(&state.db, access.org_id, &id).await?;
+  access.require(OrgAction::LocationsManage)?;
+  if !owned_location(&state, &access, id).await? {
+    return Err(ApiError::Unprocessable(
+      "a shared location runs the work of every project".to_owned(),
+    ));
+  }
+  if input.all_projects && !input.projects.is_empty() {
+    return Err(ApiError::invalid(
+      "projects",
+      "every project may use it already; name projects only to choose them",
+    ));
+  }
+  let mut chosen: Vec<Uuid> = Vec::with_capacity(input.projects.len());
+  for (at, named) in input.projects.iter().enumerate() {
+    let project = resolve_project(&state, access.org_id, named.trim())
+      .await?
+      .ok_or_else(|| ApiError::invalid(format!("projects.{at}"), format!("no project {named}")))?;
+    if !chosen.contains(&project.id) {
+      chosen.push(project.id);
+    }
+  }
+  let mut tx = state.db.begin().await?;
+  let was_all = sqlx::query_scalar!(
+    "SELECT all_projects FROM locations WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+    id
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("location"))?;
+  if !input.all_projects {
+    refuse_narrowing(&mut tx, id, &chosen).await?;
+  }
+  sqlx::query!(
+    "UPDATE locations SET all_projects = $2 WHERE id = $1",
+    id,
+    input.all_projects
+  )
+  .execute(&mut *tx)
+  .await?;
+  // A deleted project's row stays, whatever the rest becomes, so its
+  // restore finds the grant it had; switching to every project makes the
+  // rows mean nothing.
+  sqlx::query!(
+    "DELETE FROM location_projects g USING projects p
+     WHERE g.location_id = $1 AND p.id = g.project_id AND ($2 OR (p.deleted_at IS NULL AND NOT (p.id = ANY($3))))",
+    id,
+    input.all_projects,
+    &chosen,
+  )
+  .execute(&mut *tx)
+  .await?;
+  sqlx::query!(
+    "INSERT INTO location_projects (location_id, org_id, project_id) SELECT $1, $2, unnest($3::uuid[])
+     ON CONFLICT DO NOTHING",
+    id,
+    access.org_id,
+    &chosen,
+  )
+  .execute(&mut *tx)
+  .await?;
+  let called_off = if input.all_projects {
+    CalledOff::default()
+  } else {
+    call_off(
+      &mut tx,
+      id,
+      Waiting::Ungranted,
+      "The location no longer runs this project's work.",
+    )
+    .await?
+  };
+  audit::record(
+    &mut *tx,
+    &access,
+    "location.grant_changed",
+    id,
+    json!({ "allProjects": input.all_projects, "projects": chosen, "wasAllProjects": was_all }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    None,
+    "location.updated",
+    json!({ "locationId": id, "change": "grant" }),
+  )
+  .await?;
+  tx.commit().await?;
+  called_off.settle(&state).await?;
+  Ok(Json(one(&state, &access, id).await?.grant))
+}
+
+/// Refuses a grant that would leave out a project whose checks use the
+/// location, naming each with its count of checks here. A deleted project
+/// counts too, since its checks come back with it, unless its grant row
+/// stays.
+async fn refuse_narrowing(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: Uuid, chosen: &[Uuid]) -> ApiResult<()> {
+  let losing = sqlx::query!(
+    r#"SELECT p.name, p.deleted_at IS NOT NULL AS "deleted!", p.archived_at IS NOT NULL AS "archived!",
+              count(*) AS "checks!"
+       FROM check_locations cl JOIN checks c ON c.id = cl.check_id JOIN projects p ON p.id = c.project_id
+       WHERE cl.location_id = $1 AND NOT (p.id = ANY($2))
+         AND NOT (p.deleted_at IS NOT NULL
+                  AND EXISTS (SELECT 1 FROM location_projects g WHERE g.location_id = $1 AND g.project_id = p.id))
+       GROUP BY p.id, p.name, p.deleted_at, p.archived_at
+       ORDER BY p.name"#,
+    id,
+    chosen,
+  )
+  .fetch_all(&mut **tx)
+  .await?;
+  if losing.is_empty() {
+    return Ok(());
+  }
+  let named: Vec<String> = losing
+    .iter()
+    .map(|project| {
+      let state = if project.deleted {
+        "deleted, "
+      } else if project.archived {
+        "archived, "
+      } else {
+        ""
+      };
+      let checks = if project.checks == 1 { "check" } else { "checks" };
+      format!("{} ({state}{} {checks})", project.name, project.checks)
+    })
+    .collect();
+  let many = losing.len() > 1;
+  let listed = match named.split_last() {
+    Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+    _ => named.concat(),
+  };
+  Err(ApiError::Conflict(format!(
+    "{listed} still {} here; move {} checks to another location before leaving {} out",
+    if many { "run" } else { "runs" },
+    if many { "their" } else { "its" },
+    if many { "them" } else { "it" },
+  )))
+}
+
+/// Refuses locations a project's work may not use, naming the first: one
+/// the organization does not have (deleted, or the control plane's), one
+/// that does not run the project's work, and for `work` asked for now, a
+/// paused one. `field` is the input that named them.
+pub async fn refuse_unusable<'e, E>(executor: E, project: Uuid, ids: &[Uuid], field: &str, work: bool) -> ApiResult<()>
+where
+  E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+  let rows = sqlx::query!(
+    r#"SELECT l.name AS "name?", p.name AS project, coalesce(location_grants(l.id, p.id), false) AS "granted!",
+              l.paused_at IS NOT NULL AS "paused?"
+       FROM unnest($1::uuid[]) AS w(id)
+       JOIN projects p ON p.id = $2
+       LEFT JOIN locations l ON l.id = w.id AND l.id <> $3 AND (l.org_id IS NULL OR l.org_id = p.org_id)
+                            AND l.deleted_at IS NULL
+       ORDER BY l.name NULLS FIRST"#,
+    ids,
+    project,
+    CONTROL_PLANE_LOCATION,
+  )
+  .fetch_all(executor)
+  .await?;
+  if rows.len() != ids.len() || rows.iter().any(|row| row.name.is_none()) {
+    return Err(ApiError::invalid(field, "unknown location"));
+  }
+  if let Some(row) = rows.iter().find(|row| !row.granted) {
+    return Err(ApiError::invalid(
+      field,
+      format!(
+        "{} is not granted to {}; an organization admin can grant it in the location's settings",
+        row.name.as_deref().unwrap_or_default(),
+        row.project
+      ),
+    ));
+  }
+  if work && let Some(row) = rows.iter().find(|row| row.paused == Some(true)) {
+    return Err(ApiError::LocationPaused(format!(
+      "{} is paused, so it takes no work until an admin resumes it",
+      row.name.as_deref().unwrap_or_default()
+    )));
+  }
+  Ok(())
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -555,7 +876,7 @@ async fn create(
   )
   .await?;
   tx.commit().await?;
-  Ok((StatusCode::CREATED, Json(one(&state, access.org_id, id).await?)))
+  Ok((StatusCode::CREATED, Json(one(&state, &access, id).await?)))
 }
 
 /// The isolation a pool asks for: what its owner chose, never less than a
@@ -730,7 +1051,7 @@ async fn update(
   .await?;
   tx.commit().await?;
   called_off.settle(&state).await?;
-  Ok(Json(one(&state, access.org_id, id).await?))
+  Ok(Json(one(&state, &access, id).await?))
 }
 
 /// The patch's offline alert and cap, each in range, and the settings
@@ -782,7 +1103,13 @@ async fn pause_or_resume(
   resuming: bool,
 ) -> ApiResult<(CalledOff, &'static str)> {
   if pausing {
-    let called_off = call_off(tx, id, false, "The location was paused before a runner took this.").await?;
+    let called_off = call_off(
+      tx,
+      id,
+      Waiting::Queued,
+      "The location was paused before a runner took this.",
+    )
+    .await?;
     return Ok((called_off, "paused"));
   }
   if resuming {
@@ -938,7 +1265,7 @@ async fn delete(
   )
   .execute(&mut *tx)
   .await?;
-  let called_off = call_off(&mut tx, id, true, "The location was deleted.").await?;
+  let called_off = call_off(&mut tx, id, Waiting::Held, "The location was deleted.").await?;
   sqlx::query!(
     "UPDATE locations SET deleted_at = now(), offline_alerted_at = NULL WHERE id = $1",
     id
@@ -1000,7 +1327,7 @@ async fn location_checks(
 ) -> ApiResult<Json<Vec<LocationCheck>>> {
   let (_, id) = path;
   let id = location_id(&state.db, access.org_id, &id).await?;
-  one(&state, access.org_id, id).await?;
+  one(&state, &access, id).await?;
   let checks = sqlx::query_as!(
     LocationCheck,
     r#"SELECT c.id, c.name, c.project_id, p.slug AS project_slug, c.enabled,

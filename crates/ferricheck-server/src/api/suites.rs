@@ -450,9 +450,10 @@ async fn settings(
   })
 }
 
-/// The pool a run goes to: the one asked for, else a location with a worker
-/// online that runs suites, the organization's own before public ones.
-async fn location_for(state: &AppState, org: Uuid, slug: Option<&str>) -> ApiResult<Uuid> {
+/// The pool a run goes to: the one asked for, else a location the project
+/// may use with a worker online that runs suites, the organization's own
+/// before public ones.
+async fn location_for(state: &AppState, org: Uuid, project: Uuid, slug: Option<&str>) -> ApiResult<Uuid> {
   if let Some(slug) = slug {
     let slugs = BTreeSet::from([slug]);
     let found = crate::api::deploy::location_ids(state, org, &slugs)
@@ -462,25 +463,27 @@ async fn location_for(state: &AppState, org: Uuid, slug: Option<&str>) -> ApiRes
       .into_values()
       .next()
       .ok_or_else(|| ApiError::invalid("location", format!("unknown location {slug}")))?;
-    crate::api::locations::refuse_paused(&state.db, &[id]).await?;
+    crate::api::locations::refuse_unusable(&state.db, project, &[id], "location", true).await?;
     return Ok(id);
   }
   sqlx::query_scalar!(
     r#"SELECT l.id FROM locations l
        WHERE (l.org_id = $1 OR l.org_id IS NULL) AND l.id <> $2 AND l.deleted_at IS NULL AND l.paused_at IS NULL
+         AND location_grants(l.id, $3)
          AND EXISTS (SELECT 1 FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL
                        AND r.last_seen_at > now() - interval '2 minutes'
                        AND r.capabilities->'kinds' ? 'suite')
        ORDER BY l.org_id NULLS LAST, l.slug LIMIT 1"#,
     org,
     CONTROL_PLANE_LOCATION,
+    project,
   )
   .fetch_optional(&state.db)
   .await?
   .ok_or_else(|| {
     ApiError::invalid(
       "location",
-      "no location has a worker online that runs suites; name one with location",
+      "no location the project may use has a worker online that runs suites; name one with location",
     )
   })
 }
@@ -630,7 +633,7 @@ async fn new_run(
   };
   access.release_environment(environment)?;
   check_env(state, access.org_id, project, environment, &settings.env).await?;
-  let location = location_for(state, access.org_id, settings.location.as_deref()).await?;
+  let location = location_for(state, access.org_id, access.project_id, settings.location.as_deref()).await?;
   let known = sqlx::query_scalar!(
     "UPDATE manifests SET used_at = now() WHERE org_id = $1 AND digest = $2 RETURNING digest",
     access.org_id,
@@ -755,6 +758,7 @@ async fn queue_run(
   let queue = RunQueue {
     run: id,
     org: access.org_id,
+    project: access.project_id,
     location: run.location,
     browser: settings.browser.as_str().to_owned(),
     labels: settings.labels.clone(),

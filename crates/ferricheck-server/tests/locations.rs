@@ -118,8 +118,8 @@ impl Place {
   /// A test of a definition queued at the location, as the API queues one.
   async fn trial(&self) -> Uuid {
     sqlx::query_scalar(
-      "INSERT INTO jobs (org_id, location_id, kind, trigger, payload, scheduled_at)
-       VALUES ($1, $2, 'trial', 'manual', jsonb_build_object('config', $3::jsonb, 'timeoutMs', 10000),
+      "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload, scheduled_at)
+       VALUES ($1, (SELECT p.id FROM projects p WHERE p.org_id = $1 ORDER BY p.created_at LIMIT 1), $2, 'trial', 'manual', jsonb_build_object('config', $3::jsonb, 'timeoutMs', 10000),
                now() - interval '1 second')
        RETURNING id",
     )

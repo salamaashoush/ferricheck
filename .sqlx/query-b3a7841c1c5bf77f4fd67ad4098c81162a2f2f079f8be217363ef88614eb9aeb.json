@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO schedules (check_id, location_id, next_run_at) VALUES ($1, $2, now() - interval '1 minute')\n     ON CONFLICT (check_id, location_id) DO UPDATE SET next_run_at = excluded.next_run_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b3a7841c1c5bf77f4fd67ad4098c81162a2f2f079f8be217363ef88614eb9aeb"
+}

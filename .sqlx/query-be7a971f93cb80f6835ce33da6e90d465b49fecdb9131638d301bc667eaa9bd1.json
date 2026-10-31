@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, created_by, batch_id)\n       SELECT $1, $6, c.id, cl.location_id, 'run', $2, $3, $4\n       FROM checks c JOIN check_locations cl ON cl.check_id = c.id\n       WHERE c.project_id = $6 AND c.kind <> 'heartbeat' AND cl.location_id <> $5\n         AND (c.id = ANY($7) OR (c.enabled AND ($10 OR (cardinality($8::text[]) > 0 AND c.tags @> $8))))\n         AND (cardinality($9::uuid[]) = 0 OR cl.location_id = ANY($9))\n         AND NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = cl.location_id AND l.paused_at IS NOT NULL)\n       RETURNING location_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "location_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "UuidArray",
+        "TextArray",
+        "UuidArray",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "be7a971f93cb80f6835ce33da6e90d465b49fecdb9131638d301bc667eaa9bd1"
+}

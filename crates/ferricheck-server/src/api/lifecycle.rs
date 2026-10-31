@@ -198,7 +198,7 @@ async fn stop(tx: &mut Transaction<'_, Postgres>, org: Uuid, project: Uuid, reas
   // Checks' runs, tests and drafts: whatever is waiting or running.
   sqlx::query!(
     "UPDATE jobs j SET status = 'cancelled', lease_until = NULL
-     WHERE j.org_id = $1 AND j.status IN ('queued', 'offered', 'leased') AND job_project(j) = $2",
+     WHERE j.org_id = $1 AND j.status IN ('queued', 'offered', 'leased') AND j.project_id = $2",
     org,
     project,
   )

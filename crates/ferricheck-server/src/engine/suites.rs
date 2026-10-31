@@ -192,6 +192,7 @@ pub fn unit_timeout_ms(tests: &[&ListedTest], retries: Option<u32>, workers: u16
 pub struct RunQueue {
   pub run: Uuid,
   pub org: Uuid,
+  pub project: Uuid,
   pub location: Uuid,
   pub browser: String,
   pub labels: Vec<String>,
@@ -232,14 +233,16 @@ pub async fn enqueue_unit(
   .fetch_one(&mut *conn)
   .await?;
   sqlx::query!(
-    "INSERT INTO jobs (org_id, location_id, kind, trigger, suite_unit_id, resource, browser, labels, created_by)
-     VALUES ($1, $2, 'suite', 'api', $3, 'browser', $4, $5, $6)",
+    "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, suite_unit_id, resource, browser, labels,
+                       created_by)
+     VALUES ($1, $7, $2, 'suite', 'api', $3, 'browser', $4, $5, $6)",
     queue.org,
     queue.location,
     unit,
     queue.browser,
     &queue.labels,
     queue.created_by,
+    queue.project,
   )
   .execute(&mut *conn)
   .await?;
@@ -717,8 +720,8 @@ async fn unfinished(conn: &mut PgConnection, unit: Uuid) -> sqlx::Result<Vec<Uui
 /// been handed out too often already.
 async fn redeliver(conn: &mut PgConnection, unit: Uuid, reason: &str, exit_code: Option<i32>) -> sqlx::Result<()> {
   let row = sqlx::query!(
-    r#"SELECT u.delivery, u.tests, u.expected_ms, u.timeout_ms, r.id AS run, r.org_id, r.location_id, r.browser,
-              r.labels, r.created_by, r.status AS run_status
+    r#"SELECT u.delivery, u.tests, u.expected_ms, u.timeout_ms, r.id AS run, r.org_id, r.project_id, r.location_id,
+              r.browser, r.labels, r.created_by, r.status AS run_status
        FROM suite_units u JOIN suite_runs r ON r.id = u.suite_run_id WHERE u.id = $1"#,
     unit,
   )
@@ -746,6 +749,7 @@ async fn redeliver(conn: &mut PgConnection, unit: Uuid, reason: &str, exit_code:
   let queue = RunQueue {
     run: row.run,
     org: row.org_id,
+    project: row.project_id,
     location: row.location_id,
     browser: row.browser,
     labels: row.labels,

@@ -398,7 +398,7 @@ api_value!(CheckConfigValue = "CheckConfig");
 pub struct CreateCheck {
   /// The project, by slug, from `list_projects`.
   pub project: String,
-  /// `locations` come from `list_locations`.
+  /// `locations` come from `list_locations` with this project.
   pub check: CheckInputValue,
   /// Any unique string; send the same one when retrying a call that timed
   /// out, and the check is not created twice.
@@ -497,6 +497,14 @@ pub struct UpdateCheck {
   /// Keys of the check's `config` to set, shaped as `create_check` describes
   /// for its kind; `null` removes a key. The kind cannot change.
   pub config: Option<Map<String, Value>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListLocations {
+  /// The project, by slug, from `list_projects`: only the locations it may
+  /// pick for its checks, tests, suites and sessions. Without it, every
+  /// location of the organization and the shared ones.
+  pub project: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -2259,17 +2267,22 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Locations checks can run from, with their ids, slugs and how many runners are online.",
+    description = "Locations checks can run from, with their ids, slugs, how many runners are online and their grant: the projects whose work each runs (every project, or the ones named). Pass project to list only the locations that project may use; a check, test, suite run or session naming another is refused.",
     output_schema = output_items("Location"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
-  async fn list_locations(&self, Extension(parts): Extension<http::request::Parts>) -> CallToolResult {
+  async fn list_locations(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ListLocations>,
+  ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let locations = self
-          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/locations"), None)
-          .await?;
+        let path = match p.project.as_deref() {
+          Some(project) => format!("{}/locations", self.in_project(&parts, project).await?),
+          None => format!("/api/v1/orgs/{}/locations", self.org(&parts).await?),
+        };
+        let locations = self.call(&parts, Method::GET, &path, None).await?;
         Ok(items(locations))
       }
       .await,
@@ -2783,8 +2796,8 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   incidents with acknowledge_incident and resolve_incident; list_org_incidents reads every project's. A \
   project's alert routes (list_alert_routes) and maintenance windows (list_maintenance_windows) come with the \
   organization's, which cover every project and change only in its settings. To write a check, take location \
-  ids from list_locations, try the definition with test_check and wait_for_job, then create_check; change one with \
-  update_check. Checks read {{NAME}} and process.env.NAME from secrets and variables (list_variables, \
+  ids from list_locations with its project, try the definition with test_check and wait_for_job, then \
+  create_check; change one with update_check. Checks read {{NAME}} and process.env.NAME from secrets and variables (list_variables, \
   set_variable), each name from the check's environment (list_environments) first, then its project, then the \
   organization. trigger_checks runs many checks at once and wait_for_batch returns when they settle. \
   start_suite_run reruns a ferridriver suite `ferricheck run` shipped (or just its failed tests) across a pool's \

@@ -327,6 +327,7 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     ["checks" | "drafts" | "recordings", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
     // Opening the project (`visit`) writes only to the caller's own Recent list.
     ["visit" | "runs"] | ["runs" | "batches" | "jobs", "{id}", ..] => Need::Scope(ChecksRead),
+    ["locations"] if read => Need::Scope(ChecksRead),
     ["secrets" | "variables" | "environments" | "browser-files", ..] => pick(ChecksRead, SecretsWrite),
     ["incidents", ..] => pick(IncidentsRead, IncidentsWrite),
     ["maintenance" | "alert-routes", ..] => pick(AlertingRead, AlertingWrite),

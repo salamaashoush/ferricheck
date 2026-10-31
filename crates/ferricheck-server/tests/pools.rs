@@ -46,8 +46,9 @@ impl Place {
   /// A job at `location` in `status`, needing `browser` when given.
   async fn job(&self, location: Uuid, status: &str, browser: Option<&str>) -> Uuid {
     sqlx::query_scalar!(
-      "INSERT INTO jobs (org_id, location_id, kind, trigger, payload, status, resource, browser, scheduled_at, leased_at)
-       VALUES ($1, $2, 'trial', 'manual', '{}', $3, $4, $5, now() - interval '90 seconds',
+      "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload, status, resource, browser, scheduled_at,
+                         leased_at)
+       VALUES ($1, (SELECT p.id FROM projects p WHERE p.org_id = $1 ORDER BY p.created_at LIMIT 1), $2, 'trial', 'manual', '{}', $3, $4, $5, now() - interval '90 seconds',
                CASE WHEN $3 = 'leased' THEN now() END)
        RETURNING id",
       self.org,

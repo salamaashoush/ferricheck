@@ -50,7 +50,6 @@ use crate::api::types::Page;
 use crate::api::wait::{self, Wait};
 use crate::auth::{Actor, AgentAudience, ProjectAccess};
 use crate::crypto::{Crypto, hash_token, new_token};
-use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
 use crate::events::{publish, wake_location};
 use crate::relay::{RELAY_TOKEN_HEADER, Session as Held};
@@ -500,22 +499,17 @@ fn over_quota(max: i64) -> ApiError {
 /// to be ones its session may use.
 async fn plan_limits(state: &AppState, org: Uuid, project: Uuid, location: Uuid) -> ApiResult<crate::plans::Limits> {
   let usable = sqlx::query!(
-    r#"SELECT o.plan,
-              EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2) AS "project!",
-              EXISTS (SELECT 1 FROM locations WHERE id = $3 AND id <> $4 AND (org_id IS NULL OR org_id = $2)
-                      AND deleted_at IS NULL) AS "location!"
+    r#"SELECT o.plan, EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2) AS "project!"
        FROM organizations o WHERE o.id = $2"#,
     project,
     org,
-    location,
-    CONTROL_PLANE_LOCATION,
   )
   .fetch_one(&state.db)
   .await?;
-  if !(usable.project && usable.location) {
-    return Err(ApiError::Unprocessable("unknown project or location".to_owned()));
+  if !usable.project {
+    return Err(ApiError::Unprocessable("unknown project".to_owned()));
   }
-  crate::api::locations::refuse_paused(&state.db, &[location]).await?;
+  crate::api::locations::refuse_unusable(&state.db, project, &[location], "locationId", true).await?;
   Ok(crate::plans::limits(&usable.plan))
 }
 
@@ -651,11 +645,11 @@ pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSessi
   .fetch_one(&mut *tx)
   .await?;
   sqlx::query!(
-    "INSERT INTO jobs (org_id, location_id, kind, trigger, payload, browser_session_id, created_by, deadline)
-     VALUES ($1, $2, 'session', 'manual', $3, $4, $5, now() + make_interval(secs => $6))",
+    "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, browser_session_id, created_by, deadline)
+     VALUES ($1, $3, $2, 'session', 'manual', $4, $5, now() + make_interval(secs => $6))",
     access.org_id,
     new.location_id,
-    json!({ "projectId": project }),
+    project,
     id,
     access.actor.user_id(),
     START_DEADLINE_SECONDS,

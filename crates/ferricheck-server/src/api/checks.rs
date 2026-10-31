@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::check_edits::record_version;
-use crate::api::locations::refuse_paused;
+use crate::api::locations::{refuse_paused, refuse_unusable};
 use crate::api::types::non_empty;
 use crate::auth::ProjectAccess;
 use crate::engine::record::CONTROL_PLANE_LOCATION;
@@ -483,7 +483,7 @@ pub(crate) async fn validate_with(
 
   within_plan(state, org, existing, kind, &limits).await?;
 
-  let locations = valid_locations(state, org, kind, input.locations, &limits).await?;
+  let locations = valid_locations(state, project, kind, input.locations, &limits).await?;
   validate_policy(input.policy, kind, locations.len())?;
   let tags = normalize_tags(&input.tags)?;
   let runner_labels = crate::api::suites::labels_of("runnerLabels", input.runner_labels)?;
@@ -575,11 +575,11 @@ pub(crate) fn normalize_tags(tags: &[String]) -> ApiResult<Vec<String>> {
   Ok(tags)
 }
 
-/// Deduplicated locations the organization may use; heartbeats get the
-/// control plane's own.
+/// Deduplicated locations the project may use; heartbeats get the control
+/// plane's own.
 async fn valid_locations(
   state: &AppState,
-  org: Uuid,
+  project: Uuid,
   kind: CheckKind,
   mut locations: Vec<Uuid>,
   limits: &plans::Limits,
@@ -601,18 +601,7 @@ async fn valid_locations(
         ),
       ));
     }
-    let usable = sqlx::query_scalar!(
-      r#"SELECT count(*) AS "n!" FROM locations
-         WHERE id = ANY($1) AND id <> $3 AND (org_id IS NULL OR org_id = $2) AND deleted_at IS NULL"#,
-      &locations,
-      org,
-      CONTROL_PLANE_LOCATION,
-    )
-    .fetch_one(&state.db)
-    .await?;
-    if usize::try_from(usable).unwrap_or(0) != locations.len() {
-      return Err(ApiError::invalid("locations", "unknown location"));
-    }
+    refuse_unusable(&state.db, project, &locations, "locations", false).await?;
   }
 
   Ok(locations)
@@ -883,11 +872,36 @@ async fn stagger(tx: &mut Transaction<'_, Postgres>, check: Uuid) -> sqlx::Resul
   Ok(())
 }
 
+/// Refuses locations a check in `project` may not run at, holding them
+/// until the transaction ends, so a grant narrowed at the same moment
+/// either waits for this write or is seen by it.
+pub(crate) async fn hold_usable(
+  tx: &mut Transaction<'_, Postgres>,
+  project: Uuid,
+  locations: &[Uuid],
+  field: &str,
+) -> ApiResult<()> {
+  let runners: Vec<Uuid> = locations
+    .iter()
+    .copied()
+    .filter(|location| *location != CONTROL_PLANE_LOCATION)
+    .collect();
+  if runners.is_empty() {
+    return Ok(());
+  }
+  sqlx::query!("SELECT id FROM locations WHERE id = ANY($1) FOR SHARE", &runners)
+    .fetch_all(&mut **tx)
+    .await?;
+  refuse_unusable(&mut **tx, project, &runners, field, false).await
+}
+
 pub(crate) async fn set_locations(
   tx: &mut Transaction<'_, Postgres>,
+  project: Uuid,
   check: Uuid,
   locations: &[Uuid],
-) -> sqlx::Result<()> {
+) -> ApiResult<()> {
+  hold_usable(tx, project, locations, "locations").await?;
   sqlx::query!(
     "DELETE FROM check_locations WHERE check_id = $1 AND NOT (location_id = ANY($2))",
     check,
@@ -950,7 +964,7 @@ async fn insert(
   )
   .fetch_one(&mut **tx)
   .await?;
-  set_locations(tx, id, &valid.locations).await?;
+  set_locations(tx, valid.project, id, &valid.locations).await?;
   sync_schedules(tx, id, first_run).await?;
   Ok(id)
 }
@@ -1061,7 +1075,7 @@ pub(crate) async fn store(
     .execute(&mut **tx)
     .await?;
   }
-  set_locations(tx, id, &valid.locations).await?;
+  set_locations(tx, valid.project, id, &valid.locations).await?;
   // Work already waiting needs what the check now asks for, so a label
   // dropped because no runner carried it lets that work run.
   let retargeted = sqlx::query_scalar!(
@@ -1246,14 +1260,18 @@ async fn run_now(
       "heartbeat checks run when their job pings them".to_owned(),
     ));
   }
+  let at: Vec<Uuid> = sqlx::query_scalar!("SELECT location_id FROM check_locations WHERE check_id = $1", id)
+    .fetch_all(&mut *tx)
+    .await?;
+  refuse_unusable(&mut *tx, access.project_id, &at, "locations", false).await?;
   if let Some(wanted) = &wanted {
-    refuse_paused(&mut *tx, wanted).await?;
+    refuse_unusable(&mut *tx, access.project_id, wanted, "locations", true).await?;
   }
   // Run from all its locations, a check skips the paused ones; it is
   // refused only when every one of them is paused.
   let jobs = sqlx::query!(
-    r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, created_by)
-       SELECT $1, $2, cl.location_id, 'run', 'manual', $4
+    r#"INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, created_by)
+       SELECT $1, $5, $2, cl.location_id, 'run', 'manual', $4
        FROM check_locations cl JOIN locations l ON l.id = cl.location_id
        WHERE cl.check_id = $2 AND ($3::uuid[] IS NULL OR cl.location_id = ANY($3)) AND l.paused_at IS NULL
        RETURNING id, location_id"#,
@@ -1261,14 +1279,12 @@ async fn run_now(
     id,
     wanted.as_deref(),
     access.actor.user_id(),
+    access.project_id,
   )
   .fetch_all(&mut *tx)
   .await?;
   if jobs.is_empty() {
-    let locations: Vec<Uuid> = sqlx::query_scalar!("SELECT location_id FROM check_locations WHERE check_id = $1", id)
-      .fetch_all(&mut *tx)
-      .await?;
-    refuse_paused(&mut *tx, &locations).await?;
+    refuse_paused(&mut *tx, &at).await?;
   }
   for job in &jobs {
     wake_location(&mut *tx, job.location_id).await?;
@@ -1534,24 +1550,11 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
     tunnel,
     labels,
   } = trial;
-  let usable = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $1 AND id <> $3 AND (org_id IS NULL OR org_id = $2)
-                      AND deleted_at IS NULL) AS "e!""#,
-    location,
-    org,
-    CONTROL_PLANE_LOCATION,
-  )
-  .fetch_one(&state.db)
-  .await?;
-  if !usable {
-    return Err(ApiError::Unprocessable("unknown location".to_owned()));
-  }
-  refuse_paused(&state.db, &[location]).await?;
+  refuse_unusable(&state.db, project, &[location], "locationId", true).await?;
   let default_timeout = if config.kind().uses_browser() { 60_000 } else { 10_000 };
   let mut payload = json!({
     "config": config,
     "timeoutMs": timeout_ms.unwrap_or(default_timeout).clamp(1_000, 300_000),
-    "projectId": project,
     "environmentId": environment,
     "variables": variables,
     "tunnelId": tunnel,
@@ -1562,8 +1565,8 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
   }
   let mut tx = state.db.begin().await?;
   let id = sqlx::query_scalar!(
-    r#"INSERT INTO jobs (org_id, location_id, kind, trigger, payload, draft_id, created_by, labels)
-       VALUES ($1, $2, 'trial', $3, $4, $5, $6, $7) RETURNING id"#,
+    r#"INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload, draft_id, created_by, labels)
+       VALUES ($1, $8, $2, 'trial', $3, $4, $5, $6, $7) RETURNING id"#,
     org,
     location,
     if draft.is_some() { "draft" } else { "manual" },
@@ -1571,6 +1574,7 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
     draft,
     user,
     &labels,
+    project,
   )
   .fetch_one(&mut *tx)
   .await?;

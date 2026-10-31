@@ -584,8 +584,8 @@ async fn set_muted(
 /// A run of every check at each of its locations; heartbeats have none to queue.
 async fn queue_runs(tx: &mut Tx<'_>, access: &ProjectAccess, ids: &[Uuid]) -> sqlx::Result<(Vec<Uuid>, Vec<Uuid>)> {
   let queued = sqlx::query!(
-    r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, created_by)
-       SELECT $1, cl.check_id, cl.location_id, 'run', 'manual', $3
+    r#"INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, created_by)
+       SELECT $1, $5, cl.check_id, cl.location_id, 'run', 'manual', $3
        FROM check_locations cl JOIN checks c ON c.id = cl.check_id JOIN locations l ON l.id = cl.location_id
        WHERE cl.check_id = ANY($2) AND c.project_id = $5 AND c.kind <> $4 AND l.paused_at IS NULL
        RETURNING id, check_id AS "check_id!", location_id"#,

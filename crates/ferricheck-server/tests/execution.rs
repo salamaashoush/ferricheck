@@ -100,8 +100,8 @@ fn token_for(offers: &[Value], job: Uuid) -> String {
 /// one, with an explicit priority when given.
 async fn trial(app: &TestApp, org: Uuid, location: Uuid, config: Value, priority: Option<i16>) -> Uuid {
   sqlx::query_scalar(
-    "INSERT INTO jobs (org_id, location_id, kind, trigger, payload, priority, scheduled_at)
-     VALUES ($1, $2, 'trial', 'manual', jsonb_build_object('config', $3::jsonb, 'timeoutMs', 10000), $4,
+    "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload, priority, scheduled_at)
+     VALUES ($1, (SELECT p.id FROM projects p WHERE p.org_id = $1 ORDER BY p.created_at LIMIT 1), $2, 'trial', 'manual', jsonb_build_object('config', $3::jsonb, 'timeoutMs', 10000), $4,
              now() - interval '1 second')
      RETURNING id",
   )
@@ -143,8 +143,8 @@ async fn runners_are_offered_only_work_they_can_run(pool: PgPool) {
   let chromium = trial(app, org, at, browser("chromium"), None).await;
   let firefox = trial(app, org, at, browser("firefox"), None).await;
   let gpu: Uuid = sqlx::query_scalar(
-    "INSERT INTO jobs (org_id, location_id, kind, trigger, payload, labels)
-     VALUES ($1, $2, 'trial', 'manual', jsonb_build_object('config', $3::jsonb), '{gpu}') RETURNING id",
+    "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload, labels)
+     VALUES ($1, (SELECT p.id FROM projects p WHERE p.org_id = $1 ORDER BY p.created_at LIMIT 1), $2, 'trial', 'manual', jsonb_build_object('config', $3::jsonb), '{gpu}') RETURNING id",
   )
   .bind(org)
   .bind(at)
@@ -153,8 +153,8 @@ async fn runners_are_offered_only_work_they_can_run(pool: PgPool) {
   .await
   .unwrap();
   let sandboxed: Uuid = sqlx::query_scalar(
-    "INSERT INTO jobs (org_id, location_id, kind, trigger, payload, isolation)
-     VALUES ($1, $2, 'trial', 'manual', jsonb_build_object('config', $3::jsonb), 'sandbox') RETURNING id",
+    "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload, isolation)
+     VALUES ($1, (SELECT p.id FROM projects p WHERE p.org_id = $1 ORDER BY p.created_at LIMIT 1), $2, 'trial', 'manual', jsonb_build_object('config', $3::jsonb), 'sandbox') RETURNING id",
   )
   .bind(org)
   .bind(at)
@@ -269,8 +269,8 @@ async fn the_queue_orders_by_priority_then_fairness_then_deadline(pool: PgPool) 
     let db = app.state.db.clone();
     async move {
       sqlx::query_scalar::<_, Uuid>(
-        "INSERT INTO jobs (org_id, location_id, kind, trigger, payload, priority, scheduled_at, deadline)
-         VALUES ($1, $2, 'trial', 'manual', jsonb_build_object('config', $3::jsonb), $4,
+        "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload, priority, scheduled_at, deadline)
+         VALUES ($1, (SELECT p.id FROM projects p WHERE p.org_id = $1 ORDER BY p.created_at LIMIT 1), $2, 'trial', 'manual', jsonb_build_object('config', $3::jsonb), $4,
                  now() - make_interval(secs => $5), now() + make_interval(secs => $6))
          RETURNING id",
       )
@@ -488,7 +488,8 @@ async fn a_cancel_reaches_the_runner_while_its_heartbeat_waits(_: PgPoolOptions,
     .await;
   let check = check.body["id"].as_str().unwrap().to_owned();
   let job: Uuid = sqlx::query_scalar(
-    "INSERT INTO jobs (org_id, check_id, location_id, kind, trigger) VALUES ($1, $2::uuid, $3, 'run', 'manual') RETURNING id",
+    "INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger)
+     SELECT $1, c.project_id, c.id, $3, 'run', 'manual' FROM checks c WHERE c.id = $2::uuid RETURNING id",
   )
   .bind(p.org)
   .bind(&check)
@@ -600,7 +601,8 @@ async fn a_lost_runner_costs_a_delivery_never_a_retry(pool: PgPool) {
   let p = &r.place;
   let app = &p.app;
   let job: Uuid = sqlx::query_scalar(
-    "INSERT INTO jobs (org_id, check_id, location_id, kind, trigger) VALUES ($1, $2, $3, 'run', 'schedule') RETURNING id",
+    "INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger)
+     SELECT $1, c.project_id, c.id, $3, 'run', 'schedule' FROM checks c WHERE c.id = $2 RETURNING id",
   )
   .bind(p.org)
   .bind(r.check)
@@ -656,7 +658,8 @@ async fn a_platform_error_is_delivered_again_as_the_same_attempt(pool: PgPool) {
   let p = &r.place;
   let app = &p.app;
   let job: Uuid = sqlx::query_scalar(
-    "INSERT INTO jobs (org_id, check_id, location_id, kind, trigger) VALUES ($1, $2, $3, 'run', 'schedule') RETURNING id",
+    "INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger)
+     SELECT $1, c.project_id, c.id, $3, 'run', 'schedule' FROM checks c WHERE c.id = $2 RETURNING id",
   )
   .bind(p.org)
   .bind(r.check)
@@ -1073,7 +1076,8 @@ async fn work_no_runner_can_run_is_settled_with_what_it_needs(pool: PgPool) {
   assert_eq!(check.status, StatusCode::CREATED, "{}", check.body);
   let check: Uuid = check.body["id"].as_str().unwrap().parse().unwrap();
   let run: Uuid = sqlx::query_scalar(
-    "INSERT INTO jobs (org_id, check_id, location_id, kind, trigger) VALUES ($1, $2, $3, 'run', 'schedule') RETURNING id",
+    "INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger)
+     SELECT $1, c.project_id, c.id, $3, 'run', 'schedule' FROM checks c WHERE c.id = $2 RETURNING id",
   )
   .bind(p.org)
   .bind(check)
@@ -1162,8 +1166,8 @@ async fn requirements_and_priority_follow_from_the_work(pool: PgPool) {
   let firefox = trial(app, p.org, p.location, browser("firefox"), None).await;
   assert_eq!(requirements(firefox).await.1.as_deref(), Some("firefox"));
   let explore: Uuid = sqlx::query_scalar(
-    "INSERT INTO jobs (org_id, location_id, kind, trigger, payload)
-     VALUES ($1, $2, 'explore', 'draft', '{\"url\": \"https://example.com\", \"browser\": \"webkit\"}') RETURNING id",
+    "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload)
+     VALUES ($1, (SELECT p.id FROM projects p WHERE p.org_id = $1 ORDER BY p.created_at LIMIT 1), $2, 'explore', 'draft', '{\"url\": \"https://example.com\", \"browser\": \"webkit\"}') RETURNING id",
   )
   .bind(p.org)
   .bind(p.location)
@@ -1186,7 +1190,8 @@ async fn requirements_and_priority_follow_from_the_work(pool: PgPool) {
   let check: Uuid = check.body["id"].as_str().unwrap().parse().unwrap();
   for (trigger, expected) in [("schedule", 30), ("retry", 30), ("manual", 20), ("api", 10)] {
     let job: Uuid = sqlx::query_scalar(
-      "INSERT INTO jobs (org_id, check_id, location_id, kind, trigger) VALUES ($1, $2, $3, 'run', $4) RETURNING id",
+      "INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger)
+       SELECT $1, c.project_id, c.id, $3, 'run', $4 FROM checks c WHERE c.id = $2 RETURNING id",
     )
     .bind(p.org)
     .bind(check)

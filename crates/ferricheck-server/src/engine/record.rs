@@ -307,9 +307,10 @@ async fn insert_retry(
 ) -> sqlx::Result<()> {
   let judged = input.judged_location();
   sqlx::query!(
-    r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, attempt, delivery, retry_of, scheduled_at,
-                         judged_location_id)
-       VALUES ($1, $2, $3, 'run', 'retry', $4, $8, $5, now() + make_interval(secs => $6), $7)"#,
+    r#"INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, attempt, delivery, retry_of,
+                         scheduled_at, judged_location_id)
+       SELECT $1, c.project_id, $2, $3, 'run', 'retry', $4, $8, $5, now() + make_interval(secs => $6), $7
+       FROM checks c WHERE c.id = $2"#,
     input.org_id,
     input.check_id,
     at,

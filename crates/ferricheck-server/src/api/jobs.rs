@@ -84,7 +84,6 @@ async fn get_job(
 }
 
 async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<JobView> {
-  // A job belongs to the project of its check, its test or its draft.
   let row = sqlx::query!(
     // No joins: through left joins sqlx infers nullability from the query
     // plan, which changes with the data, and so does what it prepares.
@@ -92,11 +91,7 @@ async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<J
               (SELECT r.id FROM runs r WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id
                ORDER BY r.id LIMIT 1) AS run_id
        FROM jobs j
-       WHERE j.id = $1 AND j.org_id = $2
-         AND coalesce(
-               (SELECT c.project_id FROM checks c WHERE c.id = j.check_id),
-               (j.payload->>'projectId')::uuid,
-               (SELECT d.project_id FROM check_drafts d WHERE d.id = j.draft_id)) = $3"#,
+       WHERE j.id = $1 AND j.org_id = $2 AND j.project_id = $3"#,
     id,
     access.org_id,
     access.project_id,
@@ -150,7 +145,7 @@ async fn cancel(
   sqlx::query_scalar!(
     r#"SELECT id FROM jobs
        WHERE id = $1 AND org_id = $2 AND kind = 'trial' AND draft_id IS NULL
-         AND (payload->>'projectId')::uuid = $3 FOR UPDATE"#,
+         AND project_id = $3 FOR UPDATE"#,
     id,
     access.org_id,
     access.project_id,
@@ -189,11 +184,8 @@ async fn job_artifact(state: &AppState, access: &ProjectAccess, job: Uuid, name:
   let value = sqlx::query_scalar!(
     r#"SELECT a AS "a!"
        FROM jobs j
-       LEFT JOIN checks c ON c.id = j.check_id
-       LEFT JOIN check_drafts d ON d.id = j.draft_id
        CROSS JOIN jsonb_array_elements(j.result->'artifacts') AS a
-       WHERE j.id = $1 AND j.org_id = $2 AND a->>'name' = $3
-         AND coalesce(c.project_id, (j.payload->>'projectId')::uuid, d.project_id) = $4"#,
+       WHERE j.id = $1 AND j.org_id = $2 AND a->>'name' = $3 AND j.project_id = $4"#,
     job,
     access.org_id,
     name,

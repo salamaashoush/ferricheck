@@ -131,19 +131,7 @@ async fn create(
     return Err(ApiError::Unprocessable("the URL must be http or https".to_owned()));
   }
   let mut tx = state.db.begin().await?;
-  let usable = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $2 AND id <> $3 AND (org_id IS NULL OR org_id = $1)
-                      AND deleted_at IS NULL) AS "ok!""#,
-    access.org_id,
-    input.location_id,
-    CONTROL_PLANE_LOCATION,
-  )
-  .fetch_one(&mut *tx)
-  .await?;
-  if !usable {
-    return Err(ApiError::invalid("locationId", "unknown location"));
-  }
-  crate::api::locations::refuse_paused(&mut *tx, &[input.location_id]).await?;
+  crate::api::locations::refuse_unusable(&mut *tx, access.project_id, &[input.location_id], "locationId", true).await?;
   let draft = sqlx::query_as!(
     Draft,
     r#"INSERT INTO check_drafts (org_id, project_id, goal, url, status, created_by, transcript)
@@ -161,13 +149,14 @@ async fn create(
   .fetch_one(&mut *tx)
   .await?;
   sqlx::query!(
-    "INSERT INTO jobs (org_id, location_id, kind, trigger, payload, draft_id, created_by)
-     VALUES ($1, $2, 'explore', 'draft', $3, $4, $5)",
+    "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload, draft_id, created_by)
+     VALUES ($1, $6, $2, 'explore', 'draft', $3, $4, $5)",
     access.org_id,
     input.location_id,
     json!({ "url": url.as_str(), "browser": input.browser }),
     draft.id,
     access.actor.user_id(),
+    access.project_id,
   )
   .execute(&mut *tx)
   .await?;
@@ -232,7 +221,7 @@ async fn retry(
       "the location this draft ran at is gone; start a new draft".to_owned(),
     ));
   };
-  crate::api::locations::refuse_paused(&mut *tx, &[location]).await?;
+  crate::api::locations::refuse_unusable(&mut *tx, access.project_id, &[location], "locationId", true).await?;
   transcript.push(json!({ "step": "explore", "at": Utc::now(), "locationId": location, "browser": browser }));
   let draft = sqlx::query_as!(
     Draft,
@@ -248,13 +237,14 @@ async fn retry(
   .fetch_one(&mut *tx)
   .await?;
   sqlx::query!(
-    "INSERT INTO jobs (org_id, location_id, kind, trigger, payload, draft_id, created_by)
-     VALUES ($1, $2, 'explore', 'draft', $3, $4, $5)",
+    "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload, draft_id, created_by)
+     VALUES ($1, $6, $2, 'explore', 'draft', $3, $4, $5)",
     access.org_id,
     location,
     json!({ "url": row.url, "browser": browser }),
     id,
     access.actor.user_id(),
+    access.project_id,
   )
   .execute(&mut *tx)
   .await?;

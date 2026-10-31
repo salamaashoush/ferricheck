@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT all_projects FROM locations WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "all_projects",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "all_projects"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c4180391309b649a1a2ab68c083a086a9113bfef36c6c65117353d6262f741f3"
+}

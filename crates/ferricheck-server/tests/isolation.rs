@@ -76,8 +76,8 @@ async fn new_runner(app: &TestApp, cookie: &str, org: &str, location: &str, name
 /// that queues work does, leaving its requirements to the database.
 async fn queue(app: &TestApp, org: Uuid, location: Uuid, kind: &str, payload: Value) -> Uuid {
   sqlx::query_scalar(
-    "INSERT INTO jobs (org_id, location_id, kind, trigger, payload, scheduled_at)
-     VALUES ($1, $2, $3, 'manual', $4, now() - interval '1 second') RETURNING id",
+    "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload, scheduled_at)
+     VALUES ($1, (SELECT p.id FROM projects p WHERE p.org_id = $1 ORDER BY p.created_at LIMIT 1), $2, $3, 'manual', $4, now() - interval '1 second') RETURNING id",
   )
   .bind(org)
   .bind(location)

@@ -624,6 +624,35 @@ struct Taken {
   requirements: Requirements,
 }
 
+/// A job a claim took, as the claim's update returns it.
+struct TakenRow {
+  id: Uuid,
+  kind: String,
+  resource: String,
+  browser: Option<String>,
+  browsers: Vec<String>,
+  labels: Vec<String>,
+  isolation: String,
+  hash: Vec<u8>,
+}
+
+impl TakenRow {
+  fn requirements(self) -> anyhow::Result<Requirements> {
+    Ok(Requirements {
+      kind: self.kind.parse()?,
+      resource: self.resource.parse()?,
+      browser: self.browser.as_deref().map(str::parse).transpose()?,
+      browsers: self
+        .browsers
+        .iter()
+        .map(|name| name.parse())
+        .collect::<Result<_, _>>()?,
+      labels: self.labels,
+      isolation: self.isolation.parse()?,
+    })
+  }
+}
+
 /// Takes queued jobs the runner can run and has a slot for, best first:
 /// by priority, then the organization with the fewest jobs held at this
 /// location (counting the ones this claim gives it, so a claim interleaves
@@ -660,7 +689,8 @@ async fn take(
   let kinds: Vec<&str> = capabilities.kinds.iter().map(|kind| kind.as_str()).collect();
   let browsers: Vec<&str> = capabilities.browsers.iter().map(|build| build.name.as_str()).collect();
   let window = i64::from(room.cpu) * 4 + 64;
-  let rows = sqlx::query!(
+  let rows = sqlx::query_as!(
+    TakenRow,
     r#"WITH held AS (
          SELECT org_id, count(*) AS n FROM jobs
          WHERE location_id = $1 AND status IN ('offered', 'leased')
@@ -674,6 +704,9 @@ async fn take(
          WHERE j.location_id = $1 AND j.status = 'queued' AND j.scheduled_at <= now()
            AND (j.deadline IS NULL OR j.deadline > now())
            AND ($2::uuid IS NULL OR j.org_id = $2)
+           -- A location limited to chosen projects is never offered another
+           -- project's work, whatever queued it there.
+           AND location_grants($1, j.project_id)
            AND job_matches(j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, $4, $10, $11, $12, $13)
            AND pool_admits((SELECT l.isolation FROM locations l WHERE l.id = $1), j.kind, j.browser, $12)
            -- A paused location or runner, or a draining one, is offered nothing;
@@ -735,17 +768,11 @@ async fn take(
     let Some(at) = hashes.iter().position(|hash| *hash == row.hash) else {
       continue;
     };
+    let id = row.id;
     taken.push(Taken {
-      id: row.id,
+      id,
       token: tokens[at].clone(),
-      requirements: Requirements {
-        kind: row.kind.parse()?,
-        resource: row.resource.parse()?,
-        browser: row.browser.as_deref().map(str::parse).transpose()?,
-        browsers: row.browsers.iter().map(|name| name.parse()).collect::<Result<_, _>>()?,
-        labels: row.labels,
-        isolation: row.isolation.parse()?,
-      },
+      requirements: row.requirements()?,
     });
   }
   Ok(taken)
@@ -1062,7 +1089,7 @@ struct Claimed {
   config: Option<serde_json::Value>,
   timeout_ms: Option<i32>,
   degraded_ms: Option<i32>,
-  project_id: Option<Uuid>,
+  project_id: Uuid,
   environment_id: Option<Uuid>,
   variables: Option<serde_json::Value>,
   kept_failures: Option<i32>,
@@ -1092,7 +1119,7 @@ async fn build_all(state: &AppState, ids: &[Uuid]) -> ApiResult<Vec<Job>> {
     r#"SELECT j.id, j.org_id, j.check_id, j.location_id, j.runner_id, j.kind, j.attempt, j.delivery, j.trigger,
               j.retry_of, j.judged_location_id, j.payload,
               c.kind AS "check_kind?", c.config AS "config?", c.timeout_ms AS "timeout_ms?", c.degraded_ms,
-              c.project_id AS "project_id?", c.environment_id, c.variables AS "variables?",
+              j.project_id, c.environment_id, c.variables AS "variables?",
               cs.kept_failures AS "kept_failures?",
               extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,
               extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,
@@ -1219,7 +1246,7 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
         degraded_ms: row.degraded_ms.and_then(|ms| u32::try_from(ms).ok()),
       };
       let values = Values {
-        project: row.project_id,
+        project: Some(row.project_id),
         environment: row.environment_id,
         variables: row
           .variables
@@ -1249,7 +1276,7 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
       };
       let id = |key: &str| payload[key].as_str().and_then(|id| id.parse().ok());
       let values = Values {
-        project: id("projectId"),
+        project: Some(row.project_id),
         environment: id("environmentId"),
         variables: serde_json::from_value(payload["variables"].clone()).unwrap_or_default(),
         overrides: crate::api::checks::trial_env(state, payload)?,
@@ -1835,8 +1862,7 @@ async fn report(
       let mut tx = state.db.begin().await?;
       let project = sqlx::query_scalar!(
         r#"UPDATE jobs SET status = 'done', lease_until = NULL, result = $2, payload = payload - $3::text WHERE id = $1
-           RETURNING coalesce((payload->>'projectId')::uuid,
-                              (SELECT d.project_id FROM check_drafts d WHERE d.id = jobs.draft_id)) AS project"#,
+           RETURNING project_id"#,
         job,
         serde_json::to_value(&report).map_err(anyhow::Error::from)?,
         TRIAL_ENV,
@@ -1846,7 +1872,7 @@ async fn report(
       publish(
         &mut *tx,
         leased.org_id,
-        project,
+        Some(project),
         "job.completed",
         json!({ "jobId": job, "status": report.status }),
       )

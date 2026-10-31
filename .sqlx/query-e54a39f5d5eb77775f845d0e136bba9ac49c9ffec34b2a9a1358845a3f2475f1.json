@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE schedules SET next_run_at = now() - interval '1 minute' WHERE check_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e54a39f5d5eb77775f845d0e136bba9ac49c9ffec34b2a9a1358845a3f2475f1"
+}

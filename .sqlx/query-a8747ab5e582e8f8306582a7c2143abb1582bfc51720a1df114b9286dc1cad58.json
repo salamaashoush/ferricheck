@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM location_projects g USING projects p\n     WHERE g.location_id = $1 AND p.id = g.project_id AND ($2 OR (p.deleted_at IS NULL AND NOT (p.id = ANY($3))))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a8747ab5e582e8f8306582a7c2143abb1582bfc51720a1df114b9286dc1cad58"
+}

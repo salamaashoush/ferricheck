@@ -3817,10 +3817,11 @@ async fn tunnel_throughput_and_latency(_: PgPoolOptions, connect: PgConnectOptio
     // hold one.
     let job_token = ferricheck_server::crypto::new_token("fcj");
     let job: uuid::Uuid = sqlx::query_scalar(
-      "INSERT INTO jobs (org_id, location_id, kind, trigger, status, payload, token_hash, leased_at, lease_until, tunnel_id)
-       SELECT o.id, $1::uuid, 'trial', 'manual', 'leased', '{\"config\": {\"kind\": \"tcp\"}}', $2, now(),
-              now() + interval '1 hour', $3::uuid
-       FROM organizations o WHERE o.slug = $4 RETURNING id",
+      "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, status, payload, token_hash, leased_at,
+                         lease_until, tunnel_id)
+       SELECT o.id, t.project_id, $1::uuid, 'trial', 'manual', 'leased', '{\"config\": {\"kind\": \"tcp\"}}', $2,
+              now(), now() + interval '1 hour', t.id
+       FROM organizations o JOIN tunnels t ON t.id = $3::uuid WHERE o.slug = $4 RETURNING id",
     )
     .bind(&location)
     .bind(ferricheck_server::crypto::hash_token(&job_token))

@@ -16,9 +16,10 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::access::ProjectAction;
-use crate::api::checks::{Check, load, tunnel_in};
+use crate::api::checks::{Check, hold_usable, load, tunnel_in};
 use crate::api::{audit, browser_files};
 use crate::auth::{ProjectAccess, resolve_project};
+use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::engine::results::check_source;
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
@@ -93,9 +94,10 @@ struct Planned {
 }
 
 /// Moves checks to another project, all of them or none: one refused (a
-/// browser file or tunnel the target lacks, or a check deploy manages)
-/// keeps the whole set where it is. The caller needs to be a member of
-/// both projects. A dry run answers the same plan and writes nothing.
+/// browser file, tunnel or location the target lacks, or a check deploy
+/// manages) keeps the whole set where it is. The caller needs to be a
+/// member of both projects. A dry run answers the same plan and writes
+/// nothing.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/checks/move", tag = "checks",
   params(("org" = String, Path), ("project" = String, Path)), request_body = MoveRequest,
   responses((status = 200, body = MovePlan)))]
@@ -264,8 +266,8 @@ async fn environments(state: &AppState, project: Uuid) -> ApiResult<Vec<(Uuid, S
   )
 }
 
-/// Why a check cannot move: deploy owns it, or it needs a browser file or a
-/// tunnel the target lacks.
+/// Why a check cannot move: deploy owns it, or it needs a browser file, a
+/// tunnel or a location the target lacks.
 async fn refusal(
   state: &AppState,
   plan: &mut Planned,
@@ -294,6 +296,20 @@ async fn refusal(
       ));
       return Ok(());
     }
+  }
+  let ungranted = sqlx::query_scalar!(
+    "SELECT name FROM locations WHERE id = ANY($1) AND id <> $3 AND NOT location_grants(id, $2) ORDER BY name LIMIT 1",
+    &plan.check.locations,
+    target,
+    CONTROL_PLANE_LOCATION,
+  )
+  .fetch_optional(&state.db)
+  .await?;
+  if let Some(location) = ungranted {
+    plan.refused = Some(format!(
+      "it runs at {location}, which is not granted to {target_name}; pick another location for it or ask an organization admin to grant {target_name} the location"
+    ));
+    return Ok(());
   }
   if plan.check.tunnel_id.is_some() {
     let Some((id, name)) = tunnel else {
@@ -410,6 +426,7 @@ async fn apply(
   let mut tx = state.db.begin().await?;
   for plan in planned {
     let id = plan.check.id;
+    hold_usable(&mut tx, target, &plan.check.locations, "checks").await?;
     sqlx::query!(
       "DELETE FROM maintenance_window_checks WHERE check_id = $1 AND project_id = $2",
       id,

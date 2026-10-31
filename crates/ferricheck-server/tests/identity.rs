@@ -374,8 +374,8 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
   .await
   .unwrap();
   let their_job: Uuid = sqlx::query_scalar(
-    "INSERT INTO jobs (org_id, location_id, kind, trigger, payload)
-     VALUES ($1, '00000000-0000-0000-0000-000000000001', 'trial', 'manual', jsonb_build_object('projectId', $2::text)) RETURNING id",
+    "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger)
+     VALUES ($1, $2::uuid, '00000000-0000-0000-0000-000000000001', 'trial', 'manual') RETURNING id",
   )
   .bind(acme)
   .bind(&beta)

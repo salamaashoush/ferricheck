@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a AS \"a!\"\n       FROM jobs j\n       CROSS JOIN jsonb_array_elements(j.result->'artifacts') AS a\n       WHERE j.id = $1 AND j.org_id = $2 AND a->>'name' = $3 AND j.project_id = $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "a!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d30cae5d95982c86d5a3a4b54c4f647c5c306f7fe391598b40564ff2966e1c3e"
+}

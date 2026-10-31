@@ -140,15 +140,15 @@ async fn create_batch(
     .map_err(|error| ApiError::invalid("locations", error.to_string()))?
     .into_values()
     .collect();
-  crate::api::locations::refuse_paused(&state.db, &locations).await?;
+  crate::api::locations::refuse_unusable(&state.db, access.project_id, &locations, "locations", true).await?;
 
   let id = Uuid::now_v7();
   let mut tx = state.db.begin().await?;
   // Runs triggered through the API are judged as they come, without retries,
   // like a manual run: CI wants this attempt's verdict.
   let queued = sqlx::query_scalar!(
-    r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, created_by, batch_id)
-       SELECT $1, c.id, cl.location_id, 'run', $2, $3, $4
+    r#"INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, created_by, batch_id)
+       SELECT $1, $6, c.id, cl.location_id, 'run', $2, $3, $4
        FROM checks c JOIN check_locations cl ON cl.check_id = c.id
        WHERE c.project_id = $6 AND c.kind <> 'heartbeat' AND cl.location_id <> $5
          AND (c.id = ANY($7) OR (c.enabled AND ($10 OR (cardinality($8::text[]) > 0 AND c.tags @> $8))))

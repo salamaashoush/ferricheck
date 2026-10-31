@@ -1298,8 +1298,17 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
       .as_array()
       .unwrap()
       .iter()
-      .any(|l| l["id"] == location.as_str()),
+      .any(|l| l["id"] == location.as_str() && l["grant"]["allProjects"] == true),
     "{locations}"
+  );
+  let usable = agent.call("list_locations", json!({ "project": "web" })).await.unwrap();
+  assert!(
+    usable["items"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .any(|l| l["id"] == location.as_str()),
+    "{usable}"
   );
 
   let definition = json!({ "name": "Home", "kind": "http", "intervalSeconds": 300,

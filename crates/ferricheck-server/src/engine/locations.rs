@@ -373,20 +373,32 @@ impl CalledOff {
   }
 }
 
-/// Calls off the work waiting at a location that will not run there now:
-/// queued jobs, and with `held` the ones offered or leased to its runners
-/// too, whose runners are told to stop. A scheduled run is dropped without
-/// recording one, since there is nothing to judge; anything else ends with
-/// `reason`.
-pub async fn call_off(tx: &mut Tx<'_>, location: Uuid, held: bool, reason: &str) -> sqlx::Result<CalledOff> {
+/// Which work at a location to call off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Waiting {
+  /// Jobs no runner took yet.
+  Queued,
+  /// Those, and the ones offered or leased to its runners, whose runners
+  /// are told to stop.
+  Held,
+  /// Queued and held jobs of the projects the location no longer runs.
+  Ungranted,
+}
+
+/// Calls off the work at a location that will not run there now. A
+/// scheduled run is dropped without recording one, since there is nothing
+/// to judge; anything else ends with `reason`.
+pub async fn call_off(tx: &mut Tx<'_>, location: Uuid, waiting: Waiting, reason: &str) -> sqlx::Result<CalledOff> {
   let jobs = sqlx::query!(
-    r#"UPDATE jobs SET status = 'cancelled', result = CASE WHEN kind = 'run' THEN result ELSE $3 END
+    r#"UPDATE jobs SET status = 'cancelled', result = CASE WHEN kind = 'run' THEN result ELSE $4 END
        WHERE id IN (SELECT id FROM jobs
                     WHERE location_id = $1 AND (status = 'queued' OR ($2 AND status IN ('offered', 'leased')))
+                      AND (NOT $3 OR NOT location_grants(location_id, project_id))
                     FOR UPDATE SKIP LOCKED)
-       RETURNING id, org_id, draft_id, browser_session_id, suite_unit_id, job_project(jobs) AS project"#,
+       RETURNING id, org_id, project_id, draft_id, browser_session_id, suite_unit_id"#,
     location,
-    held,
+    waiting != Waiting::Queued,
+    waiting == Waiting::Ungranted,
     crate::api::jobs::not_run(reason),
   )
   .fetch_all(&mut **tx)
@@ -399,7 +411,7 @@ pub async fn call_off(tx: &mut Tx<'_>, location: Uuid, held: bool, reason: &str)
     publish(
       &mut **tx,
       job.org_id,
-      job.project,
+      Some(job.project_id),
       "job.completed",
       json!({ "jobId": job.id, "status": "cancelled" }),
     )

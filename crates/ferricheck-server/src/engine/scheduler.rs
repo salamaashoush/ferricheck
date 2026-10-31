@@ -71,11 +71,11 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
                ELSE 1 END), now())
          FROM due JOIN checks c ON c.id = due.check_id JOIN projects p ON p.id = c.project_id
          WHERE s.check_id = due.check_id AND s.location_id = due.location_id
-         RETURNING s.check_id, s.location_id, c.org_id, c.interval_seconds, due.next_run_at AS due_at,
+         RETURNING s.check_id, s.location_id, c.org_id, c.project_id, c.interval_seconds, due.next_run_at AS due_at,
                    c.enabled AND p.archived_at IS NULL AND p.deleted_at IS NULL AS live
        )
-       INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, deadline)
-       SELECT m.org_id, m.check_id, m.location_id, 'run', 'schedule',
+       INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, deadline)
+       SELECT m.org_id, m.project_id, m.check_id, m.location_id, 'run', 'schedule',
               greatest(m.due_at, now()) + make_interval(secs => m.interval_seconds)
        FROM moved m
        -- A paused location skips its turn: nothing queued, nothing judged.
@@ -195,7 +195,7 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
            AND (delivery >= $1 OR kind = 'session') AND kind NOT IN ('run', 'suite')
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, org_id, draft_id, browser_session_id, job_project(jobs) AS project"#,
+       RETURNING id, org_id, draft_id, browser_session_id, project_id"#,
     MAX_DELIVERIES,
     crate::api::jobs::not_run(LOST_RUNNER),
     crate::api::checks::TRIAL_ENV,
@@ -209,7 +209,7 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
            AND scheduled_at < now() - make_interval(secs => $1)
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, org_id, draft_id, browser_session_id, job_project(jobs) AS project"#,
+       RETURNING id, org_id, draft_id, browser_session_id, project_id"#,
     TRIAL_WAIT.as_secs_f64(),
     crate::api::jobs::not_run(NO_RUNNER),
     crate::api::checks::TRIAL_ENV,
@@ -224,7 +224,7 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
          SELECT id FROM jobs WHERE status IN ('queued', 'offered') AND kind = 'session' AND deadline <= now()
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, org_id, browser_session_id, job_project(jobs) AS project"#,
+       RETURNING id, org_id, browser_session_id, project_id"#,
     crate::api::jobs::not_run(UNSTARTED_SESSION),
   )
   .fetch_all(&mut *tx)
@@ -245,23 +245,23 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
     .collect();
   let ended: Vec<_> = lost
     .into_iter()
-    .map(|job| (job.id, job.org_id, job.project, job.draft_id, LOST_RUNNER))
+    .map(|job| (job.id, job.org_id, job.project_id, job.draft_id, LOST_RUNNER))
     .chain(
       unclaimed
         .into_iter()
-        .map(|job| (job.id, job.org_id, job.project, job.draft_id, NO_RUNNER)),
+        .map(|job| (job.id, job.org_id, job.project_id, job.draft_id, NO_RUNNER)),
     )
     .chain(
       unstarted
         .into_iter()
-        .map(|job| (job.id, job.org_id, job.project, None, UNSTARTED_SESSION)),
+        .map(|job| (job.id, job.org_id, job.project_id, None, UNSTARTED_SESSION)),
     )
     .collect();
   for (id, org, project, _, _) in &ended {
     publish(
       &mut *tx,
       *org,
-      *project,
+      Some(*project),
       "job.completed",
       serde_json::json!({ "jobId": id, "status": "cancelled" }),
     )
@@ -503,32 +503,75 @@ fn unmet(browser: Option<&str>, labels: &[String], isolation: &str) -> String {
   )
 }
 
-/// Due work that every runner at its location has said it cannot run, and
-/// still cannot after a grace for runners restarting, is settled with what
-/// it needs rather than left to expire: a run as a platform error (retried
-/// at another location like any), anything else called off. A location
-/// with no runner that has ever advertised, or with a runner of the first
-/// protocol online, which takes anything, is left alone.
+/// Why a job is settled without running: its location does not run its
+/// project's work, or no runner there has what it needs.
+fn unrunnable_reason(job: &Stuck) -> String {
+  if job.granted {
+    unmet(job.browser.as_deref(), &job.labels, &job.isolation)
+  } else {
+    format!(
+      "{} is not granted to {}, so no runner there takes its work; an organization admin can grant it in the location's settings.",
+      job.location_name, job.project_name
+    )
+  }
+}
+
+struct Stuck {
+  id: Uuid,
+  org_id: Uuid,
+  project_id: Uuid,
+  kind: String,
+  check_id: Option<Uuid>,
+  location_id: Uuid,
+  trigger: String,
+  attempt: i16,
+  delivery: i16,
+  retry_of: Option<Uuid>,
+  judged_location_id: Option<Uuid>,
+  draft_id: Option<Uuid>,
+  browser_session_id: Option<Uuid>,
+  suite_unit_id: Option<Uuid>,
+  browser: Option<String>,
+  labels: Vec<String>,
+  isolation: String,
+  granted: bool,
+  location_name: String,
+  project_name: String,
+}
+
+/// Due work that nothing at its location may or can run is settled with
+/// why rather than left to expire, after a grace for runners restarting
+/// and grants changing back: a run as a platform error (retried at another
+/// location like any), anything else called off. That is work whose
+/// project the location does not run, which no runner is ever offered, and
+/// work every runner there has said it cannot run. A location with no
+/// runner that has ever advertised, or with a runner of the first protocol
+/// online, which takes anything, holds work its project may have there.
 async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
   let mut tx = state.db.begin().await?;
-  let stuck = sqlx::query!(
+  let stuck = sqlx::query_as!(
+    Stuck,
     r#"UPDATE jobs SET status = CASE WHEN kind = 'run' THEN 'done' ELSE 'cancelled' END,
                        payload = payload - $2::text
        WHERE id IN (
          SELECT j.id FROM jobs j
          WHERE j.status = 'queued' AND j.scheduled_at < now() - make_interval(secs => $1)
-           AND EXISTS (SELECT 1 FROM runners r
-                       WHERE r.location_id = j.location_id AND r.revoked_at IS NULL AND r.capabilities IS NOT NULL)
-           AND NOT EXISTS (
-             SELECT 1 FROM runners r
-             WHERE r.location_id = j.location_id AND r.revoked_at IS NULL
-               AND CASE WHEN r.capabilities IS NULL THEN r.last_seen_at > now() - interval '2 minutes'
-                        ELSE job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation,
-                                      true) END)
+           AND (NOT location_grants(j.location_id, j.project_id)
+                OR (EXISTS (SELECT 1 FROM runners r
+                            WHERE r.location_id = j.location_id AND r.revoked_at IS NULL AND r.capabilities IS NOT NULL)
+                    AND NOT EXISTS (
+                      SELECT 1 FROM runners r
+                      WHERE r.location_id = j.location_id AND r.revoked_at IS NULL
+                        AND CASE WHEN r.capabilities IS NULL THEN r.last_seen_at > now() - interval '2 minutes'
+                                 ELSE job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels,
+                                               j.isolation, true) END)))
          FOR UPDATE OF j SKIP LOCKED
        )
-       RETURNING id, org_id, kind, check_id, location_id, trigger, attempt, delivery, retry_of, judged_location_id,
-                 draft_id, browser_session_id, suite_unit_id, browser, labels, isolation, job_project(jobs) AS project"#,
+       RETURNING id, org_id, project_id, kind, check_id, location_id, trigger, attempt, delivery, retry_of,
+                 judged_location_id, draft_id, browser_session_id, suite_unit_id, browser, labels, isolation,
+                 location_grants(location_id, project_id) AS "granted!",
+                 (SELECT l.name FROM locations l WHERE l.id = jobs.location_id) AS "location_name!",
+                 (SELECT p.name FROM projects p WHERE p.id = jobs.project_id) AS "project_name!""#,
     UNRUNNABLE_GRACE.as_secs_f64(),
     crate::api::checks::TRIAL_ENV,
   )
@@ -540,7 +583,7 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
     if job.kind == "run" {
       continue;
     }
-    let reason = unmet(job.browser.as_deref(), &job.labels, &job.isolation);
+    let reason = unrunnable_reason(job);
     if let Some(unit) = job.suite_unit_id {
       units.push((unit, reason.clone()));
     }
@@ -554,7 +597,7 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
     publish(
       &mut *tx,
       job.org_id,
-      job.project,
+      Some(job.project_id),
       "job.completed",
       serde_json::json!({ "jobId": job.id, "status": "cancelled" }),
     )
@@ -596,7 +639,7 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
         retry_of: job.retry_of,
         judged_location_id: job.judged_location_id,
         missed_deadline: false,
-        report: platform_error(unmet(job.browser.as_deref(), &job.labels, &job.isolation)),
+        report: platform_error(unrunnable_reason(&job)),
       },
     )
     .await?;
