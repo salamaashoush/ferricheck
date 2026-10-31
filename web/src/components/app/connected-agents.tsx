@@ -43,9 +43,11 @@ function State({ agent }: { agent: Agent }) {
   );
 }
 
-/** Where the agent's name comes from: its metadata document's host, or its own claim. */
-export function agentSource(agent: Pick<Agent, "clientHost" | "redirectHost">) {
-  return agent.clientHost ?? `Self-registered, returns to ${agent.redirectHost}`;
+/** What tells this agent apart: the machine it runs on, the host vouching for its name, or where it returns to. */
+export function agentSource(agent: Pick<Agent, "clientHost" | "redirectHost" | "deviceName">) {
+  if (agent.deviceName) return `on ${agent.deviceName}`;
+  if (agent.clientHost) return agent.clientHost;
+  return agent.redirectHost ? `Self-registered, returns to ${agent.redirectHost}` : "Signed in with a code";
 }
 
 /**

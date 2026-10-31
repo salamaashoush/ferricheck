@@ -942,6 +942,36 @@
         }
       }
     },
+    "/api/v1/oauth/device/lookup": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "The device authorization a user code names, for the consent screen.",
+        "operationId": "agents_look_up_device",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceLookup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceRequest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/oauth/requests/{id}": {
       "get": {
         "tags": [
@@ -15319,9 +15349,8 @@
         "required": [
           "id",
           "client",
-          "redirectUri",
-          "redirectHost",
           "local",
+          "resource",
           "scopes",
           "expiresAt",
           "organizations"
@@ -15335,15 +15364,39 @@
             "$ref": "#/components/schemas/ConsentClient"
           },
           "redirectUri": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` for a device authorization, which returns nowhere."
           },
           "redirectHost": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "Where the browser goes back to."
           },
           "local": {
             "type": "boolean",
             "description": "The redirect stays on this computer (a loopback address or an app's\nown scheme), which any program there could be listening on."
+          },
+          "userCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a device authorization: the code the client shows, for the person\nto check against it (RFC 8628 section 5.4)."
+          },
+          "deviceName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name the client gives the machine it runs on; its own claim."
+          },
+          "resource": {
+            "$ref": "#/components/schemas/GrantResource"
           },
           "scopes": {
             "type": "array",
@@ -18460,7 +18513,7 @@
           "id",
           "clientId",
           "clientName",
-          "redirectHost",
+          "resource",
           "scopes",
           "organization",
           "user",
@@ -18486,7 +18539,21 @@
             "description": "As for [`ConsentClient::host`]."
           },
           "redirectHost": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` for a device authorization."
+          },
+          "deviceName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name the client gave the machine it runs on, such as the CLI's\nhost name; its own claim."
+          },
+          "resource": {
+            "$ref": "#/components/schemas/GrantResource"
           },
           "scopes": {
             "type": "array",
@@ -18568,13 +18635,13 @@
       },
       "ConsentAnswer": {
         "type": "object",
-        "description": "Where the browser goes next: back to the client.",
-        "required": [
-          "redirectTo"
-        ],
+        "description": "Where the browser goes next: back to the client, or for a device\nauthorization nowhere, since the client is polling.",
         "properties": {
           "redirectTo": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -19508,6 +19575,31 @@
           }
         }
       },
+      "DeviceLookup": {
+        "type": "object",
+        "required": [
+          "userCode"
+        ],
+        "properties": {
+          "userCode": {
+            "type": "string",
+            "description": "As the device shows it; case, spaces and the dash do not matter."
+          }
+        }
+      },
+      "DeviceRequest": {
+        "type": "object",
+        "required": [
+          "request"
+        ],
+        "properties": {
+          "request": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The authorization request to answer on the consent screen."
+          }
+        }
+      },
       "Diagnosis": {
         "type": "object",
         "required": [
@@ -20081,6 +20173,17 @@
                 "type": "null"
               }
             ]
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Scope",
+                "description": "`insufficient_scope`: the scope the credentials lack."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -20514,6 +20617,14 @@
             "description": "Metres."
           }
         }
+      },
+      "GrantResource": {
+        "type": "string",
+        "description": "What the tokens of a grant are for (RFC 8707).",
+        "enum": [
+          "mcp",
+          "api"
+        ]
       },
       "GrantedProject": {
         "type": "object",
@@ -33120,7 +33231,25 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "`user`, `api_key`, or `agent` for an MCP client's OAuth token."
+            "description": "`user`, `api_key`, or `agent` for an OAuth token (an MCP client's, or\nthe CLI's)."
+          },
+          "user": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WhoAmIUser",
+                "description": "For a person or an agent: who."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "client": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For an agent: its client's registered name."
           },
           "org": {
             "type": [
@@ -33154,6 +33283,21 @@
               "$ref": "#/components/schemas/ProjectGrant"
             },
             "description": "For an API key or agent: the projects it reaches and its role in\neach; `null` when it reaches every one as an admin."
+          }
+        }
+      },
+      "WhoAmIUser": {
+        "type": "object",
+        "required": [
+          "name",
+          "email"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
           }
         }
       },

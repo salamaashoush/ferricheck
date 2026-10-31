@@ -140,6 +140,8 @@ test("Connect an agent opens from Create and from Find at both levels", async ({
     await expect(dialog).toBeVisible();
     const origin = new URL(page.url()).origin;
     await expect(dialog.getByText(`claude mcp add --transport http ferricheck ${origin}/mcp`)).toBeVisible();
+    await dialog.getByRole("tab", { name: "ferricheck CLI" }).click();
+    await expect(dialog.getByText(`ferricheck login --url ${origin}`)).toBeVisible();
     for (const tab of ["Cursor", "VS Code", "Other clients"]) {
       await dialog.getByRole("tab", { name: tab }).click();
       await expect(dialog.getByText(`${origin}/mcp`).first()).toBeVisible();
@@ -154,4 +156,60 @@ test("Connect an agent opens from Create and from Find at both levels", async ({
     await expect(page.getByRole("dialog", { name: "Connect an agent" })).toBeVisible();
     await page.keyboard.press("Escape");
   }
+});
+
+test("a device sign-in is answered from /device and the terminal's next poll gets the token", async ({ page }) => {
+  const org = await signUp(page, "Device");
+  const resource = `${new URL(page.url()).origin}/api`;
+  const started = await page.request.post("/api/v1/oauth/device", {
+    form: { client_id: "ferricheck-cli", scope: "checks:read suites:run", device_name: "build-box", resource },
+  });
+  expect(started.status(), await started.text()).toBe(200);
+  const device = (await started.json()) as {
+    device_code: string;
+    user_code: string;
+    verification_uri_complete: string;
+  };
+  const pending = await page.request.post("/api/v1/oauth/token", {
+    form: {
+      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+      client_id: "ferricheck-cli",
+      device_code: device.device_code,
+    },
+  });
+  expect(((await pending.json()) as { error: string }).error).toBe("authorization_pending");
+
+  await open(page, "/device");
+  await page.getByLabel("Code").fill("BCDF-GHJK");
+  await page.getByRole("button", { name: "Continue to sign in" }).click();
+  await expect(page.getByText(/no sign-in is waiting for that code/i)).toBeVisible();
+
+  await open(
+    page,
+    new URL(device.verification_uri_complete).pathname + new URL(device.verification_uri_complete).search,
+  );
+  await expect(page.getByLabel("Code")).toHaveValue(device.user_code);
+  await page.getByRole("button", { name: "Continue to sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Connect ferricheck CLI to ferricheck?" })).toBeVisible();
+  await expect(page.getByText(`Check that your terminal shows ${device.user_code}`)).toBeVisible();
+  await expect(page.getByText("build-box")).toBeVisible();
+  await expect(page.getByText("ferricheck's API, as the CLI uses it")).toBeVisible();
+  await page.getByRole("button", { name: "Allow access" }).click();
+  await expect(page.getByRole("heading", { name: "Return to your terminal" })).toBeVisible();
+
+  const granted = await page.request.post("/api/v1/oauth/token", {
+    form: {
+      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+      client_id: "ferricheck-cli",
+      device_code: device.device_code,
+    },
+  });
+  expect(granted.status(), await granted.text()).toBe(200);
+  await open(page, "/account/agents");
+  const row = page
+    .getByRole("table", { name: "Connected agents" })
+    .getByRole("row")
+    .filter({ hasText: "ferricheck CLI" });
+  await expect(row).toContainText("on build-box");
+  expect(org).toBeTruthy();
 });

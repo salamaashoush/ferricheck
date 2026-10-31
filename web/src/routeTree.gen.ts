@@ -16,6 +16,7 @@ import { Route as DesignRouteImport } from './routes/[_]design'
 import { Route as AppOrgRouteImport } from './routes/_app/$org'
 import { Route as AppAccountRouteRouteImport } from './routes/_app/account/route'
 import { Route as AppAuthorizeRouteImport } from './routes/_app/authorize'
+import { Route as AppDeviceRouteImport } from './routes/_app/device'
 import { Route as AuthForgotPasswordRouteImport } from './routes/_auth/forgot-password'
 import { Route as AuthInviteRouteImport } from './routes/_auth/invite'
 import { Route as AuthLoginRouteImport } from './routes/_auth/login'
@@ -225,6 +226,11 @@ const AppAccountRouteRoute = AppAccountRouteRouteImport.update({
 const AppAuthorizeRoute = AppAuthorizeRouteImport.update({
   id: '/authorize',
   path: '/authorize',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppDeviceRoute = AppDeviceRouteImport.update({
+  id: '/device',
+  path: '/device',
   getParentRoute: () => AppRoute,
 } as any)
 const AuthForgotPasswordRoute = AuthForgotPasswordRouteImport.update({
@@ -1222,6 +1228,7 @@ export interface FileRoutesByFullPath {
   '/account': typeof AppAccountRouteRouteWithChildren
   '/$org': typeof AppOrgRouteWithChildren
   '/authorize': typeof AppAuthorizeRoute
+  '/device': typeof AppDeviceRoute
   '/forgot-password': typeof AuthForgotPasswordRoute
   '/invite': typeof AuthInviteRoute
   '/login': typeof AuthLoginRoute
@@ -1399,6 +1406,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/authorize': typeof AppAuthorizeRoute
+  '/device': typeof AppDeviceRoute
   '/forgot-password': typeof AuthForgotPasswordRoute
   '/invite': typeof AuthInviteRoute
   '/login': typeof AuthLoginRoute
@@ -1547,6 +1555,7 @@ export interface FileRoutesById {
   '/_app/account': typeof AppAccountRouteRouteWithChildren
   '/_app/$org': typeof AppOrgRouteWithChildren
   '/_app/authorize': typeof AppAuthorizeRoute
+  '/_app/device': typeof AppDeviceRoute
   '/_auth/forgot-password': typeof AuthForgotPasswordRoute
   '/_auth/invite': typeof AuthInviteRoute
   '/_auth/login': typeof AuthLoginRoute
@@ -1733,6 +1742,7 @@ export interface FileRouteTypes {
     | '/account'
     | '/$org'
     | '/authorize'
+    | '/device'
     | '/forgot-password'
     | '/invite'
     | '/login'
@@ -1910,6 +1920,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/authorize'
+    | '/device'
     | '/forgot-password'
     | '/invite'
     | '/login'
@@ -2057,6 +2068,7 @@ export interface FileRouteTypes {
     | '/_app/account'
     | '/_app/$org'
     | '/_app/authorize'
+    | '/_app/device'
     | '/_auth/forgot-password'
     | '/_auth/invite'
     | '/_auth/login'
@@ -2293,6 +2305,13 @@ declare module '@tanstack/react-router' {
       path: '/authorize'
       fullPath: '/authorize'
       preLoaderRoute: typeof AppAuthorizeRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/device': {
+      id: '/_app/device'
+      path: '/device'
+      fullPath: '/device'
+      preLoaderRoute: typeof AppDeviceRouteImport
       parentRoute: typeof AppRoute
     }
     '/_auth/forgot-password': {
@@ -4375,6 +4394,7 @@ interface AppRouteChildren {
   AppAccountRouteRoute: typeof AppAccountRouteRouteWithChildren
   AppOrgRoute: typeof AppOrgRouteWithChildren
   AppAuthorizeRoute: typeof AppAuthorizeRoute
+  AppDeviceRoute: typeof AppDeviceRoute
   AppOnboardingOrgRoute: typeof AppOnboardingOrgRoute
   AppOnboardingIndexRoute: typeof AppOnboardingIndexRoute
 }
@@ -4383,6 +4403,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAccountRouteRoute: AppAccountRouteRouteWithChildren,
   AppOrgRoute: AppOrgRouteWithChildren,
   AppAuthorizeRoute: AppAuthorizeRoute,
+  AppDeviceRoute: AppDeviceRoute,
   AppOnboardingOrgRoute: AppOnboardingOrgRoute,
   AppOnboardingIndexRoute: AppOnboardingIndexRoute,
 }

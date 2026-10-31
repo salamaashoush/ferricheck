@@ -56,6 +56,15 @@ export function setups(origin: string): Setup[] {
       after: SIGN_IN,
     },
     {
+      key: "cli",
+      label: "ferricheck CLI",
+      intro:
+        "For an agent with a shell, and for you: sign the CLI in once, and every command acts as you. Over SSH or with no browser here, add --device and enter the code it shows on any device.",
+      steps: [{ code: `ferricheck login --url ${origin}` }, { code: "ferricheck skills > FERRICHECK.md" }],
+      after:
+        "The second command writes what an agent needs to drive ferricheck, starting with its first five minutes. The CLI shows in Connected agents as ferricheck CLI on this machine.",
+    },
+    {
       key: "other",
       label: "Other clients",
       intro: "Any MCP client that speaks streamable HTTP and OAuth connects to this endpoint.",

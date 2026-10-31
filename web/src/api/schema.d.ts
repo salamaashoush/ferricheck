@@ -572,6 +572,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/oauth/device/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The device authorization a user code names, for the consent screen. */
+        post: operations["agents_look_up_device"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/oauth/requests/{id}": {
         parameters: {
             query?: never;
@@ -4735,14 +4752,23 @@ export interface components {
             /** Format: uuid */
             id: string;
             client: components["schemas"]["ConsentClient"];
-            redirectUri: string;
+            /** @description `null` for a device authorization, which returns nowhere. */
+            redirectUri?: string | null;
             /** @description Where the browser goes back to. */
-            redirectHost: string;
+            redirectHost?: string | null;
             /**
              * @description The redirect stays on this computer (a loopback address or an app's
              *     own scheme), which any program there could be listening on.
              */
             local: boolean;
+            /**
+             * @description For a device authorization: the code the client shows, for the person
+             *     to check against it (RFC 8628 section 5.4).
+             */
+            userCode?: string | null;
+            /** @description The name the client gives the machine it runs on; its own claim. */
+            deviceName?: string | null;
+            resource: components["schemas"]["GrantResource"];
             /** @description What the client asked for. */
             scopes: components["schemas"]["Scope"][];
             /** Format: date-time */
@@ -5754,7 +5780,14 @@ export interface components {
             clientName: string;
             /** @description As for [`ConsentClient::host`]. */
             clientHost?: string | null;
-            redirectHost: string;
+            /** @description `null` for a device authorization. */
+            redirectHost?: string | null;
+            /**
+             * @description The name the client gave the machine it runs on, such as the CLI's
+             *     host name; its own claim.
+             */
+            deviceName?: string | null;
+            resource: components["schemas"]["GrantResource"];
             scopes: components["schemas"]["Scope"][];
             /** @description The organization it acts in. */
             organization: components["schemas"]["AgentOrganization"];
@@ -5780,9 +5813,12 @@ export interface components {
             defaultRole?: components["schemas"]["Role"];
             groupsClaim?: string | null;
         };
-        /** @description Where the browser goes next: back to the client. */
+        /**
+         * @description Where the browser goes next: back to the client, or for a device
+         *     authorization nowhere, since the client is polling.
+         */
         ConsentAnswer: {
-            redirectTo: string;
+            redirectTo?: string | null;
         };
         ConsentClient: {
             id: string;
@@ -6138,6 +6174,17 @@ export interface components {
             /** @description The engine the real device uses: `chromium`, `firefox` or `webkit`. */
             defaultBrowserType: string;
         };
+        DeviceLookup: {
+            /** @description As the device shows it; case, spaces and the dash do not matter. */
+            userCode: string;
+        };
+        DeviceRequest: {
+            /**
+             * Format: uuid
+             * @description The authorization request to answer on the consent screen.
+             */
+            request: string;
+        };
         Diagnosis: {
             category: components["schemas"]["FailureCategory"];
             /** @description One or two sentences a person on call can act on. */
@@ -6350,6 +6397,7 @@ export interface components {
             /** @description The input field at fault, as a dotted path (`config.assertions.2`). */
             field?: string | null;
             confirmation?: components["schemas"]["Confirmation"] | null;
+            scope?: components["schemas"]["Scope"] | null;
         };
         EscalationPolicy: {
             /** Format: uuid */
@@ -6523,6 +6571,11 @@ export interface components {
              */
             accuracy?: number | null;
         };
+        /**
+         * @description What the tokens of a grant are for (RFC 8707).
+         * @enum {string}
+         */
+        GrantResource: "mcp" | "api";
         GrantedProject: {
             /** Format: uuid */
             id: string;
@@ -11227,8 +11280,14 @@ export interface components {
          */
         WebhookEvent: "incident.opened" | "incident.acknowledged" | "incident.resolved" | "check.created" | "check.updated" | "check.deleted" | "run.failed" | "run.recovered" | "deploy.completed" | "session.started" | "session.ended" | "audit.recorded";
         WhoAmI: {
-            /** @description `user`, `api_key`, or `agent` for an MCP client's OAuth token. */
+            /**
+             * @description `user`, `api_key`, or `agent` for an OAuth token (an MCP client's, or
+             *     the CLI's).
+             */
             kind: string;
+            user?: components["schemas"]["WhoAmIUser"] | null;
+            /** @description For an agent: its client's registered name. */
+            client?: string | null;
             /** @description For an API key or agent: the organization it acts in. */
             org?: string | null;
             role?: string | null;
@@ -11239,6 +11298,10 @@ export interface components {
              *     each; `null` when it reaches every one as an admin.
              */
             projects?: components["schemas"]["ProjectGrant"][] | null;
+        };
+        WhoAmIUser: {
+            name: string;
+            email: string;
         };
         Window: {
             /** Format: uuid */
@@ -12093,6 +12156,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    agents_look_up_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceLookup"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceRequest"];
+                };
             };
         };
     };
