@@ -103,6 +103,24 @@ test("an incident is renamed from its menu and the list shows its number and tit
 
 test("an incident is attached to the outage it is part of, and detached again", async ({ page }) => {
   const org = await signUp(page, "Attach");
+  // Two steps, so attaching stops one still to come and detaching resumes it.
+  const lines = [];
+  for (const name of ["First line", "Second line"]) {
+    lines.push(
+      await send(page, "post", `/api/v1/orgs/${org}/channels`, {
+        name,
+        config: { kind: "webhook", url: "https://example.com/hook" },
+      }),
+    );
+  }
+  const policy = await send(page, "post", `/api/v1/orgs/${org}/escalation-policies`, {
+    name: "Payments on call",
+    steps: [
+      { delayMinutes: 0, targets: [{ channel: lines[0].id }] },
+      { delayMinutes: 10, targets: [{ channel: lines[1].id }] },
+    ],
+  });
+  await send(page, "post", `/api/v1/orgs/${org}/alert-routes`, { policyId: policy.id, events: ["opened"] });
   const incidents = `/api/v1/orgs/${org}/projects/web/incidents`;
   const parent = await send<{ id: string; number: number }>(page, "post", incidents, {
     title: "Card acquirer is down",
@@ -121,6 +139,9 @@ test("an incident is attached to the outage it is part of, and detached again", 
   await expect(
     page.getByRole("list", { name: "Timeline" }).getByText(`attached it to INC-${parent.number} Card acquirer is down`),
   ).toBeVisible();
+  const paging = page.getByRole("region", { name: "Paging" });
+  await expect(paging.getByText(`Stopped: attached to INC-${parent.number}`)).toBeVisible();
+  await expect(paging.getByText("Second line")).toHaveCount(0);
 
   await page.getByRole("link", { name: `Attached to INC-${parent.number}` }).click();
   await expect(page.getByRole("heading", { name: "Card acquirer is down" })).toBeVisible();
@@ -134,6 +155,9 @@ test("an incident is attached to the outage it is part of, and detached again", 
   await page.getByRole("button", { name: "More actions" }).click();
   await page.getByRole("menuitem", { name: `Detach from INC-${parent.number}` }).click();
   await expect(page.getByRole("link", { name: `Attached to INC-${parent.number}` })).toHaveCount(0);
+  // Its own escalation resumes at the step it had reached: the second line is next, or already paged.
+  await expect(paging.getByText(/Stopped: attached/)).toHaveCount(0);
+  await expect(paging.getByText(/Second line/).first()).toBeVisible();
 });
 
 test("a viewer reads an incident and a status page without being offered changes", async ({

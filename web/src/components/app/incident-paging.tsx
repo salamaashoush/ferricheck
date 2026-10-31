@@ -9,8 +9,29 @@ import { Timestamp } from "#/components/app/time";
 
 type Run = Schemas["PagingRun"];
 
-/** Where a run is: paging next, held, or done. */
-function RunState({ run }: { run: Run }) {
+/** Where a run is: paging next, held, stopped and why, or done. */
+function RunState({ org, run }: { org: string; run: Run }) {
+  const stopped = run.stopped;
+  if (stopped) {
+    const ref = `INC-${stopped.number}`;
+    return (
+      <span className="text-muted-foreground">
+        Stopped: attached to{" "}
+        {stopped.projectSlug ? (
+          <Link
+            to="/$org/$project/incidents/$incidentId"
+            params={{ org, project: stopped.projectSlug, incidentId: stopped.incidentId }}
+            className="text-link hover:underline"
+          >
+            {ref}
+          </Link>
+        ) : (
+          ref
+        )}
+        , which pages for the outage
+      </span>
+    );
+  }
   if (run.held) return <span className="text-warn-foreground">Held by a mute or maintenance window</span>;
   if (!run.dueAt) {
     return (
@@ -62,7 +83,7 @@ export function IncidentPaging({ org, project, incident }: { org: string; projec
                 {run.repeat > 0 ? `, round ${run.round + 1} of ${run.repeat + 1}` : ""}
               </span>
             )}
-            <RunState run={run} />
+            <RunState org={org} run={run} />
           </div>
         ))}
         {data.deliveries.length > 0 && (
