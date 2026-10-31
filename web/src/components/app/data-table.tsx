@@ -168,7 +168,10 @@ export function DataTable<T>({
     <div className={frame}>
       <table aria-label={label} aria-busy={loading || undefined} className="w-full caption-bottom text-sm">
         <TableHeader className="[&_tr]:border-b-0">
-          <TableRow className="hover:bg-transparent">
+          {/* The row paints the header's background too: each cell's own
+              stops at a fractional pixel where auto layout puts a column
+              boundary, and the pixel they share showed as a vertical seam. */}
+          <TableRow className="bg-sunken hover:bg-sunken">
             {selection && (
               <TableHead scope="col" className={cn(HEAD, "w-10 pr-0", bare ? "pl-6" : "pl-4")}>
                 <SelectAll rows={rows ?? []} rowKey={rowKey} selection={selection} label={label} />
