@@ -397,7 +397,7 @@ export function ScheduleForm({
                                       {(field) => (
                                         <Input
                                           type="time"
-                                          className="w-28"
+                                          className="w-28 appearance-none tabular-nums [&::-webkit-calendar-picker-indicator]:hidden"
                                           aria-label={`Hours ${at + 1} from`}
                                           value={field.state.value}
                                           onChange={(event) => field.handleChange(event.target.value)}
@@ -409,7 +409,7 @@ export function ScheduleForm({
                                       {(field) => (
                                         <Input
                                           type="time"
-                                          className="w-28"
+                                          className="w-28 appearance-none tabular-nums [&::-webkit-calendar-picker-indicator]:hidden"
                                           aria-label={`Hours ${at + 1} to`}
                                           value={field.state.value}
                                           onChange={(event) => field.handleChange(event.target.value)}

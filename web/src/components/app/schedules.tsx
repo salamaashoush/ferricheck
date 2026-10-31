@@ -84,7 +84,7 @@ export function OnCallNow({ schedule }: { schedule: Schedule }) {
     <span className="flex min-w-0 items-baseline gap-1.5">
       <Truncate className="font-medium">{schedule.onCall.name}</Truncate>
       <span className="shrink-0 type-meta text-muted-foreground">
-        until <Timestamp iso={schedule.onCall.until} />
+        hands over <Timestamp iso={schedule.onCall.until} />
       </span>
     </span>
   );

@@ -243,7 +243,7 @@ test("a schedule puts its rotation on call, a member takes cover and a policy pa
   await page.getByRole("button", { name: "Create schedule" }).click();
 
   await expect(page.getByRole("heading", { level: 1, name: "Payments primary" })).toBeVisible();
-  await expect(page.getByText(/^Salama on call until/)).toBeVisible();
+  await expect(page.getByText(/^Salama on call, hands over/)).toBeVisible();
   const handoffs = page.getByRole("table", { name: "Who is on call" });
   await expect(handoffs.getByRole("row").nth(1)).toContainText("Salama");
   await expect(handoffs.getByRole("row").nth(2)).toContainText("Ana Example");

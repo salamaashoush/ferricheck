@@ -280,6 +280,7 @@ export function PushBrowsers() {
           bare
           label="Browsers"
           rows={paging.data?.browsers}
+          empty={<EmptyState icon={BellRing} title="No browser has push on" />}
           loading={paging.isPending}
           error={paging.error}
           rowKey={(browser) => browser.id}

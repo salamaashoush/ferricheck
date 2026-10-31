@@ -55,6 +55,8 @@ function shiftDay(first: string, days: number): string {
   return new Date(Date.parse(`${first}T12:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 }
 
+const DOT = ["bg-chart-1", "bg-chart-2", "bg-chart-3", "bg-chart-4", "bg-chart-5"];
+
 const PERSON = [
   "border-chart-1 bg-chart-1/15",
   "border-chart-2 bg-chart-2/15",
@@ -63,15 +65,27 @@ const PERSON = [
   "border-chart-5 bg-chart-5/15",
 ];
 
-const shortTime = new Intl.DateTimeFormat("en", {
-  weekday: "short",
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-});
+const formats = new Map<string, Intl.DateTimeFormat>();
+
+/** "Mon, Nov 2, 6:00 PM" on the schedule's clocks, which its handoffs and hours are set in. */
+function shortTime(zone: string): Intl.DateTimeFormat {
+  let format = formats.get(zone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en", {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone: zone,
+    });
+    formats.set(zone, format);
+  }
+  return format;
+}
 
 function Track({
+  zone,
   shifts,
   from,
   to,
@@ -79,6 +93,7 @@ function Track({
   nameOf,
   gaps,
 }: {
+  zone: string;
   shifts: Shift[];
   from: number;
   to: number;
@@ -98,7 +113,7 @@ function Track({
           key={gap.startsAt}
           className="absolute inset-y-0 rounded-sm border border-dashed border-bad bg-bad-subtle"
           style={place(gap.startsAt, gap.endsAt)}
-          title={`Nobody on call, ${shortTime.format(new Date(gap.startsAt))} to ${shortTime.format(new Date(gap.endsAt))}`}
+          title={`Nobody on call, ${shortTime(zone).format(new Date(gap.startsAt))} to ${shortTime(zone).format(new Date(gap.endsAt))}`}
         />
       ))}
       {shifts.map((shift) => (
@@ -109,9 +124,9 @@ function Track({
             colorOf(shift.userId),
           )}
           style={place(shift.startsAt, shift.endsAt)}
-          title={`${nameOf(shift.userId)}, ${shortTime.format(new Date(shift.startsAt))} to ${shortTime.format(new Date(shift.endsAt))}`}
+          title={`${nameOf(shift.userId)}, ${shortTime(zone).format(new Date(shift.startsAt))} to ${shortTime(zone).format(new Date(shift.endsAt))}`}
         >
-          <span className="truncate type-meta">{nameOf(shift.userId)}</span>
+          <span className="truncate type-meta">{nameOf(shift.userId).split(" ")[0]}</span>
         </div>
       ))}
     </div>
@@ -136,6 +151,7 @@ export function ShiftTimeline({
   const { data: schedule } = useSuspenseQuery(scheduleQuery(org, scheduleId));
   const span = shiftSpan(schedule.timeZone, search.from);
   const { data } = useSuspenseQuery(shiftsQuery(org, scheduleId, span.from, span.to));
+  const zone = schedule.timeZone;
   const from = Date.parse(span.from);
   const to = Date.parse(span.to);
   const people = data.people.map((p) => p.userId);
@@ -197,7 +213,10 @@ export function ShiftTimeline({
         >
           {data.gaps
             .slice(0, 3)
-            .map((gap) => `${shortTime.format(new Date(gap.startsAt))} to ${shortTime.format(new Date(gap.endsAt))}`)
+            .map(
+              (gap) =>
+                `${shortTime(zone).format(new Date(gap.startsAt))} to ${shortTime(zone).format(new Date(gap.endsAt))}`,
+            )
             .join("; ")}
           {data.gaps.length > 3 && "; and more"}. A policy paging the schedule then says so on the incident and pages
           its next step.
@@ -239,6 +258,7 @@ export function ShiftTimeline({
                   ))}
                 </div>
                 <Track
+                  zone={schedule.timeZone}
                   shifts={row.shifts}
                   from={from}
                   to={to}
@@ -263,7 +283,12 @@ export function ShiftTimeline({
               grow: true,
               cell: (shift) => (
                 <span className="flex items-center gap-2">
-                  <span className={cn("size-2.5 shrink-0 rounded-sm border-l-2", colorOf(shift.userId))} />
+                  <span
+                    className={cn(
+                      "size-2 shrink-0 rounded-full",
+                      DOT[Math.max(0, people.indexOf(shift.userId)) % DOT.length],
+                    )}
+                  />
                   <Truncate className="font-medium">{nameOf(shift.userId)}</Truncate>
                 </span>
               ),
@@ -272,13 +297,14 @@ export function ShiftTimeline({
               id: "from",
               header: "From",
               width: "w-56",
-              cell: (shift) => <span className="tabular-nums">{shortTime.format(new Date(shift.startsAt))}</span>,
+              cell: (shift) => <span className="tabular-nums">{shortTime(zone).format(new Date(shift.startsAt))}</span>,
             },
             {
               id: "to",
               header: "Until",
               width: "w-56",
-              cell: (shift) => <span className="tabular-nums">{shortTime.format(new Date(shift.endsAt))}</span>,
+              hideBelow: "sm",
+              cell: (shift) => <span className="tabular-nums">{shortTime(zone).format(new Date(shift.endsAt))}</span>,
             },
           ]}
           empty={<EmptyState title="Nobody is on call in these two weeks." />}
@@ -293,6 +319,7 @@ function Overrides({ org, schedule }: { org: string; schedule: Detail }) {
   const { removeOverride } = useScheduleActions(org);
   const { data: me } = useSuspenseQuery(meQuery);
   const manage = schedule.can.includes("alerts.edit");
+  const zone = schedule.timeZone;
   if (schedule.overrides.length === 0) return null;
   return (
     <Section title="Overrides" description="Cover taken over every rotation, still to come or under way.">
@@ -311,13 +338,13 @@ function Overrides({ org, schedule }: { org: string; schedule: Detail }) {
             id: "from",
             header: "From",
             width: "w-52",
-            cell: (o) => <span className="tabular-nums">{shortTime.format(new Date(o.startsAt))}</span>,
+            cell: (o) => <span className="tabular-nums">{shortTime(zone).format(new Date(o.startsAt))}</span>,
           },
           {
             id: "to",
             header: "Until",
             width: "w-52",
-            cell: (o) => <span className="tabular-nums">{shortTime.format(new Date(o.endsAt))}</span>,
+            cell: (o) => <span className="tabular-nums">{shortTime(zone).format(new Date(o.endsAt))}</span>,
           },
           {
             id: "by",
@@ -369,7 +396,7 @@ export function SchedulePage({ org, scheduleId }: { org: string; scheduleId: str
         meta={[
           schedule.onCall ? (
             <span key="now">
-              {schedule.onCall.name} on call until <Timestamp iso={schedule.onCall.until} />
+              {schedule.onCall.name} on call, hands over <Timestamp iso={schedule.onCall.until} />
             </span>
           ) : schedule.deletedAt ? null : (
             <span key="now" className="text-bad-foreground">
