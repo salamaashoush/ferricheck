@@ -702,6 +702,7 @@ impl Live {
   /// The outcome: for a recording that ran its course, what the recorder
   /// wrote.
   async fn finish(mut self, ending: Ending) -> anyhow::Result<SessionOutcome> {
+    self.driver.input.last_frame().await;
     let end = match ending {
       Ending::End(end) => end,
       Ending::Explored(snapshot) => {

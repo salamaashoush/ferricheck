@@ -1191,7 +1191,13 @@ target) the pages each tab opened and navigated to, their console and
 their network without bodies. URLs, console text and header values are
 redacted as a check's are: the session's storage-state values and
 credential headers. Frames stop at the plan's `max_video_mb` and the replay
-says so. At the end the zip (`replay.zip`) and a gzipped JSON document of
+says so. A page's events flow only once `Page.enable` takes effect, and a
+page created blank and sent straight to a site can commit the site before
+then, sending no `Page.frameNavigated` for it; so the recorder reads each
+page's frame tree once its events are on, and every open page's again at
+the end, which also reads what the page sent before. A session that ends
+before the screencast sent the watched page's first frame gets one
+captured instead. At the end the zip (`replay.zip`) and a gzipped JSON document of
 the rest (`evidence.json.gz`) go up through the job's artifact routes under
 the session's own storage prefix, and the finish report names them on the
 row's `evidence`. `GET .../sessions/{id}/replay`, `.../replay/frames/{n}`

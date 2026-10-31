@@ -6,7 +6,7 @@
 //! the frames are one stored zip and the rest one gzipped JSON document,
 //! uploaded through the job's artifact routes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,6 +22,7 @@ use ferricheck_core::session::{
 use futures::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
 
@@ -32,6 +33,8 @@ const MAX_REQUESTS: usize = 5000;
 const MAX_CONSOLE: usize = 2000;
 const MAX_PAGES: usize = 1000;
 const MAX_TEXT: usize = 4000;
+/// The longest the end of a recording waits for its pages to answer.
+const SETTLE_TIME: Duration = Duration::from_secs(5);
 
 /// What the recorder has kept so far.
 #[derive(Default)]
@@ -47,7 +50,8 @@ struct Kept {
   pages: Vec<PageEvent>,
   /// Each page target, numbered in the order the session opened them.
   targets: HashMap<String, u32>,
-  /// `DevTools` sessions of this connection, by the target they attach.
+  /// `DevTools` sessions of this connection on pages still open, by the
+  /// target they attach.
   sessions: HashMap<String, String>,
   console: Vec<ConsoleEntry>,
   network: Vec<NetworkEntry>,
@@ -73,6 +77,8 @@ pub(crate) struct Recorder {
   frames: Arc<Mutex<Option<std::sync::mpsc::Sender<Written>>>>,
   writer: std::thread::JoinHandle<std::io::Result<()>>,
   dir: PathBuf,
+  /// Asks the watcher to read every open page once more before the end.
+  settle: oneshot::Sender<oneshot::Sender<()>>,
   watcher: tokio::task::JoinHandle<()>,
   flusher: tokio::task::JoinHandle<()>,
 }
@@ -124,7 +130,8 @@ impl Recorder {
     let started = Instant::now();
     let secrets = Arc::new(secrets);
     let socket = ferricheck_core::recording::websocket(local.get(endpoint.replacen("ws://", "http://", 1))).await?;
-    let watcher = tokio::spawn(watch(socket, kept.clone(), started, secrets.clone()));
+    let (settle, asked) = oneshot::channel();
+    let watcher = tokio::spawn(watch(socket, kept.clone(), started, secrets.clone(), asked));
     let frames = Arc::new(Mutex::new(Some(frames)));
     let flusher = {
       let (kept, frames) = (kept.clone(), frames.clone());
@@ -151,6 +158,7 @@ impl Recorder {
       frames,
       writer,
       dir: dir.to_path_buf(),
+      settle,
       watcher,
       flusher,
     })
@@ -186,6 +194,10 @@ impl Recorder {
   /// Ends the recording and uploads it as the job's artifacts; `None` when
   /// nothing could be kept.
   pub(crate) async fn finish(self, plane: &ControlPlane, job: Uuid) -> Option<SessionEvidence> {
+    let (settled, answered) = oneshot::channel();
+    if self.settle.send(settled).is_ok() {
+      let _ = tokio::time::timeout(SETTLE_TIME, answered).await;
+    }
     self.watcher.abort();
     self.flusher.abort();
     {
@@ -293,22 +305,27 @@ fn keep(
 }
 
 /// Reads the browser's targets and their pages' events into `kept` until
-/// the connection closes or the recording ends.
+/// the connection closes or the recording ends. Asked to `settle`, it reads
+/// every open page's frame tree and answers once all have: a page answers
+/// after the events it sent before, so the end loses none of them.
 async fn watch(
   socket: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>,
   kept: Arc<Mutex<Kept>>,
   started: Instant,
   secrets: Arc<Secrets>,
+  settle: oneshot::Receiver<oneshot::Sender<()>>,
 ) {
   let (mut sink, mut stream) = socket.split();
   let next = AtomicU64::new(1);
-  let message = |method: &str, params: Value, session: Option<&str>| {
-    let mut message = json!({ "id": next.fetch_add(1, Ordering::Relaxed), "method": method, "params": params });
+  let call = |method: &str, params: Value, session: Option<&str>| {
+    let id = next.fetch_add(1, Ordering::Relaxed);
+    let mut message = json!({ "id": id, "method": method, "params": params });
     if let Some(session) = session {
       message["sessionId"] = json!(session);
     }
-    Message::Text(message.to_string().into())
+    (id, Message::Text(message.to_string().into()))
   };
+  let message = |method: &str, params: Value, session: Option<&str>| call(method, params, session).1;
   let setup = [
     message("Target.setDiscoverTargets", json!({ "discover": true }), None),
     message(
@@ -323,41 +340,112 @@ async fn watch(
       return;
     }
   }
-  while let Some(Ok(frame)) = stream.next().await {
+  let mut settle = Some(settle);
+  let mut settling: Option<(oneshot::Sender<()>, HashSet<u64>)> = None;
+  loop {
+    let frame = tokio::select! {
+      frame = stream.next() => frame,
+      asked = async {
+        match settle.as_mut() {
+          Some(asked) => asked.await,
+          None => std::future::pending().await,
+        }
+      }, if settle.is_some() => {
+        settle = None;
+        let Ok(settled) = asked else {
+          continue;
+        };
+        let sessions: Vec<String> = kept.lock().sessions.keys().cloned().collect();
+        let mut waiting = HashSet::new();
+        for session in sessions {
+          let (id, read) = call("Page.getFrameTree", json!({}), Some(&session));
+          if sink.send(read).await.is_err() {
+            return;
+          }
+          waiting.insert(id);
+        }
+        if waiting.is_empty() {
+          let _ = settled.send(());
+          return;
+        }
+        settling = Some((settled, waiting));
+        continue;
+      },
+    };
+    let Some(Ok(frame)) = frame else {
+      return;
+    };
     let Message::Text(text) = frame else {
       continue;
     };
     let Ok(value) = serde_json::from_str::<Value>(&text) else {
       continue;
     };
-    // The answer to `Target.getTargets`: pages already open, attached now.
-    if let Some(infos) = value["result"]["targetInfos"].as_array() {
-      for info in infos.iter().filter(|info| info["type"] == "page") {
-        if let Some(target) = info["targetId"].as_str() {
-          let attach = message(
-            "Target.attachToTarget",
-            json!({ "targetId": target, "flatten": true }),
-            None,
-          );
-          if sink.send(attach).await.is_err() {
-            return;
-          }
-        }
-      }
-      continue;
-    }
-    let follow_up = take(&value, &kept, started, &secrets);
-    for (method, session) in follow_up {
-      if sink.send(message(method, json!({}), Some(&session))).await.is_err() {
+    for (method, params, session) in take(&value, &kept, started, &secrets) {
+      if sink.send(message(method, params, session.as_deref())).await.is_err() {
         return;
       }
+    }
+    if let (Some(id), Some((_, waiting))) = (value["id"].as_u64(), settling.as_mut())
+      && waiting.remove(&id)
+      && waiting.is_empty()
+    {
+      if let Some((settled, _)) = settling.take() {
+        let _ = settled.send(());
+      }
+      return;
     }
   }
 }
 
-/// Takes one event into `kept`; answers the calls a newly attached page
-/// needs for its events to flow.
-fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) -> Vec<(&'static str, String)> {
+/// A call to make in answer to a message: its method, its parameters and
+/// the `DevTools` session it goes to, if not the browser's.
+type Call = (&'static str, Value, Option<String>);
+
+/// The page whose `DevTools` session sent `value`.
+fn page_of(kept: &Kept, value: &Value) -> Option<u32> {
+  value["sessionId"]
+    .as_str()
+    .and_then(|session| kept.sessions.get(session))
+    .and_then(|target| kept.targets.get(target).copied())
+}
+
+/// Takes the answer to one of the recorder's own calls.
+fn answered(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) -> Vec<Call> {
+  // The answer to `Target.getTargets`: pages already open, attached now.
+  if let Some(infos) = value["result"]["targetInfos"].as_array() {
+    return infos
+      .iter()
+      .filter(|info| info["type"] == "page")
+      .filter_map(|info| info["targetId"].as_str())
+      .map(|target| {
+        (
+          "Target.attachToTarget",
+          json!({ "targetId": target, "flatten": true }),
+          None,
+        )
+      })
+      .collect();
+  }
+  // A page's answer to `Page.getFrameTree`: where it is now. A page that
+  // navigated while its events were being turned on sent no
+  // `Page.frameNavigated` for it.
+  if let Some(frame) = value["result"]["frameTree"].get("frame") {
+    let mut kept = kept.lock();
+    if let Some(page) = page_of(&kept, value) {
+      let url = secrets.redact(frame["url"].as_str().unwrap_or_default());
+      navigated(&mut kept, page, url, ms_since(started));
+    }
+  }
+  Vec::new()
+}
+
+/// Takes one message into `kept`; answers the calls it leads to: attaching
+/// the pages already open, and turning a newly attached page's events on.
+fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) -> Vec<Call> {
+  if value.get("method").is_none() {
+    return answered(value, kept, started, secrets);
+  }
   let params = &value["params"];
   let at_ms = ms_since(started);
   let mut kept = kept.lock();
@@ -370,12 +458,6 @@ fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) 
     network(&mut kept, method, params, at_ms, secrets);
     return Vec::new();
   }
-  let page_of = |kept: &Kept| {
-    value["sessionId"]
-      .as_str()
-      .and_then(|session| kept.sessions.get(session))
-      .and_then(|target| kept.targets.get(target).copied())
-  };
   match value["method"].as_str() {
     Some("Target.attachedToTarget") if params["targetInfo"]["type"] == "page" => {
       let (Some(session), Some(target)) = (params["sessionId"].as_str(), params["targetInfo"]["targetId"].as_str())
@@ -397,9 +479,9 @@ fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) 
           });
         }
       }
-      return ["Page.enable", "Network.enable", "Runtime.enable"]
+      return ["Page.enable", "Network.enable", "Runtime.enable", "Page.getFrameTree"]
         .into_iter()
-        .map(|method| (method, session.to_owned()))
+        .map(|method| (method, json!({}), Some(session.to_owned())))
         .collect();
     },
     Some("Target.targetDestroyed") => {
@@ -415,6 +497,11 @@ fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) 
           url: String::new(),
           title: None,
         });
+      }
+    },
+    Some("Target.detachedFromTarget") => {
+      if let Some(session) = params["sessionId"].as_str() {
+        kept.sessions.remove(session);
       }
     },
     Some("Target.targetInfoChanged") => {
@@ -435,7 +522,7 @@ fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) 
       }
     },
     Some("Page.frameNavigated") if params["frame"]["parentId"].is_null() => {
-      if let Some(page) = page_of(&kept) {
+      if let Some(page) = page_of(&kept, value) {
         let url = secrets.redact(params["frame"]["url"].as_str().unwrap_or_default());
         navigated(&mut kept, page, url, at_ms);
       }
@@ -658,7 +745,7 @@ mod tests {
       started,
       &secrets,
     );
-    assert_eq!(enable.len(), 3, "the page's events are turned on");
+    assert_eq!(enable.len(), 4, "the page's events are turned on and read");
     take(
       &event(
         "Page.frameNavigated",
@@ -745,5 +832,96 @@ mod tests {
         .response_headers
         .contains(&("Set-Cookie".to_owned(), "<secret>credentials</secret>".to_owned()))
     );
+  }
+
+  #[test]
+  fn open_pages_are_attached() {
+    let kept = kept();
+    let calls = take(
+      &json!({ "id": 3, "result": { "targetInfos": [
+        { "type": "page", "targetId": "t1" },
+        { "type": "service_worker", "targetId": "w1" },
+      ] } }),
+      &kept,
+      Instant::now(),
+      &Secrets::default(),
+    );
+    assert_eq!(
+      calls,
+      [(
+        "Target.attachToTarget",
+        json!({ "targetId": "t1", "flatten": true }),
+        None
+      )]
+    );
+  }
+
+  /// A page created blank and sent to a site at once can commit the site
+  /// before its `Page.enable` takes effect, and then sends no
+  /// `Page.frameNavigated` for it at all. Its frame tree, read after,
+  /// says where it went.
+  #[test]
+  fn a_navigation_made_while_the_events_turned_on_is_kept() {
+    let kept = kept();
+    let started = Instant::now();
+    let secrets = Secrets::default();
+    let calls = take(
+      &event(
+        "Target.attachedToTarget",
+        None,
+        &json!({ "sessionId": "s1", "targetInfo": { "type": "page", "targetId": "t1", "url": "" } }),
+      ),
+      &kept,
+      started,
+      &secrets,
+    );
+    let methods: Vec<&str> = calls.iter().map(|(method, _, _)| *method).collect();
+    assert_eq!(
+      methods,
+      ["Page.enable", "Network.enable", "Runtime.enable", "Page.getFrameTree"],
+      "where the page is is read once its events are on"
+    );
+    assert!(calls.iter().all(|(_, _, session)| session.as_deref() == Some("s1")));
+    for _ in 0..2 {
+      take(
+        &json!({ "id": 7, "sessionId": "s1",
+                 "result": { "frameTree": { "frame": { "id": "t1", "url": "http://127.0.0.1:4000/" } } } }),
+        &kept,
+        started,
+        &secrets,
+      );
+    }
+    take(
+      &event(
+        "Page.frameNavigated",
+        Some("s1"),
+        &json!({ "frame": { "url": "http://127.0.0.1:4000/" } }),
+      ),
+      &kept,
+      started,
+      &secrets,
+    );
+    {
+      let kept = kept.lock();
+      let pages: Vec<(PageEventKind, &str)> = kept
+        .pages
+        .iter()
+        .map(|event| (event.kind, event.url.as_str()))
+        .collect();
+      assert_eq!(
+        pages,
+        [
+          (PageEventKind::Opened, ""),
+          (PageEventKind::Navigated, "http://127.0.0.1:4000/")
+        ]
+      );
+    }
+    take(
+      &event("Target.detachedFromTarget", None, &json!({ "sessionId": "s1" })),
+      &kept,
+      started,
+      &secrets,
+    );
+    assert!(kept.lock().sessions.is_empty(), "a closed page is not read at the end");
   }
 }

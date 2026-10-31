@@ -65,18 +65,34 @@ impl Cdp {
   }
 }
 
+/// What the watcher is asked to do on the page it watches.
+enum Request {
+  Dispatch(RecorderCommand, oneshot::Sender<anyhow::Result<()>>),
+  /// A frame for the replay when the screencast has sent none of the page.
+  LastFrame(oneshot::Sender<()>),
+}
+
 /// Where the person's input goes: the watcher, which knows the page.
-pub(crate) struct Input(mpsc::Sender<(RecorderCommand, oneshot::Sender<anyhow::Result<()>>)>);
+pub(crate) struct Input(mpsc::Sender<Request>);
 
 impl Input {
   pub(crate) async fn dispatch(&self, command: RecorderCommand) -> anyhow::Result<()> {
     let (done, answer) = oneshot::channel();
     self
       .0
-      .send((command, done))
+      .send(Request::Dispatch(command, done))
       .await
       .map_err(|_| anyhow::anyhow!("the browser is gone"))?;
     answer.await.map_err(|_| anyhow::anyhow!("the browser is gone"))?
+  }
+
+  /// Gives the replay a frame of the watched page when the screencast sent
+  /// it none: a session can end before the page's first frame arrives.
+  pub(crate) async fn last_frame(&self) {
+    let (done, answer) = oneshot::channel();
+    if self.0.send(Request::LastFrame(done)).await.is_ok() {
+      let _ = answer.await;
+    }
   }
 }
 
@@ -141,6 +157,7 @@ pub(crate) async fn watch(
   done: oneshot::Sender<anyhow::Result<()>>,
 ) -> anyhow::Result<Input> {
   let Watching { url, viewport, tap } = watching;
+  let replay = tap.clone();
   let http = endpoint.replacen("ws://", "http://", 1);
   let socket = ferricheck_core::recording::websocket(local.get(http)).await?;
   let (mut sink, mut stream) = socket.split();
@@ -194,7 +211,7 @@ pub(crate) async fn watch(
   if let Some(last) = pages.last().cloned() {
     follow(&cdp, &watched, &last).await;
   }
-  let (input, mut commands) = mpsc::channel::<(RecorderCommand, oneshot::Sender<anyhow::Result<()>>)>(64);
+  let (input, mut commands) = mpsc::channel::<Request>(64);
   tokio::spawn(async move {
     let mut reader = reader;
     let ended = loop {
@@ -204,13 +221,21 @@ pub(crate) async fn watch(
           None => break anyhow::anyhow!("the browser closed"),
         },
         command = commands.recv() => match command {
-          Some((command, answer)) => {
+          Some(Request::Dispatch(command, answer)) => {
             let session = watched.lock().session.clone();
             let result = match session {
               Some(session) => dispatch(&cdp, &session, &command).await,
               None => Err(anyhow::anyhow!("there is no page to drive yet")),
             };
             let _ = answer.send(result);
+          },
+          Some(Request::LastFrame(answer)) => {
+            if let Some(tap) = &replay
+              && cdp.frames.borrow().is_none()
+            {
+              capture(&cdp, &watched, tap).await;
+            }
+            let _ = answer.send(());
           },
           // The session is over; nothing listens for the browser now.
           None => return,
@@ -314,6 +339,42 @@ fn frame(
     tap(viewport, &jpeg);
   }
   frames.send_replace(Some(encode_tagged_frame(viewport, &jpeg)));
+}
+
+/// Screenshots the watched page into the replay and the live view, as its
+/// next screencast frame would have been.
+async fn capture(cdp: &Cdp, watched: &Mutex<Watched>, tap: &super::evidence::FrameTap) {
+  let (session, viewport) = {
+    let watched = watched.lock();
+    (watched.session.clone(), watched.viewport)
+  };
+  let Some(session) = session else {
+    return;
+  };
+  let shot = cdp
+    .call(
+      "Page.captureScreenshot",
+      json!({ "format": "jpeg", "quality": SCREENCAST_QUALITY }),
+      Some(&session),
+    )
+    .await;
+  let jpeg = match shot {
+    Ok(shot) => shot["data"]
+      .as_str()
+      .and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok()),
+    Err(error) => {
+      tracing::debug!(error = %format!("{error:#}"), "could not capture the watched page");
+      None
+    },
+  };
+  let viewport = match viewport {
+    Some(viewport) => Some(viewport),
+    None => layout_viewport(cdp, &session).await,
+  };
+  if let (Some(jpeg), Some(viewport)) = (jpeg, viewport) {
+    tap(viewport, &jpeg);
+    cdp.frames.send_replace(Some(encode_tagged_frame(viewport, &jpeg)));
+  }
 }
 
 /// Moves the screencast to `target`.
