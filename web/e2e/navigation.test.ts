@@ -1,5 +1,6 @@
 import type { Browser, Page } from "@ferridriver/test";
 import {
+  FOOT,
   ORG_SETTINGS,
   PROJECT_SETTINGS,
   SETTINGS,
@@ -7,6 +8,8 @@ import {
   entryLabel,
   entryPath,
   settingsPath,
+  tabPath,
+  tabsAt,
 } from "../src/lib/navigation";
 import type { SectionKey } from "../src/lib/navigation";
 import { mailUrl } from "./stack";
@@ -57,10 +60,13 @@ const sidebarEntries = (page: Page) =>
     .locator("[data-sidebar=content] a")
     .evaluateAll((links: Element[]) => links.map((link) => link.textContent?.trim() ?? ""));
 
-const expectedEntries = (inProject: boolean) => [
-  ...SIDEBAR.map((entry) => entryLabel(entry, inProject)),
-  SETTINGS.label,
-];
+const expectedEntries = (inProject: boolean) => [...SIDEBAR, ...FOOT].map((entry) => entryLabel(entry, inProject));
+
+/** Every entry of the sidebar, the sections then the foot. */
+const ENTRIES = [...SIDEBAR, ...FOOT.filter((entry) => entry !== SETTINGS)];
+
+/** The sections whose page is routed tabs. */
+const TABBED = SIDEBAR.filter((entry) => entry.tabs);
 
 /** What each section holds inside the first project, to open below its list. */
 type Fixtures = { org: string; payments: string; details: Partial<Record<SectionKey, string[]>> };
@@ -116,7 +122,7 @@ test("every sidebar entry lands on its page at both levels, and alone carries th
   for (const level of LEVELS) {
     const inProject = level.project !== null;
     await open(page, settingsPath({ path: "" }, org, level.project));
-    for (const entry of SIDEBAR) {
+    for (const entry of ENTRIES) {
       const label = entryLabel(entry, inProject);
       await sidebarOf(page).getByRole("link", { name: label, exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`${entryPath(entry, org, level.project)}(\\?|$)`));
@@ -203,7 +209,7 @@ test("the project switcher searches, creates, and keeps the section", async ({ p
   await page.keyboard.press("Escape");
 
   // Selecting a project keeps the section the page is in.
-  for (const entry of SIDEBAR) {
+  for (const entry of ENTRIES) {
     await open(page, entryPath(entry, org, FIRST_PROJECT.slug));
     await switchProject(page, FIRST_PROJECT.name, "Payments");
     await expect(page).toHaveURL(new RegExp(`${entryPath(entry, org, payments)}(\\?|$)`));
@@ -219,10 +225,10 @@ test("the project switcher searches, creates, and keeps the section", async ({ p
   await expect(page).toHaveURL(new RegExp(`/${org}/${payments}/checks(\\?|$)`));
 
   // From settings it lands on the same settings page.
-  await open(page, `/${org}/web/settings/variables`);
+  await open(page, `/${org}/web/settings/audit`);
   await switchProject(page, FIRST_PROJECT.name, "Payments");
-  await expect(page).toHaveURL(new RegExp(`/${org}/${payments}/settings/variables$`));
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Variables and secrets");
+  await expect(page).toHaveURL(new RegExp(`/${org}/${payments}/settings/audit$`));
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Audit log");
 
   // All projects goes to the organization level of the same section.
   await open(page, `/${org}/web/runs`);
@@ -330,7 +336,8 @@ test("each breadcrumb segment leads to the page it names, and the window title i
     details.tunnels![1]!,
     details.locations![1]!,
     details["status-pages"]![0]!,
-    `/${org}/web/settings/variables`,
+    `/${org}/web/variables/secrets`,
+    `/${org}/alerts/escalation`,
     `/${org}/settings/members`,
   ];
   const trail = page.getByRole("navigation", { name: "Breadcrumb" });
@@ -377,6 +384,140 @@ test("a page that is not found shows only the segments that resolved", async ({ 
     await expect(sidebarOf(page).locator('[aria-current="page"]')).toHaveCount(path.includes("/checks/") ? 1 : 0);
   }
 });
+
+test("every tab of a section lands on its page at both levels, the section current", async ({ page }) => {
+  test.setTimeout(180_000);
+  const org = await signUp(page, "Tabs");
+  for (const level of LEVELS) {
+    const inProject = level.project !== null;
+    for (const entry of TABBED) {
+      const label = entryLabel(entry, inProject);
+      await open(page, entryPath(entry, org, level.project));
+      const bar = page.getByRole("navigation", { name: entry.label, exact: true });
+      const tabs = tabsAt(entry, inProject);
+      expect(await bar.getByRole("link").allInnerTexts(), `${level.name} ${label}`).toEqual(
+        tabs.map((tab) => tab.label),
+      );
+      for (const tab of tabs) {
+        await bar.getByRole("link", { name: tab.label, exact: true }).click();
+        await expect(page).toHaveURL(new RegExp(`${tabPath(entry, tab, org, level.project)}(\\?|$)`));
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText(label);
+        await expect(bar.locator('[aria-current="page"]')).toHaveText(tab.label);
+        await onlyActive(page, label);
+        // A tab names itself first in the window title; the default tab is the section's own page.
+        await expect
+          .poll(() => page.title())
+          .toMatch(new RegExp(`^${escaped(tab.path ? `${tab.label} · ${label}` : label)} · `));
+      }
+      // A tab the section does not have here is not found, under the section's header.
+      await open(page, `${entryPath(entry, org, level.project)}/nope`);
+      await expect(page.getByText("Nothing here")).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(label);
+    }
+  }
+});
+
+test("switching project keeps the section and its tab", async ({ page }) => {
+  test.setTimeout(180_000);
+  const org = await signUp(page, "Tab switch");
+  const payments = await post<{ slug: string }>(page, `/api/v1/orgs/${org}/projects`, { name: "Payments" });
+  for (const entry of TABBED) {
+    for (const tab of tabsAt(entry, true)) {
+      await open(page, tabPath(entry, tab, org, FIRST_PROJECT.slug));
+      await switchProject(page, FIRST_PROJECT.name, "Payments");
+      await expect(page).toHaveURL(new RegExp(`${tabPath(entry, tab, org, payments.slug)}(\\?|$)`));
+      await switchProject(page, "Payments", "All projects");
+      await expect(page).toHaveURL(new RegExp(`${tabPath(entry, tab, org, null)}(\\?|$)`));
+      await expect(
+        page.getByRole("navigation", { name: entry.label, exact: true }).locator('[aria-current="page"]'),
+      ).toHaveText(tab.label);
+    }
+    // A tab only the organization has lands on the section in a project.
+    for (const tab of tabsAt(entry, false).filter((tab) => !tabsAt(entry, true).includes(tab))) {
+      await open(page, tabPath(entry, tab, org, null));
+      await switchProject(page, "All projects", FIRST_PROJECT.name);
+      await expect(page).toHaveURL(new RegExp(`${entryPath(entry, org, FIRST_PROJECT.slug)}(\\?|$)`));
+    }
+  }
+});
+
+for (const level of LEVELS) {
+  test(`Find reaches every section and each of its tabs at ${level.name} level`, async ({ page }) => {
+    test.setTimeout(300_000);
+    const org = await signUp(page, "Lookup");
+    const inProject = level.project !== null;
+    for (const entry of ENTRIES) {
+      const label = entryLabel(entry, inProject);
+      const targets = [
+        { name: label, path: entryPath(entry, org, level.project) },
+        ...tabsAt(entry, inProject)
+          .filter((tab) => tab.path)
+          .map((tab) => ({ name: `${label} / ${tab.label}`, path: tabPath(entry, tab, org, level.project) })),
+      ];
+      for (const target of targets) {
+        await open(page, settingsPath({ path: "" }, org, level.project));
+        await sidebarOf(page).getByRole("button", { name: /^Find/ }).click();
+        const find = page.getByRole("dialog");
+        await find.getByPlaceholder("Find a check, project, location or page…").fill(target.name.replace(" / ", " "));
+        await find.getByRole("option", { name: target.name, exact: true }).click();
+        await expect(page).toHaveURL(new RegExp(`${target.path}(\\?|$)`));
+        await onlyActive(page, label);
+      }
+    }
+  });
+}
+
+/**
+ * Every page `navigation.ts` declares at the level, in the order the
+ * sidebar, the section tabs and the settings menus list them.
+ */
+function declaredPaths(org: string, project: string | null) {
+  const inProject = project !== null;
+  return [
+    ...ENTRIES.flatMap((entry) => [
+      entryPath(entry, org, project),
+      ...tabsAt(entry, inProject)
+        .filter((tab) => tab.path)
+        .map((tab) => tabPath(entry, tab, org, project)),
+    ]),
+    ...(inProject ? PROJECT_SETTINGS : ORG_SETTINGS).flatMap((group) =>
+      group.items.map((item) => settingsPath(item, org, project)),
+    ),
+  ];
+}
+
+for (const width of [1280, 2560]) {
+  for (const level of LEVELS) {
+    test(`at ${width}px every declared ${level.name} page fills the box from 32px after the sidebar to 32px before the edge`, async ({
+      page,
+    }) => {
+      test.setTimeout(300_000);
+      await page.setViewportSize({ width, height: 900 });
+      const org = await signUp(page, "Widths");
+      let x: number | undefined;
+      for (const path of declaredPaths(org, level.project)) {
+        await open(page, path);
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+        const box = (await page.evaluate(() => {
+          // Where the sidebar ends: the content column starts there, after its 1px line.
+          const main = document.getElementById("main")!.getBoundingClientRect();
+          const pages = [...document.querySelectorAll("[data-page]")];
+          const rect = pages[0]!.getBoundingClientRect();
+          const style = getComputedStyle(pages[0]!);
+          return {
+            pages: pages.length,
+            x: Math.round(rect.left + parseFloat(style.paddingLeft)),
+            start: Math.round(rect.left + parseFloat(style.paddingLeft) - main.left),
+            end: Math.round(window.innerWidth - (rect.right - parseFloat(style.paddingRight))),
+            overflow: document.documentElement.scrollWidth - window.innerWidth,
+          };
+        })) as { pages: number; x: number; start: number; end: number; overflow: number };
+        x ??= box.x;
+        expect(box, path).toEqual({ pages: 1, x, start: 32, end: 32, overflow: 0 });
+      }
+    });
+  }
+}
 
 test("at 1280x720 the sidebar fits without scrolling at both levels", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -439,4 +580,34 @@ test("Create in a project makes things there: a maintenance window opens the pro
   await page.getByRole("banner").getByRole("button", { name: "Create" }).click();
   await page.getByRole("menuitem", { name: "New session…" }).click();
   await expect(page.getByRole("dialog").getByRole("heading", { name: "New session" })).toBeVisible();
+});
+
+test("Create at organization level asks which project for what belongs to one, and opens the rest in place", async ({
+  page,
+}) => {
+  const org = await signUp(page, "Create sections");
+  const payments = await post<{ slug: string }>(page, `/api/v1/orgs/${org}/projects`, { name: "Payments" });
+  const create = () => page.getByRole("banner").getByRole("button", { name: "Create" }).click();
+
+  await open(page, `/${org}/checks`);
+  await create();
+  await page.getByRole("menuitem", { name: "New channel…" }).click();
+  await expect(page).toHaveURL(new RegExp(`/${org}/alerts/channels\\?create=true$`));
+  await expect(page.getByRole("dialog", { name: "Add an alert channel" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(new RegExp(`/${org}/alerts/channels$`));
+
+  await create();
+  await page.getByRole("menuitem", { name: "New environment…" }).click();
+  await page.getByRole("menuitem", { name: "Payments" }).click();
+  await expect(page).toHaveURL(new RegExp(`/${org}/${payments.slug}/variables/environments\\?create=true$`));
+  await expect(page.getByRole("dialog", { name: "Add an environment" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Inside a project, a variable is that project's.
+  await open(page, `/${org}/web/checks`);
+  await create();
+  await page.getByRole("menuitem", { name: "New variable…" }).click();
+  await expect(page).toHaveURL(new RegExp(`/${org}/web/variables\\?create=true$`));
+  await expect(page.getByRole("dialog", { name: "Add a variable" })).toBeVisible();
 });
