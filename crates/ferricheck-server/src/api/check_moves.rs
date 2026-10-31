@@ -275,7 +275,7 @@ async fn refusal(
 ) -> ApiResult<()> {
   if let Some(key) = &plan.check.deploy_key {
     plan.refused = Some(format!(
-      "deploy manages it as {key}; declare it in {target_name}'s ferricheck.toml and remove it from this project's"
+      "deploy manages it as {key}; declare it in the ferricheck.toml of {target_name} and remove it from this project's"
     ));
     return Ok(());
   }
@@ -290,14 +290,16 @@ async fn refusal(
     .await?;
     if !found {
       plan.refused = Some(format!(
-        "it uses the browser file {name}, which {target_name} lacks; add it under {target_name}'s Browser files"
+        "it uses the browser file {name}, which {target_name} lacks; add it under Browser files in the settings of {target_name}"
       ));
       return Ok(());
     }
   }
   if plan.check.tunnel_id.is_some() {
     let Some((id, name)) = tunnel else {
-      plan.refused = Some(format!("it goes through a tunnel; pick one of {target_name}'s for it"));
+      plan.refused = Some(format!(
+        "it goes through a tunnel; pick a tunnel of {target_name} for it"
+      ));
       return Ok(());
     };
     if let Err(error) = tunnel_in(state, target, *id, plan.check.config.kind()).await {
@@ -377,7 +379,7 @@ async fn notes(state: &AppState, access: &ProjectAccess, target: Uuid, target_na
   let mut notes = Vec::new();
   if routes.ours > 0 || routes.theirs > 0 {
     notes.push(format!(
-      "Alert routes for this project stop applying to them, and {target_name}'s start."
+      "Alert routes for this project stop applying to them, and those for {target_name} start."
     ));
   }
   Ok(notes)
