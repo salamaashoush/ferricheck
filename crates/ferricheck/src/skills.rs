@@ -129,11 +129,15 @@ const WORKFLOWS: &str = "\
 ### Run a test suite from CI
 
 1. `ferricheck run --project <slug>` in the suite's directory lists it with ferridriver, ships its files, runs
-   it across a pool's workers and prints results as they arrive; `--bdd` runs Cucumber features. It exits 0
+   it across a location's workers and prints results as they arrive; `--bdd` runs Cucumber features. It exits 0
    passed, 1 failed, 3 not judged, and `--reporter junit=results.xml` writes a report for the CI's test tab.
-2. Through MCP, `list_suite_runs` finds a run, `wait_for_suite_run` returns its verdict, `list_failing_tests`
-   says what failed with each attempt's error, and `start_suite_run` with `rerun_of` and `only_failed` runs just
-   those again.
+   The run joins the suite its directory names; a re-attempt of the CI build reruns only what failed
+   (`--rerun-all` runs everything), and `--github-status` and `--pr-comment` post the verdict with the job's
+   `GITHUB_TOKEN`.
+2. Through MCP, `list_suites` shows each suite's health and `list_suite_tests` its flaky tests; `mute_test`
+   mutes one with a reason, after the user agrees. `list_suite_runs` finds a run, `wait_for_suite_run` returns
+   its verdict, `list_failing_tests` says what failed with each attempt's error, and `start_suite_run` with
+   `rerun_of` and `only_failed` runs just those again.
 
 ### Drive a browser on a runner
 

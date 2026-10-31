@@ -14,6 +14,7 @@ use ferricheck_server::config::{Role, ServerConfig, Signup};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use tokio::io::AsyncBufReadExt as _;
 use tokio_util::sync::CancellationToken;
 
 const ORIGIN: &str = "http://localhost:3000";
@@ -185,8 +186,9 @@ struct Ran {
 }
 
 impl Cli {
-  async fn run(&self, dir: &Path, args: &[&str]) -> Ran {
-    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ferricheck"))
+  fn command(&self, dir: &Path, args: &[&str], ci: &[(&str, String)]) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_ferricheck"));
+    command
       .arg("run")
       .args(args)
       .current_dir(dir)
@@ -198,6 +200,21 @@ impl Cli {
       .env_remove("GITHUB_ACTIONS")
       .env_remove("GITLAB_CI")
       .env_remove("BUILDKITE")
+      .env_remove("GITHUB_TOKEN");
+    for (name, value) in ci {
+      command.env(name, value);
+    }
+    command
+  }
+
+  async fn run(&self, dir: &Path, args: &[&str]) -> Ran {
+    self.run_in_ci(dir, args, &[]).await
+  }
+
+  /// As a CI job whose environment holds `ci`.
+  async fn run_in_ci(&self, dir: &Path, args: &[&str], ci: &[(&str, String)]) -> Ran {
+    let output = self
+      .command(dir, args, ci)
       .output()
       .await
       .expect("running ferricheck run");
@@ -453,6 +470,113 @@ async fn suites_run_on_the_grid_through_the_cli(_: PgPoolOptions, connect: PgCon
       ran.stderr
     );
 
+    // From a pull request on GitHub Actions: the commit status and the
+    // comment go to a stand-in for GitHub's API with the job's token, and
+    // a re-attempt of the build reruns only the test that failed.
+    let (github, told) = github_stub().await;
+    let event = scratch.join("event.json");
+    std::fs::write(
+      &event,
+      json!({ "pull_request": { "number": 812, "title": "Fix coupon rounding", "head": { "sha": "4f2c1aa9" } },
+              "repository": { "default_branch": "main" } })
+      .to_string(),
+    )
+    .unwrap();
+    let in_ci = |attempt: u32| {
+      vec![
+        ("GITHUB_ACTIONS", "true".to_owned()),
+        ("GITHUB_REPOSITORY", "acme/web".to_owned()),
+        ("GITHUB_RUN_ID", "9001".to_owned()),
+        ("GITHUB_JOB", "e2e".to_owned()),
+        ("GITHUB_RUN_ATTEMPT", attempt.to_string()),
+        ("GITHUB_SHA", "merge-commit".to_owned()),
+        ("GITHUB_HEAD_REF", "fix/coupon".to_owned()),
+        ("GITHUB_EVENT_NAME", "pull_request".to_owned()),
+        ("GITHUB_EVENT_PATH", event.display().to_string()),
+        ("GITHUB_API_URL", format!("http://{github}")),
+        ("GITHUB_TOKEN", "ghs_stand-in".to_owned()),
+      ]
+    };
+    let args = ["--location", "office", "--env", "GREETING", "--timeout", "120", "--github-status", "--pr-comment"];
+    let ran = cli.run_in_ci(&specs, &args, &in_ci(1)).await;
+    assert_eq!(ran.code, 1, "stdout:\n{}\nstderr:\n{}", ran.stdout, ran.stderr);
+    assert!(ran.stdout.contains("github: commit status failure on 4f2c1aa"), "{}", ran.stdout);
+    assert!(ran.stdout.contains("github: commented on pull request #812"), "{}", ran.stdout);
+    let attempt_one = run_id(&ran);
+    let run = get(api(&format!("/orgs/{org}/projects/web/suite-runs/{attempt_one}"))).await;
+    assert_eq!(run["ci"]["commit"], "4f2c1aa9", "the pull request's head, not the merge commit");
+    assert_eq!(run["ci"]["pullRequest"], 812);
+    assert_eq!(run["ci"]["message"], "Fix coupon rounding");
+    assert_eq!(run["ci"]["trigger"], "pull_request");
+    {
+      let told = told.lock().unwrap();
+      let statuses: Vec<&Value> = told
+        .iter()
+        .filter(|(path, _)| path.as_str() == "POST /repos/acme/web/statuses/4f2c1aa9")
+        .map(|(_, body)| body)
+        .collect();
+      assert_eq!(statuses.len(), 2, "{told:?}");
+      assert_eq!(statuses[0]["state"], "pending");
+      assert_eq!(statuses[1]["state"], "failure");
+      assert!(statuses[1]["context"].as_str().unwrap().starts_with("ferricheck/"), "{told:?}");
+      let comment = told
+        .iter()
+        .find(|(path, _)| path.as_str() == "POST /repos/acme/web/issues/812/comments")
+        .map(|(_, body)| body["body"].as_str().unwrap().to_owned())
+        .unwrap();
+      assert!(comment.contains("- Failed: tests/broken.spec.ts › is broken (new)"), "{comment}");
+    }
+    let ran = cli.run_in_ci(&specs, &args, &in_ci(2)).await;
+    assert_eq!(ran.code, 1, "stdout:\n{}\nstderr:\n{}", ran.stdout, ran.stderr);
+    assert!(
+      ran.stdout.contains("attempt 2 reruns the 1 test that had no final pass before"),
+      "{}",
+      ran.stdout
+    );
+    assert!(ran.stderr.contains("failed: 1 test: 0 passed, 0 flaky, 1 failed"), "{}", ran.stderr);
+    assert!(
+      told
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(path, _)| path.as_str() == "PATCH /repos/acme/web/issues/comments/1"),
+      "the comment is edited, not added again"
+    );
+    let ran = cli.run_in_ci(&specs, &[&args[..], &["--rerun-all"]].concat(), &in_ci(3)).await;
+    assert!(ran.stderr.contains("failed: 6 tests"), "--rerun-all runs everything: {}", ran.stderr);
+
+    // CI cancelling the job sends SIGTERM, which cancels the run as by CI.
+    let slow = scratch.join("slow");
+    write(&slow, "ferridriver.toml", "[test]\ntestDir = \"tests\"\n");
+    write(
+      &slow,
+      "tests/slow.spec.ts",
+      "import { test } from '@ferridriver/test';\ntest('waits', async () => { await new Promise((r) => setTimeout(r, 60000)); });\n",
+    );
+    let mut child = cli
+      .command(&slow, &["--location", "office", "--timeout", "120"], &[])
+      .stdout(std::process::Stdio::piped())
+      .stderr(std::process::Stdio::piped())
+      .spawn()
+      .unwrap();
+    let mut lines = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let started = loop {
+      let line = lines.next_line().await.unwrap().expect("ferricheck run ended before starting its run");
+      if let Some(rest) = line.strip_prefix("suite run ") {
+        break rest.split(' ').next().unwrap().to_owned();
+      }
+    };
+    let status = std::process::Command::new("kill")
+      .args(["-TERM", &child.id().unwrap().to_string()])
+      .status()
+      .unwrap();
+    assert!(status.success());
+    let exit = child.wait().await.unwrap();
+    assert_eq!(exit.code(), Some(3), "not judged once cancelled");
+    let run = get(api(&format!("/orgs/{org}/projects/web/suite-runs/{started}"))).await;
+    assert_eq!(run["status"], "cancelled", "{run}");
+    assert_eq!(run["stoppedBy"]["kind"], "ci", "{run}");
+
     // Features, found without --bdd since the directory has no specs.
     let features = scratch.join("features");
     feature_suite(&features);
@@ -535,6 +659,58 @@ test('triples again', async () => {
     std::fs::remove_dir_all(&scratch).ok();
   })
   .await;
+}
+
+/// A stand-in for GitHub's REST API: it records each request and answers
+/// as GitHub does, with rate-limit headers, holding one comment once it
+/// is posted.
+async fn github_stub() -> (SocketAddr, std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>) {
+  use axum::extract::{Path as Segments, State};
+  use axum::routing::{get, patch, post};
+  type Told = std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+  let told: Told = std::sync::Arc::default();
+  let limited = |body: Value| {
+    (
+      [("x-ratelimit-remaining", "999"), ("x-ratelimit-reset", "4102444800")],
+      axum::Json(body),
+    )
+  };
+  let router = axum::Router::new()
+    .route(
+      "/repos/acme/web/statuses/{sha}",
+      post(move |State(told): State<Told>, Segments(sha): Segments<String>, axum::Json(body): axum::Json<Value>| async move {
+        told.lock().unwrap().push((format!("POST /repos/acme/web/statuses/{sha}"), body));
+        limited(json!({ "id": 1 }))
+      }),
+    )
+    .route(
+      "/repos/acme/web/issues/{number}/comments",
+      get(move |State(told): State<Told>, Segments(number): Segments<String>| async move {
+        let told = told.lock().unwrap();
+        let posted: Vec<Value> = told
+          .iter()
+          .filter(|(path, _)| path == &format!("POST /repos/acme/web/issues/{number}/comments"))
+          .map(|(_, body)| json!({ "id": 1, "body": body["body"] }))
+          .collect();
+        limited(Value::Array(posted))
+      })
+      .post(move |State(told): State<Told>, Segments(number): Segments<String>, axum::Json(body): axum::Json<Value>| async move {
+        told.lock().unwrap().push((format!("POST /repos/acme/web/issues/{number}/comments"), body));
+        limited(json!({ "id": 1 }))
+      }),
+    )
+    .route(
+      "/repos/acme/web/issues/comments/{id}",
+      patch(move |State(told): State<Told>, Segments(id): Segments<String>, axum::Json(body): axum::Json<Value>| async move {
+        told.lock().unwrap().push((format!("PATCH /repos/acme/web/issues/comments/{id}"), body));
+        limited(json!({ "id": 1 }))
+      }),
+    )
+    .with_state(told.clone());
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = listener.local_addr().unwrap();
+  tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+  (address, told)
 }
 
 /// A request to the control plane as the person who signed up.
@@ -1087,12 +1263,16 @@ async fn screenshots_left_to_review_gate_the_run(_: PgPoolOptions, connect: PgCo
     let ran = cli.run(&suite, &args).await;
     assert_eq!(ran.code, 1, "stdout:\n{}\nstderr:\n{}", ran.stdout, ran.stderr);
     let id = run_id(&ran);
-    let review = format!("{ORIGIN}/{org}/web/suites/{id}/visual");
+    let review = format!("{ORIGIN}/{org}/web/suites/");
+    let line = ran
+      .stdout
+      .lines()
+      .find(|line| line.starts_with("screenshots:"))
+      .unwrap_or_default();
     assert!(
-      ran
-        .stdout
-        .contains(&format!("screenshots: 1 compared, 1 new; 1 to review at {review}")),
-      "{}",
+      line.starts_with(&format!("screenshots: 1 compared, 1 new; 1 to review at {review}"))
+        && line.ends_with(&format!("/runs/{id}/visual")),
+      "the link is the run's review under its suite:\n{}",
       ran.stdout
     );
     assert!(ran.stderr.contains("1 screenshot needs review"), "{}", ran.stderr);

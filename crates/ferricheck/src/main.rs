@@ -5,6 +5,7 @@ mod ci;
 mod deploy;
 mod ephemeral;
 mod files;
+mod github;
 mod locations;
 mod oidc;
 mod output;
