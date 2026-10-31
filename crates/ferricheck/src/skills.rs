@@ -120,6 +120,19 @@ const WORKFLOWS: &str = "\
    flake.
 4. `acknowledge_incident` tells people someone is on it; `resolve_incident` closes it by hand.
 
+### Give checks a value
+
+1. `ferricheck variables list --project <slug>` (MCP `list_variables`) shows what the project's checks read:
+   plain values in clear, secrets by name and version, each with the scope it comes from and how many
+   checks read it. A check reads each name from its own values, then its environment, its project and the
+   organization.
+2. A plain value (a base URL, an account name) is `ferricheck variables set NAME VALUE --project <slug>`, or
+   MCP `set_variable`. A credential is a secret, which only a person sets: ask them to run
+   `ferricheck variables set NAME --secret --project <slug>` with the value on standard input, or to add it
+   under Variables in the web app. Never put a credential in a plain variable.
+3. Deleting one a check reads is refused, naming the checks; with a broader value of the name it needs
+   `--fallback` (MCP `fallback`). Show the user what the checks would read instead before passing it.
+
 ### Smoke-test a release from CI
 
 1. `ferricheck trigger --tag smoke --wait --timeout 300` runs every check tagged `smoke` and fails the step

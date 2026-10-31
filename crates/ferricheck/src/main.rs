@@ -18,6 +18,7 @@ mod telemetry;
 mod trial;
 mod trigger;
 mod tunnels;
+mod variables;
 mod visual;
 
 use std::process::ExitCode;
@@ -86,10 +87,13 @@ enum Command {
     #[command(flatten)]
     tunnel: ferricheck_runner::tunnel::TunnelConfig,
   },
-  /// Apply database migrations and exit.
+  /// Apply database migrations, then the data migrations that need the
+  /// encryption key, and exit.
   Migrate {
     #[arg(long, env = "DATABASE_URL")]
     database_url: String,
+    #[arg(long, env = "FERRICHECK_SECRET_KEY", hide_env_values = true)]
+    secret_key: String,
   },
   /// Sync the checks, values, alert routes and maintenance windows declared
   /// in a file to a project.
@@ -179,6 +183,13 @@ enum Command {
   ferricheck runners list --location office
   ferricheck runners drain runner-7f3a")]
   Runners(runners::RunnersArgs),
+  /// List the variables checks read, plain or secret; set or delete one,
+  /// and see what reads it.
+  #[command(after_help = "Examples:
+  ferricheck variables list --project storefront --environment production
+  printf %s \"$TOKEN\" | ferricheck variables set API_TOKEN --secret --project storefront
+  ferricheck variables usage API_TOKEN --project storefront")]
+  Variables(variables::VariablesArgs),
   /// Print the API's `OpenAPI` document.
   Openapi,
   /// Print what an agent needs to drive ferricheck: the rules, every command
@@ -279,11 +290,16 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
       ferricheck_runner::tunnel::run(tunnel, shutdown).await?;
       Ok(Value::Null)
     },
-    Command::Migrate { database_url } => {
+    Command::Migrate {
+      database_url,
+      secret_key,
+    } => {
       let pool = sqlx::PgPool::connect(&database_url)
         .await
         .context("connecting to Postgres")?;
       ferricheck_server::MIGRATOR.run(&pool).await?;
+      let crypto = ferricheck_server::crypto::Crypto::from_base64(&secret_key)?;
+      ferricheck_server::data_migrations::run(&pool, &crypto).await?;
       tracing::info!("migrations applied");
       let version = ferricheck_server::MIGRATOR.iter().map(|m| m.version).max();
       Ok(json!({ "version": version }))
@@ -301,6 +317,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Incidents(args) => alerting::incidents(args, out).await,
     Command::Locations(args) => locations::run(args, out).await,
     Command::Runners(args) => runners::run(args, out).await,
+    Command::Variables(args) => variables::run(args, out).await,
     Command::Tunnels(args) => tunnels::run(args, out).await,
     Command::Openapi => {
       let document = ferricheck_server::api::openapi();

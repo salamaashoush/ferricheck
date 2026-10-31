@@ -42,8 +42,8 @@ const CONFIG_NAMES: &[&str] = &[
 pub struct RunArgs {
   #[command(flatten)]
   project: ProjectArg,
-  /// One of the project's environments, whose secrets and variables come
-  /// before the project's.
+  /// One of the project's environments, whose variables come before the
+  /// project's.
   #[arg(long, env = "FERRICHECK_ENVIRONMENT")]
   environment: Option<String>,
   /// The suite's directory, where its ferridriver config is.
@@ -79,8 +79,8 @@ pub struct RunArgs {
   /// ferridriver workers per unit of tests, each with its own browser.
   #[arg(long, value_name = "N")]
   workers: Option<u16>,
-  /// A secret or variable the suite reads from `process.env`, by name;
-  /// repeat for more.
+  /// A variable, plain or secret, the suite reads from `process.env`, by
+  /// name; repeat for more.
   #[arg(long = "env", value_name = "NAME")]
   env: Vec<String>,
   /// How long a unit of tests should take, in seconds.
