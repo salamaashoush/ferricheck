@@ -116,7 +116,6 @@ function ReportsTab() {
         {announce}
         {rows && rows.length > 0 && create}
       </PanelToolbar>
-      <Announcements org={org} page={pageId} edit={post} />
       <FilterBar>
         <SegmentedControl
           label="State"
@@ -160,6 +159,7 @@ function ReportsTab() {
           />
         }
       />
+      <Announcements org={org} page={pageId} edit={post} />
       {post && <AnnounceDialog org={org} page={page} open={announcing} onOpenChange={setAnnouncing} />}
       {post && (
         <NewReportDialog
