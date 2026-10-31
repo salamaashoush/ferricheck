@@ -146,7 +146,10 @@ export function RouteDialog({
   return (
     <FormDialog
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        if (!next) setOwner(project?.slug ?? firstOwner);
+      }}
       title={route ? "Edit route" : "Add an alert route"}
       description="Which checks' incidents go to a channel or an escalation policy, and when."
       submitLabel={route ? "Save route" : "Add route"}
