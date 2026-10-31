@@ -1,23 +1,30 @@
 //! Metered usage, as the meter rolled it up: worker time on the pools
 //! ferricheck operates (what is billed), concurrency on the organization's
-//! own pools, sessions against the plan's limit, and results counted.
+//! own pools, sessions against the plan's limit, and results counted. Each
+//! project's share is counted from its own checks, runs, sessions and suite
+//! runs, since the meter rolls up by organization.
 
 use axum::Json;
 use axum::extract::{Query, State};
+use chrono::DateTime;
 use chrono::{Datelike, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::auth::OrgAccess;
+use crate::api::types::ProjectFacet;
+use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
 const MAX_DAYS: i64 = 400;
 
 pub fn router() -> OpenApiRouter<AppState> {
-  OpenApiRouter::new().routes(routes!(metered))
+  OpenApiRouter::new()
+    .routes(routes!(metered))
+    .routes(routes!(by_project))
+    .routes(routes!(project_usage))
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
@@ -225,6 +232,163 @@ async fn days(state: &AppState, org: Uuid, from: NaiveDate, to: NaiveDate) -> Ap
     .fetch_all(&state.db)
     .await?,
   )
+}
+
+/// What one project used over a period.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectUsage {
+  pub project_id: Uuid,
+  pub project_slug: String,
+  pub project_name: String,
+  /// Checks now, as the plan's limits count them.
+  pub checks: i64,
+  pub browser_checks: i64,
+  pub runs: i64,
+  /// Runs of checks that drive a browser: browser, performance and
+  /// accessibility.
+  pub browser_runs: i64,
+  /// What the runs took, added up.
+  pub run_seconds: i64,
+  pub sessions: i64,
+  pub suite_runs: i64,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectUsageDay {
+  pub day: NaiveDate,
+  pub api_runs: i64,
+  pub browser_runs: i64,
+}
+
+/// A project's usage over a period, beside the organization's whole, so
+/// its share reads off the two.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectUsageReport {
+  pub from: NaiveDate,
+  pub to: NaiveDate,
+  pub project: ProjectUsage,
+  /// Every project of the organization, added up, whoever may read them.
+  pub organization: UsageTotals,
+  pub days: Vec<ProjectUsageDay>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageTotals {
+  pub checks: i64,
+  pub runs: i64,
+  pub run_seconds: i64,
+  pub sessions: i64,
+}
+
+/// The usage of `projects` (every live one of the organization when
+/// `None`) from the first day to the last, included.
+async fn usage_of(
+  state: &AppState,
+  org: Uuid,
+  projects: Option<&[Uuid]>,
+  from: NaiveDate,
+  to: NaiveDate,
+) -> ApiResult<Vec<ProjectUsage>> {
+  let start = from.and_time(chrono::NaiveTime::MIN).and_utc();
+  let stop: DateTime<Utc> = (to + chrono::Days::new(1)).and_time(chrono::NaiveTime::MIN).and_utc();
+  Ok(
+    sqlx::query_as!(
+      ProjectUsage,
+      r#"SELECT p.id AS project_id, p.slug AS project_slug, p.name AS project_name,
+                (SELECT count(*) FROM checks c WHERE c.project_id = p.id) AS "checks!",
+                (SELECT count(*) FROM checks c WHERE c.project_id = p.id AND c.kind IN ('browser', 'performance'))
+                  AS "browser_checks!",
+                coalesce(r.runs, 0) AS "runs!", coalesce(r.browser_runs, 0) AS "browser_runs!",
+                coalesce(r.run_seconds, 0) AS "run_seconds!",
+                (SELECT count(*) FROM browser_sessions s
+                 WHERE s.project_id = p.id AND s.created_at >= $3 AND s.created_at < $4) AS "sessions!",
+                (SELECT count(*) FROM suite_runs s
+                 WHERE s.project_id = p.id AND s.created_at >= $3 AND s.created_at < $4) AS "suite_runs!"
+         FROM projects p
+         LEFT JOIN LATERAL (
+           SELECT count(*) AS runs,
+                  count(*) FILTER (WHERE c.kind IN ('browser', 'performance', 'accessibility')) AS browser_runs,
+                  (coalesce(sum(r.duration_ms), 0) / 1000)::bigint AS run_seconds
+           FROM checks c JOIN runs r ON r.check_id = c.id
+           WHERE c.project_id = p.id AND r.started_at >= $3 AND r.started_at < $4
+         ) r ON true
+         WHERE p.org_id = $1 AND p.deleted_at IS NULL AND ($2::uuid[] IS NULL OR p.id = ANY($2))
+         ORDER BY coalesce(r.runs, 0) DESC, p.name"#,
+      org,
+      projects,
+      start,
+      stop,
+    )
+    .fetch_all(&state.db)
+    .await?,
+  )
+}
+
+/// Each project's share of the period, for every project the caller
+/// reaches or those `project` names, the busiest first.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/usage/projects", tag = "organizations",
+  params(("org" = String, Path), Period, ProjectFacet), responses((status = 200, body = Vec<ProjectUsage>)))]
+async fn by_project(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Query(given): Query<Period>,
+  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+) -> ApiResult<Json<Vec<ProjectUsage>>> {
+  let (from, to) = period(&given)?;
+  let within = Within::reached(&state, &access, &facet.project).await?;
+  Ok(Json(
+    usage_of(&state, access.org_id, within.projects(), from, to).await?,
+  ))
+}
+
+/// The project's usage over the period, its runs by day, and the
+/// organization's totals to read its share against.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/usage", tag = "projects",
+  params(("org" = String, Path), ("project" = String, Path), Period), responses((status = 200, body = ProjectUsageReport)))]
+async fn project_usage(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Query(given): Query<Period>,
+) -> ApiResult<Json<ProjectUsageReport>> {
+  let (from, to) = period(&given)?;
+  let every = usage_of(&state, access.org_id, None, from, to).await?;
+  let organization = UsageTotals {
+    checks: every.iter().map(|p| p.checks).sum(),
+    runs: every.iter().map(|p| p.runs).sum(),
+    run_seconds: every.iter().map(|p| p.run_seconds).sum(),
+    sessions: every.iter().map(|p| p.sessions).sum(),
+  };
+  let project = every
+    .into_iter()
+    .find(|p| p.project_id == access.project_id)
+    .ok_or(ApiError::NotFound("project"))?;
+  let days = sqlx::query_as!(
+    ProjectUsageDay,
+    r#"SELECT d.day::date AS "day!",
+              count(r.id) FILTER (WHERE c.kind NOT IN ('browser', 'performance', 'accessibility')) AS "api_runs!",
+              count(r.id) FILTER (WHERE c.kind IN ('browser', 'performance', 'accessibility')) AS "browser_runs!"
+       FROM generate_series($2::date::timestamptz, $3::date::timestamptz, interval '1 day') AS d(day)
+       LEFT JOIN runs r ON r.started_at >= d.day AND r.started_at < d.day + interval '1 day'
+         AND r.check_id IN (SELECT id FROM checks WHERE project_id = $1)
+       LEFT JOIN checks c ON c.id = r.check_id
+       GROUP BY d.day ORDER BY d.day"#,
+    access.project_id,
+    from,
+    to,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(Json(ProjectUsageReport {
+    from,
+    to,
+    project,
+    organization,
+    days,
+  }))
 }
 
 #[cfg(test)]

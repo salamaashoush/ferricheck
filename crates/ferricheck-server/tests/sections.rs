@@ -1,8 +1,9 @@
 #![cfg(test)]
 //! The organization's own page of each project section: checks, runs,
-//! suite runs, sessions, AI drafts, tunnels and maintenance across every
-//! project the caller reaches, narrowed by `?project=`, never showing
-//! another organization's objects or a project the caller does not reach.
+//! suite runs, sessions, AI drafts, tunnels, maintenance, alert routes,
+//! environments and browser files across every project the caller reaches,
+//! narrowed by `?project=`, never showing another organization's objects or
+//! a project the caller does not reach.
 
 mod common;
 
@@ -53,6 +54,9 @@ struct Made {
   draft: String,
   tunnel: String,
   window: String,
+  route: String,
+  environment: String,
+  file: String,
 }
 
 async fn fill(app: &TestApp, cookie: &str, org: &str, project: &str, name: &str) -> Made {
@@ -127,6 +131,7 @@ async fn fill(app: &TestApp, cookie: &str, org: &str, project: &str, name: &str)
     )
     .await;
   assert_eq!(window.status, StatusCode::CREATED, "{}", window.body);
+  let (route, environment, file) = configure(app, cookie, org, &base, name).await;
   Made {
     check: check.to_string(),
     run: run.to_string(),
@@ -135,7 +140,45 @@ async fn fill(app: &TestApp, cookie: &str, org: &str, project: &str, name: &str)
     draft: draft.to_string(),
     tunnel: tunnel.body["tunnel"]["id"].as_str().unwrap().to_owned(),
     window: window.body["id"].as_str().unwrap().to_owned(),
+    route,
+    environment,
+    file,
   }
+}
+
+/// What the project's checks read and where its incidents go: a route to a
+/// new channel, an environment and a browser file. Returns their ids.
+async fn configure(app: &TestApp, cookie: &str, org: &str, base: &str, name: &str) -> (String, String, String) {
+  let channel = app
+    .post(
+      &format!("/api/v1/orgs/{org}/channels"),
+      cookie,
+      json!({ "name": format!("{name} on-call"), "config": { "kind": "email", "to": ["oncall@example.com"] } }),
+    )
+    .await;
+  assert_eq!(channel.status, StatusCode::CREATED, "{}", channel.body);
+  let route = app
+    .post(
+      &format!("{base}/alert-routes"),
+      cookie,
+      json!({ "channelId": channel.body["id"] }),
+    )
+    .await;
+  assert_eq!(route.status, StatusCode::CREATED, "{}", route.body);
+  let environment = app
+    .post(&format!("{base}/environments"), cookie, json!({ "name": "staging" }))
+    .await;
+  assert_eq!(environment.status, StatusCode::CREATED, "{}", environment.body);
+  let file = app
+    .post(
+      &format!("{base}/browser-files"),
+      cookie,
+      json!({ "kind": "storage_state", "name": "signed-in", "content": "{\"cookies\": [], \"origins\": []}" }),
+    )
+    .await;
+  assert_eq!(file.status, StatusCode::CREATED, "{}", file.body);
+  let id = |made: &common::Response| made.body["id"].as_str().unwrap().to_owned();
+  (id(&route), id(&environment), id(&file))
 }
 
 fn items(value: &Value) -> Vec<Value> {
@@ -172,6 +215,9 @@ const SECTIONS: &[(&str, Of)] = &[
   ("drafts", |m| &m.draft),
   ("tunnels", |m| &m.tunnel),
   ("maintenance", |m| &m.window),
+  ("alert-routes", |m| &m.route),
+  ("environments", |m| &m.environment),
+  ("browser-files", |m| &m.file),
 ];
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -284,7 +330,10 @@ async fn a_key_reads_sections_with_checks_read_alone(pool: PgPool) {
     .await;
   assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
   let reader = made.body["token"].as_str().unwrap().to_owned();
-  for (section, of) in SECTIONS.iter().filter(|(section, _)| *section != "maintenance") {
+  for (section, of) in SECTIONS
+    .iter()
+    .filter(|(section, _)| !matches!(*section, "maintenance" | "alert-routes"))
+  {
     let listed = app.get(&format!("{base}/{section}"), &reader).await;
     assert_eq!(listed.status, StatusCode::OK, "{section}: {}", listed.body);
     assert!(
@@ -293,6 +342,132 @@ async fn a_key_reads_sections_with_checks_read_alone(pool: PgPool) {
       listed.body
     );
   }
+}
+
+/// Alert routes are alerting: a key reads them with `alerting:read`, and
+/// one holding only `checks:read` is refused them.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_key_reads_alert_routes_with_alerting_read(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let (_, alpha) = new_project(&app, &owner, &org, "Alpha").await;
+  let mine = fill(&app, &owner, &org, &alpha, "Alpha").await;
+  let base = format!("/api/v1/orgs/{org}");
+  let key = |scopes: Value| {
+    let (app, owner, base) = (&app, &owner, &base);
+    async move {
+      let made = app
+        .post(
+          &format!("{base}/api-keys"),
+          owner,
+          json!({ "name": "reader", "scopes": scopes }),
+        )
+        .await;
+      assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+      made.body["token"].as_str().unwrap().to_owned()
+    }
+  };
+  let alerting = key(json!(["alerting:read"])).await;
+  let listed = app.get(&format!("{base}/alert-routes"), &alerting).await;
+  assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+  assert!(ids(&listed.body).contains(&mine.route), "{}", listed.body);
+  let checks = key(json!(["checks:read"])).await;
+  assert_eq!(
+    app.get(&format!("{base}/alert-routes"), &checks).await.status,
+    StatusCode::FORBIDDEN
+  );
+}
+
+/// The organization's usage by project holds the projects the caller
+/// reaches, narrowed by `?project=`; inside a project its share comes with
+/// the organization's whole.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn usage_splits_by_project(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let (_, alpha) = new_project(&app, &owner, &org, "Alpha").await;
+  let (_, beta) = new_project(&app, &owner, &org, "Beta").await;
+  fill(&app, &owner, &org, &alpha, "Alpha").await;
+  fill(&app, &owner, &org, &beta, "Beta").await;
+  let (pat, pat_id) = join(&app, &org, "pat@example.com", "guest").await;
+  let granted = app
+    .request(
+      Method::PUT,
+      &format!("/api/v1/orgs/{org}/projects/{alpha}/members"),
+      Some(&owner),
+      Some(json!({ "userId": pat_id, "role": "member" })),
+    )
+    .await;
+  assert_eq!(granted.status, StatusCode::NO_CONTENT, "{}", granted.body);
+  let base = format!("/api/v1/orgs/{org}");
+  let slugs = |body: &Value| {
+    let mut slugs: Vec<String> = body
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|row| row["projectSlug"].as_str().unwrap().to_owned())
+      .collect();
+    slugs.sort();
+    slugs
+  };
+
+  let all = app.get(&format!("{base}/usage/projects"), &owner).await;
+  assert_eq!(all.status, StatusCode::OK, "{}", all.body);
+  assert!(
+    slugs(&all.body).contains(&alpha) && slugs(&all.body).contains(&beta),
+    "{}",
+    all.body
+  );
+  let row = all
+    .body
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|row| row["projectSlug"] == alpha)
+    .unwrap();
+  assert_eq!(row["checks"], 1, "{row}");
+  assert_eq!(row["runs"], 1, "the run fill made today: {row}");
+  assert_eq!(row["sessions"], 1, "{row}");
+  assert_eq!(row["suiteRuns"], 1, "{row}");
+
+  let narrowed = app.get(&format!("{base}/usage/projects?project={beta}"), &owner).await;
+  assert_eq!(slugs(&narrowed.body), vec![beta.clone()]);
+  let guest = app.get(&format!("{base}/usage/projects"), &pat).await;
+  assert_eq!(guest.status, StatusCode::OK, "{}", guest.body);
+  assert_eq!(
+    slugs(&guest.body),
+    vec![alpha.clone()],
+    "a guest sees only what they reach"
+  );
+  assert_eq!(
+    app
+      .get(&format!("{base}/usage/projects?project={beta}"), &pat)
+      .await
+      .status,
+    StatusCode::NOT_FOUND
+  );
+
+  let share = app.get(&format!("{base}/projects/{alpha}/usage"), &pat).await;
+  assert_eq!(share.status, StatusCode::OK, "{}", share.body);
+  assert_eq!(share.body["project"]["projectSlug"], alpha.as_str());
+  assert_eq!(share.body["project"]["runs"], 1);
+  assert!(
+    share.body["organization"]["runs"].as_i64().unwrap() >= 2,
+    "the organization's whole counts every project: {}",
+    share.body
+  );
+  let today: i64 = share.body["days"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|day| day["apiRuns"].as_i64().unwrap() + day["browserRuns"].as_i64().unwrap())
+    .sum();
+  assert_eq!(today, 1, "its runs by day add up to its runs");
+  assert_eq!(
+    app.get(&format!("{base}/projects/{beta}/usage"), &pat).await.status,
+    StatusCode::NOT_FOUND,
+    "nor another project's share"
+  );
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -309,6 +484,8 @@ async fn sections_page_across_projects(pool: PgPool) {
     ("suite-runs", |m| &m.suite_run),
     ("sessions", |m| &m.session),
     ("drafts", |m| &m.draft),
+    ("environments", |m| &m.environment),
+    ("browser-files", |m| &m.file),
   ] {
     let first = app.get(&format!("{base}/{section}?limit=1"), &owner).await;
     assert_eq!(first.status, StatusCode::OK, "{section}: {}", first.body);
@@ -399,7 +576,18 @@ async fn status_pages_narrow_to_a_projects_checks(pool: PgPool) {
 async fn section_names_cannot_be_slugs(pool: PgPool) {
   let app = TestApp::new(pool);
   let (owner, org) = app.signup("salama@example.com", "Acme").await;
-  for name in ["checks", "runs", "suites", "sessions", "drafts", "tunnels", "locations"] {
+  for name in [
+    "checks",
+    "runs",
+    "suites",
+    "sessions",
+    "drafts",
+    "tunnels",
+    "locations",
+    "alerts",
+    "variables",
+    "usage",
+  ] {
     let refused = app
       .post(&format!("/api/v1/orgs/{org}/projects"), &owner, json!({ "name": name }))
       .await;
@@ -410,4 +598,127 @@ async fn section_names_cannot_be_slugs(pool: PgPool) {
       refused.body
     );
   }
+}
+
+/// A project named after a section moves aside when the section arrives:
+/// 0046 for the project sections, 0047 for alerts, variables and usage. It
+/// takes the name with "-project" after it, or the next free number when
+/// another project or alias holds that, and an alias naming a section is
+/// dropped, since its links now open the organization's page.
+#[sqlx::test(migrations = false)]
+async fn projects_named_after_sections_move_aside(pool: PgPool) {
+  ferricheck_server::MIGRATOR.run_to(45, &pool).await.unwrap();
+  let org: Uuid = sqlx::query_scalar("INSERT INTO organizations (slug, name) VALUES ('acme', 'Acme') RETURNING id")
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  let project = |slug: &'static str| {
+    let pool = &pool;
+    async move {
+      let id: Uuid = sqlx::query_scalar("INSERT INTO projects (org_id, slug, name) VALUES ($1, $2, $2) RETURNING id")
+        .bind(org)
+        .bind(slug)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+      sqlx::query("INSERT INTO project_slugs (org_id, project_id, slug) VALUES ($1, $2, $3)")
+        .bind(org)
+        .bind(id)
+        .bind(slug)
+        .execute(pool)
+        .await
+        .unwrap();
+      id
+    }
+  };
+  let alias = |project: Uuid, slug: &'static str| {
+    let pool = &pool;
+    async move {
+      sqlx::query("INSERT INTO project_slugs (org_id, project_id, slug, replaced_at) VALUES ($1, $2, $3, now())")
+        .bind(org)
+        .bind(project)
+        .bind(slug)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+  };
+  let slug_of = |id: Uuid| {
+    let pool = &pool;
+    async move {
+      sqlx::query_scalar::<_, String>("SELECT slug FROM projects WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+  };
+  let slugs_of = |id: Uuid| {
+    let pool = &pool;
+    async move {
+      sqlx::query_scalar::<_, String>("SELECT slug FROM project_slugs WHERE project_id = $1 ORDER BY slug")
+        .bind(id)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+  };
+
+  let checks = project("checks").await;
+  let runs = project("runs").await;
+  project("runs-project").await;
+  let web = project("web").await;
+  alias(web, "tunnels").await;
+  alias(web, "old-web").await;
+  // Free until 0047 reserves them.
+  let alerts = project("alerts").await;
+  let usage = project("usage").await;
+  let held = project("archive").await;
+  alias(held, "usage-project").await;
+  let variables = project("variables").await;
+  alias(web, "variables-old").await;
+
+  ferricheck_server::MIGRATOR.run_to(46, &pool).await.unwrap();
+  assert_eq!(slug_of(checks).await, "checks-project");
+  assert_eq!(
+    slugs_of(checks).await,
+    vec!["checks-project"],
+    "its own slug moves with it"
+  );
+  assert_eq!(
+    slug_of(runs).await,
+    "runs-project-2",
+    "a name another project holds is skipped"
+  );
+  assert_eq!(slug_of(web).await, "web", "a project with a free name keeps it");
+  assert_eq!(
+    slugs_of(web).await,
+    vec!["old-web", "variables-old", "web"],
+    "an alias naming a section is dropped, the others stay"
+  );
+  assert_eq!(slug_of(alerts).await, "alerts", "0046 leaves the later sections alone");
+
+  ferricheck_server::MIGRATOR.run_to(47, &pool).await.unwrap();
+  assert_eq!(slug_of(alerts).await, "alerts-project");
+  assert_eq!(
+    slug_of(usage).await,
+    "usage-project-2",
+    "a name another project holds as an alias is skipped"
+  );
+  assert_eq!(slugs_of(usage).await, vec!["usage-project-2"]);
+  assert_eq!(slug_of(variables).await, "variables-project");
+  assert_eq!(slugs_of(held).await, vec!["archive", "usage-project"]);
+  assert_eq!(slug_of(web).await, "web");
+
+  let refused = sqlx::query("INSERT INTO projects (org_id, slug, name) VALUES ($1, 'usage', 'Usage')")
+    .bind(org)
+    .execute(&pool)
+    .await;
+  assert!(refused.is_err(), "usage is reserved from now on");
+  let refused = sqlx::query("INSERT INTO project_slugs (org_id, project_id, slug) VALUES ($1, $2, 'alerts')")
+    .bind(org)
+    .bind(web)
+    .execute(&pool)
+    .await;
+  assert!(refused.is_err(), "and so is an alias naming a section");
 }

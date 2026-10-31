@@ -674,7 +674,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The organization's own routes, covering every project. */
+        /**
+         * The organization's own routes, covering every project, then the routes
+         *     of every project the caller reaches, or of those `project` names.
+         */
         get: operations["alerting_list_routes"];
         put?: never;
         post: operations["alerting_create_route"];
@@ -838,6 +841,26 @@ export interface paths {
          *     used, so retention keeps them.
          */
         post: operations["suites_missing_blobs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/browser-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The files of every project the caller reaches, or of those `project`
+         *     names, newest first.
+         */
+        get: operations["browser_files_list_org"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1084,6 +1107,26 @@ export interface paths {
          *     names, newest first.
          */
         get: operations["drafts_list_org"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/environments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The environments of every project the caller reaches, or of those
+         *     `project` names, newest first.
+         */
+        get: operations["environments_list_org"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3585,6 +3628,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The project's usage over the period, its runs by day, and the
+         *     organization's totals to read its share against.
+         */
+        get: operations["projects_project_usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/variables": {
         parameters: {
             query?: never;
@@ -4201,6 +4264,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/usage/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Each project's share of the period, for every project the caller
+         *     reaches or those `project` names, the busiest first.
+         */
+        get: operations["organizations_by_project"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/variables": {
         parameters: {
             query?: never;
@@ -4761,6 +4844,7 @@ export interface components {
             id: string;
             /** Format: uuid */
             projectId: string;
+            projectSlug: string;
             kind: components["schemas"]["BrowserFileKind"];
             /** @description What a check's `storageState` or `har.archive` names it by. */
             name: string;
@@ -6112,6 +6196,7 @@ export interface components {
             id: string;
             /** Format: uuid */
             projectId: string;
+            projectSlug: string;
             /** @description Lowercase, as `deploy --environment` names it. */
             name: string;
             /**
@@ -6119,6 +6204,13 @@ export interface components {
              * @description Checks that run in it.
              */
             checks: number;
+            /**
+             * Format: int64
+             * @description Its own values, which override the project's for its checks.
+             */
+            variables: number;
+            /** Format: int64 */
+            secrets: number;
             /** Format: date-time */
             createdAt: string;
         };
@@ -7747,6 +7839,32 @@ export interface components {
             /** Format: uuid */
             nextCursor?: string | null;
         };
+        Page_BrowserFile: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                projectId: string;
+                projectSlug: string;
+                kind: components["schemas"]["BrowserFileKind"];
+                /** @description What a check's `storageState` or `har.archive` names it by. */
+                name: string;
+                /**
+                 * Format: int32
+                 * @description Bytes.
+                 */
+                size: number;
+                summary: components["schemas"]["BrowserFileSummary"];
+                /** @description The checks that name it; it cannot be deleted while any does. */
+                usedBy: components["schemas"]["FileUser"][];
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                updatedAt: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
         Page_Delivery: {
             items: {
                 /** Format: uuid */
@@ -7817,6 +7935,33 @@ export interface components {
                 createdAt: string;
                 /** Format: date-time */
                 updatedAt: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_Environment: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                projectId: string;
+                projectSlug: string;
+                /** @description Lowercase, as `deploy --environment` names it. */
+                name: string;
+                /**
+                 * Format: int64
+                 * @description Checks that run in it.
+                 */
+                checks: number;
+                /**
+                 * Format: int64
+                 * @description Its own values, which override the project's for its checks.
+                 */
+                variables: number;
+                /** Format: int64 */
+                secrets: number;
+                /** Format: date-time */
+                createdAt: string;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -8118,6 +8263,12 @@ export interface components {
             checks: number;
             /**
              * Format: int64
+             * @description Enabled checks whose latest run passed at every location it ran
+             *     from; one that has never run is not passing.
+             */
+            passingChecks: number;
+            /**
+             * Format: int64
              * @description Enabled checks whose latest run failed somewhere.
              */
             failingChecks: number;
@@ -8260,6 +8411,59 @@ export interface components {
             branch?: string | null;
             /** Format: date-time */
             createdAt: string;
+        };
+        /** @description What one project used over a period. */
+        ProjectUsage: {
+            /** Format: uuid */
+            projectId: string;
+            projectSlug: string;
+            projectName: string;
+            /**
+             * Format: int64
+             * @description Checks now, as the plan's limits count them.
+             */
+            checks: number;
+            /** Format: int64 */
+            browserChecks: number;
+            /** Format: int64 */
+            runs: number;
+            /**
+             * Format: int64
+             * @description Runs of checks that drive a browser: browser, performance and
+             *     accessibility.
+             */
+            browserRuns: number;
+            /**
+             * Format: int64
+             * @description What the runs took, added up.
+             */
+            runSeconds: number;
+            /** Format: int64 */
+            sessions: number;
+            /** Format: int64 */
+            suiteRuns: number;
+        };
+        ProjectUsageDay: {
+            /** Format: date */
+            day: string;
+            /** Format: int64 */
+            apiRuns: number;
+            /** Format: int64 */
+            browserRuns: number;
+        };
+        /**
+         * @description A project's usage over a period, beside the organization's whole, so
+         *     its share reads off the two.
+         */
+        ProjectUsageReport: {
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+            project: components["schemas"]["ProjectUsage"];
+            /** @description Every project of the organization, added up, whoever may read them. */
+            organization: components["schemas"]["UsageTotals"];
+            days: components["schemas"]["ProjectUsageDay"][];
         };
         /** @enum {string} */
         Provider: "github" | "google";
@@ -8723,6 +8927,7 @@ export interface components {
              *     which cover every project's.
              */
             projectId?: string | null;
+            projectSlug?: string | null;
             /**
              * Format: uuid
              * @description Exactly one of channel and policy is set.
@@ -10602,6 +10807,16 @@ export interface components {
             /** Format: int64 */
             browserSeconds: number;
         };
+        UsageTotals: {
+            /** Format: int64 */
+            checks: number;
+            /** Format: int64 */
+            runs: number;
+            /** Format: int64 */
+            runSeconds: number;
+            /** Format: int64 */
+            sessions: number;
+        };
         User: {
             /** Format: uuid */
             id: string;
@@ -11953,7 +12168,13 @@ export interface operations {
     };
     alerting_list_routes: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Only these projects', each by slug or id; repeat it for more than
+                 *     one. A project the caller does not reach is not found.
+                 */
+                project?: string[];
+            };
             header?: never;
             path: {
                 org: string;
@@ -12296,6 +12517,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MissingBlobs"];
+                };
+            };
+        };
+    };
+    browser_files_list_org: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /**
+                 * @description Only these projects', each by slug or id; repeat it for more than
+                 *     one. A project the caller does not reach is not found.
+                 */
+                project?: string[];
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_BrowserFile"];
                 };
             };
         };
@@ -12737,6 +12987,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_Draft"];
+                };
+            };
+        };
+    };
+    environments_list_org: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /**
+                 * @description Only these projects', each by slug or id; repeat it for more than
+                 *     one. A project the caller does not reach is not found.
+                 */
+                project?: string[];
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Environment"];
                 };
             };
         };
@@ -17495,6 +17774,33 @@ export interface operations {
             };
         };
     };
+    projects_project_usage: {
+        parameters: {
+            query?: {
+                /** @description The first day, in UTC; the first of this month when left out. */
+                from?: string;
+                /** @description The last day, included; today when left out. */
+                to?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectUsageReport"];
+                };
+            };
+        };
+    };
     variables_list_project: {
         parameters: {
             query?: never;
@@ -18678,6 +18984,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MeteredUsage"];
+                };
+            };
+        };
+    };
+    organizations_by_project: {
+        parameters: {
+            query?: {
+                /** @description The first day, in UTC; the first of this month when left out. */
+                from?: string;
+                /** @description The last day, included; today when left out. */
+                to?: string;
+                /**
+                 * @description Only these projects', each by slug or id; repeat it for more than
+                 *     one. A project the caller does not reach is not found.
+                 */
+                project?: string[];
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectUsage"][];
                 };
             };
         };

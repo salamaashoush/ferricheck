@@ -765,9 +765,9 @@ pub(crate) async fn check_references(
   };
   let list = unknown.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
   let message = if unknown.len() == 1 {
-    format!("there is no secret or variable named {list}; add it under Settings, Variables or Secrets")
+    format!("there is no secret or variable named {list}; add it under Variables")
   } else {
-    format!("there are no secrets or variables named {list}; add them under Settings, Variables or Secrets")
+    format!("there are no secrets or variables named {list}; add them under Variables")
   };
   Err(ApiError::invalid(secret_field(config, first), message))
 }

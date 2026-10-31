@@ -2701,7 +2701,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Where a project's incidents are announced: its own alert routes, then the organization's (projectId null), which cover every project and change only in organization settings. Each names its channelName or policyName; a route with a key is managed by the project's deploy file.",
+    description = "Where a project's incidents are announced: its own alert routes, then the organization's (projectId null), which cover every project and change only in the organization's Alerts. Each names its channelName or policyName; a route with a key is managed by the project's deploy file.",
     output_schema = output_items("Route"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -2769,7 +2769,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Replace one of a project's alert routes: where it sends and what it covers. The organization's routes are changed in organization settings.",
+    description = "Replace one of a project's alert routes: where it sends and what it covers. The organization's routes are changed in the organization's Alerts.",
     output_schema = output("Route"),
     annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
   )]
@@ -3067,7 +3067,7 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   holds is reached through it: every such tool takes `project`, a slug from list_projects. Acknowledge or resolve \
   incidents with acknowledge_incident and resolve_incident; list_org_incidents reads every project's. A \
   project's alert routes (list_alert_routes) and maintenance windows (list_maintenance_windows) come with the \
-  organization's, which cover every project and change only in its settings. To write a check, take location \
+  organization's, which cover every project and change only at organization level. To write a check, take location \
   ids from list_locations with its project, try the definition with test_check and wait_for_job, then \
   create_check; change one with update_check. Checks read {{NAME}} and process.env.NAME from secrets and variables (list_variables, \
   set_variable), each name from the check's environment (list_environments) first, then its project, then the \

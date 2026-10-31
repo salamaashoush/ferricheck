@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT f.id, f.project_id, f.kind, f.name, f.size, f.summary, f.created_at, f.updated_at,\n              coalesce((SELECT jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name) ORDER BY c.name)\n                        FROM checks c\n                        WHERE c.project_id = f.project_id AND c.kind = 'browser'\n                          AND c.config #>> (CASE f.kind WHEN 'har' THEN '{context,har,archive}'\n                                                        ELSE '{context,storageState}' END)::text[] = f.name),\n                       '[]') AS \"used_by!\"\n       FROM browser_files f\n       WHERE f.project_id = $1 AND ($2::uuid IS NULL OR f.id = $2)\n       ORDER BY f.kind, f.name",
+  "query": "SELECT f.id, f.project_id, p.slug AS project_slug, f.kind, f.name, f.size, f.summary, f.created_at,\n              f.updated_at,\n              coalesce((SELECT jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name) ORDER BY c.name)\n                        FROM checks c\n                        WHERE c.project_id = f.project_id AND c.kind = 'browser'\n                          AND c.config #>> (CASE f.kind WHEN 'har' THEN '{context,har,archive}'\n                                                        ELSE '{context,storageState}' END)::text[] = f.name),\n                       '[]') AS \"used_by!\"\n       FROM browser_files f JOIN projects p ON p.id = f.project_id\n       WHERE ($4::uuid IS NULL OR p.org_id = $4) AND p.deleted_at IS NULL\n         AND ($1::uuid[] IS NULL OR f.project_id = ANY($1)) AND f.id < $2\n       ORDER BY f.id DESC LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "project_slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "kind",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "size",
         "type_info": "Int4",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "summary",
         "type_info": "Jsonb",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "used_by!",
         "type_info": "Jsonb",
         "origin": "Expression"
@@ -100,7 +111,9 @@
     ],
     "parameters": {
       "Left": [
+        "UuidArray",
         "Uuid",
+        "Int8",
         "Uuid"
       ]
     },
@@ -113,8 +126,9 @@
       false,
       false,
       false,
+      false,
       null
     ]
   },
-  "hash": "0f4d20936d3d8b8eb2aed78e2bae6f8a14bb9d7e3fa5c8745aaf25f44b83b156"
+  "hash": "47aff1d44b48f29bf40c074244e0b10d3e447a276002a09d190908f44196f154"
 }

@@ -4,7 +4,7 @@
 //! staging and production as two checks.
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -15,8 +15,9 @@ use uuid::Uuid;
 
 use crate::access::ProjectAction;
 use crate::api::audit;
+use crate::api::types::{Cursor, Page, ProjectFacet};
 use crate::api::variables::{Scope, changed};
-use crate::auth::ProjectAccess;
+use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -24,6 +25,7 @@ pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(list, create))
     .routes(routes!(update, delete))
+    .routes(routes!(list_org))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -31,10 +33,14 @@ pub fn router() -> OpenApiRouter<AppState> {
 pub struct Environment {
   pub id: Uuid,
   pub project_id: Uuid,
+  pub project_slug: String,
   /// Lowercase, as `deploy --environment` names it.
   pub name: String,
   /// Checks that run in it.
   pub checks: i64,
+  /// Its own values, which override the project's for its checks.
+  pub variables: i64,
+  pub secrets: i64,
   pub created_at: DateTime<Utc>,
 }
 
@@ -65,9 +71,11 @@ fn name_of(name: &str) -> ApiResult<String> {
 async fn list(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Vec<Environment>>> {
   let environments = sqlx::query_as!(
     Environment,
-    r#"SELECT e.id, e.project_id, e.name, e.created_at,
-              (SELECT count(*) FROM checks c WHERE c.environment_id = e.id) AS "checks!"
-       FROM environments e
+    r#"SELECT e.id, e.project_id, p.slug AS project_slug, e.name, e.created_at,
+              (SELECT count(*) FROM checks c WHERE c.environment_id = e.id) AS "checks!",
+              (SELECT count(*) FROM variables v WHERE v.environment_id = e.id) AS "variables!",
+              (SELECT count(*) FROM secrets s WHERE s.environment_id = e.id) AS "secrets!"
+       FROM environments e JOIN projects p ON p.id = e.project_id
        WHERE e.project_id = $1
        ORDER BY e.name"#,
     access.project_id,
@@ -75,6 +83,38 @@ async fn list(State(state): State<AppState>, access: ProjectAccess) -> ApiResult
   .fetch_all(&state.db)
   .await?;
   Ok(Json(environments))
+}
+
+/// The environments of every project the caller reaches, or of those
+/// `project` names, newest first.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/environments", tag = "environments", params(("org" = String, Path), Cursor, ProjectFacet),
+  responses((status = 200, body = Page<Environment>)))]
+async fn list_org(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Query(cursor): Query<Cursor>,
+  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+) -> ApiResult<Json<Page<Environment>>> {
+  let within = Within::reached(&state, &access, &facet.project).await?;
+  let limit = cursor.limit();
+  let rows = sqlx::query_as!(
+    Environment,
+    r#"SELECT e.id, e.project_id, p.slug AS project_slug, e.name, e.created_at,
+              (SELECT count(*) FROM checks c WHERE c.environment_id = e.id) AS "checks!",
+              (SELECT count(*) FROM variables v WHERE v.environment_id = e.id) AS "variables!",
+              (SELECT count(*) FROM secrets s WHERE s.environment_id = e.id) AS "secrets!"
+       FROM environments e JOIN projects p ON p.id = e.project_id
+       WHERE ($4::uuid IS NULL OR p.org_id = $4) AND p.deleted_at IS NULL
+         AND ($1::uuid[] IS NULL OR e.project_id = ANY($1)) AND e.id < $2
+       ORDER BY e.id DESC LIMIT $3"#,
+    within.projects(),
+    cursor.before(),
+    limit + 1,
+    within.org(),
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(Json(Page::from_overfetch(rows, limit, |row| row.id)))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -100,7 +140,8 @@ async fn create(
   let environment = sqlx::query_as!(
     Environment,
     r#"INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, $3)
-       RETURNING id, project_id, name, created_at, 0::bigint AS "checks!""#,
+       RETURNING id, project_id, (SELECT slug FROM projects WHERE id = $2) AS "project_slug!", name, created_at,
+                 0::bigint AS "checks!", 0::bigint AS "variables!", 0::bigint AS "secrets!""#,
     access.org_id,
     access.project_id,
     name,
@@ -151,8 +192,10 @@ async fn update(
   let environment = sqlx::query_as!(
     Environment,
     r#"UPDATE environments e SET name = $3 WHERE e.id = $1 AND e.project_id = $2
-       RETURNING e.id, e.project_id, e.name, e.created_at,
-                 (SELECT count(*) FROM checks c WHERE c.environment_id = e.id) AS "checks!""#,
+       RETURNING e.id, e.project_id, (SELECT slug FROM projects WHERE id = e.project_id) AS "project_slug!", e.name,
+                 e.created_at, (SELECT count(*) FROM checks c WHERE c.environment_id = e.id) AS "checks!",
+                 (SELECT count(*) FROM variables v WHERE v.environment_id = e.id) AS "variables!",
+                 (SELECT count(*) FROM secrets s WHERE s.environment_id = e.id) AS "secrets!""#,
     id,
     project,
     name,

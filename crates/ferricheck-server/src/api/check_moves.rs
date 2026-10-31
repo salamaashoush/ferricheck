@@ -292,7 +292,7 @@ async fn refusal(
     .await?;
     if !found {
       plan.refused = Some(format!(
-        "it uses the browser file {name}, which {target_name} lacks; add it under Browser files in the settings of {target_name}"
+        "it uses the browser file {name}, which {target_name} lacks; add it to the files of {target_name}, under Variables"
       ));
       return Ok(());
     }

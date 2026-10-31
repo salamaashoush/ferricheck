@@ -62,6 +62,77 @@ async fn suite_run(app: &TestApp, project: &str, source: &str, branch: &str, sta
   .unwrap();
 }
 
+/// Checks passing are those whose latest run passed everywhere they ran:
+/// never a check that has not run yet, one failing or degraded at any
+/// location, or one paused.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn checks_passing_counts_only_checks_whose_latest_runs_passed(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("passing@example.com", "Acme").await;
+  let created = app
+    .post(
+      &format!("/api/v1/orgs/{org}/projects"),
+      &cookie,
+      json!({ "name": "Storefront" }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let office = app
+    .post(
+      &format!("/api/v1/orgs/{org}/locations"),
+      &cookie,
+      json!({ "name": "Office" }),
+    )
+    .await;
+  assert_eq!(office.status, StatusCode::CREATED, "{}", office.body);
+  let office: Uuid = office.body["id"].as_str().unwrap().parse().unwrap();
+
+  heartbeat(&app, &cookie, &org, "storefront", "Never run").await;
+  let passed = heartbeat(&app, &cookie, &org, "storefront", "Passed").await;
+  state(&app, passed, "passed").await;
+  let split = heartbeat(&app, &cookie, &org, "storefront", "Passed here, failed there").await;
+  state(&app, split, "passed").await;
+  sqlx::query(
+    "INSERT INTO check_state (check_id, location_id, status, last_run_id, last_run_at, last_duration_ms)
+     VALUES ($1, $2, 'failed', $3, now(), 10)",
+  )
+  .bind(split)
+  .bind(office)
+  .bind(Uuid::now_v7())
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  let degraded = heartbeat(&app, &cookie, &org, "storefront", "Degraded").await;
+  state(&app, degraded, "degraded").await;
+  let paused = heartbeat(&app, &cookie, &org, "storefront", "Paused").await;
+  state(&app, paused, "passed").await;
+  let patched = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{org}/projects/storefront/checks/{paused}"),
+      Some(&cookie),
+      Some(json!({ "enabled": false })),
+    )
+    .await;
+  assert_eq!(patched.status, StatusCode::OK, "{}", patched.body);
+
+  let counts = project(&app, &cookie, &org, "storefront").await["counts"].clone();
+  assert_eq!(counts["checks"], 5);
+  assert_eq!(counts["passingChecks"], 1, "{counts}");
+  assert_eq!(counts["failingChecks"], 1);
+  assert_eq!(counts["degradedChecks"], 1);
+  assert_eq!(counts["pausedChecks"], 1);
+  let listed = app.get(&format!("/api/v1/orgs/{org}/projects"), &cookie).await;
+  let storefront = listed
+    .body
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|p| p["slug"] == "storefront")
+    .unwrap();
+  assert_eq!(storefront["counts"]["passingChecks"], 1, "the list says the same");
+}
+
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn status_follows_checks_suites_and_incidents(pool: PgPool) {
   let app = TestApp::new(pool);

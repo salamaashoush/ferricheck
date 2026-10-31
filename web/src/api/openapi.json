@@ -1201,7 +1201,7 @@
         "tags": [
           "alerting"
         ],
-        "summary": "The organization's own routes, covering every project.",
+        "summary": "The organization's own routes, covering every project, then the routes\nof every project the caller reaches, or of those `project` names.",
         "operationId": "alerting_list_routes",
         "parameters": [
           {
@@ -1210,6 +1210,18 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         ],
@@ -1807,6 +1819,67 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MissingBlobs"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/browser-files": {
+      "get": {
+        "tags": [
+          "browser-files"
+        ],
+        "summary": "The files of every project the caller reaches, or of those `project`\nnames, newest first.",
+        "operationId": "browser_files_list_org",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_BrowserFile"
                 }
               }
             }
@@ -2551,6 +2624,67 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Page_Draft"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/environments": {
+      "get": {
+        "tags": [
+          "environments"
+        ],
+        "summary": "The environments of every project the caller reaches, or of those\n`project` names, newest first.",
+        "operationId": "environments_list_org",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Environment"
                 }
               }
             }
@@ -11571,6 +11705,64 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/usage": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "The project's usage over the period, its runs by day, and the\norganization's totals to read its share against.",
+        "operationId": "projects_project_usage",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day, in UTC; the first of this month when left out.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day, included; today when left out.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectUsageReport"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/variables": {
       "get": {
         "tags": [
@@ -13767,6 +13959,71 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/usage/projects": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Each project's share of the period, for every project the caller\nreaches or those `project` names, the busiest first.",
+        "operationId": "organizations_by_project",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day, in UTC; the first of this month when left out.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day, included; today when left out.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectUsage"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/variables": {
       "get": {
         "tags": [
@@ -15365,6 +15622,7 @@
         "required": [
           "id",
           "projectId",
+          "projectSlug",
           "kind",
           "name",
           "size",
@@ -15381,6 +15639,9 @@
           "projectId": {
             "type": "string",
             "format": "uuid"
+          },
+          "projectSlug": {
+            "type": "string"
           },
           "kind": {
             "$ref": "#/components/schemas/BrowserFileKind"
@@ -19452,8 +19713,11 @@
         "required": [
           "id",
           "projectId",
+          "projectSlug",
           "name",
           "checks",
+          "variables",
+          "secrets",
           "createdAt"
         ],
         "properties": {
@@ -19465,6 +19729,9 @@
             "type": "string",
             "format": "uuid"
           },
+          "projectSlug": {
+            "type": "string"
+          },
           "name": {
             "type": "string",
             "description": "Lowercase, as `deploy --environment` names it."
@@ -19473,6 +19740,15 @@
             "type": "integer",
             "format": "int64",
             "description": "Checks that run in it."
+          },
+          "variables": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its own values, which override the project's for its checks."
+          },
+          "secrets": {
+            "type": "integer",
+            "format": "int64"
           },
           "createdAt": {
             "type": "string",
@@ -23787,6 +24063,82 @@
           }
         }
       },
+      "Page_BrowserFile": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "projectId",
+                "projectSlug",
+                "kind",
+                "name",
+                "size",
+                "summary",
+                "usedBy",
+                "createdAt",
+                "updatedAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectSlug": {
+                  "type": "string"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/BrowserFileKind"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "What a check's `storageState` or `har.archive` names it by."
+                },
+                "size": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "Bytes."
+                },
+                "summary": {
+                  "$ref": "#/components/schemas/BrowserFileSummary"
+                },
+                "usedBy": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FileUser"
+                  },
+                  "description": "The checks that name it; it cannot be deleted while any does."
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "Page_Delivery": {
         "type": "object",
         "required": [
@@ -23979,6 +24331,72 @@
                   "format": "date-time"
                 },
                 "updatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Environment": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "projectId",
+                "projectSlug",
+                "name",
+                "checks",
+                "variables",
+                "secrets",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectSlug": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Lowercase, as `deploy --environment` names it."
+                },
+                "checks": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Checks that run in it."
+                },
+                "variables": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Its own values, which override the project's for its checks."
+                },
+                "secrets": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "createdAt": {
                   "type": "string",
                   "format": "date-time"
                 }
@@ -24862,6 +25280,7 @@
         "type": "object",
         "required": [
           "checks",
+          "passingChecks",
           "failingChecks",
           "degradedChecks",
           "pausedChecks",
@@ -24875,6 +25294,11 @@
           "checks": {
             "type": "integer",
             "format": "int64"
+          },
+          "passingChecks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Enabled checks whose latest run passed at every location it ran\nfrom; one that has never run is not passing."
           },
           "failingChecks": {
             "type": "integer",
@@ -25204,6 +25628,121 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "ProjectUsage": {
+        "type": "object",
+        "description": "What one project used over a period.",
+        "required": [
+          "projectId",
+          "projectSlug",
+          "projectName",
+          "checks",
+          "browserChecks",
+          "runs",
+          "browserRuns",
+          "runSeconds",
+          "sessions",
+          "suiteRuns"
+        ],
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectSlug": {
+            "type": "string"
+          },
+          "projectName": {
+            "type": "string"
+          },
+          "checks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Checks now, as the plan's limits count them."
+          },
+          "browserChecks": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "browserRuns": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs of checks that drive a browser: browser, performance and\naccessibility."
+          },
+          "runSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the runs took, added up."
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "suiteRuns": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ProjectUsageDay": {
+        "type": "object",
+        "required": [
+          "day",
+          "apiRuns",
+          "browserRuns"
+        ],
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "apiRuns": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "browserRuns": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ProjectUsageReport": {
+        "type": "object",
+        "description": "A project's usage over a period, beside the organization's whole, so\nits share reads off the two.",
+        "required": [
+          "from",
+          "to",
+          "project",
+          "organization",
+          "days"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectUsage"
+          },
+          "organization": {
+            "$ref": "#/components/schemas/UsageTotals",
+            "description": "Every project of the organization, added up, whoever may read them."
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectUsageDay"
+            }
           }
         }
       },
@@ -26515,6 +27054,12 @@
             ],
             "format": "uuid",
             "description": "The project whose checks it covers; `null` for the organization's,\nwhich cover every project's."
+          },
+          "projectSlug": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "channelId": {
             "type": [
@@ -31486,6 +32031,33 @@
             "format": "int32"
           },
           "browserSeconds": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "UsageTotals": {
+        "type": "object",
+        "required": [
+          "checks",
+          "runs",
+          "runSeconds",
+          "sessions"
+        ],
+        "properties": {
+          "checks": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "runSeconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sessions": {
             "type": "integer",
             "format": "int64"
           }

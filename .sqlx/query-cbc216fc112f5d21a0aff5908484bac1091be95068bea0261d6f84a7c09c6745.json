@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO projects (org_id, slug, name, description, default_access, created_by)\n       VALUES ($1, $2, $3, $4, $5, $6)\n       RETURNING id, slug, name, description, default_access, created_by, created_at, updated_at,\n                 '{}'::text[] AS \"alias_slugs!\", '{}'::timestamptz[] AS \"alias_since!\",\n                 NULL::timestamptz AS archived_at, NULL::text AS archived_by,\n                 NULL::timestamptz AS \"visited_at?\", 0::bigint AS \"checks!\", 0::bigint AS \"failing_checks!\",\n                 0::bigint AS \"degraded_checks!\", 0::bigint AS \"paused_checks!\", 0::bigint AS \"open_incidents!\",\n                 0::bigint AS \"suites!\", 0::bigint AS \"failing_suites!\", 0::bigint AS \"environments!\",\n                 0::bigint AS \"tunnels!\", NULL::uuid AS \"suite_run_id?\", NULL::text AS \"suite_run_status?\",\n                 NULL::text AS \"suite_run_branch?\", NULL::timestamptz AS \"suite_run_at?\"",
+  "query": "INSERT INTO projects (org_id, slug, name, description, default_access, created_by)\n       VALUES ($1, $2, $3, $4, $5, $6)\n       RETURNING id, slug, name, description, default_access, created_by, created_at, updated_at,\n                 '{}'::text[] AS \"alias_slugs!\", '{}'::timestamptz[] AS \"alias_since!\",\n                 NULL::timestamptz AS archived_at, NULL::text AS archived_by,\n                 NULL::timestamptz AS \"visited_at?\", 0::bigint AS \"checks!\", 0::bigint AS \"passing_checks!\",\n                 0::bigint AS \"failing_checks!\",\n                 0::bigint AS \"degraded_checks!\", 0::bigint AS \"paused_checks!\", 0::bigint AS \"open_incidents!\",\n                 0::bigint AS \"suites!\", 0::bigint AS \"failing_suites!\", 0::bigint AS \"environments!\",\n                 0::bigint AS \"tunnels!\", NULL::uuid AS \"suite_run_id?\", NULL::text AS \"suite_run_status?\",\n                 NULL::text AS \"suite_run_branch?\", NULL::timestamptz AS \"suite_run_at?\"",
   "describe": {
     "columns": [
       {
@@ -129,72 +129,78 @@
       },
       {
         "ordinal": 14,
-        "name": "failing_checks!",
+        "name": "passing_checks!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 15,
-        "name": "degraded_checks!",
+        "name": "failing_checks!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 16,
-        "name": "paused_checks!",
+        "name": "degraded_checks!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 17,
-        "name": "open_incidents!",
+        "name": "paused_checks!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 18,
-        "name": "suites!",
+        "name": "open_incidents!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 19,
-        "name": "failing_suites!",
+        "name": "suites!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 20,
-        "name": "environments!",
+        "name": "failing_suites!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 21,
-        "name": "tunnels!",
+        "name": "environments!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 22,
+        "name": "tunnels!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 23,
         "name": "suite_run_id?",
         "type_info": "Uuid",
         "origin": "Expression"
       },
       {
-        "ordinal": 23,
+        "ordinal": 24,
         "name": "suite_run_status?",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 24,
+        "ordinal": 25,
         "name": "suite_run_branch?",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 25,
+        "ordinal": 26,
         "name": "suite_run_at?",
         "type_info": "Timestamptz",
         "origin": "Expression"
@@ -236,8 +242,9 @@
       null,
       null,
       null,
+      null,
       null
     ]
   },
-  "hash": "567ba079bce5223d6bd6e8a26dc608363e0ff725fdf09940784726d08963560c"
+  "hash": "cbc216fc112f5d21a0aff5908484bac1091be95068bea0261d6f84a7c09c6745"
 }

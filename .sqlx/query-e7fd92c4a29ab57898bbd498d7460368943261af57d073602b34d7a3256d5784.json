@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, $3)\n       RETURNING id, project_id, name, created_at, 0::bigint AS \"checks!\"",
+  "query": "SELECT e.id, e.project_id, p.slug AS project_slug, e.name, e.created_at,\n              (SELECT count(*) FROM checks c WHERE c.environment_id = e.id) AS \"checks!\",\n              (SELECT count(*) FROM variables v WHERE v.environment_id = e.id) AS \"variables!\",\n              (SELECT count(*) FROM secrets s WHERE s.environment_id = e.id) AS \"secrets!\"\n       FROM environments e JOIN projects p ON p.id = e.project_id\n       WHERE e.project_id = $1\n       ORDER BY e.name",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "project_slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -48,17 +59,27 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "checks!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "variables!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "secrets!",
         "type_info": "Int8",
         "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid",
-        "Text"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -66,8 +87,11 @@
       false,
       false,
       false,
+      false,
+      null,
+      null,
       null
     ]
   },
-  "hash": "b6882e2bde879af39f1706f6fefcf038c9e6be482165734e0d63e87422ed2f95"
+  "hash": "e7fd92c4a29ab57898bbd498d7460368943261af57d073602b34d7a3256d5784"
 }

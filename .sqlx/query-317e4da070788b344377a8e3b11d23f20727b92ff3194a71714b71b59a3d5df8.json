@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, p.slug, p.name, p.description, p.default_access, p.created_by, p.created_at, p.updated_at,\n                coalesce(a.slugs, '{}') AS \"alias_slugs!\", coalesce(a.since, '{}') AS \"alias_since!\",\n                p.archived_at, coalesce(au.name, ak.name) AS archived_by,\n                v.visited_at AS \"visited_at?\",\n                c.total AS \"checks!\", c.failing AS \"failing_checks!\", c.degraded AS \"degraded_checks!\",\n                c.paused AS \"paused_checks!\",\n                (SELECT count(*) FROM incidents i WHERE i.project_id = p.id AND i.status <> 'resolved')\n                  AS \"open_incidents!\",\n                s.total AS \"suites!\", s.failing AS \"failing_suites!\",\n                (SELECT count(*) FROM environments e WHERE e.project_id = p.id) AS \"environments!\",\n                (SELECT count(*) FROM tunnels t WHERE t.project_id = p.id) AS \"tunnels!\",\n                lr.id AS \"suite_run_id?\", lr.status AS \"suite_run_status?\", lr.branch AS \"suite_run_branch?\",\n                lr.created_at AS \"suite_run_at?\"\n         FROM projects p\n         LEFT JOIN project_visits v ON v.project_id = p.id AND v.user_id = $4\n         LEFT JOIN users au ON au.id = p.archived_by_user\n         LEFT JOIN api_keys ak ON ak.id = p.archived_by_key\n         LEFT JOIN LATERAL (\n           SELECT array_agg(s.slug ORDER BY s.replaced_at DESC) AS slugs,\n                  array_agg(s.replaced_at ORDER BY s.replaced_at DESC) AS since\n           FROM project_slugs s WHERE s.project_id = p.id AND s.replaced_at IS NOT NULL AND s.freed_at IS NULL\n         ) a ON true\n         CROSS JOIN LATERAL (\n           SELECT count(*) AS total,\n                  count(*) FILTER (WHERE enabled AND failing) AS failing,\n                  count(*) FILTER (WHERE enabled AND NOT failing AND degraded) AS degraded,\n                  count(*) FILTER (WHERE NOT enabled) AS paused\n           FROM (SELECT ch.enabled,\n                        coalesce(bool_or(st.status IN ('failed', 'error')), false) AS failing,\n                        coalesce(bool_or(st.status = 'degraded'), false) AS degraded\n                 FROM checks ch LEFT JOIN check_state st ON st.check_id = ch.id\n                 WHERE ch.project_id = p.id GROUP BY ch.id) per_check\n         ) c\n         CROSS JOIN LATERAL (\n           SELECT count(*) AS total, count(*) FILTER (WHERE latest.status = 'failed') AS failing\n           FROM (SELECT DISTINCT ON (r.source) r.status FROM suite_runs r\n                 WHERE r.project_id = p.id AND r.branch = p.visual_branch AND r.status IN ('passed', 'failed')\n                 ORDER BY r.source, r.id DESC) latest\n         ) s\n         LEFT JOIN LATERAL (\n           SELECT r.id, r.status, r.branch, r.created_at FROM suite_runs r WHERE r.project_id = p.id\n           ORDER BY r.id DESC LIMIT 1\n         ) lr ON true\n         WHERE p.org_id = $1 AND p.deleted_at IS NULL AND ($2::uuid[] IS NULL OR p.id = ANY($2))\n           AND ($3::uuid IS NULL OR p.id = $3)\n         ORDER BY p.name",
+  "query": "SELECT p.id, p.slug, p.name, p.description, p.default_access, p.created_by, p.created_at, p.updated_at,\n                coalesce(a.slugs, '{}') AS \"alias_slugs!\", coalesce(a.since, '{}') AS \"alias_since!\",\n                p.archived_at, coalesce(au.name, ak.name) AS archived_by,\n                v.visited_at AS \"visited_at?\",\n                c.total AS \"checks!\", c.passing AS \"passing_checks!\", c.failing AS \"failing_checks!\",\n                c.degraded AS \"degraded_checks!\",\n                c.paused AS \"paused_checks!\",\n                (SELECT count(*) FROM incidents i WHERE i.project_id = p.id AND i.status <> 'resolved')\n                  AS \"open_incidents!\",\n                s.total AS \"suites!\", s.failing AS \"failing_suites!\",\n                (SELECT count(*) FROM environments e WHERE e.project_id = p.id) AS \"environments!\",\n                (SELECT count(*) FROM tunnels t WHERE t.project_id = p.id) AS \"tunnels!\",\n                lr.id AS \"suite_run_id?\", lr.status AS \"suite_run_status?\", lr.branch AS \"suite_run_branch?\",\n                lr.created_at AS \"suite_run_at?\"\n         FROM projects p\n         LEFT JOIN project_visits v ON v.project_id = p.id AND v.user_id = $4\n         LEFT JOIN users au ON au.id = p.archived_by_user\n         LEFT JOIN api_keys ak ON ak.id = p.archived_by_key\n         LEFT JOIN LATERAL (\n           SELECT array_agg(s.slug ORDER BY s.replaced_at DESC) AS slugs,\n                  array_agg(s.replaced_at ORDER BY s.replaced_at DESC) AS since\n           FROM project_slugs s WHERE s.project_id = p.id AND s.replaced_at IS NOT NULL AND s.freed_at IS NULL\n         ) a ON true\n         CROSS JOIN LATERAL (\n           SELECT count(*) AS total,\n                  count(*) FILTER (WHERE enabled AND passing) AS passing,\n                  count(*) FILTER (WHERE enabled AND failing) AS failing,\n                  count(*) FILTER (WHERE enabled AND NOT failing AND degraded) AS degraded,\n                  count(*) FILTER (WHERE NOT enabled) AS paused\n           FROM (SELECT ch.enabled,\n                        coalesce(bool_and(st.status = 'passed'), false) AS passing,\n                        coalesce(bool_or(st.status IN ('failed', 'error')), false) AS failing,\n                        coalesce(bool_or(st.status = 'degraded'), false) AS degraded\n                 FROM checks ch LEFT JOIN check_state st ON st.check_id = ch.id\n                 WHERE ch.project_id = p.id GROUP BY ch.id) per_check\n         ) c\n         CROSS JOIN LATERAL (\n           SELECT count(*) AS total, count(*) FILTER (WHERE latest.status = 'failed') AS failing\n           FROM (SELECT DISTINCT ON (r.source) r.status FROM suite_runs r\n                 WHERE r.project_id = p.id AND r.branch = p.visual_branch AND r.status IN ('passed', 'failed')\n                 ORDER BY r.source, r.id DESC) latest\n         ) s\n         LEFT JOIN LATERAL (\n           SELECT r.id, r.status, r.branch, r.created_at FROM suite_runs r WHERE r.project_id = p.id\n           ORDER BY r.id DESC LIMIT 1\n         ) lr ON true\n         WHERE p.org_id = $1 AND p.deleted_at IS NULL AND ($2::uuid[] IS NULL OR p.id = ANY($2))\n           AND ($3::uuid IS NULL OR p.id = $3)\n         ORDER BY p.name",
   "describe": {
     "columns": [
       {
@@ -139,54 +139,60 @@
       },
       {
         "ordinal": 14,
-        "name": "failing_checks!",
+        "name": "passing_checks!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 15,
-        "name": "degraded_checks!",
+        "name": "failing_checks!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 16,
-        "name": "paused_checks!",
+        "name": "degraded_checks!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 17,
-        "name": "open_incidents!",
+        "name": "paused_checks!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 18,
-        "name": "suites!",
+        "name": "open_incidents!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 19,
-        "name": "failing_suites!",
+        "name": "suites!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 20,
-        "name": "environments!",
+        "name": "failing_suites!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 21,
-        "name": "tunnels!",
+        "name": "environments!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 22,
+        "name": "tunnels!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 23,
         "name": "suite_run_id?",
         "type_info": "Uuid",
         "origin": {
@@ -197,7 +203,7 @@
         }
       },
       {
-        "ordinal": 23,
+        "ordinal": 24,
         "name": "suite_run_status?",
         "type_info": "Text",
         "origin": {
@@ -208,7 +214,7 @@
         }
       },
       {
-        "ordinal": 24,
+        "ordinal": 25,
         "name": "suite_run_branch?",
         "type_info": "Text",
         "origin": {
@@ -219,7 +225,7 @@
         }
       },
       {
-        "ordinal": 25,
+        "ordinal": 26,
         "name": "suite_run_at?",
         "type_info": "Timestamptz",
         "origin": {
@@ -261,11 +267,12 @@
       null,
       null,
       null,
+      null,
       false,
       false,
       true,
       false
     ]
   },
-  "hash": "3c8659969622f584476da2f336357c26a9039917501aae605ac2966f4d80fb5b"
+  "hash": "317e4da070788b344377a8e3b11d23f20727b92ff3194a71714b71b59a3d5df8"
 }

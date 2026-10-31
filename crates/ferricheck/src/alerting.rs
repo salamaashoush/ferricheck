@@ -19,7 +19,7 @@ pub struct RoutesArgs {
 #[derive(Debug, clap::Subcommand)]
 enum RoutesCommand {
   /// The project's alert routes, then the organization's, which cover every
-  /// project and change only in organization settings.
+  /// project and change only in the organization's Alerts.
   #[command(after_help = "Examples:
   ferricheck routes list --project storefront")]
   List(InProject),

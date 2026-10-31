@@ -5,7 +5,7 @@
 //! only inside the job of a check that names it.
 
 use axum::Json;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::CheckConfig;
@@ -19,7 +19,8 @@ use uuid::Uuid;
 
 use crate::access::ProjectAction;
 use crate::api::audit;
-use crate::auth::ProjectAccess;
+use crate::api::types::{Cursor, Page, ProjectFacet};
+use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
 use crate::state::AppState;
@@ -31,6 +32,7 @@ pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(list, create))
     .routes(routes!(update, delete))
+    .routes(routes!(list_org))
     .layer(DefaultBodyLimit::max(BODY_LIMIT))
 }
 
@@ -39,6 +41,7 @@ pub fn router() -> OpenApiRouter<AppState> {
 pub struct BrowserFile {
   pub id: Uuid,
   pub project_id: Uuid,
+  pub project_slug: String,
   pub kind: BrowserFileKind,
   /// What a check's `storageState` or `har.archive` names it by.
   pub name: String,
@@ -61,6 +64,7 @@ pub struct FileUser {
 struct Row {
   id: Uuid,
   project_id: Uuid,
+  project_slug: String,
   kind: String,
   name: String,
   size: i32,
@@ -77,6 +81,7 @@ impl TryFrom<Row> for BrowserFile {
     Ok(Self {
       id: row.id,
       project_id: row.project_id,
+      project_slug: row.project_slug,
       kind: row.kind.parse()?,
       name: row.name,
       size: row.size,
@@ -100,14 +105,15 @@ const fn reference_path(kind: BrowserFileKind) -> &'static str {
 async fn rows(state: &AppState, project: Uuid, id: Option<Uuid>) -> ApiResult<Vec<BrowserFile>> {
   let rows = sqlx::query_as!(
     Row,
-    r#"SELECT f.id, f.project_id, f.kind, f.name, f.size, f.summary, f.created_at, f.updated_at,
+    r#"SELECT f.id, f.project_id, p.slug AS project_slug, f.kind, f.name, f.size, f.summary, f.created_at,
+              f.updated_at,
               coalesce((SELECT jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name) ORDER BY c.name)
                         FROM checks c
                         WHERE c.project_id = f.project_id AND c.kind = 'browser'
                           AND c.config #>> (CASE f.kind WHEN 'har' THEN '{context,har,archive}'
                                                         ELSE '{context,storageState}' END)::text[] = f.name),
                        '[]') AS "used_by!"
-       FROM browser_files f
+       FROM browser_files f JOIN projects p ON p.id = f.project_id
        WHERE f.project_id = $1 AND ($2::uuid IS NULL OR f.id = $2)
        ORDER BY f.kind, f.name"#,
     project,
@@ -122,6 +128,46 @@ async fn rows(state: &AppState, project: Uuid, id: Option<Uuid>) -> ApiResult<Ve
   params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Vec<BrowserFile>)))]
 async fn list(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Vec<BrowserFile>>> {
   rows(&state, access.project_id, None).await.map(Json)
+}
+
+/// The files of every project the caller reaches, or of those `project`
+/// names, newest first.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/browser-files", tag = "browser-files",
+  params(("org" = String, Path), Cursor, ProjectFacet), responses((status = 200, body = Page<BrowserFile>)))]
+async fn list_org(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Query(cursor): Query<Cursor>,
+  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+) -> ApiResult<Json<Page<BrowserFile>>> {
+  let within = Within::reached(&state, &access, &facet.project).await?;
+  let limit = cursor.limit();
+  let rows = sqlx::query_as!(
+    Row,
+    r#"SELECT f.id, f.project_id, p.slug AS project_slug, f.kind, f.name, f.size, f.summary, f.created_at,
+              f.updated_at,
+              coalesce((SELECT jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name) ORDER BY c.name)
+                        FROM checks c
+                        WHERE c.project_id = f.project_id AND c.kind = 'browser'
+                          AND c.config #>> (CASE f.kind WHEN 'har' THEN '{context,har,archive}'
+                                                        ELSE '{context,storageState}' END)::text[] = f.name),
+                       '[]') AS "used_by!"
+       FROM browser_files f JOIN projects p ON p.id = f.project_id
+       WHERE ($4::uuid IS NULL OR p.org_id = $4) AND p.deleted_at IS NULL
+         AND ($1::uuid[] IS NULL OR f.project_id = ANY($1)) AND f.id < $2
+       ORDER BY f.id DESC LIMIT $3"#,
+    within.projects(),
+    cursor.before(),
+    limit + 1,
+    within.org(),
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let files = rows
+    .into_iter()
+    .map(BrowserFile::try_from)
+    .collect::<ApiResult<Vec<_>>>()?;
+  Ok(Json(Page::from_overfetch(files, limit, |file| file.id)))
 }
 
 pub(crate) async fn one(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<BrowserFile> {
@@ -416,7 +462,7 @@ pub(crate) async fn check_named(state: &AppState, project: Option<Uuid>, config:
       };
       return Err(ApiError::invalid(
         field,
-        format!("the project has no {what} named {name}; add it under Settings, Browser files"),
+        format!("the project has no {what} named {name}; add it under Variables, Files"),
       ));
     }
   }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE alert_routes SET channel_id = $4, policy_id = $5, check_id = $6, tags = $7, events = $8, remind_minutes = $9\n     WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $3\n     RETURNING id, project_id, channel_id, policy_id, check_id, tags, events, remind_minutes, key, created_at",
+  "query": "SELECT r.id, r.project_id, p.slug AS \"project_slug?\", r.channel_id, r.policy_id, r.check_id, r.tags,\n                r.events, r.remind_minutes, r.key, r.created_at\n         FROM alert_routes r LEFT JOIN projects p ON p.id = r.project_id\n         WHERE r.org_id = $1\n           AND (r.project_id IS NULL\n                OR (p.deleted_at IS NULL AND ($2::uuid[] IS NULL OR r.project_id = ANY($2))))\n         ORDER BY r.project_id IS NOT NULL, p.slug, r.created_at, r.id",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "project_slug?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "channel_id",
         "type_info": "Uuid",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "policy_id",
         "type_info": "Uuid",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "check_id",
         "type_info": "Uuid",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "tags",
         "type_info": "TextArray",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "events",
         "type_info": "TextArray",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "remind_minutes",
         "type_info": "Int4",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "key",
         "type_info": "Text",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -117,19 +128,13 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Uuid",
-        "Uuid",
-        "Uuid",
-        "Uuid",
-        "TextArray",
-        "TextArray",
-        "Int4"
+        "UuidArray"
       ]
     },
     "nullable": [
       false,
       true,
+      false,
       true,
       true,
       true,
@@ -140,5 +145,5 @@
       false
     ]
   },
-  "hash": "dca519835a3feefd8b27d65b2eb71c45c0acddd569596828557075c615a42a9c"
+  "hash": "69b5b9f5c860599503df1c1aa7f946deef643c924f585f5fe8a3576feac4ed91"
 }

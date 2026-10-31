@@ -89,6 +89,9 @@ pub struct ProjectAlias {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectCounts {
   pub checks: i64,
+  /// Enabled checks whose latest run passed at every location it ran
+  /// from; one that has never run is not passing.
+  pub passing_checks: i64,
   /// Enabled checks whose latest run failed somewhere.
   pub failing_checks: i64,
   /// Enabled checks degraded somewhere and failing nowhere.
@@ -149,6 +152,7 @@ pub(crate) struct ProjectRow {
   updated_at: DateTime<Utc>,
   visited_at: Option<DateTime<Utc>>,
   checks: i64,
+  passing_checks: i64,
   failing_checks: i64,
   degraded_checks: i64,
   paused_checks: i64,
@@ -178,6 +182,7 @@ impl ProjectRow {
     }
     let counts = ProjectCounts {
       checks: self.checks,
+      passing_checks: self.passing_checks,
       failing_checks: self.failing_checks,
       degraded_checks: self.degraded_checks,
       paused_checks: self.paused_checks,
@@ -238,7 +243,8 @@ pub(crate) async fn rows(
                 coalesce(a.slugs, '{}') AS "alias_slugs!", coalesce(a.since, '{}') AS "alias_since!",
                 p.archived_at, coalesce(au.name, ak.name) AS archived_by,
                 v.visited_at AS "visited_at?",
-                c.total AS "checks!", c.failing AS "failing_checks!", c.degraded AS "degraded_checks!",
+                c.total AS "checks!", c.passing AS "passing_checks!", c.failing AS "failing_checks!",
+                c.degraded AS "degraded_checks!",
                 c.paused AS "paused_checks!",
                 (SELECT count(*) FROM incidents i WHERE i.project_id = p.id AND i.status <> 'resolved')
                   AS "open_incidents!",
@@ -258,10 +264,12 @@ pub(crate) async fn rows(
          ) a ON true
          CROSS JOIN LATERAL (
            SELECT count(*) AS total,
+                  count(*) FILTER (WHERE enabled AND passing) AS passing,
                   count(*) FILTER (WHERE enabled AND failing) AS failing,
                   count(*) FILTER (WHERE enabled AND NOT failing AND degraded) AS degraded,
                   count(*) FILTER (WHERE NOT enabled) AS paused
            FROM (SELECT ch.enabled,
+                        coalesce(bool_and(st.status = 'passed'), false) AS passing,
                         coalesce(bool_or(st.status IN ('failed', 'error')), false) AS failing,
                         coalesce(bool_or(st.status = 'degraded'), false) AS degraded
                  FROM checks ch LEFT JOIN check_state st ON st.check_id = ch.id
@@ -365,7 +373,8 @@ async fn create(
        RETURNING id, slug, name, description, default_access, created_by, created_at, updated_at,
                  '{}'::text[] AS "alias_slugs!", '{}'::timestamptz[] AS "alias_since!",
                  NULL::timestamptz AS archived_at, NULL::text AS archived_by,
-                 NULL::timestamptz AS "visited_at?", 0::bigint AS "checks!", 0::bigint AS "failing_checks!",
+                 NULL::timestamptz AS "visited_at?", 0::bigint AS "checks!", 0::bigint AS "passing_checks!",
+                 0::bigint AS "failing_checks!",
                  0::bigint AS "degraded_checks!", 0::bigint AS "paused_checks!", 0::bigint AS "open_incidents!",
                  0::bigint AS "suites!", 0::bigint AS "failing_suites!", 0::bigint AS "environments!",
                  0::bigint AS "tunnels!", NULL::uuid AS "suite_run_id?", NULL::text AS "suite_run_status?",
@@ -577,6 +586,9 @@ pub const RESERVED_SLUGS: &[&str] = &[
   "drafts",
   "tunnels",
   "locations",
+  "alerts",
+  "variables",
+  "usage",
 ];
 
 fn description(text: &str) -> ApiResult<String> {

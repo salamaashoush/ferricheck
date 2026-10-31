@@ -354,7 +354,7 @@ async fn test(
     cause: None,
     opened_at: Utc::now(),
     resolved_at: None,
-    url: state.config.link(&format!("/{slug}/settings/alerts")),
+    url: state.config.link(&format!("/{slug}/alerts/channels")),
     location: None,
     tunnel: None,
     dedup_key: None,

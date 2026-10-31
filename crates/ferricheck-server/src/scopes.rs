@@ -280,7 +280,11 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     ["overview" | "events" | "resolve"] | ["usage", ..] | ["reports", _] => Need::Scope(ChecksRead),
     ["incidents"] if read => Need::Scope(IncidentsRead),
     // Each project section's list across the projects the caller reaches.
-    ["checks" | "runs" | "suite-runs" | "sessions" | "drafts" | "tunnels"] if read => Need::Scope(ChecksRead),
+    ["checks" | "runs" | "suite-runs" | "sessions" | "drafts" | "tunnels" | "environments" | "browser-files"]
+      if read =>
+    {
+      Need::Scope(ChecksRead)
+    },
     ["projects"] | ["locations" | "runners", ..] => pick(ChecksRead, Admin),
     ["secrets" | "variables", ..] => pick(ChecksRead, SecretsWrite),
     [
@@ -326,7 +330,7 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     // Export also marks the project's checks as managed by deploy.
     ["checks" | "drafts", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
     // Opening the project (`visit`) writes only to the caller's own Recent list.
-    ["visit" | "runs"] | ["runs" | "batches" | "jobs", "{id}", ..] => Need::Scope(ChecksRead),
+    ["visit" | "runs" | "usage"] | ["runs" | "batches" | "jobs", "{id}", ..] => Need::Scope(ChecksRead),
     ["locations"] if read => Need::Scope(ChecksRead),
     ["secrets" | "variables" | "environments" | "browser-files", ..] => pick(ChecksRead, SecretsWrite),
     ["incidents", ..] => pick(IncidentsRead, IncidentsWrite),

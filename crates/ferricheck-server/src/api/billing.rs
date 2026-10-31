@@ -99,7 +99,7 @@ async fn checkout(State(state): State<AppState>, access: OrgAccess) -> ApiResult
     },
     None => None,
   };
-  let back = state.config.link(&format!("/{}/settings/usage", org.slug));
+  let back = state.config.link(&format!("/{}/settings/billing", org.slug));
   let mut form = vec![
     ("mode", "subscription".to_owned()),
     ("line_items[0][price]", price),
@@ -150,7 +150,7 @@ async fn portal(State(state): State<AppState>, access: OrgAccess) -> ApiResult<J
       ("customer", customer),
       (
         "return_url",
-        state.config.link(&format!("/{}/settings/usage", org.slug)),
+        state.config.link(&format!("/{}/settings/billing", org.slug)),
       ),
     ],
   )

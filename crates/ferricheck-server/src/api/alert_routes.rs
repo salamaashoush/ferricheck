@@ -1,7 +1,9 @@
 //! Alert routes: which incidents go to a channel or start an escalation
 //! policy. A project's routes cover its checks; the organization's cover
 //! every project's, and each project lists them after its own. Channels and
-//! escalation policies stay the organization's either way.
+//! escalation policies stay the organization's either way. The
+//! organization's list holds its own and every reached project's, as the
+//! other organization sections do.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -15,7 +17,8 @@ use uuid::Uuid;
 
 use crate::api::checks::normalize_tags;
 use crate::api::owner::Owner;
-use crate::auth::{OrgAccess, ProjectAccess};
+use crate::api::types::ProjectFacet;
+use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -34,6 +37,7 @@ pub struct Route {
   /// The project whose checks it covers; `null` for the organization's,
   /// which cover every project's.
   pub project_id: Option<Uuid>,
+  pub project_slug: Option<String>,
   /// Exactly one of channel and policy is set.
   pub channel_id: Option<Uuid>,
   pub policy_id: Option<Uuid>,
@@ -69,10 +73,11 @@ pub(crate) async fn routes(
   Ok(
     sqlx::query_as!(
       Route,
-      "SELECT id, project_id, channel_id, policy_id, check_id, tags, events, remind_minutes, key, created_at
-       FROM alert_routes
-       WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2) AND ($3::uuid IS NULL OR id = $3)
-       ORDER BY project_id IS NULL, created_at, id",
+      r#"SELECT r.id, r.project_id, p.slug AS "project_slug?", r.channel_id, r.policy_id, r.check_id, r.tags,
+                r.events, r.remind_minutes, r.key, r.created_at
+         FROM alert_routes r LEFT JOIN projects p ON p.id = r.project_id
+         WHERE r.org_id = $1 AND (r.project_id IS NULL OR r.project_id = $2) AND ($3::uuid IS NULL OR r.id = $3)
+         ORDER BY r.project_id IS NULL, r.created_at, r.id"#,
       org,
       project,
       id,
@@ -90,11 +95,32 @@ async fn own(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<Route> {
     .ok_or(ApiError::NotFound("route"))
 }
 
-/// The organization's own routes, covering every project.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/alert-routes", tag = "alerting", params(("org" = String, Path)),
+/// The organization's own routes, covering every project, then the routes
+/// of every project the caller reaches, or of those `project` names.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/alert-routes", tag = "alerting", params(("org" = String, Path), ProjectFacet),
   responses((status = 200, body = Vec<Route>)))]
-async fn list_routes(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Route>>> {
-  Ok(Json(routes(&state, access.org_id, None, None).await?))
+async fn list_routes(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+) -> ApiResult<Json<Vec<Route>>> {
+  let within = Within::reached(&state, &access, &facet.project).await?;
+  Ok(Json(
+    sqlx::query_as!(
+      Route,
+      r#"SELECT r.id, r.project_id, p.slug AS "project_slug?", r.channel_id, r.policy_id, r.check_id, r.tags,
+                r.events, r.remind_minutes, r.key, r.created_at
+         FROM alert_routes r LEFT JOIN projects p ON p.id = r.project_id
+         WHERE r.org_id = $1
+           AND (r.project_id IS NULL
+                OR (p.deleted_at IS NULL AND ($2::uuid[] IS NULL OR r.project_id = ANY($2))))
+         ORDER BY r.project_id IS NOT NULL, p.slug, r.created_at, r.id"#,
+      access.org_id,
+      within.projects(),
+    )
+    .fetch_all(&state.db)
+    .await?,
+  ))
 }
 
 /// The project's routes, then the organization's, which cover it too.
@@ -275,7 +301,8 @@ pub(crate) async fn insert(
     Route,
     "INSERT INTO alert_routes (org_id, project_id, channel_id, policy_id, check_id, tags, events, remind_minutes, key)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-     RETURNING id, project_id, channel_id, policy_id, check_id, tags, events, remind_minutes, key, created_at",
+     RETURNING id, project_id, (SELECT slug FROM projects WHERE id = project_id) AS project_slug, channel_id,
+               policy_id, check_id, tags, events, remind_minutes, key, created_at",
     owner.org().org_id,
     owner.project(),
     input.channel_id,
@@ -304,7 +331,8 @@ pub(crate) async fn replace(
     Route,
     "UPDATE alert_routes SET channel_id = $4, policy_id = $5, check_id = $6, tags = $7, events = $8, remind_minutes = $9
      WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $3
-     RETURNING id, project_id, channel_id, policy_id, check_id, tags, events, remind_minutes, key, created_at",
+     RETURNING id, project_id, (SELECT slug FROM projects WHERE id = project_id) AS project_slug, channel_id,
+               policy_id, check_id, tags, events, remind_minutes, key, created_at",
     id,
     owner.org().org_id,
     owner.project(),
