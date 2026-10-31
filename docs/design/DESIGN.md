@@ -415,8 +415,12 @@ viewers. Items that open a page go there (Check, Maintenance window); items
 that open a modal go to their list page with `?create=true`, which the
 page's `useCreateDialog` turns into an open dialog and drops on close
 (Incident…, AI draft…, Recording…, Status page…, Project… for whoever may
-create one, and for admins Invite member…, API key…). An item that opens a
-dialog ends with an ellipsis.
+create one, and for admins Invite member…, API key…), and drops the
+parameters it was opened with when it closes, unless it navigated away on
+success. Recording… opens the Sessions page's New session dialog with its
+Recording preset (`?create=true&preset=recording`): a recording is a kind
+of session, not a list of its own. An item that opens a dialog ends with an
+ellipsis.
 
 **Project banner** (`ArchivedBanner` in `project-lifecycle.tsx`). A
 condition of the whole project, true on every one of its pages, is a strip
@@ -454,7 +458,7 @@ document.
 
 `Page` → `PageHeader` (title, one-line description, at most one primary
 action that creates the thing listed: "New check", "Open incident",
-"New recording") → `FilterBar` → `DataTable` straight on the page →
+"New session") → `FilterBar` → `DataTable` straight on the page →
 `LoadMore` inside the table's frame. No card around the table and no
 heading over it: the H1 is the table's title (Primer: never repeat the
 page title as a table title).
@@ -521,8 +525,7 @@ Every result, newest first.                [All|Failures|Flaky] panel toolbar
 its summary would stack past one screen, or once it holds two or more
 kinds of thing (a list of runs and a definition, runners and settings). A
 page that is one story read top to bottom (an incident's timeline, a
-draft's script and progress, a live session) keeps a single column and no
-tabs. Never divide a page vertically into a long run of headed sections:
+draft's script and progress) keeps a single column and no tabs. Never divide a page vertically into a long run of headed sections:
 each such section is a tab. A tab's panel is short and holds one kind of
 thing; a panel that grows its own stack of headed sections is two tabs.
 
@@ -620,6 +623,24 @@ count in a `TableNote` under the rows; settings are SettingsCards. Empty
 is the DataTable's or an EmptyState inside the panel, pending is the
 route's `PanelSkeleton`, and a form that would lose unsaved edits on a
 tab switch mounts a `LeaveGuard`.
+
+**A browser session** follows the template with its tabs chosen by its
+state. Its index tab is Live while it is open and Replay once it ended,
+the same route under one label or the other, since a session is watched
+while it runs and reviewed after. Console and Network appear once it has
+ended with a replay, Steps on a recording, Connect on an open CDP or MCP
+session; a live view-only session therefore has no bar, its live view
+straight under the header. The header's actions come from the session's
+`can`: Take control, Release control or Take over (never shown to someone
+who may only watch), Stop recording on a recording, and in the overflow
+Extend by, Save sign-in as browser file, Copy ID, and End session… or
+Discard recording…. The one condition alert above the tabs, in this
+order: an agent asking for a person (with Give up and Done), ends soon
+(Keep alive when it ends for being unused, Extend 15 minutes at its time
+limit), waiting for or starting a runner, no runner took it, failed, then
+ended with its reason. The rail holds Details and the session's Timeline.
+A draft's page embeds its session's live view or replay in a Browser
+section with an Open session link rather than a second detail page.
 
 Incident, run and suite run keep their 300px rail at `lg` beside the main
 column; their tab bar and panel sit in the main column. The incident rail
@@ -1304,6 +1325,15 @@ is in the URL (`?entry=`), so a link lands on it.
     Not judged, like a platform error, and its verdict names the tunnel.
   The rule "Online means an agent holds a socket now; Traffic shows whether
   hosts answer" is written in the footer of the agents list.
+- **Browser sessions** are computed on the server too
+  (`api/sessions/mod.rs`): Waiting for a runner (`queued`, `info`),
+  Starting (`info`), Live (`info`), Ended (`neutral`, with its reason
+  beside it in `faint`: ended by a person, idle, time limit), Cancelled
+  (`neutral`), No runner (`warn`, no runner took it within 30 seconds) and
+  Failed (`bad`, including a runner lost mid-session). The list's status
+  segment groups them as Live, Ended and Failed. Who is in control is an
+  outline `Badge` in the meta row ("You are in control", "Salama is in
+  control"), never a status.
 - Plain `Badge` (`outline`, `secondary`) for facts that are not status:
   a provider, "Off", a plan.
 
@@ -1416,7 +1446,8 @@ current specifications.
   attempt) says it as a sentence in `type-prose`, cleaned as the page's
   alert cleans it, with the raw text in a CodeBlock behind a Raw error
   Disclosure.
-- **Recorder rail** (a live recording): the Recorder section is a panel of
+- **Recorder rail** (a live recording, under the live view on its Live
+  tab): the Recorder section is a panel of
   44px rows, a `type-label` name at the start (Mode, Element, Page) and
   `sm` controls filling the rest; the Steps section lists the recorded
   code one 44px row per step, numbered, truncated to one line with the

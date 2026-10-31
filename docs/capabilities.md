@@ -147,6 +147,29 @@ plan's size; the run says which file was not kept and why.
 | Performance audit | Performance check | `kind: performance` | none | `e2e.rs` `performance_checks_measure_web_vitals` |
 | Visual comparisons | Visual comparisons | `config.visual` | `expect.toHaveScreenshot` | `e2e.rs` `browser_checks_compare_screenshots_with_masks_and_their_policy`, `suite_screenshots_are_recorded_compared_and_approved` |
 
+## Browser sessions
+
+A session is a browser on a runner for someone elsewhere to drive, so the
+capabilities are ferridriver's own endpoints rather than check options.
+The surface is `POST /api/v1/orgs/{org}/projects/{project}/sessions`, the
+New session dialog, `ferricheck session open` and the MCP tool
+`create_session`, which all take the same fields.
+
+| Capability | New session | API field | Test |
+|---|---|---|---|
+| A DevTools endpoint for Playwright, Puppeteer or `ferridriver test --connect` | Connect with, CDP | `kind: cdp` | `e2e.rs` `sessions_relay_cdp_and_mcp_across_replicas`, `web/e2e/sessions.test.ts` |
+| ferridriver's MCP server for an agent | Connect with, MCP | `kind: mcp` | same test |
+| The recorder writing a browser check | Connect with, Recording | `recorder: true` | `e2e.rs` `recordings_relay_a_browser_across_replicas_and_become_checks`, `web/e2e/recorder.test.ts` |
+| Start signed in from a storage state | Start signed in | `browserFile` | `e2e.rs` `sessions_start_from_and_save_signed_in_state` |
+| Save the browser's sign-in as a storage state | Save sign-in as browser file | `POST .../sessions/{id}/state` | same test |
+| A replay: frames, pages, console, network | on by default | `record` | `e2e.rs` `a_session_leaves_a_replay_of_what_it_showed_and_logged` |
+| Viewport | none (the API) | `viewport` | `e2e.rs` `recordings_relay_a_browser_across_replicas_and_become_checks` |
+| Through a tunnel | Tunnel | `tunnelId` | `e2e.rs` `sessions_reach_private_hosts_through_their_tunnel` |
+| In a sandbox | the location's runners | none | `e2e.rs` `sessions_run_in_a_sandbox` |
+| An AI draft reading its start page | New draft | `POST .../drafts` | `e2e.rs` `drafts_explore_write_and_try_a_check`, `web/e2e/drafts.test.ts` |
+
+Sessions run Chromium only.
+
 ## Where it runs
 
 | Capability | Where it is set | API | Test |
