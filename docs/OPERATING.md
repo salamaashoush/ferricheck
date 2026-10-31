@@ -811,17 +811,55 @@ check's page may use plain values but not secrets, because the browser's
 trace keeps the URL it loaded.
 
 A secret can also stay in your own store. Under Variables, Stores (at
-organization level), add Vault or AWS Secrets Manager; its panel then
-gives the issuer (your `FERRICHECK_PUBLIC_URL`, which must be reachable
-from the store), the subject and the audience to trust: Vault's JWT auth
-role with `bound_audiences` and `bound_subject`, or an IAM OpenID Connect
-identity provider and a role whose trust policy names the subject. A
-secret then names the store and a reference (`web/stripe#api_key`, or a
-Secrets Manager name or ARN with `#field`), read when a run needs it and
-kept in memory for the store's cache time (five minutes by default). If
-the store refuses, the run is not judged and the store shows the error;
-Test on the store tries a reference without showing it. A store must be
-reachable from the control plane over the public internet.
+organization level), Add store opens a page for Vault, AWS Secrets Manager,
+GCP Secret Manager, Azure Key Vault or 1Password. Every one but 1Password
+trusts a short-lived token ferricheck signs, and the store's panel gives
+the issuer (your `FERRICHECK_PUBLIC_URL`, which the provider must reach),
+the subject and the audience to trust:
+
+- Vault: a JWT auth role with `bound_audiences` and `bound_subject`, or a
+  Vault token kept instead.
+- AWS: an IAM OpenID Connect identity provider and a role whose trust
+  policy names the subject.
+- GCP: an OIDC provider in a workload identity pool, `google.subject`
+  mapped from `assertion.sub`, with Secret Manager Secret Accessor for the
+  subject's principal or a service account it acts as.
+- Azure: a federated credential on an application, audience
+  `api://AzureADTokenExchange`, with Key Vault Secrets User on the vault.
+- 1Password: a Connect server's address and an access token, kept
+  encrypted.
+
+A secret then names the store and a reference: `web/stripe#api_key` in
+Vault, a Secrets Manager name or ARN, a GCP secret's name (or
+`name/versions/3`), an Azure secret's name (or `name/version`), each with
+`#field` for one field of a JSON secret, or `vault/item#field` in
+1Password (by name or id, `password` by default). It is read when a run
+needs it and kept in memory for the store's cache time (five minutes by
+default). If the store refuses, the run is not judged and the store shows
+the error; Test on the store tries a reference without showing it.
+
+A store on a private network is reached through one of a project's tunnels
+(Network on its page): add the store's host and port to the tunnel's
+allowlist, and give the store's certificate authority when it is your own.
+Only that project's secrets may then read from it, and the tunnel cannot
+be deleted while the store uses it. ferricheck speaks TLS to the store
+itself, so the tunnel's agent never sees a token or a value.
+
+A deploy file names a store's secrets, never a secret's value:
+
+```toml
+[secrets.STRIPE_KEY]
+store = "vault-prod"
+reference = "web/stripe#api_key"
+
+[environments.staging.secrets.STRIPE_KEY]
+store = "vault-prod"
+reference = "web/stripe-staging#api_key"
+```
+
+`ferricheck export` writes them back the same way. A deploy never replaces
+a secret whose value ferricheck keeps, and such a secret is left out of
+an export.
 
 From a terminal, `ferricheck variables list|set|unset|usage` (secret values
 from standard input or `--from-env`, never the command line); over MCP,

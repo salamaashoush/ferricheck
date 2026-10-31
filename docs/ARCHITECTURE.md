@@ -888,20 +888,36 @@ restored (`POST .../variables/{id}/versions/{n}/restore`) while its value
 is kept.
 
 **External stores.** A secret variable can name one of the organization's
-stores (`secret_stores`: Vault's KV version 2, or AWS Secrets Manager) and
-a reference in it instead of holding a value (`variables.store_id`,
+stores (`secret_stores`: Vault's KV version 2, AWS Secrets Manager, GCP
+Secret Manager, Azure Key Vault or a 1Password Connect server) and a
+reference in it instead of holding a value (`variables.store_id`,
 `reference`). When a job that reads it is claimed, `stores.rs` signs in
-and reads it through `state.egress`, keeps it in the replica's memory for
-the store's cache time and never writes it; a read the store refuses
-leaves the run not judged (cause `configuration`) and records the store's
-words on it. To sign in, ferricheck is an OpenID Connect issuer at its
-public URL (`issuer.rs`: `/.well-known/openid-configuration` and
-`jwks.json`, an RS256 key in `issuer_keys`, sealed by the operator key)
-and signs a five-minute token per sign-in with subject
-`org:{org}:store:{store}`, which Vault's JWT auth or an AWS IAM identity
-provider and role accept, so no cloud credential is stored. A Vault that
-cannot trust it may be given a token, sealed by the organization's data
-key. A store a variable names cannot be deleted.
+and reads it, keeps it in the replica's memory for the store's cache time
+and never writes it; a read the store refuses leaves the run not judged
+(cause `configuration`) and records the store's words on it. To sign in,
+ferricheck is an OpenID Connect issuer at its public URL (`issuer.rs`:
+`/.well-known/openid-configuration` and `jwks.json`, an RS256 key in
+`issuer_keys`, sealed by the operator key) and signs a five-minute token
+per sign-in with subject `org:{org}:store:{store}`, which Vault's JWT
+auth, an AWS IAM identity provider and role, a GCP workload identity pool
+(through Google's token exchange, acting as a service account when one is
+named) or an Azure application's federated credential accept, so no cloud
+credential is stored. 1Password has no such trust, so its Connect token is
+kept, as a Vault that cannot trust ferricheck may keep one, sealed by the
+organization's data key. A store a variable names cannot be deleted.
+
+A store is reached through `state.egress`, its address checked as a
+webhook's is, or, on a private network, through one of a project's tunnels
+(`secret_stores.tunnel_id`): the request is checked against the tunnel's
+allowlist, sent over a stream one of its agents opens, and spoken over
+TLS by ferricheck itself (`hyper` over the stream, `rustls` with the
+public roots and the store's own `ca_certificate`), so the tunnel carries
+bytes it cannot read. Only that project's secrets may read from a
+tunnelled store: writing a variable that names it locks the store's row
+and refuses any other scope, moving a store onto a tunnel refuses while
+another project's secrets read from it, and a claim checks again. A tunnel
+a store uses is kept from deletion, and a purged project takes its
+tunnelled stores with it.
 
 **Used by and safe delete.** `variable_users(id)` lists the checks a row
 is what they read: in its scope, reading its name, not setting it

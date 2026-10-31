@@ -495,9 +495,14 @@ projects the person reaches and take `?project=` repeated.
   and the sheet's Used by opens the checks, so the three link both ways.
   At organization level a fourth tab, Stores, lists the external secret
   stores (Name, Provider, Where, Status, Secrets), each opening a sheet
-  with what its trust setup must accept, a CopyButton beside each value;
-  Add store and Test are dialogs. A secret read from a store shows "From
-  vault-prod, web/stripe#api_key" where a value would be.
+  with how it is reached (over the internet, or a tunnel linking to its
+  page) and what its trust setup must accept, a CopyButton beside each
+  value, and Test and Edit in its footer. Adding and editing a store is a
+  page (`/$org/variables/stores/new`, `.../$storeId/edit`), not a dialog:
+  its sections (Store, Where, Signing in, Network, Reading) run past six
+  fields for most providers, and a certificate authority and a tunnel
+  are long pickers. Test stays a dialog. A secret read from a store shows
+  "From vault-prod, web/stripe#api_key" where a value would be.
 - **Usage** is what was used this month: at organization level the
   metered work, runs by day and each project's share; inside a project,
   that project's. The plan and its limits are Billing, in settings.
@@ -1075,7 +1080,7 @@ Decide by the size of the input and what it changes:
    fields, sections, or repeating rows such as conditions), needs a preview
    or a test run, or is worth linking to:
    - a check (new and edit), a status page's editor, a maintenance window,
-     the identity provider, a CI trust policy;
+     the identity provider, a CI trust policy, a secret store;
    - adding a runner to a location. It is an exception to "a few fields":
      the form is one key name, but the page around it is instructions, a
      key shown once, install commands per platform, and a connection state

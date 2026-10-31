@@ -99,9 +99,15 @@ documentation, October 2026).
    `ferricheck keys status`, an organization's own rotation on Settings,
    Data, and the one-off re-seal of older values.
 4. **External stores.** Landed: ferricheck as an OIDC issuer, Vault KV v2
-   (JWT role or a kept token) and AWS Secrets Manager (web identity role),
-   the Stores tab, secrets that name a store and reference, the per-replica
-   cache, a refused read as not judged, `ferricheck variables set --store`.
-   Not yet built: GCP Secret Manager, Azure Key Vault and 1Password,
-   reaching a private store through a project's tunnel, and naming store
-   references in deploy files.
+   (JWT role or a kept token), AWS Secrets Manager (web identity role), GCP
+   Secret Manager (workload identity federation, optionally acting as a
+   service account), Azure Key Vault (a federated credential) and
+   1Password Connect (a kept token); the Stores tab with a page to add and
+   edit a store; secrets that name a store and reference; the per-replica
+   cache; a refused read as not judged; a private store reached through a
+   project's tunnel, readable only by that project's secrets; store
+   references in deploy files and exports; `ferricheck variables set
+   --store`. Not built: resolving a secret on a private location's runner
+   with its own identity, for a store no tunnel reaches (Q6's later
+   phase), and 1Password service accounts, which have no HTTP API outside
+   1Password's SDKs.
