@@ -332,7 +332,10 @@ async fn delete(
   Ok(StatusCode::NO_CONTENT)
 }
 
-/// Replaces the page's components, in the order given.
+/// Replaces the page's components, in the order given. Components of
+/// checks the caller does not reach (a project they were not given, or one
+/// deleted and waiting for its restore) are not theirs to drop: each stays,
+/// after the component it followed.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/status-pages/{id}/components", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path)), request_body = Vec<Component>, responses((status = 204)))]
 async fn set_components(
@@ -359,9 +362,11 @@ async fn set_components(
   }
   let checks: Vec<Uuid> = components.iter().map(|c| c.check_id).collect();
   let found = sqlx::query_scalar!(
-    r#"SELECT count(DISTINCT id) AS "n!" FROM checks WHERE org_id = $1 AND id = ANY($2)"#,
+    r#"SELECT count(DISTINCT id) AS "n!" FROM checks
+       WHERE org_id = $1 AND id = ANY($2) AND ($3::uuid[] IS NULL OR project_id = ANY($3))"#,
     access.org_id,
-    &checks
+    &checks,
+    access.reachable(),
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -371,17 +376,43 @@ async fn set_components(
   if usize::try_from(found).unwrap_or(0) != distinct.len() {
     return Err(ApiError::Unprocessable("unknown check".to_owned()));
   }
+  let before = sqlx::query!(
+    r#"SELECT pc.check_id, pc.name, pc.group_name, ($2::uuid[] IS NULL OR c.project_id = ANY($2)) AS "shown!"
+       FROM status_page_components pc JOIN checks c ON c.id = pc.check_id
+       WHERE pc.page_id = $1 ORDER BY pc.position"#,
+    id,
+    access.reachable(),
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  let mut layout = Vec::with_capacity(components.len());
+  for component in &components {
+    layout.push(Component {
+      check_id: component.check_id,
+      name: non_empty("component name", &component.name, 100)?,
+      group_name: component.group_name.trim().to_owned(),
+    });
+  }
+  let kept = before.into_iter().map(|row| {
+    (
+      Component {
+        check_id: row.check_id,
+        name: row.name,
+        group_name: row.group_name,
+      },
+      row.shown,
+    )
+  });
   sqlx::query!("DELETE FROM status_page_components WHERE page_id = $1", id)
     .execute(&mut *tx)
     .await?;
-  for (position, component) in components.iter().enumerate() {
-    let name = non_empty("component name", &component.name, 100)?;
+  for (position, component) in keep_hidden(kept, layout).iter().enumerate() {
     sqlx::query!(
       "INSERT INTO status_page_components (page_id, check_id, name, group_name, position) VALUES ($1, $2, $3, $4, $5)",
       id,
       component.check_id,
-      name,
-      component.group_name.trim(),
+      component.name,
+      component.group_name,
       i32::try_from(position).unwrap_or(i32::MAX),
     )
     .execute(&mut *tx)
@@ -398,6 +429,37 @@ async fn set_components(
   tx.commit().await?;
   state.status_cache.lock().clear();
   Ok(StatusCode::NO_CONTENT)
+}
+
+/// `layout` with the components of `before` the caller could not see
+/// (`false` beside them) put back, each after the nearest component before
+/// it that stays, or first when none does.
+fn keep_hidden(before: impl IntoIterator<Item = (Component, bool)>, layout: Vec<Component>) -> Vec<Component> {
+  let mut after: Vec<(Option<Uuid>, Component)> = Vec::new();
+  let mut anchor = None;
+  for (component, shown) in before {
+    if shown {
+      if layout.iter().any(|kept| kept.check_id == component.check_id) {
+        anchor = Some(component.check_id);
+      }
+    } else {
+      after.push((anchor, component));
+    }
+  }
+  let mut out: Vec<Component> = Vec::with_capacity(layout.len() + after.len());
+  let hidden_after = |anchor: Option<Uuid>, out: &mut Vec<Component>, after: &mut Vec<(Option<Uuid>, Component)>| {
+    let (here, rest): (Vec<_>, Vec<_>) = std::mem::take(after).into_iter().partition(|(a, _)| *a == anchor);
+    *after = rest;
+    out.extend(here.into_iter().map(|(_, component)| component));
+  };
+  hidden_after(None, &mut out, &mut after);
+  for component in layout {
+    let check = component.check_id;
+    out.push(component);
+    hidden_after(Some(check), &mut out, &mut after);
+  }
+  out.extend(after.into_iter().map(|(_, component)| component));
+  out
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
