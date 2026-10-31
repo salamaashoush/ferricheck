@@ -12,7 +12,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rsa::pkcs1v15::SigningKey;
 use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey};
 use rsa::sha2::Sha256;
-use rsa::signature::{SignatureEncoding, Signer};
+use rsa::signature::{RandomizedSigner, SignatureEncoding};
 use rsa::traits::PublicKeyParts;
 use rsa::{RsaPrivateKey, RsaPublicKey};
 use serde_json::{Value, json};
@@ -136,7 +136,9 @@ impl Issuer {
       URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header)?),
       URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims)?)
     );
-    let signature = SigningKey::<Sha256>::new(key.clone()).sign(input.as_bytes());
+    // Blinded: without a random source the private-key operation's timing
+    // follows the key (RUSTSEC-2023-0071).
+    let signature = SigningKey::<Sha256>::new(key.clone()).sign_with_rng(&mut rsa::rand_core::OsRng, input.as_bytes());
     Ok(format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature.to_bytes())))
   }
 }

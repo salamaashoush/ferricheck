@@ -18,7 +18,8 @@
     "format:check": "oxfmt --check src e2e scripts",
     "api": "openapi-typescript src/api/openapi.json -o src/api/schema.d.ts",
     "generate-routes": "tsr generate",
-    "contrast": "bun scripts/contrast.ts"
+    "contrast": "bun scripts/contrast.ts",
+    "audit": "bun scripts/audit.ts"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

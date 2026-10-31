@@ -216,7 +216,7 @@ async fn values_sealed_before_data_keys_are_resealed_once(pool: PgPool) {
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn push_keeps_working_across_an_operator_key_rotation(pool: PgPool) {
   use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-  use p256::elliptic_curve::sec1::ToEncodedPoint;
+  use p256::elliptic_curve::sec1::ToSec1Point;
 
   let app = TestApp::new(pool.clone());
   let (cookie, _) = app.signup("salama@example.com", "Acme").await;
@@ -226,7 +226,7 @@ async fn push_keeps_working_across_an_operator_key_rotation(pool: PgPool) {
       "/api/v1/me/paging/browsers",
       &cookie,
       json!({ "endpoint": "https://push.example.com/send/abc", "label": "Firefox on a laptop",
-              "keys": { "p256dh": URL_SAFE_NO_PAD.encode(browser.public_key().to_encoded_point(false).as_bytes()),
+              "keys": { "p256dh": URL_SAFE_NO_PAD.encode(browser.public_key().to_sec1_point(false).as_bytes()),
                         "auth": URL_SAFE_NO_PAD.encode([3_u8; 16]) } }),
     )
     .await;

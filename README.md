@@ -30,5 +30,6 @@ enable AI drafts and diagnosis.
 ```bash
 just check
 just test
+just audit                      # cargo-deny and bun audit
 cd web && bun run typecheck && bun run lint
 ```

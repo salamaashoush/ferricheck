@@ -47,6 +47,12 @@ check:
 test:
   cargo test --workspace
 
+# Advisories, licences and sources of the Rust dependencies (deny.toml),
+# and advisories of the web app's (web/scripts/audit.ts).
+audit:
+  cargo deny check
+  cd web && bun run audit
+
 # The web app's end-to-end specs against a live stack (web/README.md). A
 # control plane already answering is used as it is; one is started only on
 # the database FERRICHECK_E2E_DATABASE_URL names.

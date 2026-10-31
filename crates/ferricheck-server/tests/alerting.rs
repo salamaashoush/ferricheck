@@ -1087,7 +1087,7 @@ async fn someone_leaving_leaves_the_rotations_and_the_admins_hear_of_it(pool: Pg
 async fn people_choose_how_they_are_paged_and_subscribe_to_their_shifts(pool: PgPool) {
   use base64::Engine;
   use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-  use p256::elliptic_curve::sec1::ToEncodedPoint;
+  use p256::elliptic_curve::sec1::ToSec1Point;
 
   let org = Org::new(pool).await;
   let put_rules = |rules: Value| {
@@ -1136,7 +1136,7 @@ async fn people_choose_how_they_are_paged_and_subscribe_to_their_shifts(pool: Pg
       "/api/v1/me/paging/browsers",
       &org.cookie,
       json!({ "endpoint": "https://push.example.com/send/abc", "label": "Firefox on a laptop",
-              "keys": { "p256dh": URL_SAFE_NO_PAD.encode(browser.public_key().to_encoded_point(false).as_bytes()),
+              "keys": { "p256dh": URL_SAFE_NO_PAD.encode(browser.public_key().to_sec1_point(false).as_bytes()),
                         "auth": URL_SAFE_NO_PAD.encode([3_u8; 16]) } }),
     )
     .await;

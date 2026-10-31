@@ -14,7 +14,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, Mac};
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
-use p256::elliptic_curve::sec1::ToEncodedPoint;
+use p256::elliptic_curve::sec1::ToSec1Point;
 use p256::{PublicKey, SecretKey};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
@@ -99,7 +99,7 @@ impl WebPush {
 /// The public half, as browsers take it in `applicationServerKey`.
 #[must_use]
 pub fn public_key(key: &SecretKey) -> String {
-  URL_SAFE_NO_PAD.encode(key.public_key().to_encoded_point(false).as_bytes())
+  URL_SAFE_NO_PAD.encode(key.public_key().to_sec1_point(false).as_bytes())
 }
 
 /// The body RFC 8291 describes: a salt, the record size, the server's
@@ -110,7 +110,7 @@ pub fn encrypt(keys: &Keys, message: &[u8]) -> anyhow::Result<Vec<u8>> {
   let receiver_key =
     PublicKey::from_sec1_bytes(&receiver).map_err(|_| anyhow::anyhow!("the browser's key is not a P-256 key"))?;
   let ephemeral = random_key();
-  let sender = ephemeral.public_key().to_encoded_point(false);
+  let sender = ephemeral.public_key().to_sec1_point(false);
   let shared = p256::ecdh::diffie_hellman(ephemeral.to_nonzero_scalar(), receiver_key.as_affine());
   let mut key_info = b"WebPush: info\0".to_vec();
   key_info.extend_from_slice(&receiver);
@@ -173,7 +173,7 @@ mod tests {
     let server = SecretKey::from_slice(&[7_u8; 32]).unwrap();
     let browser = SecretKey::from_slice(&[9_u8; 32]).unwrap();
     let keys = Keys {
-      p256dh: URL_SAFE_NO_PAD.encode(browser.public_key().to_encoded_point(false).as_bytes()),
+      p256dh: URL_SAFE_NO_PAD.encode(browser.public_key().to_sec1_point(false).as_bytes()),
       auth: URL_SAFE_NO_PAD.encode([3_u8; 16]),
     };
     let body = encrypt(&keys, br#"{"title":"Checkout is down"}"#).unwrap();
