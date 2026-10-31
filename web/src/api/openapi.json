@@ -3136,6 +3136,93 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/locations/{id}/grant": {
+      "get": {
+        "tags": [
+          "locations"
+        ],
+        "summary": "Which projects the location runs the work of.",
+        "operationId": "locations_get_grant",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The location's ID or slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationGrant"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "locations"
+        ],
+        "summary": "Sets which projects a private location runs the work of. Narrowing it is\nrefused with `409` while checks of a project it would no longer run use\nit, naming those projects and how many checks each has here; otherwise\nthe work of those projects queued or running here is called off. A\ndeleted project's grant is kept for its restore, and a shared location\nalways runs every project's work.",
+        "operationId": "locations_set_grant",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The location's ID or slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocationGrantInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationGrant"
+                }
+              }
+            }
+          },
+          "409": {}
+        }
+      }
+    },
     "/api/v1/orgs/{org}/locations/{id}/install": {
       "get": {
         "tags": [
@@ -5305,7 +5392,7 @@
         "tags": [
           "checks"
         ],
-        "summary": "Moves checks to another project, all of them or none: one refused (a\nbrowser file or tunnel the target lacks, or a check deploy manages)\nkeeps the whole set where it is. The caller needs to be a member of\nboth projects. A dry run answers the same plan and writes nothing.",
+        "summary": "Moves checks to another project, all of them or none: one refused (a\nbrowser file, tunnel or location the target lacks, or a check deploy\nmanages) keeps the whole set where it is. The caller needs to be a\nmember of both projects. A dry run answers the same plan and writes\nnothing.",
         "operationId": "checks_move_checks",
         "parameters": [
           {
@@ -7339,6 +7426,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NetworkLog"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/locations": {
+      "get": {
+        "tags": [
+          "locations"
+        ],
+        "summary": "The locations a project may use: the shared ones and the\norganization's that run every project's work or were granted to this\none. Its check form, suites, sessions and drafts pick from these.",
+        "operationId": "locations_project_locations",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Location"
+                  }
                 }
               }
             }
@@ -18181,6 +18309,30 @@
           }
         }
       },
+      "GrantedProject": {
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "archived"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        }
+      },
       "GroupAccess": {
         "type": "object",
         "required": [
@@ -19676,7 +19828,8 @@
           "minimumSchedule",
           "desiredMinimum",
           "isolation",
-          "createdAt"
+          "createdAt",
+          "grant"
         ],
         "properties": {
           "id": {
@@ -19848,6 +20001,10 @@
             ],
             "format": "date-time",
             "description": "Set on a deleted location, listed only when asked for with\n`deleted=true`, so history can still name it."
+          },
+          "grant": {
+            "$ref": "#/components/schemas/LocationGrant",
+            "description": "The projects whose work the location runs."
           }
         }
       },
@@ -19883,6 +20040,52 @@
           "exclusive": {
             "type": "boolean",
             "description": "It runs nowhere else."
+          }
+        }
+      },
+      "LocationGrant": {
+        "type": "object",
+        "description": "Which projects a location runs the work of: every project, or chosen\nones. A project it does not run cannot pick it for a check, a test, a\nsuite run, a session or a draft, and its runners are never offered that\nproject's work.",
+        "required": [
+          "allProjects",
+          "projects",
+          "hiddenProjects"
+        ],
+        "properties": {
+          "allProjects": {
+            "type": "boolean",
+            "description": "Every project of the organization: the default, and always so for a\nshared location."
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GrantedProject"
+            },
+            "description": "Otherwise the projects chosen, those the caller reaches, by name."
+          },
+          "hiddenProjects": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Chosen projects the caller does not reach, counted but not named."
+          }
+        }
+      },
+      "LocationGrantInput": {
+        "type": "object",
+        "required": [
+          "allProjects"
+        ],
+        "properties": {
+          "allProjects": {
+            "type": "boolean",
+            "description": "Every project of the organization may use the location."
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Otherwise the projects that may, by slug or id; none leaves the\nlocation to no project until one is chosen."
           }
         }
       },

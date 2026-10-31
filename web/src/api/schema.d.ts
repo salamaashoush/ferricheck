@@ -1254,6 +1254,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/locations/{id}/grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which projects the location runs the work of. */
+        get: operations["locations_get_grant"];
+        /**
+         * Sets which projects a private location runs the work of. Narrowing it is
+         *     refused with `409` while checks of a project it would no longer run use
+         *     it, naming those projects and how many checks each has here; otherwise
+         *     the work of those projects queued or running here is called off. A
+         *     deleted project's grant is kept for its restore, and a shared location
+         *     always runs every project's work.
+         */
+        put: operations["locations_set_grant"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/locations/{id}/install": {
         parameters: {
             query?: never;
@@ -1832,9 +1857,10 @@ export interface paths {
         put?: never;
         /**
          * Moves checks to another project, all of them or none: one refused (a
-         *     browser file or tunnel the target lacks, or a check deploy manages)
-         *     keeps the whole set where it is. The caller needs to be a member of
-         *     both projects. A dry run answers the same plan and writes nothing.
+         *     browser file, tunnel or location the target lacks, or a check deploy
+         *     manages) keeps the whole set where it is. The caller needs to be a
+         *     member of both projects. A dry run answers the same plan and writes
+         *     nothing.
          */
         post: operations["checks_move_checks"];
         delete?: never;
@@ -2363,6 +2389,27 @@ export interface paths {
         };
         /** A test's requests, console and film strip. */
         get: operations["jobs_network"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/locations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The locations a project may use: the shared ones and the
+         *     organization's that run every project's work or were granted to this
+         *     one. Its check form, suites, sessions and drafts pick from these.
+         */
+        get: operations["locations_project_locations"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5822,6 +5869,13 @@ export interface components {
              */
             accuracy?: number | null;
         };
+        GrantedProject: {
+            /** Format: uuid */
+            id: string;
+            slug: string;
+            name: string;
+            archived: boolean;
+        };
         GroupAccess: {
             /** @description As the identity provider names it. */
             name: string;
@@ -6474,6 +6528,8 @@ export interface components {
              *     `deleted=true`, so history can still name it.
              */
             deletedAt?: string | null;
+            /** @description The projects whose work the location runs. */
+            grant: components["schemas"]["LocationGrant"];
         };
         /** @description A check that runs at a location. */
         LocationCheck: {
@@ -6486,6 +6542,35 @@ export interface components {
             enabled: boolean;
             /** @description It runs nowhere else. */
             exclusive: boolean;
+        };
+        /**
+         * @description Which projects a location runs the work of: every project, or chosen
+         *     ones. A project it does not run cannot pick it for a check, a test, a
+         *     suite run, a session or a draft, and its runners are never offered that
+         *     project's work.
+         */
+        LocationGrant: {
+            /**
+             * @description Every project of the organization: the default, and always so for a
+             *     shared location.
+             */
+            allProjects: boolean;
+            /** @description Otherwise the projects chosen, those the caller reaches, by name. */
+            projects: components["schemas"]["GrantedProject"][];
+            /**
+             * Format: int64
+             * @description Chosen projects the caller does not reach, counted but not named.
+             */
+            hiddenProjects: number;
+        };
+        LocationGrantInput: {
+            /** @description Every project of the organization may use the location. */
+            allProjects: boolean;
+            /**
+             * @description Otherwise the projects that may, by slug or id; none leaves the
+             *     location to no project until one is chosen.
+             */
+            projects?: string[];
         };
         LocationInput: {
             name: string;
@@ -12289,6 +12374,62 @@ export interface operations {
             };
         };
     };
+    locations_get_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                /** @description The location's ID or slug */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocationGrant"];
+                };
+            };
+        };
+    };
+    locations_set_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                /** @description The location's ID or slug */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocationGrantInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocationGrant"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     locations_install: {
         parameters: {
             query?: never;
@@ -14481,6 +14622,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NetworkLog"];
+                };
+            };
+        };
+    };
+    locations_project_locations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Location"][];
                 };
             };
         };

@@ -4,7 +4,7 @@ import { useInfiniteQuery, useQueryClient, useSuspenseQuery } from "@tanstack/re
 import { Sparkles } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
-import { draftsQuery, keys, locationsQuery } from "#/api/queries";
+import { draftsQuery, keys, projectLocationsQuery } from "#/api/queries";
 import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
@@ -22,7 +22,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#
 
 export const Route = createFileRoute("/_app/$org/$project/drafts/")({
   validateSearch: z.object({ create: z.boolean().optional() }),
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(locationsQuery(params.org)),
+  loader: ({ context, params }) =>
+    context.queryClient.ensureQueryData(projectLocationsQuery(params.org, params.project)),
   head: () => ({ meta: [{ title: "AI drafts · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="list" />,
   component: Drafts,
@@ -33,7 +34,7 @@ function Drafts() {
   const edit = useRights(org).project(project, "checks.edit");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
   const drafts = useInfiniteQuery(draftsQuery(org, project));
   const rows = drafts.data?.pages.flatMap((page) => page.items);
   const [creating, setCreating] = useCreateDialog();

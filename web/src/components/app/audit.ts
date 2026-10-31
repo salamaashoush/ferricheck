@@ -82,6 +82,7 @@ const LABEL: Record<string, string> = {
   "checks.triggered": "Triggered checks",
   "channel.secret_rotated": "Rotated alert channel secret",
   "incident.commented": "Commented on incident",
+  "location.grant_changed": "Changed which projects a location runs",
   "location.offline": "Location went offline",
   "location.recovered": "Location recovered",
   "member.invitation_revoked": "Revoked invitation",

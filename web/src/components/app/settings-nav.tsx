@@ -93,6 +93,7 @@ export const PROJECT_SETTINGS: SettingsGroup[] = [
   {
     label: "Connectivity",
     items: [
+      { to: "/$org/$project/settings/locations", label: "Locations", icon: MapPin },
       { to: "/$org/$project/settings/tunnels", label: "Tunnels", icon: Cable },
       { to: "/$org/$project/settings/ci", label: "CI", icon: Workflow },
     ],

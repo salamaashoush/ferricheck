@@ -4,7 +4,7 @@ import { CircleDot } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys, locationNamesQuery, locationsQuery, recordingsQuery, tunnelsQuery } from "#/api/queries";
+import { keys, locationNamesQuery, projectLocationsQuery, recordingsQuery, tunnelsQuery } from "#/api/queries";
 import { DevicePicker } from "#/components/app/check-form/browser-fields";
 import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
@@ -25,7 +25,8 @@ const NO_TUNNEL = "none";
 
 export const Route = createFileRoute("/_app/$org/$project/recordings/")({
   validateSearch: z.object({ create: z.boolean().optional() }),
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(locationsQuery(params.org)),
+  loader: ({ context, params }) =>
+    context.queryClient.ensureQueryData(projectLocationsQuery(params.org, params.project)),
   head: () => ({ meta: [{ title: "Record a check · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="list" />,
   component: Recordings,
@@ -36,7 +37,7 @@ function Recordings() {
   const edit = useRights(org).project(project, "checks.edit");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
   const recordings = useInfiniteQuery(recordingsQuery(org, project));
   const rows = recordings.data?.pages.flatMap((page) => page.items);
   const [creating, setCreating] = useCreateDialog();

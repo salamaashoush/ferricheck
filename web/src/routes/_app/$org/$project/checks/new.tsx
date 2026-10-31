@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import { CircleDot } from "lucide-react";
-import { draftQuery, keys, locationsQuery, recordingQuery } from "#/api/queries";
+import { draftQuery, keys, projectLocationsQuery, recordingQuery } from "#/api/queries";
 import { CheckForm, defaults } from "#/components/app/check-form";
 import { KindPicker } from "#/components/app/check-form/kind-picker";
 import { Page, PageHeader } from "#/components/app/page";
@@ -34,7 +34,7 @@ export const Route = createFileRoute("/_app/$org/$project/checks/new")({
   loaderDeps: ({ search }) => ({ draft: search.draft, recording: search.recording }),
   loader: ({ context, params, deps }) =>
     Promise.all([
-      context.queryClient.ensureQueryData(locationsQuery(params.org)),
+      context.queryClient.ensureQueryData(projectLocationsQuery(params.org, params.project)),
       deps.draft ? context.queryClient.ensureQueryData(draftQuery(params.org, params.project, deps.draft)) : null,
       deps.recording
         ? context.queryClient.ensureQueryData(recordingQuery(params.org, params.project, deps.recording))
@@ -58,7 +58,7 @@ function NewCheck() {
   }).data;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
   const kind: CheckKind | undefined = draftId || recordingId ? "browser" : chosen;
 
   if (!kind) {

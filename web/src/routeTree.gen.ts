@@ -90,6 +90,7 @@ import { Route as AppOrgProjectSettingsAuditRouteImport } from './routes/_app/$o
 import { Route as AppOrgProjectSettingsBrowserFilesRouteImport } from './routes/_app/$org/$project/settings/browser-files'
 import { Route as AppOrgProjectSettingsCiRouteRouteImport } from './routes/_app/$org/$project/settings/ci/route'
 import { Route as AppOrgProjectSettingsEnvironmentsRouteImport } from './routes/_app/$org/$project/settings/environments'
+import { Route as AppOrgProjectSettingsLocationsRouteImport } from './routes/_app/$org/$project/settings/locations'
 import { Route as AppOrgProjectSettingsTunnelsRouteRouteImport } from './routes/_app/$org/$project/settings/tunnels/route'
 import { Route as AppOrgProjectSettingsVariablesRouteImport } from './routes/_app/$org/$project/settings/variables'
 import { Route as AppOrgProjectSuitesIndexRouteImport } from './routes/_app/$org/$project/suites/index'
@@ -588,6 +589,12 @@ const AppOrgProjectSettingsEnvironmentsRoute =
     path: '/environments',
     getParentRoute: () => AppOrgProjectSettingsRouteRoute,
   } as any)
+const AppOrgProjectSettingsLocationsRoute =
+  AppOrgProjectSettingsLocationsRouteImport.update({
+    id: '/locations',
+    path: '/locations',
+    getParentRoute: () => AppOrgProjectSettingsRouteRoute,
+  } as any)
 const AppOrgProjectSettingsTunnelsRouteRoute =
   AppOrgProjectSettingsTunnelsRouteRouteImport.update({
     id: '/tunnels',
@@ -1033,6 +1040,7 @@ export interface FileRoutesByFullPath {
   '/$org/$project/settings/audit': typeof AppOrgProjectSettingsAuditRoute
   '/$org/$project/settings/browser-files': typeof AppOrgProjectSettingsBrowserFilesRoute
   '/$org/$project/settings/environments': typeof AppOrgProjectSettingsEnvironmentsRoute
+  '/$org/$project/settings/locations': typeof AppOrgProjectSettingsLocationsRoute
   '/$org/$project/settings/variables': typeof AppOrgProjectSettingsVariablesRoute
   '/$org/go/$kind/$id': typeof AppOrgGoKindIdRoute
   '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
@@ -1150,6 +1158,7 @@ export interface FileRoutesByTo {
   '/$org/$project/settings/audit': typeof AppOrgProjectSettingsAuditRoute
   '/$org/$project/settings/browser-files': typeof AppOrgProjectSettingsBrowserFilesRoute
   '/$org/$project/settings/environments': typeof AppOrgProjectSettingsEnvironmentsRoute
+  '/$org/$project/settings/locations': typeof AppOrgProjectSettingsLocationsRoute
   '/$org/$project/settings/variables': typeof AppOrgProjectSettingsVariablesRoute
   '/$org/go/$kind/$id': typeof AppOrgGoKindIdRoute
   '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
@@ -1287,6 +1296,7 @@ export interface FileRoutesById {
   '/_app/$org/$project/settings/audit': typeof AppOrgProjectSettingsAuditRoute
   '/_app/$org/$project/settings/browser-files': typeof AppOrgProjectSettingsBrowserFilesRoute
   '/_app/$org/$project/settings/environments': typeof AppOrgProjectSettingsEnvironmentsRoute
+  '/_app/$org/$project/settings/locations': typeof AppOrgProjectSettingsLocationsRoute
   '/_app/$org/$project/settings/variables': typeof AppOrgProjectSettingsVariablesRoute
   '/_app/$org/go/$kind/$id': typeof AppOrgGoKindIdRoute
   '/_app/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
@@ -1431,6 +1441,7 @@ export interface FileRouteTypes {
     | '/$org/$project/settings/audit'
     | '/$org/$project/settings/browser-files'
     | '/$org/$project/settings/environments'
+    | '/$org/$project/settings/locations'
     | '/$org/$project/settings/variables'
     | '/$org/go/$kind/$id'
     | '/$org/settings/sso/provider'
@@ -1548,6 +1559,7 @@ export interface FileRouteTypes {
     | '/$org/$project/settings/audit'
     | '/$org/$project/settings/browser-files'
     | '/$org/$project/settings/environments'
+    | '/$org/$project/settings/locations'
     | '/$org/$project/settings/variables'
     | '/$org/go/$kind/$id'
     | '/$org/settings/sso/provider'
@@ -1684,6 +1696,7 @@ export interface FileRouteTypes {
     | '/_app/$org/$project/settings/audit'
     | '/_app/$org/$project/settings/browser-files'
     | '/_app/$org/$project/settings/environments'
+    | '/_app/$org/$project/settings/locations'
     | '/_app/$org/$project/settings/variables'
     | '/_app/$org/go/$kind/$id'
     | '/_app/$org/settings/sso/provider'
@@ -2327,6 +2340,13 @@ declare module '@tanstack/react-router' {
       path: '/environments'
       fullPath: '/$org/$project/settings/environments'
       preLoaderRoute: typeof AppOrgProjectSettingsEnvironmentsRouteImport
+      parentRoute: typeof AppOrgProjectSettingsRouteRoute
+    }
+    '/_app/$org/$project/settings/locations': {
+      id: '/_app/$org/$project/settings/locations'
+      path: '/locations'
+      fullPath: '/$org/$project/settings/locations'
+      preLoaderRoute: typeof AppOrgProjectSettingsLocationsRouteImport
       parentRoute: typeof AppOrgProjectSettingsRouteRoute
     }
     '/_app/$org/$project/settings/tunnels': {
@@ -3030,6 +3050,7 @@ interface AppOrgProjectSettingsRouteRouteChildren {
   AppOrgProjectSettingsAuditRoute: typeof AppOrgProjectSettingsAuditRoute
   AppOrgProjectSettingsBrowserFilesRoute: typeof AppOrgProjectSettingsBrowserFilesRoute
   AppOrgProjectSettingsEnvironmentsRoute: typeof AppOrgProjectSettingsEnvironmentsRoute
+  AppOrgProjectSettingsLocationsRoute: typeof AppOrgProjectSettingsLocationsRoute
   AppOrgProjectSettingsVariablesRoute: typeof AppOrgProjectSettingsVariablesRoute
   AppOrgProjectSettingsIndexRoute: typeof AppOrgProjectSettingsIndexRoute
 }
@@ -3047,6 +3068,7 @@ const AppOrgProjectSettingsRouteRouteChildren: AppOrgProjectSettingsRouteRouteCh
       AppOrgProjectSettingsBrowserFilesRoute,
     AppOrgProjectSettingsEnvironmentsRoute:
       AppOrgProjectSettingsEnvironmentsRoute,
+    AppOrgProjectSettingsLocationsRoute: AppOrgProjectSettingsLocationsRoute,
     AppOrgProjectSettingsVariablesRoute: AppOrgProjectSettingsVariablesRoute,
     AppOrgProjectSettingsIndexRoute: AppOrgProjectSettingsIndexRoute,
   }

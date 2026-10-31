@@ -1,6 +1,6 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { MapPin, Plus } from "lucide-react";
+import { Lock, MapPin, Plus } from "lucide-react";
 import { z } from "zod";
 import { cn } from "cn";
 import { locationsQuery, orgQuery } from "#/api/queries";
@@ -10,7 +10,7 @@ import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FilterBar } from "#/components/app/filter-bar";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { LocationStatus, NewLocationDialog, managesLocations, plural } from "#/components/app/locations";
+import { LocationStatus, NewLocationDialog, grantSummary, managesLocations, plural } from "#/components/app/locations";
 import { PageHeader } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -98,7 +98,25 @@ function columns(org: string, shared: boolean): Column<Location>[] {
               ),
           },
         ]
-      : []),
+      : [
+          {
+            id: "projects",
+            header: "Projects",
+            hideBelow: "md" as const,
+            cell: (l: Location) =>
+              l.grant.allProjects ? (
+                <span className="text-muted-foreground">Every project</span>
+              ) : (
+                <span
+                  className="flex min-w-0 items-center gap-1.5"
+                  title={`Limited to ${l.grant.projects.map((project) => project.name).join(", ") || "no project"}`}
+                >
+                  <Lock aria-label="Limited" className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{grantSummary(l.grant, 1)}</span>
+                </span>
+              ),
+          },
+        ]),
     shared
       ? {
           id: "runners",

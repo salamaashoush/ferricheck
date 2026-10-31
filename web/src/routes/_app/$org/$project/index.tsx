@@ -1,7 +1,7 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { ArrowRight, FileChartColumn, FileCode, Plus, Sparkles, Video } from "lucide-react";
-import { checksQuery, locationsQuery, overviewQuery, projectsQuery, suiteRunsQuery } from "#/api/queries";
+import { checksQuery, projectLocationsQuery, overviewQuery, projectsQuery, suiteRunsQuery } from "#/api/queries";
 import type { Schemas } from "#/api/client";
 import { ChartLegend, RunsChart, runsLegend } from "#/components/app/charts";
 import { CodeBlock } from "#/components/app/code-block";
@@ -28,7 +28,7 @@ export const Route = createFileRoute("/_app/$org/$project/")({
       context.queryClient.ensureQueryData(overviewQuery(params.org, params.project)),
       context.queryClient.ensureQueryData(checksQuery(params.org, params.project)),
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
-      context.queryClient.ensureQueryData(locationsQuery(params.org)),
+      context.queryClient.ensureQueryData(projectLocationsQuery(params.org, params.project)),
       context.queryClient.ensureInfiniteQueryData(suiteRunsQuery(params.org, params.project, {})),
     ]),
   head: () => ({ meta: [{ title: "Overview · ferricheck" }] }),
@@ -44,7 +44,7 @@ function Overview() {
   const { org, project } = Route.useParams();
   const { data: overview } = useSuspenseQuery(overviewQuery(org, project));
   const { data: checks } = useSuspenseQuery(checksQuery(org, project));
-  const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const suiteRuns = useSuspenseInfiniteQuery(suiteRunsQuery(org, project, {}));
   const suites = suiteRuns.data.pages.flatMap((page) => page.items);

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage, unwrap } from "#/api/client";
-import { keys, locationsQuery } from "#/api/queries";
+import { keys, projectLocationsQuery } from "#/api/queries";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { Checkbox } from "#/components/ui/checkbox";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "#/components/ui/input-group";
@@ -17,7 +17,7 @@ import { Spinner } from "#/components/ui/spinner";
 export function QuickStart({ org, project }: { org: string; project: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
   const [url, setUrl] = useState("");
   const [vitals, setVitals] = useState(true);
   const [error, setError] = useState<string>();

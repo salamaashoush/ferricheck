@@ -3,7 +3,7 @@ import { z } from "zod";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
-import { checkQuery, keys, locationsQuery, projectsQuery, runQuery } from "#/api/queries";
+import { checkQuery, keys, projectLocationsQuery, projectsQuery, runQuery } from "#/api/queries";
 import { CheckForm, fromCheck } from "#/components/app/check-form";
 import { Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -18,7 +18,7 @@ export const Route = createFileRoute("/_app/$org/$project/checks/$checkId/edit")
       deps.repair ? context.queryClient.ensureQueryData(runQuery(params.org, params.project, deps.repair)) : null,
       context.queryClient.ensureQueryData(checkQuery(params.org, params.project, params.checkId)),
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
-      context.queryClient.ensureQueryData(locationsQuery(params.org)),
+      context.queryClient.ensureQueryData(projectLocationsQuery(params.org, params.project)),
     ]);
     return { crumb: "Edit check" };
   },

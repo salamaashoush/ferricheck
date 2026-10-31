@@ -2,16 +2,19 @@ import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, unwrap } from "#/api/client";
-import { keys, locationQuery, orgQuery, secretsQuery } from "#/api/queries";
+import { keys, locationChecksQuery, locationQuery, orgQuery, projectsQuery, secretsQuery } from "#/api/queries";
 import type { Location } from "#/api/queries";
 import { CopyButton } from "#/components/app/code-block";
-import { READ_ONLY, managesLocations, useLocationPatch } from "#/components/app/locations";
+import { READ_ONLY, managesLocations, plural, useLocationPatch } from "#/components/app/locations";
+import { RadioCards } from "#/components/app/radio-cards";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { SettingsCard, useDraft } from "#/components/app/settings";
 import { TlsFields } from "#/components/app/tls-fields";
 import type { TlsValues } from "#/components/app/tls-fields";
 import { useAction } from "#/hooks/use-action";
-import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
+import { Badge } from "#/components/ui/badge";
+import { Checkbox } from "#/components/ui/checkbox";
+import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Switch } from "#/components/ui/switch";
 
@@ -73,6 +76,118 @@ function General({ org, location, readOnly }: { org: string; location: Location;
         </div>
         <FieldDescription>What the CLI, deploy files and the API call it. It never changes.</FieldDescription>
       </Field>
+    </SettingsCard>
+  );
+}
+
+type Granted = { all: "every" | "chosen"; chosen: string[] };
+
+function grantedOf(location: Location): Granted {
+  return {
+    all: location.grant.allProjects ? "every" : "chosen",
+    chosen: location.grant.projects.map((project) => project.id).sort(),
+  };
+}
+
+function Projects({ org, location, readOnly }: { org: string; location: Location; readOnly: boolean }) {
+  const projects = useQuery(projectsQuery(org)).data ?? [];
+  const checks = useQuery(locationChecksQuery(org, location.id)).data ?? [];
+  const { draft, update, dirty, commit } = useDraft(grantedOf(location));
+  const save = useAction(
+    (next: Granted) =>
+      unwrap(
+        api.PUT("/api/v1/orgs/{org}/locations/{id}/grant", {
+          params: { path: { org, id: location.id } },
+          body: { allProjects: next.all === "every", projects: next.all === "every" ? [] : next.chosen },
+        }),
+      ),
+    {
+      success: (grant) =>
+        grant.allProjects ? `Every project may use ${location.name}` : `${location.name} runs only the chosen projects`,
+      invalidates: [[...keys.org(org), "locations"]],
+      inline: true,
+    },
+  );
+  const here = new Map<string, number>();
+  for (const check of checks) here.set(check.projectId, (here.get(check.projectId) ?? 0) + 1);
+  const listed = readOnly ? projects.filter((project) => draft.chosen.includes(project.id)) : projects;
+  const leftOut = projects.filter((project) => !draft.chosen.includes(project.id) && (here.get(project.id) ?? 0) > 0);
+  const toggle = (id: string, on: boolean) =>
+    update({ chosen: on ? [...draft.chosen, id].sort() : draft.chosen.filter((chosen) => chosen !== id) });
+  return (
+    <SettingsCard
+      id="projects"
+      title="Projects"
+      description="Whose checks, tests, suites and sessions run here. A location inside a production network can be kept to the projects that belong there; the others do not list it, and its runners never take their work."
+      hint={readOnly ? READ_ONLY : "Leaving out a project is refused while its checks run here."}
+      readOnly={readOnly}
+      save={{
+        dirty,
+        pending: save.isPending,
+        onSave: () => save.mutate(draft, { onSuccess: (grant) => commit(grantedOf({ ...location, grant })) }),
+      }}
+      error={save.error}
+      errorTitle="Projects not saved"
+    >
+      <RadioCards
+        legend="Projects"
+        hideLegend
+        name={`location-${location.id}-projects`}
+        value={draft.all}
+        onValueChange={(all) => update({ all })}
+        columns={2}
+        disabled={readOnly}
+        options={[
+          {
+            value: "every",
+            title: "Every project",
+            description: "Every project in the organization, and those made later.",
+          },
+          { value: "chosen", title: "Chosen projects", description: "Only the projects ticked below." },
+        ]}
+      />
+      {draft.all === "chosen" && (
+        <FieldSet>
+          <FieldLegend variant="label">Chosen projects</FieldLegend>
+          {listed.length > 0 ? (
+            <div className="flex flex-col divide-y rounded-md border">
+              {listed.map((project) => {
+                const count = here.get(project.id) ?? 0;
+                return (
+                  <label
+                    key={project.id}
+                    htmlFor={`grant-${location.id}-${project.id}`}
+                    className="flex h-11 cursor-pointer items-center gap-3 px-3"
+                  >
+                    <Checkbox
+                      id={`grant-${location.id}-${project.id}`}
+                      checked={draft.chosen.includes(project.id)}
+                      disabled={readOnly}
+                      onCheckedChange={(checked) => toggle(project.id, checked === true)}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{project.name}</span>
+                    {project.archivedAt && <Badge variant="outline">Archived</Badge>}
+                    <span className="shrink-0 type-meta text-muted-foreground tabular-nums">
+                      {count > 0 ? `${plural(count, "check")} here` : null}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="type-prose text-muted-foreground">No project is chosen, so nothing runs here.</p>
+          )}
+          <FieldDescription>
+            {leftOut.length > 0
+              ? `${leftOut.map((project) => project.name).join(", ")} ${leftOut.length === 1 ? "has" : "have"} checks here: move them to another location before leaving ${leftOut.length === 1 ? "it" : "them"} out.`
+              : location.grant.hiddenProjects > 0
+                ? `Also ${plural(location.grant.hiddenProjects, "project")} you do not reach.`
+                : draft.chosen.length === 0
+                  ? "With none ticked, no project may use the location until one is."
+                  : `${plural(draft.chosen.length, "project")} may use it.`}
+          </FieldDescription>
+        </FieldSet>
+      )}
     </SettingsCard>
   );
 }
@@ -291,6 +406,7 @@ function LocationSettings() {
   return (
     <>
       <General org={org} location={location} readOnly={readOnly} />
+      <Projects org={org} location={location} readOnly={readOnly} />
       <Isolation org={org} location={location} readOnly={readOnly} />
       <Concurrency org={org} location={location} readOnly={readOnly} />
       <OfflineAlert org={org} location={location} readOnly={readOnly} />

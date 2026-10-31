@@ -121,6 +121,19 @@ export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+/**
+ * "Every project", or the projects a location is limited to, as far as the
+ * caller reaches them: named up to `named` of them, else counted.
+ */
+export function grantSummary(grant: Location["grant"], named = 2): string {
+  if (grant.allProjects) return "Every project";
+  const names = grant.projects.map((project) => project.name);
+  const total = names.length + grant.hiddenProjects;
+  if (total === 0) return "No project";
+  if (grant.hiddenProjects === 0 && names.length <= named) return names.join(" and ");
+  return plural(total, "project");
+}
+
 /** The location's identifier, in code type, with a copy button. */
 export function LocationId({ slug }: { slug: string }) {
   return (
@@ -146,6 +159,7 @@ export function LocationHeader({ org, location, admin }: { org: string; location
         location.region || null,
         plural(location.checks, "check"),
         location.isolation === "sandbox" ? "Sandboxed" : null,
+        location.grant.allProjects ? null : `Limited to ${grantSummary(location.grant)}`,
         location.private && location.minRunnerVersion ? `Runners ${location.minRunnerVersion} or later` : null,
       ]}
       description={

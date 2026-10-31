@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { RefObject } from "react";
 import { cn } from "cn";
 import { api, errorMessage, unwrap } from "#/api/client";
-import { environmentsQuery, locationsQuery, watchedJobQuery } from "#/api/queries";
+import { environmentsQuery, projectLocationsQuery, watchedJobQuery } from "#/api/queries";
 import type { Job } from "#/api/queries";
 import { TrialResult } from "#/components/app/check-form/trial-result";
 import { configOf, labelsOf, tunnelOf, variablesOf } from "#/components/app/check-form/values";
@@ -56,7 +56,7 @@ export function TestPanel({
   onClose: () => void;
   onAddAssertion: (assertion: Assertion) => void;
 }) {
-  const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
   const environment = useQuery(environmentsQuery(org, project)).data?.find((e) => e.id === values.environmentId);
   const fallback = locations.find((l) => l.status === "online")?.id ?? locations[0]?.id;
   const [chosen, setChosen] = useState<string[]>(() =>

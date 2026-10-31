@@ -9,7 +9,7 @@ import { ApiError, sentence } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import {
   environmentsQuery,
-  locationsQuery,
+  projectLocationsQuery,
   secretsQuery,
   tunnelsQuery,
   usageQuery,
@@ -124,7 +124,7 @@ export function CheckForm({
   /** Offered beside a browser check's script: record one instead of writing it. */
   recordAction?: ReactNode;
 }) {
-  const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
   const sharedSecrets = useQuery(secretsQuery(org, null)).data;
   const projectSecrets = useQuery(secretsQuery(org, project)).data;
   const sharedVariables = useQuery(variablesQuery(org, null)).data;

@@ -95,6 +95,19 @@ export const locationsQuery = (org: string) =>
     staleTime: 15_000,
   });
 
+/** The locations a project may pick: the shared ones and those whose grant includes it. */
+export const projectLocationsQuery = (org: string, project: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "locations", "project", project],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/locations", {
+          params: { path: { org, project } },
+        }),
+      ),
+    staleTime: 15_000,
+  });
+
 /** Every location work ever ran at, deleted ones too, for naming where past work ran. */
 export const locationNamesQuery = (org: string) =>
   queryOptions({
