@@ -774,7 +774,9 @@ struct Failure {
   code: String,
   message: String,
   field: Option<String>,
-  confirmation: Option<Value>,
+  confirmation: Option<Box<Value>>,
+  /// The scope an `insufficient_scope` refusal names.
+  scope: Option<String>,
 }
 
 impl Failure {
@@ -784,6 +786,7 @@ impl Failure {
       message: message.into(),
       field: None,
       confirmation: None,
+      scope: None,
     }
   }
 
@@ -806,7 +809,12 @@ impl Failure {
         .as_str()
         .map_or_else(|| status.to_string(), str::to_owned),
       field: error["field"].as_str().map(str::to_owned),
-      confirmation: error.get("confirmation").filter(|c| c.is_object()).cloned(),
+      confirmation: error
+        .get("confirmation")
+        .filter(|c| c.is_object())
+        .cloned()
+        .map(Box::new),
+      scope: error["scope"].as_str().map(str::to_owned),
     }
   }
 
@@ -820,13 +828,21 @@ impl Failure {
       "forbidden" => {
         format!("{message}. These credentials' role does not allow it; a person with a higher role can do it.")
       },
+      "insufficient_scope" => {
+        let scope = self.scope.as_deref().unwrap_or("a further");
+        format!(
+          "The API key or agent token lacks the {scope} scope. An agent signed in over OAuth gets it by \
+           connecting again and leaving {scope} ticked on the consent screen, if the person's role and the \
+           organization's agent policy allow it; an API key needs a new key that holds it."
+        )
+      },
       "not_found" => format!("{message}. Check the id: the list_ tools return the ones that exist."),
       "invalid" => match &self.field {
         Some(field) => format!("{field}: {message}. Correct it and call again."),
         None => format!("{message}. Correct the arguments and call again."),
       },
       "confirmation_required" => {
-        let confirmation = self.confirmation.as_ref();
+        let confirmation = self.confirmation.as_deref();
         let plan = confirmation.map(|c| c["plan"].to_string()).unwrap_or_default();
         let token = confirmation.and_then(|c| c["token"].as_str()).unwrap_or_default();
         format!(
@@ -849,7 +865,10 @@ impl From<Failure> for CallToolResult {
       error["field"] = Value::from(field.clone());
     }
     if let Some(confirmation) = &failure.confirmation {
-      error["confirmation"] = confirmation.clone();
+      error["confirmation"] = (**confirmation).clone();
+    }
+    if let Some(scope) = &failure.scope {
+      error["scope"] = Value::from(scope.clone());
     }
     let mut result = Self::error(vec![ContentBlock::text(failure.advice())]);
     result.structured_content = Some(json!({ "error": error }));
@@ -1131,6 +1150,22 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "/api/v1/orgs/{org}/projects/{project}/maintenance/{id}",
   ),
 ];
+
+/// Every scope a tool needs, in [`Scope::ALL`] order: what the endpoint's
+/// challenge and protected resource metadata name, and what an OAuth
+/// client asking for nothing in particular is offered. Read from the route
+/// table, so a new tool brings its scope with it.
+#[must_use]
+pub fn offered_scopes() -> Vec<Scope> {
+  let needed: Vec<Scope> = TOOL_ROUTES
+    .iter()
+    .filter_map(|(_, method, path)| match crate::scopes::for_route(method, path) {
+      Some(Need::Scope(scope)) => Some(scope),
+      _ => None,
+    })
+    .collect();
+  Scope::ALL.into_iter().filter(|scope| needed.contains(scope)).collect()
+}
 
 tokio::task_local! {
   /// What the API warned about while a tool ran (`ferricheck-warning`, such
@@ -3155,6 +3190,35 @@ mod tests {
       assert_eq!(output["type"], "object", "{}", tool.name);
       assert!(tool.annotations.is_some(), "{} has no annotations", tool.name);
     }
+  }
+
+  /// An agent connected the usual way is offered every scope a tool needs,
+  /// so no tool is out of its reach for want of being asked for.
+  #[test]
+  fn every_tool_needs_only_a_scope_the_endpoint_offers() {
+    let offered = super::offered_scopes();
+    for tool in Mcp::tool_router().list_all() {
+      let (_, method, path) = super::TOOL_ROUTES
+        .iter()
+        .find(|(name, _, _)| *name == tool.name)
+        .unwrap_or_else(|| panic!("{} has no route", tool.name));
+      if let Some(super::Need::Scope(scope)) = crate::scopes::for_route(method, path) {
+        assert!(
+          offered.contains(&scope),
+          "{} needs {scope}, which is not offered",
+          tool.name
+        );
+      }
+    }
+    for scope in [
+      Scope::SuitesRun,
+      Scope::SessionsRun,
+      Scope::AlertingWrite,
+      Scope::SecretsWrite,
+    ] {
+      assert!(offered.contains(&scope), "{scope}");
+    }
+    assert!(!offered.contains(&Scope::Admin), "no tool needs admin");
   }
 
   /// A tool missing from the table would be hidden from every key.
