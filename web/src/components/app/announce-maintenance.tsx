@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys, maintenanceQuery, statusComponentsQuery, statusPagesQuery } from "#/api/queries";
+import { announcementsQuery, keys, maintenanceQuery, statusComponentsQuery, statusPagesQuery } from "#/api/queries";
 import { DialogField, FormDialog } from "#/components/app/dialog";
 import { NotifyField } from "#/components/app/status-reports";
 import { Checkbox } from "#/components/ui/checkbox";
@@ -39,8 +39,10 @@ export function AnnounceDialog({
   const queryClient = useQueryClient();
   const pages = useQuery({ ...statusPagesQuery(org), enabled: open && !fixedPage });
   const windows = useQuery({ ...maintenanceQuery(org, null), enabled: open && !fixedWindow });
+  const announced = useQuery({ ...announcementsQuery(org, fixedPage?.id ?? ""), enabled: open && Boolean(fixedPage) });
+  const taken = new Set((announced.data ?? []).map((a) => a.windowId));
   const upcoming = (windows.data ?? []).filter(
-    (w) => w.recurrence !== "none" || new Date(w.endsAt).getTime() > Date.now(),
+    (w) => !taken.has(w.id) && (w.recurrence !== "none" || new Date(w.endsAt).getTime() > Date.now()),
   );
   const [pickedPage, setPickedPage] = useState<string>();
   const [pickedWindow, setPickedWindow] = useState<string>();

@@ -135,7 +135,8 @@ early, which the loop leaves alone.
 
 - **Incidents** (project and organization): the list with server-side
   filters (status, severity, words or a number), the INC number and title,
-  attached counts, "Attached to INC-n", and a Postmortem column; the
+  a parent's attached count and a child's parent number beside the title
+  (read out as "Attached to INC-n"), and a Postmortem column; the
   Follow-ups tab beside it.
 - **Incident detail**: header with the state, the check or "Opened by
   hand", and the parent; the stat strip; tabs Timeline (key events are
