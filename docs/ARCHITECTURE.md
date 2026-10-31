@@ -207,9 +207,25 @@ removes it, and either ends the person's sessions and revokes the keys they
 made in the organization. Only addresses in the organization's verified
 domains are provisioned.
 
-Secrets (values checks read, alert channel credentials) are encrypted with
-AES-256-GCM under `FERRICHECK_SECRET_KEY` and decrypted only into the job a
-runner has claimed.
+Secrets are encrypted with AES-256-GCM in two layers (`crypto.rs`). Each
+organization has a data key of its own (`org_keys`), wrapped by the
+operator key `FERRICHECK_SECRET_KEY`; it seals the organization's secret
+variables and their versions, browser files, alert channel settings, OTLP
+headers, its SSO client secret and a test's own values. What belongs to no
+organization (TOTP secrets, short-lived tokens) is sealed by the operator
+key directly. Every sealed value starts with its format and key id, and is
+authenticated with its purpose (and organization), so a value copied into
+another column or organization does not open. Rotating the operator key
+means adding it to `FERRICHECK_SECRET_KEYS_PREVIOUS` everywhere, then
+making it the active key: the rotation loop (`engine/encryption.rs`, every
+15 seconds, `FOR UPDATE SKIP LOCKED`) rewraps data keys and re-seals TOTP
+secrets under it, and `/readyz` fails on a replica that cannot unwrap a data
+key in use. Rotating an organization's key (`POST .../encryption/rotate`)
+retires its key and starts another; the loop moves values to the new one
+and deletes the retired key a day after `org_key_uses` reaches zero.
+Replicas ask which key is current every minute. Values sealed before data
+keys existed were re-sealed once by the `data_keys` data migration.
+Secrets are decrypted only into the job a runner has claimed.
 
 Automation gets two guards. The first is `Idempotency-Key` on the `POST`
 routes that start work or create something. One route layer claims the key

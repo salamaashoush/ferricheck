@@ -845,7 +845,10 @@ what people work with day to day (that is a sidebar section):
 - Organization settings: Organization (General, Members, Billing,
   Observability, Data) and Security (API keys, Connected agents, Single
   sign-on, Audit log). Billing is the plan and the limits it sets; what
-  was used is Usage.
+  was used is Usage. Data ends with Encryption for admins: when the
+  organization's key was made and Rotate key (a ConfirmDialog with
+  `destructive={false}`, since nothing is lost), its hint following a
+  rotation until the values have moved.
 - Project settings: General, Access, Audit log, CI.
 
 ```

@@ -93,7 +93,10 @@ documentation, October 2026).
    version, its Values tab and Changes, the check's Values tab, a missing
    name as not judged (cause `configuration`), restoring a version, MCP
    `get_check_values`.
-3. **Key ring and envelope encryption.** Rotation of the operator key and of
-   an organization's data key.
+3. **Key ring and envelope encryption.** Landed: per-organization data keys
+   wrapped by the operator key, purpose-bound sealing, the previous-keys
+   list and rotation loop, `/readyz` refusing a replica missing a key,
+   `ferricheck keys status`, an organization's own rotation on Settings,
+   Data, and the one-off re-seal of older values.
 4. **External stores.** Workload identity, HashiCorp Vault and AWS Secrets
    Manager first.

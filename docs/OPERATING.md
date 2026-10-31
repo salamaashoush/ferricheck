@@ -32,7 +32,8 @@
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string |
-| `FERRICHECK_SECRET_KEY` | 32 random bytes, base64; encrypts secret variables and channel credentials. Keep it; losing it loses them |
+| `FERRICHECK_SECRET_KEY` | 32 random bytes, base64: the operator key, which wraps each organization's data key. Keep it; losing it loses every secret |
+| `FERRICHECK_SECRET_KEYS_PREVIOUS` | Earlier operator keys, comma separated, kept during a rotation (Security notes) |
 | `FERRICHECK_PUBLIC_URL` | The web app's origin, used in links and to check the `Origin` of cookie-authenticated writes |
 | `FERRICHECK_STORAGE` | `file:///path` or `s3://bucket/prefix` (AWS variables for credentials) |
 | `FERRICHECK_SMTP_URL`, `FERRICHECK_MAIL_FROM` | Email for verification, invitations and email alerts |
@@ -643,6 +644,19 @@ them after the run's job is deleted.
   unless `FERRICHECK_ALLOW_PRIVATE_EGRESS` is set for a self-hosted install
   that alerts internal services.
 - `/metrics` is unauthenticated; expose it only to your scraper.
+- Rotate `FERRICHECK_SECRET_KEY` in two deploys. First add the new key to
+  `FERRICHECK_SECRET_KEYS_PREVIOUS` on every replica (and `ferricheck
+  migrate`), so all of them can open what it will wrap. Then make it
+  `FERRICHECK_SECRET_KEY` and move the old one to
+  `FERRICHECK_SECRET_KEYS_PREVIOUS`. Within a minute the replicas have
+  rewrapped every organization's data key; `ferricheck keys status` says
+  when nothing is left under the old key, which can then leave the
+  configuration. A replica started without a key that still wraps a data
+  key fails `/readyz` rather than failing runs.
+- An organization's own key is rotated by its admins on Settings, Data,
+  Encryption (or `POST /api/v1/orgs/{org}/encryption/rotate`): a new key
+  seals from that moment and the old one's values move over in the
+  background.
 
 ## API rate limits
 
@@ -753,7 +767,9 @@ compile or defines no tests is the check's own error and counts like a
 failure. A scheduled run no runner started within its interval is
 recorded the same way, as not run, and is not retried. `ferricheck_platform_errors_total`
 counts the first kind; a rising rate points at a runner or location to look
-after.
+after. A run that was never sent because a name its check reads has no
+value (cause `configuration`) is not judged either, and is not retried
+elsewhere, since every location would read the same.
 
 ## Variables, secrets and environments
 
