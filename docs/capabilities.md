@@ -170,6 +170,27 @@ New session dialog, `ferricheck session open` and the MCP tool
 
 Sessions run Chromium only.
 
+## Suites from CI
+
+What `ferricheck run` and a suite's pages do beyond running ferridriver's
+own suite. The design is `design/suites.md`.
+
+| Capability | Where | API | Test |
+|---|---|---|---|
+| A suite made by its first run, under its source | Suites | `suite` on a run, `GET .../suites` | `suites.rs` `a_source_makes_its_suite_and_later_runs_join_it` |
+| Health on the default branch: pass rate, failing streak, flaky and muted tests | Suite page | `GET .../suites/{id}` | `suites.rs` `a_run_is_compared_with_the_last_settled_run_of_the_default_branch`, `web/e2e/suites.test.ts` |
+| New failures against the default branch | Run, Tests | `baseline` on a run, `onBaseline` on its tests | same test; `ferricheck run --pr-comment` |
+| Flaky tests across runs | Suite, Tests; the MCP tool `list_suite_tests` | `GET .../suites/{id}/tests?view=flaky` | `suites.rs` `flakiness_reads_across_the_default_branch` |
+| Matrix legs as runs of their own | none: legs that differ in browser, labels or files | `fingerprint` on a run | `suites.rs` `legs_of_one_build_are_runs_of_their_own` |
+| A re-attempt reruns only what failed | `ferricheck run` on a re-attempt; `--rerun-all` | `onlyFailed` without `rerunOf` | `suites.rs` `a_re_attempt_reruns_only_what_had_no_final_pass`, `crates/ferricheck/tests/run.rs` |
+| Rerun failed, or every test | Run, Rerun failed | `rerunOf`, `onlyFailed` | `web/e2e/suites.test.ts` |
+| Failed tests first | none | `prioritized` on a run | `suites.rs` `tests_that_failed_last_time_go_first` |
+| A muted test fails nothing | Suite, Tests, Mute test; the test's page; the MCP tools `mute_test`, `unmute_test` | `POST\|DELETE .../tests/{id}/mute` | `suites.rs` `a_muted_failure_fails_nothing`, `web/e2e/suites.test.ts` |
+| Told when the default branch fails and recovers | Suite, Settings, Notifications | `notify` on a suite | `suites.rs` `a_suite_tells_its_channels_when_the_default_branch_fails_and_recovers` |
+| Commit status and pull request comment | `ferricheck run --github-status --pr-comment` | GitHub's API, with `GITHUB_TOKEN` | `crates/ferricheck/tests/run.rs` `suites_run_on_the_grid_through_the_cli` |
+| CI cancelling the job cancels the run | SIGTERM to `ferricheck run` | `POST .../suite-runs/{id}/cancel` with `ci` | same test |
+| A job file for the project | Suites, Set up CI | none | `web/e2e/suites.test.ts` |
+
 ## Where it runs
 
 | Capability | Where it is set | API | Test |

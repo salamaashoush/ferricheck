@@ -487,10 +487,13 @@ deduplication key, so the recovery resolves the page.
 
 ### Upgrading runners
 
-Upgrade the control plane first: a runner refuses to work against one
-older than its protocol. A runner older than the control plane reads
-Outdated beside its status and keeps working; the location page offers
-the commands to upgrade, one runner at a time.
+Upgrade the control plane first. A runner speaking an older runner
+protocol than the control plane's (5) is refused every job: register,
+claim and heartbeat answer `426 Upgrade Required`, naming the protocol it
+speaks and the one it needs, and it stops. A runner of the current
+protocol that is older than the control plane reads Outdated beside its
+status and keeps working; the location page offers the commands to
+upgrade, one runner at a time.
 
 To stop old runners taking work, set `FERRICHECK_MIN_RUNNER_VERSION` on
 the control plane, such as `0.9.0`. Runners older than it are answered
@@ -1372,7 +1375,7 @@ Options:
 - `--project` (or `FERRICHECK_PROJECT`) is the ferricheck project the run
   and its tests' history belong to; `--environment` picks one of its
   environments.
-- `--location` (alias `--pool`) picks the location whose runners run it;
+- `--location` picks the location whose runners run it;
   without it, a location with a runner online that runs suites, the
   organization's own first. `--label` (repeatable) and `--browser` narrow
   which runners there take its tests.
@@ -1392,31 +1395,57 @@ Options:
   one, for the CI's test tab. A `blob` report opens with
   `ferridriver show-report`.
 - On GitHub Actions, GitLab CI and Buildkite the run records the
-  repository, branch, commit, build link and the build's id and attempt.
-  The same build id and attempt return the same run, so a retried step
-  follows the run it started instead of starting another, and re-running
-  the whole build (a new attempt) starts a new one. A job that runs two
-  suites gives each its own `--build-id`. Outside CI the checkout's
-  repository, branch and commit are recorded, and `--idempotency-key`
-  covers a retried invocation.
-- `--source` scopes test identities within the project. It defaults to the
-  repository and the suite's directory (`acme/web:e2e`), so a test keeps
-  its history across runs, branches and machines.
+  repository, branch, commit (a pull request's head commit, not the merge
+  commit), its subject, the pull request, what triggered the build, the
+  build link, and the build's id and attempt. The same build, attempt and
+  work return the same run, so a retried step follows the run it started;
+  legs of a matrix that differ in browser, labels or files get runs of
+  their own. Outside CI the checkout's repository, branch, commit and
+  subject are recorded, and `--idempotency-key` covers a retried
+  invocation.
+- A re-attempt of a build (`GITHUB_RUN_ATTEMPT` above 1, a Buildkite
+  retry) runs only the tests the attempt before left without a final
+  pass, a serial group whole; when nothing failed there, it reports that
+  attempt's run. `--rerun-all` runs everything. A retried GitLab job is a
+  new job, so it runs everything.
+- SIGTERM, which a CI system sends a job it cancels, cancels the run as
+  Ctrl-C does, recorded as cancelled by CI.
+- `--fail-on-flaky` exits 1 when a test was flaky; otherwise a flaky test
+  passed. A test muted on the suite's page still runs, and its failure is
+  printed as muted and fails nothing.
+- `--github-status` posts a commit status `ferricheck/<suite>` (pending,
+  then the verdict) and `--pr-comment` keeps one comment per suite on the
+  pull request with the failed and flaky tests, each failure marked new or
+  failing on the default branch too. Both use the job's `GITHUB_TOKEN`
+  (`permissions: statuses: write, pull-requests: write`); the server holds
+  no repository credential. What GitHub refuses, a spent rate limit
+  included, is printed and never fails the run.
+- `--source` names the suite and scopes test identities within the
+  project. It defaults to the repository and the suite's directory
+  (`acme/web:e2e`), so a test keeps its history across runs, branches and
+  machines. The first run of a source makes its suite, which takes the
+  repository's default branch from CI.
 - `--tunnel office` sends the tests' connections through one of the
   project's tunnels; `--tunnel` alone opens one from this machine for the
   run (see Tunnels).
 
-A GitHub Actions job running a spec suite on a private pool and publishing
-the JUnit report:
+A GitHub Actions job running a spec suite at a private location, posting
+its verdict to the pull request and publishing the JUnit report (the
+project's Suites page shows the same file under Set up CI):
 
 ```yaml
 e2e:
   runs-on: ubuntu-latest
+  permissions:
+    contents: read
+    statuses: write
+    pull-requests: write
   env:
     FERRICHECK_URL: https://ferricheck.example.com
     FERRICHECK_ORG: acme
     FERRICHECK_API_KEY: ${{ secrets.FERRICHECK_CI_KEY }}
     FERRICHECK_PROJECT: web
+    GITHUB_TOKEN: ${{ github.token }}
   steps:
     - uses: actions/checkout@v4
     - run: npm ci
@@ -1425,7 +1454,7 @@ e2e:
       working-directory: e2e
       run: >
         ferricheck run --location eu-pool --env BASE_URL --env TEST_PASSWORD
-        --max-failures 20 --reporter junit=results.xml
+        --max-failures 20 --reporter junit=results.xml --github-status --pr-comment
     - uses: actions/upload-artifact@v4
       if: always()
       with:

@@ -602,8 +602,18 @@ address policy. `job_runs_customer_code` in SQL and
 ## Suites
 
 A suite run is a ferridriver suite, JS/TS specs or Cucumber features, run
-across a pool's workers instead of the machine CI runs on. The design and
-its reasons are in `design/grid/README.md`; this is what is built.
+across a location's workers instead of the machine CI runs on. The design
+and its reasons are in `design/grid/README.md` and `design/suites.md`; this
+is what is built.
+
+**Suites.** A `suites` row is one ferridriver project in one repository
+directory: a project's `source` (`acme/web:e2e`), unique in the project,
+made in the transaction of its first run, which also gives it CI's default
+branch when it has none. Every run carries `suite_id`. The suite holds its
+name, its default branch (where pass rate, flakiness, the failing streak
+and every run's baseline are read) and the channels it tells
+(`suite_channels`, whose channel cannot be deleted while a suite names
+it). Its tests are the `tests` rows of its project and source.
 
 **Shipping code.** `ferricheck run` lists the suite with ferridriver on the
 CI machine (`test --list --format json` or `bdd --list`, with only the
@@ -625,19 +635,33 @@ days are swept.
 
 **Runs and units.** `POST /suite-runs` names the manifest, the listing, the
 mode (`test` or `bdd`), the suite's directory inside the tree and its CI
-identity (provider, repository, branch, commit, build id and attempt). A
-build id and attempt name at most one run per project, so a CI step retried
-gets the run it started; the same build shipping other files is refused.
-Without a build, the `Idempotency-Key` guard covers a retried request. Each
+identity (provider, repository, branch, commit and its subject, pull
+request, trigger, default branch, build id and attempt). A build id,
+attempt and fingerprint name at most one run per project. The fingerprint
+is the SHA-256 of what the run does (files, listing, mode, directory,
+config, source, environment, location, browser, labels, secrets' names,
+retries, workers, `maxFailures`, tunnel), so a CI step retried gets the
+run it started while matrix legs that differ get runs of their own.
+Without a build, the `Idempotency-Key` guard covers a retried request.
+`onlyFailed` runs only the tests without a final pass in `rerunOf`, or
+without `rerunOf` in the previous attempt of the same build and
+fingerprint, counting what the attempts it reran passed; when that leaves
+nothing, the earlier attempt's run is the answer. The tests muted when
+the run starts are kept on it (`suite_runs.muted`), so a mute changes no
+verdict after the fact. Each
 listed test is upserted into `tests` under its stable identity: the project,
 a source (the repository and directory, so two repositories' `stableId`s
 never meet) and ferridriver's `stableId`. The control plane groups the tests
 into units: a serial group (`groupKey`) stays whole, the rest are packed
 longest first into the fullest unit they fit, aiming at 30 seconds a unit
 (`unitSeconds`) and never more than 256 units, sizes taken from the median
-of each test's recent passes, else its file's, else a second. Each unit is a
-`suite_units` row and a `suite` job, inserted longest first so the claim
-hands the longest out first. Workers lease units as they free up; nothing
+of each test's recent passes, else its file's, else a second. The tests
+that failed in the suite's previous settled run on the same branch (else
+its default branch) are packed into units of their own that are queued
+first, a serial group whole when any of its tests failed, and the run
+records how many and from which run. Each unit is a `suite_units` row and
+a `suite` job, inserted in that order, longest first within each part, so
+the claim hands them out so. Workers lease units as they free up; nothing
 is assigned ahead.
 
 **Running a unit.** A worker advertising kind `suite` acknowledges the job
@@ -678,10 +702,17 @@ when an attempt failed and a later one, in any delivery, passed.
 **Verdicts.** With `maxFailures`, the run stops once that many tests have
 failed for good: queued units are called off and running ones' jobs taken
 away, which the workers hear on their heartbeat and stop their ferridriver.
-When no unit is left queued or running the run settles: `failed` when a test
-failed or the suite could not run, `not_judged` when the platform gave up on
-some tests, otherwise `passed` (flaky tests pass). A cancel ends it at once
-as `cancelled`. Units nobody starts within an hour, or that no worker in the
+A muted test's failure counts toward no limit and no verdict. When no unit
+is left queued or running the run settles: `failed` when a test that is
+not muted failed or the suite could not run, `not_judged` when the
+platform gave up on some tests, otherwise `passed` (flaky tests pass, and
+`muted_failed` counts the muted ones that failed). A cancel ends it at once
+as `cancelled`, recording who (`stopped_by`: a person, an API key, `ci`
+when `ferricheck run` got SIGTERM, or `max_failures`). Settling a run on a
+branch its suite watches compares it with the branch's previous verdict
+and, on a change to or from failed, queues `suite.failed` or
+`suite.recovered` for the suite's channels in the same transaction, a
+platform alert naming the suite and its run. Units nobody starts within an hour, or that no worker in the
 pool can run, are given up on and leave the run not judged.
 
 **Reports.** The CLI prints results as they are recorded
@@ -690,8 +721,21 @@ pool can run, are given up on and leave the run not judged.
 fetches each unit's events and runs `ferridriver merge-reports` on them, which
 folds each test's attempts across units and deliveries by `stableId`. The
 report is ferridriver's own, the same one a local run writes, rather than a
-second JUnit writer in the control plane. Suite runs, units, results and
-their artifacts are deleted with the organization's run retention.
+second JUnit writer in the control plane. With `--github-status` and
+`--pr-comment` it posts the verdict to GitHub with the job's
+`GITHUB_TOKEN`, sequentially, reading `x-ratelimit-remaining` on every
+answer; the server holds no repository credential. Suite runs, units,
+results and their artifacts are deleted with the organization's run
+retention.
+
+**Reading suites.** A suite's numbers are computed per request from its
+runs over 30 days on its default branch: pass rate, median duration, runs,
+flaky tests (a failed attempt and a pass in one run), the failing streak's
+first run. Its tests' fail and flake rates, transitions (from passing to
+failing or back between consecutive runs, a flaky run counting as a pass)
+and p50 and p95 are read from `test_results` the same way. A run's
+baseline is the latest settled run of its suite on the default branch
+before it, and each of its tests says how it ended there.
 
 ## Tests of browser checks
 

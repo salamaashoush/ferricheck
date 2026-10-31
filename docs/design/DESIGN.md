@@ -540,7 +540,8 @@ page title as a table title).
 
 ### Section page
 
-A sidebar section that holds several kinds of thing (Alerts, Variables):
+A sidebar section that holds several kinds of thing (Alerts, Variables,
+Suites):
 `SectionPage` renders the section's PageHeader (its title and one
 sentence, no actions), then DetailTabs over the tabs `navigation.ts`
 declares for the level and the person's rights, then the active tab's
@@ -724,6 +725,20 @@ ended with its reason. The rail holds Details and the session's Timeline.
 A draft's page embeds its session's live view or replay in a Browser
 section with an Open session link rather than a second detail page.
 
+**A suite** (`design/suites.md`) is a detail page whose object CI makes:
+the Suites section's Suites tab lists them and its Runs tab every run, each
+filtered in a FilterBar under the panel's toolbar. A suite's header leads
+with its default branch's latest verdict (No runs, `neutral`, before any),
+its source in mono in the meta row; the one condition is the failing streak
+(`bad`, with Open run), else flaky tests (`warn`), else muted ones
+(`neutral`); a StatStrip of four over 30 days on the default branch; then
+Runs (the default), Tests and Settings. A run sits under its suite
+(`/suites/$suiteId/runs/$runId`), named by its commit's subject, with
+Rerun failed as its primary while it has failures and Rerun every test in
+the overflow. A test in a run reads Muted (`neutral`) when it failed while
+muted, and a run reads Failing (`bad`) while it runs with a failure. Set up
+CI is a page of instructions and live state, like Add a runner.
+
 Incident, run and suite run keep their 300px rail at `lg` beside the main
 column; their tab bar and panel sit in the main column. The incident rail
 opens with Ownership, the severity and assignee as InlineSelects, which save
@@ -751,7 +766,7 @@ a Missed badge, and a budget past zero reads "120% over" in `bad`
 ### Review
 
 A suite run's or a browser check's screenshots: breadcrumb
-(Suites › run › Visual review, or Checks › check › Visual review);
+(Suites › suite › run › Visual review, or Checks › check › Visual review);
 PageHeader with the review state as its lead (a `warn` dot while anything
 is unreviewed), the run or check name in the meta row, and at most two
 page actions (Approve all, and an outline Merge baselines where a branch
@@ -1642,7 +1657,9 @@ current specifications.
 - Status words: locations and runners are Online, Never connected,
   Paused; locations also Offline, runners Draining, Disconnected, Lost and
   Removed; checks are Passing, Degraded, Failing, Paused; runs Passed,
-  Degraded, Failed; incidents Open, Acknowledged, Resolved; screenshots
+  Degraded, Failed; suite runs Running, Failing, Passed, Failed, Not judged,
+  Cancelled, and their tests Passed, Flaky, Failed, Muted, Skipped;
+  incidents Open, Acknowledged, Resolved; screenshots
   Passed, Changed, New, Missing; reviews Unreviewed, Approved, Rejected.
 - Empty states name the next action: "No checks yet. Create one to start
   monitoring a URL."

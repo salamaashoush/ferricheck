@@ -105,7 +105,10 @@ onto projects in the path, the one sidebar, and no compatibility:
    build id, attempt, fingerprint)`. The fingerprint hashes what the run
    would do: manifest, listing, mode, workdir, config, source,
    environment, location, browser, labels, secrets' names, retries,
-   workers, `maxFailures`, tunnel and whether it reruns only failures. A
+   workers, `maxFailures`, tunnel and whether its web servers run behind
+   it. Each attempt of a build is a run of its own anyway, so a rerun of
+   failures shares the first attempt's fingerprint, which is how it finds
+   it. A
    retried step (same fingerprint) gets its run back; legs that differ in
    browser, labels or files get runs of their own. The `409` for "same
    build, other files" is gone. GitHub exposes no matrix index to a step,
@@ -115,7 +118,8 @@ onto projects in the path, the one sidebar, and no compatibility:
    `onlyFailed`; the server finds the previous attempt of the same build
    with the same fingerprint and runs the tests without a final pass
    across that attempt's chain, a serial group whole. `--rerun-all` runs
-   everything. With no earlier attempt on record, everything runs.
+   everything. With no earlier attempt on record, everything runs; when
+   the attempt before left nothing to rerun, its run is the answer.
 4. **Commit status and PR comment from the CLI** (`--github-status`,
    `--pr-comment`) with `GITHUB_TOKEN`, so the server holds no repository
    credential. GitLab and Buildkite equivalents are later.
@@ -172,8 +176,6 @@ and `can` (`suites.run`, `project.edit`), which the web uses as given.
 - `GET /suites/{id}/tests?sort=flaky|failing|slowest|all&branch=&days=`:
   per test its runs, fail rate, flake rate, transitions, p50 and p95,
   last failure and mute.
-- `GET /suites/setup`: the project's trust policies, the control plane's
-  URL, and the project's first run once there is one, for the setup page.
 - `POST /suite-runs` gains `ci.message`, `ci.pullRequest`, `ci.trigger`
   (`push`, `pull_request`, `schedule`, `manual`, `local`) and
   `ci.defaultBranch`. `onlyFailed` without `rerunOf` means "the previous
@@ -191,8 +193,14 @@ and `can` (`suites.run`, `project.edit`), which the web uses as given.
 - `GET /suite-runs/{id}/tests`: each test gains `muted` and `onBaseline`
   (`passed`, `failed`, `absent`, or none without a baseline).
 - `GET /tests/{id}` keeps a suite's and a browser check's tests; it gains
-  `suiteId` and the mute. `POST /tests/{id}/mute` (`reason`, `days`, at
-  most 90) and `DELETE /tests/{id}/mute`, both `suites.run`.
+  `suiteId`, the mute, `branch` (the suite's default unless asked) and
+  fail rate, transitions, p95 and the last failure. `POST /tests/{id}/mute`
+  (`reason`, `days`, at most 90) and `DELETE /tests/{id}/mute`, both
+  `suites.run`.
+- `GET /resolve` answers an object's `path` under its project, so a link
+  to a suite's run or test by id alone lands under its suite.
+- The Set up CI page reads the project's trust policies and suites; it
+  needs no endpoint of its own.
 
 ## CLI
 
@@ -240,11 +248,12 @@ Every suite this project runs, by its default branch.   [Search] [Set up CI]
   Suite facet, the status segment (All, Running, Failed, Passed,
   Cancelled) and a branch search.
 - **Set up CI** `/$org/$project/suites/setup`: instructions plus live
-  state, like Add a runner. Whether a trust policy exists (Create one
-  opens the policy form), provider tabs (GitHub Actions, GitLab CI,
-  Buildkite) with the job file naming the project and using OIDC (or an
-  API key where no policy exists), then "Waiting for the first run" that
-  turns into a link when a run arrives.
+  state, like Add a runner, as SettingsCards. Whether a trust policy
+  exists (New trust policy opens the policy form), provider tabs (GitHub
+  Actions, GitLab CI, Buildkite) with the job file naming the project and
+  using OIDC where a policy trusts that provider (an API key otherwise),
+  then "Waiting for the first run", which turns into a link when a run
+  arrives.
 - **Suite** `/$org/$project/suites/$suiteId`, a detail page: status lead
   (the default branch's latest run), name, meta (source in mono, default
   branch, last run); one condition ("main is failing since 4f2c1aa, 2
@@ -264,6 +273,10 @@ Every suite this project runs, by its default branch.   [Search] [Set up CI]
 - **Test** `/$org/$project/suites/$suiteId/tests/$testId`: rates, the mute
   (who, why, until) with Mute or Unmute, history by run. A browser
   check's test is at `/$org/$project/checks/$checkId/tests/$testId`.
+
+The Runs tab at section level and a suite's Runs tab put the status
+segment, branch search and Project facet in a FilterBar under the panel's
+toolbar, as a tunnel's Traffic does, so neither row wraps at 1280.
 
 Permissions come from `can`: without `suites.run`, Rerun, Cancel and Mute
 are hidden and the Tests tab says "Only project members who can run
