@@ -12,6 +12,8 @@ export const apiUrl = `http://127.0.0.1:${apiPort}`;
 export const mailUrl = `http://127.0.0.1:${Number(mailPort) + 1}`;
 /** Protocol-level tunnel agents a spec connects (`scripts/tunnel-agent.ts`). */
 export const agentUrl = `http://127.0.0.1:${Number(mailPort) + 2}`;
+/** The stand-in language model AI drafts are written by (`scripts/fake-model.ts`). */
+export const modelUrl = `http://127.0.0.1:${Number(mailPort) + 3}`;
 /** The web app, the origin every spec drives and every cookie belongs to. */
 export const webUrl = `http://localhost:${webPort}`;
 

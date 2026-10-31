@@ -1,4 +1,4 @@
-import { agentUrl, apiPort, apiUrl, databaseUrl, mailPort, mailUrl, webPort, webUrl } from "./stack";
+import { agentUrl, apiPort, apiUrl, databaseUrl, mailPort, mailUrl, modelUrl, webPort, webUrl } from "./stack";
 
 // Servers already answering are reused; otherwise both are started here.
 // Only the control plane needs a database, and it gets one only when it is
@@ -30,6 +30,15 @@ export default {
         timeout: 30000,
       },
       {
+        // Started before the control plane, which writes AI drafts with it.
+        name: "model",
+        command: `bun scripts/fake-model.ts ${Number(mailPort) + 3}`,
+        cwd: "..",
+        url: `${modelUrl}/health`,
+        reuseExistingServer: true,
+        timeout: 30000,
+      },
+      {
         name: "control plane",
         command: controlPlane,
         cwd: "../..",
@@ -49,6 +58,8 @@ export default {
           FERRICHECK_ALLOW_PRIVATE_EGRESS: "true",
           // Every spec signs up from the same address.
           FERRICHECK_AUTH_ATTEMPTS: "100000",
+          ANTHROPIC_API_KEY: "e2e",
+          FERRICHECK_AI_URL: modelUrl,
         },
       },
       {
