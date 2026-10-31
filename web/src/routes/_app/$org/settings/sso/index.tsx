@@ -220,7 +220,7 @@ function Domains() {
         title="Domains"
         description="Prove your email domains with a DNS record. Only verified domains route sign-in to your provider or accept provisioned people."
         headerActions={
-          <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
+          <Button size="sm" onClick={() => setAdding(true)}>
             <Plus /> Add domain
           </Button>
         }
@@ -407,7 +407,7 @@ function GroupRoles() {
         title="Group roles"
         description="Your provider's groups decide each member's organization role: the highest any of their groups grants; else guest, when one of their groups is a member of a project; else the default role. Changes apply at each member's next sign-in or provisioning update; owners are left alone."
         headerActions={
-          <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
+          <Button size="sm" onClick={() => setAdding(true)}>
             <Plus /> Map group
           </Button>
         }
@@ -546,7 +546,7 @@ function Provisioning() {
         title="Provisioning (SCIM)"
         description="Your provider adds, suspends and removes members and keeps groups in sync. Suspending or removing someone ends their sessions and revokes the API keys they made here."
         headerActions={
-          <Button size="sm" variant="outline" onClick={() => setCreating(true)}>
+          <Button size="sm" onClick={() => setCreating(true)}>
             <Plus /> Create token
           </Button>
         }

@@ -259,7 +259,7 @@ function Locations() {
                 variant="inline"
                 title={`No locations match${search.q ? ` “${search.q}”` : " this filter"}.`}
                 action={
-                  <Button variant="ghost" size="sm" onClick={() => setSearch({ q: undefined, status: undefined })}>
+                  <Button variant="outline" size="sm" onClick={() => setSearch({ q: undefined, status: undefined })}>
                     Clear filters
                   </Button>
                 }

@@ -148,7 +148,8 @@ function Members() {
               {
                 id: "email",
                 header: "Email",
-                hideBelow: "lg",
+                // The settings column is narrower than the window, so the name keeps the room it needs until 2xl.
+                hideBelow: "2xl",
                 width: "w-56 max-w-56",
                 cell: (member) => <Truncate className="text-muted-foreground">{member.email}</Truncate>,
               },
