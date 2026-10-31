@@ -6376,3 +6376,113 @@ return who;";
   })
   .await;
 }
+
+/// One MCP call with an API key, its result as the tool answered it.
+async fn tool(app: &TestApp, key: &str, name: &str, arguments: Value) -> Value {
+  let request = axum::http::Request::builder()
+    .method(Method::POST)
+    .uri("/mcp")
+    .header("host", "ferricheck.example.com")
+    .header("authorization", format!("Bearer {key}"))
+    .header("content-type", "application/json")
+    .header("accept", "application/json, text/event-stream")
+    .header("mcp-protocol-version", "2025-06-18")
+    .body(axum::body::Body::from(
+      json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+              "params": { "name": name, "arguments": arguments } })
+      .to_string(),
+    ))
+    .unwrap();
+  let response = tower::ServiceExt::oneshot(app.router.clone(), request).await.unwrap();
+  let bytes = http_body_util::BodyExt::collect(response.into_body())
+    .await
+    .unwrap()
+    .to_bytes();
+  let text = String::from_utf8_lossy(&bytes);
+  let message: Value = text
+    .lines()
+    .filter_map(|line| line.strip_prefix("data:"))
+    .find_map(|data| serde_json::from_str(data.trim()).ok())
+    .unwrap_or_else(|| serde_json::from_str(&text).unwrap_or_default());
+  message["result"].clone()
+}
+
+/// An agent with no shell writes specs and runs them through MCP alone:
+/// the files go inline, a worker lists them, the run fails on the broken
+/// test, and the agent reads which one and why. A file that does not load
+/// is refused before anything runs, with what ferridriver said.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn mcp_agents_run_suites_from_inline_files(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    app.project(&cookie, &org).await;
+    let (_, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = visual_runner(plane, token, &shutdown);
+    let key = app
+      .post(
+        &format!("/api/v1/orgs/{org}/api-keys"),
+        &cookie,
+        json!({ "name": "agent", "scopes": ["suites:run"] }),
+      )
+      .await
+      .body["token"]
+      .as_str()
+      .unwrap()
+      .to_owned();
+    let config = json!({ "path": "ferridriver.toml", "content": "[test]\ntestDir = \"tests\"\nretries = 0\n" });
+
+    let broken = tool(
+      &app,
+      &key,
+      "run_suite_files",
+      json!({ "project": "web", "location": "office", "files": [config, {
+        "path": "tests/cart.spec.ts",
+        "content": "import { test } from '@ferridriver/test';\nimport { total } from './missing';\ntest('totals', async () => { total(); });\n",
+      }] }),
+    )
+    .await;
+    assert_eq!(broken["isError"], true, "{broken}");
+    assert_eq!(broken["structuredContent"]["error"]["field"], "files", "{broken}");
+
+    let started = tool(
+      &app,
+      &key,
+      "run_suite_files",
+      json!({ "project": "web", "location": "office", "idempotency_key": "agent-1", "files": [config, {
+        "path": "tests/cart.spec.ts",
+        "content": "import { test, expect } from '@ferridriver/test';\nimport { total } from './total';\n\
+                    test('adds an item', async () => { expect([1].length).toBe(1); });\n\
+                    test('totals the cart', async () => { expect(total([2, 2])).toBe(5); });\n",
+      }, {
+        "path": "tests/total.ts",
+        "content": "export const total = (items: number[]) => items.reduce((a, b) => a + b, 0);\n",
+      }] }),
+    )
+    .await;
+    assert_eq!(started["isError"], false, "{started}");
+    let id = started["structuredContent"]["id"].as_str().unwrap().to_owned();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
+    let verdict = loop {
+      let run = tool(&app, &key, "wait_for_suite_run", json!({ "project": "web", "id": id })).await;
+      assert_eq!(run["isError"], false, "{run}");
+      if run["structuredContent"]["status"] != "running" {
+        break run["structuredContent"].clone();
+      }
+      assert!(tokio::time::Instant::now() < deadline, "never settled: {run}");
+    };
+    assert_eq!(verdict["status"], "failed", "{verdict}");
+    let failing = tool(&app, &key, "list_failing_tests", json!({ "project": "web", "id": id })).await;
+    let items = failing["structuredContent"]["items"].as_array().unwrap().clone();
+    assert_eq!(items.len(), 1, "{failing}");
+    assert_eq!(items[0]["titlePath"].as_array().unwrap().last().unwrap(), "totals the cart");
+    assert!(items[0]["error"].to_string().contains('5'), "{}", items[0]);
+    shutdown.cancel();
+    let _ = runner.await;
+  })
+  .await;
+}

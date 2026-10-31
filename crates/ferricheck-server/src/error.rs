@@ -135,7 +135,8 @@ impl ApiError {
     match self {
       Self::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
       Self::Unauthenticated => (StatusCode::UNAUTHORIZED, "unauthenticated"),
-      Self::Forbidden(_) | Self::Denied(_) => (StatusCode::FORBIDDEN, "forbidden"),
+      Self::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
+      Self::Denied(_) => (StatusCode::FORBIDDEN, "denied"),
       Self::InvalidToken(_) => (StatusCode::UNAUTHORIZED, "invalid_token"),
       Self::MissingScope(_) => (StatusCode::FORBIDDEN, "insufficient_scope"),
       Self::MfaRequired => (StatusCode::FORBIDDEN, "mfa_required"),

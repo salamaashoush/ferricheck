@@ -688,6 +688,47 @@ pub struct StartSuiteRun {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct SuiteFile {
+  /// Relative to the suite's root, `/`-separated: `tests/checkout.spec.ts`,
+  /// `ferridriver.config.ts`, `features/steps.ts`.
+  pub path: String,
+  /// The file's text.
+  pub content: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RunSuiteFiles {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// Every file the suite needs: its specs or features, its ferridriver
+  /// config, and the fixtures and helpers they import, at most 200 files of
+  /// 512 KiB and 4 MiB in all. Packages from `node_modules` are not
+  /// shipped; import only what ferridriver serves (`@ferridriver/test`,
+  /// `@playwright/test`, `@cucumber/cucumber`) and Node's own modules.
+  pub files: Vec<SuiteFile>,
+  /// `test` for JS/TS specs (the default), `bdd` for Cucumber features.
+  pub mode: Option<String>,
+  /// The config file among `files`, when it is not named as ferridriver
+  /// looks for one.
+  pub config: Option<String>,
+  /// One of the project's environments, by name, whose values the suite
+  /// reads.
+  pub environment: Option<String>,
+  /// The pool, by location slug.
+  pub location: Option<String>,
+  #[serde(default)]
+  pub labels: Vec<String>,
+  /// Retries per test.
+  pub retries: Option<u32>,
+  /// Secrets and variables the suite reads, by name.
+  #[serde(default)]
+  pub env: Vec<String>,
+  /// Any unique string; send the same one when retrying a call that timed
+  /// out, and the run is not started twice.
+  pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListSuiteRuns {
   /// The project, by slug, from `list_projects`.
   pub project: String,
@@ -764,6 +805,67 @@ const MAX_TOOL_WAIT_SECONDS: u32 = 120;
 const DEFAULT_HUMAN_WAIT_SECONDS: u32 = 300;
 const MAX_HUMAN_WAIT_SECONDS: u32 = 900;
 
+/// The manifest of files given inline, and their bytes by digest.
+fn inline_tree(
+  files: &[SuiteFile],
+) -> Result<
+  (
+    ferricheck_core::suite::Manifest,
+    std::collections::BTreeMap<String, &[u8]>,
+  ),
+  Failure,
+> {
+  let invalid = |message: String| Failure {
+    field: Some("files".to_owned()),
+    ..Failure::new("invalid", message)
+  };
+  if files.is_empty() {
+    return Err(invalid("give at least one file".to_owned()));
+  }
+  if files.len() > MAX_INLINE_FILES {
+    return Err(invalid(format!(
+      "at most {MAX_INLINE_FILES} files; ship a larger suite with `ferricheck run`"
+    )));
+  }
+  let mut blobs = std::collections::BTreeMap::new();
+  let mut listed = Vec::with_capacity(files.len());
+  let mut total = 0;
+  for file in files {
+    let bytes = file.content.as_bytes();
+    if bytes.len() > MAX_INLINE_FILE {
+      return Err(invalid(format!(
+        "{} is over {} KiB; ship it with `ferricheck run`",
+        file.path,
+        MAX_INLINE_FILE / 1024
+      )));
+    }
+    total += bytes.len();
+    let digest = ferricheck_core::suite::sha256_hex(bytes);
+    listed.push(ferricheck_core::suite::ManifestFile {
+      path: file.path.trim_start_matches("./").to_owned(),
+      digest: digest.clone(),
+      size: bytes.len() as u64,
+      executable: false,
+    });
+    blobs.insert(digest, bytes);
+  }
+  if total > MAX_INLINE_TOTAL {
+    return Err(invalid(format!(
+      "the files add up to over {} MiB; ship the suite with `ferricheck run`",
+      MAX_INLINE_TOTAL / (1024 * 1024)
+    )));
+  }
+  let manifest = ferricheck_core::suite::Manifest::new(listed);
+  manifest.validate().map_err(invalid)?;
+  Ok((manifest, blobs))
+}
+
+/// What `run_suite_files` takes inline; a larger suite ships with
+/// `ferricheck run`.
+const MAX_INLINE_FILES: usize = 200;
+const MAX_INLINE_FILE: usize = 512 * 1024;
+const MAX_INLINE_TOTAL: usize = 4 * 1024 * 1024;
+
 /// Long text a run carries inline (a page snapshot, executor output) is cut
 /// to this many characters; the run's own URL has the rest.
 const MAX_INLINE_CHARS: usize = 4000;
@@ -828,6 +930,9 @@ impl Failure {
       "forbidden" => {
         format!("{message}. These credentials' role does not allow it; a person with a higher role can do it.")
       },
+      "denied" => format!(
+        "{message}. A policy refuses it, not the credentials' role; tell the user, who can ask an administrator."
+      ),
       "insufficient_scope" => {
         let scope = self.scope.as_deref().unwrap_or("a further");
         format!(
@@ -1024,6 +1129,11 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "/api/v1/orgs/{org}/projects/{project}/suite-runs",
   ),
   (
+    "run_suite_files",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs",
+  ),
+  (
     "list_suite_runs",
     Method::GET,
     "/api/v1/orgs/{org}/projects/{project}/suite-runs",
@@ -1194,6 +1304,18 @@ impl Mcp {
     body: Option<Value>,
     idempotency_key: Option<&str>,
   ) -> Result<Value, Failure> {
+    let body = body.map(|body| (Body::from(body.to_string()), "application/json"));
+    self.send_body(parts, method, path, body, idempotency_key).await
+  }
+
+  async fn send_body(
+    &self,
+    parts: &http::request::Parts,
+    method: Method,
+    path: &str,
+    body: Option<(Body, &'static str)>,
+    idempotency_key: Option<&str>,
+  ) -> Result<Value, Failure> {
     let auth = parts
       .headers
       .get(header::AUTHORIZATION)
@@ -1229,9 +1351,9 @@ impl Mcp {
       request = request.extension(*peer);
     }
     let body = match body {
-      Some(body) => {
-        request = request.header(header::CONTENT_TYPE, "application/json");
-        Body::from(body.to_string())
+      Some((body, content_type)) => {
+        request = request.header(header::CONTENT_TYPE, content_type);
+        body
       },
       None => Body::empty(),
     };
@@ -1277,6 +1399,142 @@ impl Mcp {
     body: Option<Value>,
   ) -> Result<Value, Failure> {
     self.send(parts, method, path, body, None).await
+  }
+
+  /// Ships inline files as content-addressed blobs and a manifest, has a
+  /// worker list them, and starts the suite run from that listing.
+  async fn suite_from_files(&self, parts: &http::request::Parts, p: RunSuiteFiles) -> Result<Value, Failure> {
+    let base = self.in_project(parts, &p.project).await?;
+    let org = format!("/api/v1/orgs/{}", self.org(parts).await?);
+    let (manifest, blobs) = inline_tree(&p.files)?;
+    let manifest = self.ship(parts, &org, &manifest, &blobs).await?;
+    let listing = self
+      .list_on_worker(
+        parts,
+        &base,
+        json!({ "manifest": manifest, "mode": p.mode, "config": p.config, "location": p.location }),
+      )
+      .await?;
+    let body = json!({ "manifest": manifest, "listing": listing, "mode": p.mode,
+                       "config": p.config, "environment": p.environment, "location": p.location,
+                       "labels": p.labels, "retries": p.retries, "env": p.env });
+    self
+      .send(
+        parts,
+        Method::POST,
+        &format!("{base}/suite-runs"),
+        Some(body),
+        p.idempotency_key.as_deref(),
+      )
+      .await
+  }
+
+  /// Uploads the blobs the organization lacks and the manifest naming the
+  /// tree, answering the manifest's digest.
+  async fn ship(
+    &self,
+    parts: &http::request::Parts,
+    org: &str,
+    manifest: &ferricheck_core::suite::Manifest,
+    blobs: &std::collections::BTreeMap<String, &[u8]>,
+  ) -> Result<String, Failure> {
+    let digests: Vec<&String> = blobs.keys().collect();
+    let missing = self
+      .call(
+        parts,
+        Method::POST,
+        &format!("{org}/blobs/missing"),
+        Some(json!({ "digests": digests })),
+      )
+      .await?;
+    let mut pack = Vec::new();
+    for digest in missing["missing"]
+      .as_array()
+      .into_iter()
+      .flatten()
+      .filter_map(Value::as_str)
+    {
+      if let Some(bytes) = blobs.get(digest) {
+        pack.extend_from_slice(ferricheck_core::suite::pack_header(digest, bytes.len() as u64).as_bytes());
+        pack.extend_from_slice(bytes);
+      }
+    }
+    if !pack.is_empty() {
+      self
+        .send_body(
+          parts,
+          Method::POST,
+          &format!("{org}/blobs"),
+          Some((Body::from(pack), "application/octet-stream")),
+          None,
+        )
+        .await?;
+    }
+    let bytes = manifest.to_bytes();
+    let digest = ferricheck_core::suite::sha256_hex(&bytes);
+    self
+      .send_body(
+        parts,
+        Method::PUT,
+        &format!("{org}/manifests/{digest}"),
+        Some((Body::from(bytes), "application/json")),
+        None,
+      )
+      .await?;
+    Ok(digest)
+  }
+
+  /// Has a worker list the shipped suite, waiting for it, and answers the
+  /// listing's digest, or the problems that keep the suite from running.
+  async fn list_on_worker(&self, parts: &http::request::Parts, base: &str, request: Value) -> Result<String, Failure> {
+    let started = self
+      .call(parts, Method::POST, &format!("{base}/suite-listings"), Some(request))
+      .await?;
+    let path = format!("{base}/suite-listings/{}", started["id"].as_str().unwrap_or_default());
+    let deadline = Instant::now() + Duration::from_secs(u64::from(MAX_TOOL_WAIT_SECONDS));
+    let listing = loop {
+      let listing = self
+        .call(
+          parts,
+          Method::GET,
+          &format!("{path}?waitSeconds={MAX_WAIT_SECONDS}"),
+          None,
+        )
+        .await?;
+      if listing["status"] != "pending" || Instant::now() >= deadline {
+        break listing;
+      }
+    };
+    let invalid = |message: String| Failure {
+      field: Some("files".to_owned()),
+      ..Failure::new("invalid", message)
+    };
+    let problems: Vec<&str> = listing["problems"]
+      .as_array()
+      .into_iter()
+      .flatten()
+      .filter_map(Value::as_str)
+      .collect();
+    match (listing["status"].as_str(), listing["listing"].as_str()) {
+      (Some("listed"), Some(_)) if !problems.is_empty() => Err(invalid(format!(
+        "the suite does not run as listed:\n{}",
+        problems.join("\n")
+      ))),
+      (Some("listed"), Some(_)) if listing["tests"].as_u64().unwrap_or(0) == 0 => {
+        Err(invalid("the files hold no tests ferridriver lists".to_owned()))
+      },
+      (Some("listed"), Some(digest)) => Ok(digest.to_owned()),
+      (Some("failed"), _) => Err(invalid(
+        listing["error"]
+          .as_str()
+          .unwrap_or("the suite could not be listed")
+          .to_owned(),
+      )),
+      _ => Err(Failure::new(
+        "unavailable",
+        "no worker listed the suite in time; a location with a worker that runs suites must be online",
+      )),
+    }
   }
 
   /// The scopes of the API key or agent token the request carries.
@@ -2017,6 +2275,19 @@ impl Mcp {
       }
       .await,
     )
+  }
+
+  #[tool(
+    description = "Run a suite from files given here: specs (or Cucumber features), their ferridriver config and the fixtures they import, sent as text. It ships them as `ferricheck run` does, has a worker list the tests, and starts the suite run, answering with it; wait_for_suite_run returns the verdict and list_failing_tests what failed. Use it to run tests you just wrote when you have no shell. With a shell, run `ferricheck run` in the suite's directory instead: it ships node_modules and files of any size, and prints results as they arrive. Fails with the listing's problems (a file that does not load, an undefined step) before anything runs.",
+    output_schema = output("SuiteRun"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+  )]
+  async fn run_suite_files(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<RunSuiteFiles>,
+  ) -> CallToolResult {
+    plain(self.suite_from_files(&parts, p).await)
   }
 
   #[tool(
@@ -3097,7 +3368,12 @@ impl ServerHandler for Mcp {
   }
 }
 
-pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against websites and APIs. list_checks shows what \
+pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against websites and APIs, and test suites on \
+  its workers. First five minutes: list_projects for the project's slug; write a check, try it with test_check and \
+  wait_for_job, then create_check; run specs you wrote with run_suite_files (the files inline) and \
+  wait_for_suite_run; read what failed with list_failing_tests, or get_run and diagnose_run for a check; fix and \
+  run again; ship with deploy, dry_run first. With a shell, `ferricheck login` then `ferricheck run` runs a \
+  suite from its directory, node_modules included. list_checks shows what \
   is failing; get_check and get_run give detail, and diagnose_run explains a failed run. Everything a project \
   holds is reached through it: every such tool takes `project`, a slug from list_projects. Acknowledge or resolve \
   incidents with acknowledge_incident and resolve_incident; list_org_incidents reads every project's. A \
@@ -3107,9 +3383,10 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   create_check; change one with update_check. Checks read {{NAME}} and process.env.NAME from secrets and variables (list_variables, \
   set_variable), each name from the check's environment (list_environments) first, then its project, then the \
   organization. trigger_checks runs many checks at once and wait_for_batch returns when they settle. \
-  start_suite_run reruns a ferridriver suite `ferricheck run` shipped (or just its failed tests) across a pool's \
-  workers; wait_for_suite_run returns its verdict and list_failing_tests what failed. create_session opens a \
-  browser on a runner and answers with a CDP or MCP URL to drive it directly; end_session releases it. \
+  start_suite_run reruns a ferridriver suite `ferricheck run` or run_suite_files shipped (or just its failed \
+  tests) across a pool's workers; wait_for_suite_run returns its verdict and list_failing_tests what failed. \
+  create_session opens a browser on a runner and answers with a CDP or MCP URL to drive it directly; end_session \
+  releases it. \
   list_visual_changes lists a suite run's or a check's screenshots that changed or are new; review_visual_changes \
   approves or rejects them, and merge_visual_baselines moves a merged branch's baselines onto the default branch, \
   both only after the user approves the plan they answer with first. Tools that \
@@ -3117,7 +3394,8 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   is not done twice. A deploy that would delete checks answers with a plan and a confirmation token instead of \
   deleting them: show the plan to the user and pass the token back only once they approve. Artifacts are links to \
   fetch with the same credentials. Authenticate with an organization API key as a bearer token, or sign in over \
-  OAuth and pick an organization and scopes; only the tools those scopes allow are listed.";
+  OAuth and pick an organization and scopes; only the tools those scopes allow are listed, and a tool refused for \
+  a scope names it.";
 
 /// Every tool as an agent lists it.
 #[must_use]

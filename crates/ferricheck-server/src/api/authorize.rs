@@ -179,7 +179,7 @@ pub async fn protect_mcp(State(state): State<AppState>, request: Request, next: 
       Ok(Bearer::Refused(reason)) => {
         return (
           StatusCode::FORBIDDEN,
-          Json(json!({ "error": { "code": "forbidden", "message": reason } })),
+          Json(json!({ "error": { "code": "denied", "message": reason } })),
         )
           .into_response();
       },
