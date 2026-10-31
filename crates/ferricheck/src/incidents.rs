@@ -1,0 +1,437 @@
+//! `ferricheck incidents`: the incidents inbox across projects, and working
+//! one incident: acknowledging, commenting, changing and resolving it. The
+//! same API the web app's incident pages use.
+
+use anyhow::Context;
+use reqwest::Method;
+use serde_json::{Map, Value, json};
+
+use crate::output::{Failure, Output, table};
+use crate::projects::{ProjectArg, path};
+use crate::remote::Remote;
+
+#[derive(Debug, clap::Args)]
+pub struct IncidentsArgs {
+  #[command(subcommand)]
+  command: IncidentsCommand,
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum IncidentsCommand {
+  /// The incidents inbox: every project's the credentials reach, or the
+  /// projects named, newest first. Without `--status`, the ones not yet
+  /// resolved.
+  #[command(after_help = "Examples:
+  ferricheck incidents list
+  ferricheck incidents list --project storefront --status resolved
+  ferricheck incidents list --severity critical --search checkout")]
+  List(ListArgs),
+  /// Show one incident with its timeline, by number (`42`, `INC-42`) or id.
+  #[command(after_help = "Examples:
+  ferricheck incidents get INC-42")]
+  Get(OneIncident),
+  /// Open an incident by hand, for a problem no check caught yet. It alerts
+  /// like any other and stays open until someone resolves it.
+  #[command(after_help = "Examples:
+  ferricheck incidents open 'Card declines spiking' --project payments --severity critical")]
+  Open(OpenArgs),
+  /// Say someone is on it: escalation and reminders stop.
+  #[command(after_help = "Examples:
+  ferricheck incidents acknowledge 42")]
+  Acknowledge(OneIncident),
+  /// Add an update for the team to the timeline.
+  #[command(after_help = "Examples:
+  ferricheck incidents comment 42 'Rolled back the 14:02 deploy.'")]
+  Comment(CommentArgs),
+  /// Rename it, or change its severity or assignee.
+  #[command(after_help = "Examples:
+  ferricheck incidents update 42 --severity critical --assignee salama@example.com
+  ferricheck incidents update 42 --unassign")]
+  Update(UpdateArgs),
+  /// Close it by hand. If its check still fails, its next failures open a
+  /// new incident.
+  #[command(after_help = "Examples:
+  ferricheck incidents resolve 42 --note 'Rolled back the release'
+  ferricheck incidents resolve 43 --not-an-incident")]
+  Resolve(ResolveArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct ListArgs {
+  /// Only this project's incidents, by slug; repeat for more.
+  #[arg(long = "project", value_name = "SLUG")]
+  projects: Vec<String>,
+  /// `open`, `acknowledged` or `resolved`; repeat for more. Without it, the
+  /// open and acknowledged ones.
+  #[arg(long = "status", value_name = "STATUS")]
+  statuses: Vec<String>,
+  /// Every incident, whatever its state.
+  #[arg(long, conflicts_with = "statuses")]
+  all: bool,
+  /// `critical`, `major` or `minor`; repeat for more.
+  #[arg(long = "severity", value_name = "SEVERITY")]
+  severities: Vec<String>,
+  /// Words in the title, the check's name or the cause.
+  #[arg(long, value_name = "TEXT")]
+  search: Option<String>,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+struct OneIncident {
+  /// The incident's number (`42`, `INC-42`), or its id with `--project`.
+  incident: String,
+  #[command(flatten)]
+  project: ProjectArg,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+struct OpenArgs {
+  /// What is wrong, in a line.
+  title: String,
+  /// The check it concerns, by name or id; its failures then join it.
+  #[arg(long)]
+  check: Option<String>,
+  /// `critical`, `major` or `minor`; the check's, or major, unless given.
+  #[arg(long)]
+  severity: Option<String>,
+  /// Who owns it, by email or user id.
+  #[arg(long)]
+  assignee: Option<String>,
+  /// What is known so far, the first entry on the timeline.
+  #[arg(long)]
+  note: Option<String>,
+  #[command(flatten)]
+  project: ProjectArg,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+struct CommentArgs {
+  /// The incident's number (`42`, `INC-42`), or its id with `--project`.
+  incident: String,
+  /// The update, for the team only.
+  body: String,
+  #[command(flatten)]
+  project: ProjectArg,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+struct UpdateArgs {
+  /// The incident's number (`42`, `INC-42`), or its id with `--project`.
+  incident: String,
+  #[arg(long)]
+  title: Option<String>,
+  /// `critical`, `major` or `minor`.
+  #[arg(long)]
+  severity: Option<String>,
+  /// Who owns it, by email or user id.
+  #[arg(long, conflicts_with = "unassign")]
+  assignee: Option<String>,
+  /// Leave it without an owner.
+  #[arg(long)]
+  unassign: bool,
+  #[command(flatten)]
+  project: ProjectArg,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+struct ResolveArgs {
+  /// The incident's number (`42`, `INC-42`), or its id with `--project`.
+  incident: String,
+  /// What fixed it, recorded on the timeline.
+  #[arg(long)]
+  note: Option<String>,
+  /// It was a false alarm: left out of incident counts and times.
+  #[arg(long)]
+  not_an_incident: bool,
+  #[command(flatten)]
+  project: ProjectArg,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+pub async fn run(args: IncidentsArgs, out: Output) -> anyhow::Result<Value> {
+  match args.command {
+    IncidentsCommand::List(args) => list(args, out).await,
+    IncidentsCommand::Get(args) => get(args, out).await,
+    IncidentsCommand::Open(args) => open(args, out).await,
+    IncidentsCommand::Acknowledge(args) => {
+      let at = locate(&args.remote, &args.project, &args.incident).await?;
+      let incident = args
+        .remote
+        .send(Method::POST, &format!("{}/acknowledge", at.path), None)
+        .await?;
+      out.line(format!(
+        "Acknowledged {}; escalation and reminders stop.",
+        name(&incident)
+      ));
+      Ok(incident)
+    },
+    IncidentsCommand::Comment(args) => {
+      let at = locate(&args.remote, &args.project, &args.incident).await?;
+      let event = args
+        .remote
+        .send(
+          Method::POST,
+          &format!("{}/comments", at.path),
+          Some(&json!({ "body": args.body })),
+        )
+        .await?;
+      out.line(format!("Commented on {}.", at.label));
+      Ok(event)
+    },
+    IncidentsCommand::Update(args) => update(args, out).await,
+    IncidentsCommand::Resolve(args) => {
+      let at = locate(&args.remote, &args.project, &args.incident).await?;
+      let body = json!({
+        "note": args.note,
+        "resolution": if args.not_an_incident { "not_an_incident" } else { "fixed" },
+      });
+      let incident = args
+        .remote
+        .send(Method::POST, &format!("{}/resolve", at.path), Some(&body))
+        .await?;
+      out.line(format!("Resolved {}.", name(&incident)));
+      Ok(incident)
+    },
+  }
+}
+
+fn text(value: &Value) -> String {
+  value.as_str().unwrap_or("-").to_owned()
+}
+
+/// `INC-42 Card declines spiking`.
+fn name(incident: &Value) -> String {
+  format!(
+    "INC-{} {}",
+    incident["number"].as_i64().unwrap_or_default(),
+    text(&incident["title"])
+  )
+}
+
+fn encode(value: &str) -> String {
+  url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
+}
+
+/// Where an incident lives in the API, and how to name it.
+struct Located {
+  path: String,
+  label: String,
+}
+
+/// The incident a command names: by number through the inbox, which also
+/// says its project, or by id in the project given.
+async fn locate(remote: &Remote, project: &ProjectArg, wanted: &str) -> anyhow::Result<Located> {
+  let wanted = wanted.trim();
+  let digits = wanted.trim_start_matches('#');
+  let digits = digits
+    .get(..4)
+    .filter(|prefix| prefix.eq_ignore_ascii_case("inc-"))
+    .map_or(digits, |_| &digits[4..]);
+  if let Ok(number) = digits.parse::<i64>() {
+    let page = remote
+      .send(Method::GET, &format!("incidents?q=INC-{number}&limit=200"), None)
+      .await?;
+    let incident = page["items"]
+      .as_array()
+      .into_iter()
+      .flatten()
+      .find(|incident| incident["number"].as_i64() == Some(number))
+      .ok_or_else(|| Failure::new("not_found", format!("no incident INC-{number} in a project you reach")))?;
+    return Ok(Located {
+      path: path(
+        &text(&incident["projectSlug"]),
+        &format!("incidents/{}", text(&incident["id"])),
+      ),
+      label: format!("INC-{number}"),
+    });
+  }
+  let project = project.resolve(remote).await?;
+  Ok(Located {
+    path: path(&project, &format!("incidents/{wanted}")),
+    label: wanted.to_owned(),
+  })
+}
+
+async fn list(args: ListArgs, out: Output) -> anyhow::Result<Value> {
+  let mut query: Vec<String> = args
+    .projects
+    .iter()
+    .map(|project| format!("project={}", encode(project)))
+    .collect();
+  if !args.all {
+    let statuses = if args.statuses.is_empty() {
+      vec!["open".to_owned(), "acknowledged".to_owned()]
+    } else {
+      args.statuses.clone()
+    };
+    query.extend(statuses.iter().map(|status| format!("status={}", encode(status))));
+  }
+  query.extend(
+    args
+      .severities
+      .iter()
+      .map(|severity| format!("severity={}", encode(severity))),
+  );
+  if let Some(search) = &args.search {
+    query.push(format!("q={}", encode(search)));
+  }
+  let page = args
+    .remote
+    .send(Method::GET, &format!("incidents?{}", query.join("&")), None)
+    .await?;
+  let items = page["items"]
+    .as_array()
+    .context("the control plane answered without incidents")?;
+  let rows: Vec<Vec<String>> = items
+    .iter()
+    .map(|incident| {
+      vec![
+        format!("INC-{}", incident["number"].as_i64().unwrap_or_default()),
+        text(&incident["projectSlug"]),
+        text(&incident["status"]),
+        text(&incident["severity"]),
+        text(&incident["title"]),
+        text(&incident["openedAt"]),
+      ]
+    })
+    .collect();
+  if rows.is_empty() {
+    out.line("No incidents.");
+  } else {
+    out.line(table(
+      &["NUMBER", "PROJECT", "STATUS", "SEVERITY", "TITLE", "OPENED"],
+      &rows,
+    ));
+  }
+  Ok(page)
+}
+
+async fn get(args: OneIncident, out: Output) -> anyhow::Result<Value> {
+  let at = locate(&args.remote, &args.project, &args.incident).await?;
+  let incident = args.remote.send(Method::GET, &at.path, None).await?;
+  out.line(name(&incident));
+  out.line(format!(
+    "{}, {}, project {}{}",
+    text(&incident["status"]),
+    text(&incident["severity"]),
+    text(&incident["projectSlug"]),
+    incident["assignee"]
+      .as_str()
+      .map(|who| format!(", assigned to {who}"))
+      .unwrap_or_default()
+  ));
+  if let Some(check) = incident["checkName"].as_str() {
+    out.line(format!("Check: {check}"));
+  }
+  let rows: Vec<Vec<String>> = incident["events"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .map(|event| {
+      vec![
+        text(&event["createdAt"]),
+        event["author"].as_str().unwrap_or("ferricheck").to_owned(),
+        text(&event["kind"]).replace('_', " "),
+        text(&event["body"]).lines().next().unwrap_or("").to_owned(),
+      ]
+    })
+    .collect();
+  out.line("");
+  out.line(table(&["WHEN", "WHO", "WHAT", "DETAIL"], &rows));
+  Ok(incident)
+}
+
+/// The user id of an organization member named by email or id.
+async fn member(remote: &Remote, who: &str) -> anyhow::Result<String> {
+  let members = remote.send(Method::GET, "members", None).await?;
+  members
+    .as_array()
+    .into_iter()
+    .flatten()
+    .find(|member| {
+      member["userId"] == who
+        || member["email"]
+          .as_str()
+          .is_some_and(|email| email.eq_ignore_ascii_case(who))
+    })
+    .and_then(|member| member["userId"].as_str().map(str::to_owned))
+    .ok_or_else(|| Failure::new("not_found", format!("no member {who} in the organization")).into())
+}
+
+async fn open(args: OpenArgs, out: Output) -> anyhow::Result<Value> {
+  let project = args.project.resolve(&args.remote).await?;
+  let check = match &args.check {
+    Some(wanted) => {
+      let checks = args.remote.send(Method::GET, &path(&project, "checks"), None).await?;
+      Some(
+        checks
+          .as_array()
+          .into_iter()
+          .flatten()
+          .find(|check| check["id"] == wanted.as_str() || check["name"] == wanted.as_str())
+          .and_then(|check| check["id"].as_str().map(str::to_owned))
+          .ok_or_else(|| Failure::new("not_found", format!("{project} has no check {wanted}")))?,
+      )
+    },
+    None => None,
+  };
+  let assignee = match &args.assignee {
+    Some(who) => Some(member(&args.remote, who).await?),
+    None => None,
+  };
+  let body = json!({
+    "title": args.title,
+    "checkId": check,
+    "severity": args.severity,
+    "assigneeId": assignee,
+    "note": args.note,
+  });
+  let incident = args
+    .remote
+    .send(Method::POST, &path(&project, "incidents"), Some(&body))
+    .await?;
+  out.line(format!("Opened {} in {project}.", name(&incident)));
+  Ok(incident)
+}
+
+async fn update(args: UpdateArgs, out: Output) -> anyhow::Result<Value> {
+  let at = locate(&args.remote, &args.project, &args.incident).await?;
+  let mut body = Map::new();
+  if let Some(title) = &args.title {
+    body.insert("title".to_owned(), json!(title));
+  }
+  if let Some(severity) = &args.severity {
+    body.insert("severity".to_owned(), json!(severity));
+  }
+  if args.unassign {
+    body.insert("assigneeId".to_owned(), Value::Null);
+  } else if let Some(who) = &args.assignee {
+    body.insert("assigneeId".to_owned(), json!(member(&args.remote, who).await?));
+  }
+  if body.is_empty() {
+    return Err(
+      Failure::new(
+        "invalid",
+        "say what to change: --title, --severity, --assignee or --unassign",
+      )
+      .into(),
+    );
+  }
+  let incident = args
+    .remote
+    .send(Method::PATCH, &at.path, Some(&Value::Object(body)))
+    .await?;
+  out.line(format!("Updated {}.", name(&incident)));
+  Ok(incident)
+}

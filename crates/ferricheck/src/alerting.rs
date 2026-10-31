@@ -1,8 +1,6 @@
-//! `ferricheck routes`, `ferricheck maintenance` and `ferricheck incidents`:
-//! a project's alert routes and maintenance windows beside the
-//! organization's it inherits, and the incidents inbox across projects.
+//! `ferricheck routes` and `ferricheck maintenance`: a project's alert
+//! routes and maintenance windows beside the organization's it inherits.
 
-use anyhow::Context;
 use reqwest::Method;
 use serde_json::{Value, json};
 
@@ -130,34 +128,6 @@ struct AddWindow {
   remote: Remote,
 }
 
-#[derive(Debug, clap::Args)]
-pub struct IncidentsArgs {
-  #[command(subcommand)]
-  command: IncidentsCommand,
-}
-
-#[derive(Debug, clap::Subcommand)]
-enum IncidentsCommand {
-  /// The incidents inbox: every project's the credentials reach, or the
-  /// projects named, newest first.
-  #[command(after_help = "Examples:
-  ferricheck incidents list
-  ferricheck incidents list --project storefront --project payments --status resolved")]
-  List(InboxArgs),
-}
-
-#[derive(Debug, clap::Args)]
-struct InboxArgs {
-  /// Only this project's incidents, by slug; repeat for more.
-  #[arg(long = "project", value_name = "SLUG")]
-  projects: Vec<String>,
-  /// `open`, `resolved` or `all`.
-  #[arg(long, default_value = "open")]
-  status: String,
-  #[command(flatten)]
-  remote: Remote,
-}
-
 pub async fn routes(args: RoutesArgs, out: Output) -> anyhow::Result<Value> {
   match args.command {
     RoutesCommand::List(args) => list_routes(args, out).await,
@@ -171,12 +141,6 @@ pub async fn maintenance(args: MaintenanceArgs, out: Output) -> anyhow::Result<V
     MaintenanceCommand::List(args) => list_windows(args, out).await,
     MaintenanceCommand::Add(args) => add_window(args, out).await,
     MaintenanceCommand::Remove(args) => remove(args, "maintenance", "window", out).await,
-  }
-}
-
-pub async fn incidents(args: IncidentsArgs, out: Output) -> anyhow::Result<Value> {
-  match args.command {
-    IncidentsCommand::List(args) => inbox(args, out).await,
   }
 }
 
@@ -373,53 +337,4 @@ async fn remove(args: Remove, collection: &str, kind: &str, out: Output) -> anyh
     .await?;
   out.line(format!("Removed {kind} {} from {project}.", args.id));
   Ok(json!({ "deleted": args.id }))
-}
-
-async fn inbox(args: InboxArgs, out: Output) -> anyhow::Result<Value> {
-  let mut query: Vec<String> = args
-    .projects
-    .iter()
-    .map(|project| {
-      format!(
-        "project={}",
-        url::form_urlencoded::byte_serialize(project.as_bytes()).collect::<String>()
-      )
-    })
-    .collect();
-  match args.status.as_str() {
-    "all" => {},
-    "open" | "resolved" => query.push(format!("status={}", args.status)),
-    other => {
-      return Err(Failure::new("invalid", format!("--status is open, resolved or all, not {other}")).into());
-    },
-  }
-  let path = if query.is_empty() {
-    "incidents".to_owned()
-  } else {
-    format!("incidents?{}", query.join("&"))
-  };
-  let page = args.remote.send(Method::GET, &path, None).await?;
-  let items = page["items"]
-    .as_array()
-    .context("the control plane answered without incidents")?;
-  let rows: Vec<Vec<String>> = items
-    .iter()
-    .map(|incident| {
-      vec![
-        text(&incident["projectSlug"]),
-        text(&incident["status"]),
-        text(&incident["severity"]),
-        incident["checkName"]
-          .as_str()
-          .map_or_else(|| text(&incident["title"]), str::to_owned),
-        text(&incident["openedAt"]),
-      ]
-    })
-    .collect();
-  if rows.is_empty() {
-    out.line("No incidents.");
-  } else {
-    out.line(table(&["PROJECT", "STATUS", "SEVERITY", "INCIDENT", "OPENED"], &rows));
-  }
-  Ok(page)
 }

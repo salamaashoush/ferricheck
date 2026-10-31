@@ -118,7 +118,10 @@ const WORKFLOWS: &str = "\
    trace and network log.
 3. `diagnose_run` asks the model whether users are affected, the check drifted, or it was the network or
    flake.
-4. `acknowledge_incident` tells people someone is on it; `resolve_incident` closes it by hand.
+4. `acknowledge_incident` tells people someone is on it; `comment_on_incident` keeps the team's notes on
+   its timeline; `resolve_incident` closes it by hand, with `not_an_incident` for a false alarm.
+5. A problem no check caught yet: `open_incident`. Incidents are numbered (INC-42); `ferricheck incidents get 42`
+   reads one from a shell.
 
 ### Smoke-test a release from CI
 

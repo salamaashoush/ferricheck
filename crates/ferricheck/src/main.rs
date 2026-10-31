@@ -5,6 +5,7 @@ mod ci;
 mod deploy;
 mod ephemeral;
 mod files;
+mod incidents;
 mod locations;
 mod oidc;
 mod output;
@@ -155,10 +156,12 @@ enum Command {
   #[command(after_help = "Examples:
   ferricheck maintenance list --project storefront")]
   Maintenance(alerting::MaintenanceArgs),
-  /// The incidents inbox across the projects the credentials reach.
+  /// The incidents inbox across the projects the credentials reach, and
+  /// working one incident: acknowledge, comment, update, resolve.
   #[command(after_help = "Examples:
-  ferricheck incidents list --project storefront")]
-  Incidents(alerting::IncidentsArgs),
+  ferricheck incidents list --project storefront
+  ferricheck incidents acknowledge INC-42")]
+  Incidents(incidents::IncidentsArgs),
   /// List locations, choose which projects a private one runs, and manage
   /// the keys runners join one with.
   #[command(after_help = "Examples:
@@ -298,7 +301,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Projects(args) => projects::run(args, out).await,
     Command::Routes(args) => alerting::routes(args, out).await,
     Command::Maintenance(args) => alerting::maintenance(args, out).await,
-    Command::Incidents(args) => alerting::incidents(args, out).await,
+    Command::Incidents(args) => incidents::run(args, out).await,
     Command::Locations(args) => locations::run(args, out).await,
     Command::Runners(args) => runners::run(args, out).await,
     Command::Tunnels(args) => tunnels::run(args, out).await,

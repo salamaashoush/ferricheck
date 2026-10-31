@@ -1,0 +1,208 @@
+#![cfg(test)]
+
+//! `ferricheck incidents` against a real control plane on a socket: working
+//! an incident by its number from a shell.
+
+use std::net::SocketAddr;
+use std::path::Path;
+
+use ferricheck_server::config::{Role, ServerConfig, Signup};
+use serde_json::{Value, json};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+
+const ORIGIN: &str = "http://localhost:3000";
+
+fn config(storage: &Path) -> ServerConfig {
+  ServerConfig {
+    database_url: "postgres://unused".to_owned(),
+    database_pool: 8,
+    bind: "127.0.0.1:0".parse().unwrap(),
+    public_url: ORIGIN.parse().unwrap(),
+    secret_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".to_owned(),
+    storage: format!("file://{}", storage.display()),
+    smtp_url: None,
+    mail_from: "ferricheck <alerts@example.com>".to_owned(),
+    anthropic_api_key: None,
+    ai_model: "test".to_owned(),
+    ai_url: "https://api.anthropic.com".parse().unwrap(),
+    retention_days: 90,
+    github_client_id: None,
+    github_client_secret: None,
+    google_client_id: None,
+    google_client_secret: None,
+    oauth_test_base: None,
+    vendor_test_base: None,
+    stripe_secret_key: None,
+    stripe_webhook_secret: None,
+    stripe_team_price: None,
+    stripe_api_base: "https://api.stripe.com".parse().unwrap(),
+    signup: Signup::Open,
+    trust_proxy: false,
+    auth_attempts: 20,
+    allow_private_egress: true,
+    dns_resolver: None,
+    internal_url: None,
+    recording_max_minutes: 15,
+    recording_idle_seconds: 300,
+    role: Role::All,
+    runner_image: None,
+    runner_prune_days: 7,
+    min_runner_version: None,
+    min_tunnel_version: None,
+    sandbox_image: None,
+  }
+}
+
+struct Cli {
+  url: String,
+  org: String,
+  key: String,
+}
+
+struct Ran {
+  code: i32,
+  stdout: String,
+  stderr: String,
+}
+
+impl Cli {
+  async fn run(&self, args: &[&str]) -> Ran {
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ferricheck"))
+      .args(args)
+      .env("FERRICHECK_URL", &self.url)
+      .env("FERRICHECK_ORG", &self.org)
+      .env("FERRICHECK_API_KEY", &self.key)
+      .env_remove("FERRICHECK_OUTPUT")
+      .output()
+      .await
+      .expect("running ferricheck");
+    Ran {
+      code: output.status.code().unwrap_or(-1),
+      stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+      stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+  }
+
+  /// The `data` of a command's JSON document, which must say `ok`.
+  async fn json(&self, args: &[&str]) -> Value {
+    let mut args = args.to_vec();
+    args.extend(["--output", "json"]);
+    let ran = self.run(&args).await;
+    let document: Value = serde_json::from_str(&ran.stdout)
+      .unwrap_or_else(|_| panic!("no JSON from {args:?}:\n{}\n{}", ran.stdout, ran.stderr));
+    assert_eq!(ran.code, 0, "{args:?}: {document}");
+    assert_eq!(document["ok"], true, "{args:?}: {document}");
+    document["data"].clone()
+  }
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn incidents_are_worked_by_number_from_the_cli(_: PgPoolOptions, connect: PgConnectOptions) {
+  let pool = PgPoolOptions::new()
+    .max_connections(10)
+    .connect_with(connect)
+    .await
+    .expect("connecting to the test database");
+  let scratch = std::env::temp_dir().join(format!("ferricheck-cli-incidents-{}", uuid::Uuid::now_v7()));
+  let state = ferricheck_server::AppState::new(pool.clone(), config(&scratch.join("storage"))).unwrap();
+  ferricheck_server::engine::spawn_hub(&state);
+  let router = ferricheck_server::api::router(state.clone(), None);
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = listener.local_addr().unwrap();
+  tokio::spawn(async move {
+    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
+      .await
+      .unwrap();
+  });
+  let base = format!("http://{address}");
+  let http = reqwest::Client::new();
+  let signup = http
+    .post(format!("{base}/api/v1/auth/signup"))
+    .header("origin", ORIGIN)
+    .json(
+      &json!({ "name": "Salama", "email": "salama@example.com", "password": "correct horse battery",
+                   "organization": "Acme" }),
+    )
+    .send()
+    .await
+    .unwrap();
+  assert!(signup.status().is_success());
+  let cookie = signup.headers()["set-cookie"]
+    .to_str()
+    .unwrap()
+    .split(';')
+    .next()
+    .unwrap()
+    .to_owned();
+  let org = signup.json::<Value>().await.unwrap()["organizations"][0]["slug"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let project = http
+    .post(format!("{base}/api/v1/orgs/{org}/projects"))
+    .header("origin", ORIGIN)
+    .header("cookie", &cookie)
+    .json(&json!({ "name": "Web", "slug": "web" }))
+    .send()
+    .await
+    .unwrap();
+  assert!(project.status().is_success(), "{}", project.text().await.unwrap());
+  let key = http
+    .post(format!("{base}/api/v1/orgs/{org}/api-keys"))
+    .header("origin", ORIGIN)
+    .header("cookie", cookie)
+    .json(&json!({ "name": "ops", "role": "admin" }))
+    .send()
+    .await
+    .unwrap()
+    .json::<Value>()
+    .await
+    .unwrap();
+  let cli = Cli {
+    url: base.clone(),
+    org,
+    key: key["token"].as_str().unwrap().to_owned(),
+  };
+
+  let opened = cli
+    .json(&[
+      "incidents",
+      "open",
+      "Card declines spiking",
+      "--severity",
+      "critical",
+      "--note",
+      "Support reports declines since 14:05.",
+      "--project",
+      "web",
+    ])
+    .await;
+  assert_eq!(opened["number"], 1, "{opened}");
+  let listed = cli.json(&["incidents", "list"]).await;
+  assert_eq!(listed["items"][0]["title"], "Card declines spiking");
+  let acked = cli.json(&["incidents", "acknowledge", "INC-1"]).await;
+  assert_eq!(acked["status"], "acknowledged");
+  cli
+    .json(&["incidents", "comment", "1", "The acquirer confirms an outage."])
+    .await;
+  let renamed = cli
+    .json(&["incidents", "update", "#1", "--title", "Card acquirer outage"])
+    .await;
+  assert_eq!(renamed["title"], "Card acquirer outage");
+  let resolved = cli.json(&["incidents", "resolve", "1", "--not-an-incident"]).await;
+  assert_eq!(resolved["resolution"], "not_an_incident");
+  let shown = cli.run(&["incidents", "get", "INC-1"]).await;
+  assert_eq!(shown.code, 0, "{}", shown.stderr);
+  assert!(
+    shown.stdout.contains("INC-1 Card acquirer outage") && shown.stdout.contains("The acquirer confirms an outage."),
+    "{}",
+    shown.stdout
+  );
+  let open = cli.json(&["incidents", "list"]).await;
+  assert_eq!(open["items"], json!([]), "a resolved incident leaves the default list");
+  let all = cli.json(&["incidents", "list", "--all"]).await;
+  assert_eq!(all["items"].as_array().unwrap().len(), 1);
+  let missing = cli.run(&["incidents", "get", "INC-9", "--output", "json"]).await;
+  assert_ne!(missing.code, 0);
+  assert!(missing.stdout.contains("no incident INC-9"), "{}", missing.stdout);
+}

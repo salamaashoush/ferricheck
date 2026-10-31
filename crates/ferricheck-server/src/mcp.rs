@@ -170,8 +170,11 @@ pub struct ListOrgIncidents {
   /// project the credentials reach.
   #[serde(default)]
   pub projects: Vec<String>,
-  /// `open` or `resolved`; omit for all.
+  /// `open`, `acknowledged` or `resolved`; omit for all.
   pub status: Option<String>,
+  /// Words in the title, the check's name or the cause, or a number such
+  /// as INC-42.
+  pub search: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -236,8 +239,52 @@ pub struct UpdateWindow {
 pub struct ListIncidents {
   /// The project, by slug, from `list_projects`.
   pub project: String,
-  /// `open` or `resolved`; omit for all.
+  /// `open`, `acknowledged` or `resolved`; omit for all.
   pub status: Option<String>,
+  /// Words in the title, the check's name or the cause, or a number such
+  /// as INC-42.
+  pub search: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct OpenIncident {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// What is wrong, in a line.
+  pub title: String,
+  /// The project's check it concerns, from `list_checks`; its failures
+  /// then join this incident.
+  pub check_id: Option<String>,
+  /// `critical`, `major` or `minor`; the check's, or major, when omitted.
+  pub severity: Option<String>,
+  /// Who owns it: the user id of someone who reaches the project.
+  pub assignee_id: Option<String>,
+  /// What is known so far, the first entry on the timeline.
+  pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UpdateIncident {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  pub id: String,
+  pub title: Option<String>,
+  /// `critical`, `major` or `minor`.
+  pub severity: Option<String>,
+  /// Who owns it: the user id of someone who reaches the project.
+  pub assignee_id: Option<String>,
+  /// Leave it without an owner.
+  #[serde(default)]
+  pub unassign: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CommentOnIncident {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  pub id: String,
+  /// The update, for the team only; never shown on a status page.
+  pub body: String,
 }
 
 /// The API's own schemas, so an agent sees the real shape of a check
@@ -606,6 +653,9 @@ pub struct ResolveIncident {
   pub id: String,
   /// Added to the timeline.
   pub note: Option<String>,
+  /// It was a false alarm: left out of incident counts and times.
+  #[serde(default)]
+  pub not_an_incident: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -927,6 +977,21 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "resolve_incident",
     Method::POST,
     "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/resolve",
+  ),
+  (
+    "open_incident",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/incidents",
+  ),
+  (
+    "update_incident",
+    Method::PATCH,
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}",
+  ),
+  (
+    "comment_on_incident",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/comments",
   ),
   (
     "create_check",
@@ -1569,7 +1634,10 @@ impl Mcp {
     plain(
       async {
         let base = self.in_project(&parts, &p.project).await?;
-        let path = format!("{base}/incidents{}", query(&[("status", p.status.as_deref())]));
+        let path = format!(
+          "{base}/incidents{}",
+          query(&[("status", p.status.as_deref()), ("q", p.search.as_deref())])
+        );
         let page = self.call(&parts, Method::GET, &path, None).await?;
         Ok(items(page["items"].clone()))
       }
@@ -1618,7 +1686,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Close an incident by hand. If the check still fails, its next failures open a new one.",
+    description = "Close an incident by hand, as fixed or, with not_an_incident, as a false alarm. If the check still fails, its next failures open a new one.",
     output_schema = output("IncidentDetail"),
     annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = true)
   )]
@@ -1631,8 +1699,96 @@ impl Mcp {
       async {
         let base = self.in_project(&parts, &p.project).await?;
         let path = format!("{base}/incidents/{}/resolve", p.id);
+        let resolution = if p.not_an_incident { "not_an_incident" } else { "fixed" };
         self
-          .call(&parts, Method::POST, &path, Some(json!({ "note": p.note })))
+          .call(
+            &parts,
+            Method::POST,
+            &path,
+            Some(json!({ "note": p.note, "resolution": resolution })),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Open an incident by hand, for a problem no check caught yet. It alerts like any other and stays open until resolved.",
+    output_schema = output("IncidentDetail"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+  )]
+  async fn open_incident(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<OpenIncident>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let body = json!({
+          "title": p.title,
+          "checkId": p.check_id,
+          "severity": p.severity,
+          "assigneeId": p.assignee_id,
+          "note": p.note,
+        });
+        self
+          .call(&parts, Method::POST, &format!("{base}/incidents"), Some(body))
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Rename an incident, or change its severity or assignee. Each change lands on its timeline.",
+    output_schema = output("IncidentDetail"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn update_incident(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<UpdateIncident>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let mut body = serde_json::Map::new();
+        if let Some(title) = p.title {
+          body.insert("title".to_owned(), json!(title));
+        }
+        if let Some(severity) = p.severity {
+          body.insert("severity".to_owned(), json!(severity));
+        }
+        if p.unassign {
+          body.insert("assigneeId".to_owned(), Value::Null);
+        } else if let Some(assignee) = p.assignee_id {
+          body.insert("assigneeId".to_owned(), json!(assignee));
+        }
+        let path = format!("{base}/incidents/{}", p.id);
+        self.call(&parts, Method::PATCH, &path, Some(Value::Object(body))).await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Add an update for the team to an incident's timeline. It stays internal: customers read status reports.",
+    output_schema = output("IncidentEvent"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn comment_on_incident(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<CommentOnIncident>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = format!("{base}/incidents/{}/comments", p.id);
+        self
+          .call(&parts, Method::POST, &path, Some(json!({ "body": p.body })))
           .await
       }
       .await,
@@ -2690,7 +2846,7 @@ impl Mcp {
     plain(
       async {
         let org = self.org(&parts).await?;
-        let mut pairs: Vec<(&str, Option<&str>)> = vec![("status", p.status.as_deref())];
+        let mut pairs: Vec<(&str, Option<&str>)> = vec![("status", p.status.as_deref()), ("q", p.search.as_deref())];
         pairs.extend(p.projects.iter().map(|project| ("project", Some(project.as_str()))));
         let path = format!("/api/v1/orgs/{org}/incidents{}", query(&pairs));
         let page = self.call(&parts, Method::GET, &path, None).await?;
@@ -3064,8 +3220,10 @@ impl ServerHandler for Mcp {
 
 pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against websites and APIs. list_checks shows what \
   is failing; get_check and get_run give detail, and diagnose_run explains a failed run. Everything a project \
-  holds is reached through it: every such tool takes `project`, a slug from list_projects. Acknowledge or resolve \
-  incidents with acknowledge_incident and resolve_incident; list_org_incidents reads every project's. A \
+  holds is reached through it: every such tool takes `project`, a slug from list_projects. Work an incident with \
+  acknowledge_incident, comment_on_incident, update_incident and resolve_incident (not_an_incident for a false \
+  alarm), or open one by hand with open_incident; list_org_incidents reads every project's, and both lists take \
+  INC numbers in search. A \
   project's alert routes (list_alert_routes) and maintenance windows (list_maintenance_windows) come with the \
   organization's, which cover every project and change only at organization level. To write a check, take location \
   ids from list_locations with its project, try the definition with test_check and wait_for_job, then \
