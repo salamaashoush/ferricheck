@@ -1,9 +1,10 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { FolderPlus, MapPin, Megaphone, Search } from "lucide-react";
+import { CircleAlert, FolderPlus, MapPin, Megaphone, Search } from "lucide-react";
 import type { Schemas } from "#/api/client";
-import { checksQuery, locationsQuery, orgQuery, projectsQuery, statusPagesQuery } from "#/api/queries";
+import { checksQuery, incidentsQuery, locationsQuery, orgQuery, projectsQuery, statusPagesQuery } from "#/api/queries";
+import { ACTIVE, incidentRef } from "#/lib/incidents";
 import { recentProjects, sectionIcon } from "#/components/app/nav";
 import { settingsIcon, useSettingsGroups } from "#/components/app/settings-nav";
 import { KindIcon, StatusDot, projectTone } from "#/components/app/status";
@@ -48,6 +49,8 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
   const checks = useQuery({ ...checksQuery(org, slug ?? null), enabled: open });
   const locations = useQuery({ ...locationsQuery(org), enabled: open });
   const statusPages = useQuery({ ...statusPagesQuery(org), enabled: open });
+  const incidents = useInfiniteQuery({ ...incidentsQuery(org, slug ?? null, ACTIVE), enabled: open });
+  const active = incidents.data?.pages[0]?.items ?? [];
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "k" && (event.metaKey || event.ctrlKey)) {
@@ -160,6 +163,22 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
                 >
                   <MapPin />
                   {location.name}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+          {active.length > 0 && (
+            <CommandGroup heading={project ? `Open incidents in ${project.name}` : "Open incidents"}>
+              {active.map((incident) => (
+                <CommandItem
+                  key={incident.id}
+                  value={`${incidentRef(incident)} ${incident.title} ${incident.projectSlug}`}
+                  onSelect={() => go(`/${org}/${incident.projectSlug}/incidents/${incident.id}`)}
+                >
+                  <CircleAlert />
+                  <span className="text-muted-foreground tabular-nums">{incidentRef(incident)}</span>
+                  <span className="flex-1 truncate">{incident.title}</span>
+                  {!project && <span className="type-meta text-faint">{names.get(incident.projectSlug)}</span>}
                 </CommandItem>
               ))}
             </CommandGroup>

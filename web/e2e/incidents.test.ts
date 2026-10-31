@@ -1,6 +1,6 @@
 import type { Browser, Page } from "@ferridriver/test";
 import { mailUrl } from "./stack";
-import { expect, open, ready, signUp, test, unique } from "./support";
+import { apiUrl, expect, open, ready, signUp, test, unique } from "./support";
 
 const origin = (page: Page) => ({ origin: new URL(page.url()).origin });
 
@@ -124,7 +124,7 @@ test("a viewer reads an incident and a status page without being offered changes
   await expect(viewer.page.getByRole("textbox", { name: "Comment" })).toHaveCount(0);
   await expect(viewer.page.getByRole("combobox", { name: "Severity" })).toBeDisabled();
 
-  await open(viewer.page, `/${org}/status-pages/${statusPage.id}`);
+  await open(viewer.page, `/${org}/status-pages/${statusPage.id}/components`);
   await expect(viewer.page.getByRole("table", { name: "Components" }).getByText("Website")).toBeVisible();
   for (const name of ["Add component", "More actions", "Edit Website", "Remove Website"]) {
     await expect(viewer.page.getByRole("button", { name })).toHaveCount(0);
@@ -150,4 +150,117 @@ test("a draft status page previews for its organization before it is published",
   await expect(page.getByRole("note")).toHaveText(/This page is not published/);
   await page.goto(href.replace("?preview=true", ""));
   await expect(page.getByText("This status page does not exist")).toBeVisible();
+});
+
+test("an incident is told on a status page, updated, and resolved with it", async ({ page }) => {
+  const org = await signUp(page, "Telling");
+  const title = `Telling status ${unique()}`;
+  const statusPage = await send<{ id: string; slug: string }>(page, "post", `/api/v1/orgs/${org}/status-pages`, {
+    title,
+  });
+  await send(page, "patch", `/api/v1/orgs/${org}/status-pages/${statusPage.id}`, { published: true });
+  await send(page, "post", `/api/v1/orgs/${org}/status-pages/${statusPage.id}/components`, {
+    name: "Card payments",
+    groupName: "Payments",
+  });
+  const incident = await send(page, "post", `/api/v1/orgs/${org}/projects/web/incidents`, {
+    title: "Card declines spiking",
+  });
+
+  await open(page, `/${org}/web/incidents/${incident.id}`);
+  await page.getByRole("button", { name: "Publish to a status page" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Title").fill("Card payments failing");
+  await dialog.getByRole("combobox", { name: "Impact on Card payments" }).click();
+  await page.getByRole("option", { name: "Major outage" }).click();
+  await dialog.getByLabel("Message").fill("We are looking into failed card payments.");
+  await dialog.getByRole("button", { name: "Publish report" }).click();
+  await expect(dialog).toHaveCount(0);
+  const rail = page.getByRole("region", { name: "Status pages" });
+  await expect(rail.getByRole("link", { name: title })).toBeVisible();
+  await expect(
+    page.getByRole("list", { name: "Timeline" }).getByText(`posted a status update on ${title}`),
+  ).toBeVisible();
+
+  await page
+    .getByRole("navigation", { name: "Incident" })
+    .getByRole("link", { name: /^Status updates/ })
+    .click();
+  await page.getByRole("button", { name: "Post update" }).click();
+  await dialog.getByRole("combobox", { name: "State" }).click();
+  await page.getByRole("option", { name: "Identified" }).click();
+  await dialog.getByLabel("Message").fill("Our card acquirer has an outage; we are moving traffic.");
+  await dialog.getByRole("button", { name: "Post update" }).click();
+  await expect(page.getByRole("list", { name: "Updates" }).getByText("we are moving traffic")).toBeVisible();
+
+  const publicPage = `/status/${statusPage.slug}`;
+  await open(page, publicPage);
+  await expect(page.getByRole("status")).toHaveText("Card payments is down");
+  const card = page.getByRole("article", { name: "Card payments failing" });
+  await expect(card.getByText("Our card acquirer has an outage; we are moving traffic.")).toBeVisible();
+  await expect(card.getByRole("link", { name: "1 earlier update" })).toBeVisible();
+
+  await open(page, `/${org}/web/incidents/${incident.id}`);
+  await page.getByRole("button", { name: "Resolve", exact: true }).click();
+  await expect(dialog.getByText(`Resolve the report on ${title}`)).toBeVisible();
+  await dialog.getByRole("button", { name: "Resolve incident" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await open(page, publicPage);
+  await expect(page.getByRole("status")).toHaveText("All systems operational");
+  const past = page.getByRole("region", { name: "Past incidents" });
+  await past.getByRole("link", { name: "Card payments failing" }).click();
+  await expect(page.getByRole("heading", { name: "Card payments failing" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Updates" }).getByRole("listitem")).toHaveCount(3);
+});
+
+test("a component drafts a report when its check fails, for a person to publish", async ({ page }) => {
+  const org = await signUp(page, "Drafting");
+  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/projects/web/locations`)).json()) as {
+    id: string;
+    slug: string;
+  }[];
+  const local = locations.find((location) => location.slug === "local")!;
+  const check = await send(page, "post", `/api/v1/orgs/${org}/projects/web/checks`, {
+    name: "Card charge",
+    kind: "http",
+    config: { url: `${apiUrl}/does-not-exist` },
+    intervalSeconds: 60,
+    failureThreshold: 1,
+    locations: [local.id],
+  });
+  const statusPage = await send<{ id: string; slug: string }>(page, "post", `/api/v1/orgs/${org}/status-pages`, {
+    title: `Drafting status ${unique()}`,
+  });
+  await send(page, "patch", `/api/v1/orgs/${org}/status-pages/${statusPage.id}`, { published: true });
+  await send(page, "post", `/api/v1/orgs/${org}/status-pages/${statusPage.id}/components`, {
+    name: "Card payments",
+    checkIds: [check.id],
+  });
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.get(`/api/v1/orgs/${org}/status-pages/${statusPage.id}/reports`);
+        const body = (await response.json()) as { items: { draft: boolean }[] };
+        return body.items.filter((report) => report.draft).length;
+      },
+      { timeout: 60000 },
+    )
+    .toBe(1);
+
+  await open(page, `/${org}/status-pages/${statusPage.id}`);
+  const reports = page.getByRole("table", { name: "Reports" });
+  await expect(reports.getByText("Draft, not published")).toBeVisible();
+  await reports.getByRole("link", { name: "Problems with Card payments" }).click();
+  await expect(page.getByText("Nobody outside the organization sees this yet")).toBeVisible();
+  await open(page, `/status/${statusPage.slug}`);
+  await expect(page.getByRole("status")).toHaveText("All systems operational");
+
+  await page.goBack();
+  await ready(page);
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  await expect(page.getByText("Nobody outside the organization sees this yet")).toHaveCount(0);
+  await open(page, `/status/${statusPage.slug}`);
+  await expect(page.getByRole("status")).toHaveText("Card payments is partly down");
+  await expect(page.getByText("We are investigating problems with Card payments.")).toBeVisible();
 });

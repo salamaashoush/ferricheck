@@ -10,8 +10,8 @@ import type { Column } from "#/components/app/data-table";
 import { PanelToolbar } from "#/components/app/detail-tabs";
 import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
-import { retireServerError, useAppForm } from "#/components/app/form";
-import { KindIcon } from "#/components/app/status";
+import { retireServerError, useAppForm, withForm } from "#/components/app/form";
+import { KindIcon, StatusBadge, statusLabel } from "#/components/app/status";
 import type { CheckKind } from "#/components/app/status";
 import { SearchField } from "#/components/app/toolbar";
 import { useAction } from "#/hooks/use-action";
@@ -19,12 +19,41 @@ import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
-import { FieldSet, FieldLegend, FieldDescription } from "#/components/ui/field";
+import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
+import { Input } from "#/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { ScrollArea } from "#/components/ui/scroll-area";
 
 type Component = Schemas["StatusComponent"];
 
-type Values = { name: string; description: string; groupName: string; checkIds: string[] };
+type Values = {
+  name: string;
+  description: string;
+  groupName: string;
+  checkIds: string[];
+  automation: Schemas["Automation"];
+};
+
+const DEFAULT_AUTOMATION: Schemas["Automation"] = {
+  mode: "draft",
+  impact: "partial_outage",
+  cooldownMinutes: 30,
+  firstMessage: "",
+  lastMessage: "",
+  notify: true,
+};
+
+const MODES: { value: Schemas["AutomationMode"]; label: string; hint: string }[] = [
+  { value: "off", label: "Do nothing", hint: "A person writes every report." },
+  { value: "draft", label: "Draft a report", hint: "A person reviews it and publishes it." },
+  { value: "publish", label: "Publish a report", hint: "Readers see it at once; it resolves with the incident." },
+];
+
+const IMPACTS: { value: Schemas["ComponentImpact"]; label: string }[] = [
+  { value: "degraded", label: "Degraded" },
+  { value: "partial_outage", label: "Partial outage" },
+  { value: "major_outage", label: "Major outage" },
+];
 
 /** Adds or changes one component: its name, group, description and the checks it follows. */
 function ComponentDialog({
@@ -53,6 +82,7 @@ function ComponentDialog({
       description: component?.description ?? "",
       groupName: component?.groupName ?? "",
       checkIds: component?.checks.map((check) => check.id) ?? [],
+      automation: component?.automation ?? DEFAULT_AUTOMATION,
     } as Values,
     listeners: { onChange: retireServerError },
     onSubmit: async ({ value }) => {
@@ -165,9 +195,108 @@ function ComponentDialog({
           </FieldSet>
         )}
       </form.Field>
+      <AutomationFields form={form} />
     </FormDialog>
   );
 }
+
+/** What the component does when one of its checks opens an incident. */
+const AutomationFields = withForm({
+  defaultValues: {} as Values,
+  render: function AutomationFields({ form }) {
+    return (
+      <form.Field name="automation">
+        {(field) => {
+          const value = field.state.value;
+          const set = (patch: Partial<Schemas["Automation"]>) => field.handleChange({ ...value, ...patch });
+          return (
+            <FieldSet>
+              <FieldLegend variant="label">When one of its checks opens an incident</FieldLegend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel>Report</FieldLabel>
+                  <Select value={value.mode} onValueChange={(mode) => set({ mode: mode as Schemas["AutomationMode"] })}>
+                    <SelectTrigger aria-label="When a check fails">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {MODES.map((mode) => (
+                        <SelectItem key={mode.value} value={mode.value}>
+                          {mode.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <FieldDescription>{MODES.find((mode) => mode.value === value.mode)?.hint}</FieldDescription>
+                </Field>
+                {value.mode !== "off" && (
+                  <Field>
+                    <FieldLabel>Impact</FieldLabel>
+                    <Select
+                      value={value.impact}
+                      onValueChange={(impact) => set({ impact: impact as Schemas["ComponentImpact"] })}
+                    >
+                      <SelectTrigger aria-label="Impact it claims">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {IMPACTS.map((impact) => (
+                          <SelectItem key={impact.value} value={impact.value}>
+                            {impact.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                )}
+              </div>
+              {value.mode !== "off" && (
+                <>
+                  <Field>
+                    <FieldLabel htmlFor="automation-first">First update</FieldLabel>
+                    <Input
+                      id="automation-first"
+                      value={value.firstMessage}
+                      onChange={(event) => set({ firstMessage: event.target.value })}
+                      placeholder="We are investigating problems with {component}."
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="automation-last">When it resolves</FieldLabel>
+                    <Input
+                      id="automation-last"
+                      value={value.lastMessage}
+                      onChange={(event) => set({ lastMessage: event.target.value })}
+                      placeholder="{component} is working normally again."
+                    />
+                    <FieldDescription>Empty for these words; {"{component}"} names the component.</FieldDescription>
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="automation-cooldown">Cool-down, minutes</FieldLabel>
+                    <Input
+                      id="automation-cooldown"
+                      type="number"
+                      min={0}
+                      max={1440}
+                      className="w-32"
+                      value={value.cooldownMinutes}
+                      onChange={(event) => set({ cooldownMinutes: Number(event.target.value) })}
+                    />
+                    <FieldDescription>A failure this soon after a report resolved reopens it.</FieldDescription>
+                  </Field>
+                  <label className="flex cursor-pointer items-center gap-3">
+                    <Checkbox checked={value.notify} onCheckedChange={(on) => set({ notify: on === true })} />
+                    <span>Notify subscribers</span>
+                  </label>
+                </>
+              )}
+            </FieldSet>
+          );
+        }}
+      </form.Field>
+    );
+  },
+});
 
 function ChecksCell({ org, component }: { org: string; component: Component }) {
   if (component.checks.length === 0 && component.hiddenChecks === 0) {
@@ -250,6 +379,25 @@ export function Components({ org, page }: { org: string; page: string }) {
           {component.description && (
             <Truncate className="type-meta text-muted-foreground">{component.description}</Truncate>
           )}
+        </span>
+      ),
+    },
+    {
+      id: "shows",
+      header: "Readers see",
+      width: "w-36",
+      cell: (component) => <StatusBadge status={component.status} />,
+    },
+    {
+      id: "automation",
+      header: "When a check fails",
+      width: "w-40",
+      hideBelow: "xl",
+      cell: (component) => (
+        <span className="text-muted-foreground">
+          {component.automation.mode === "off"
+            ? "Nothing"
+            : `${component.automation.mode === "draft" ? "Draft" : "Publish"}, ${statusLabel(component.automation.impact).toLowerCase()}`}
         </span>
       ),
     },

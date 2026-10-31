@@ -1007,13 +1007,26 @@ export const statusComponentsQuery = (org: string, page: string) =>
       ),
   });
 
-export const noticesQuery = (org: string, page: string) =>
+export const statusReportsQuery = (org: string, page: string, open?: boolean) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.org(org), "status-pages", page, "reports", open ?? "all"],
+    queryFn: ({ pageParam }) =>
+      load(
+        api.GET("/api/v1/orgs/{org}/status-pages/{id}/reports", {
+          params: { path: { org, id: page }, query: { before: pageParam, limit: 50, open } },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (result) => result.nextCursor ?? undefined,
+  });
+
+export const statusReportQuery = (org: string, page: string, report: string) =>
   queryOptions({
-    queryKey: [...keys.org(org), "status-pages", page, "notices"],
+    queryKey: [...keys.org(org), "status-pages", page, "reports", "detail", report],
     queryFn: () =>
       load(
-        api.GET("/api/v1/orgs/{org}/status-pages/{id}/notices", {
-          params: { path: { org, id: page } },
+        api.GET("/api/v1/orgs/{org}/status-pages/{id}/reports/{report}", {
+          params: { path: { org, id: page, report } },
         }),
       ),
   });
@@ -1306,6 +1319,31 @@ export const publicStatusQuery = (slug: string, preview = false) =>
       load(api.GET("/api/v1/public/status/{slug}", { params: { path: { slug }, query: preview ? { preview } : {} } })),
     staleTime: 30_000,
     refetchInterval: 60_000,
+  });
+
+export const publicHistoryQuery = (slug: string, preview = false) =>
+  infiniteQueryOptions({
+    queryKey: ["public-status", slug, preview, "history"],
+    queryFn: ({ pageParam }) =>
+      load(
+        api.GET("/api/v1/public/status/{slug}/history", {
+          params: { path: { slug }, query: { before: pageParam, limit: 20, ...(preview ? { preview } : {}) } },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (result) => result.nextCursor ?? undefined,
+  });
+
+export const publicReportQuery = (slug: string, id: string, preview = false) =>
+  queryOptions({
+    queryKey: ["public-status", slug, preview, "report", id],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/public/status/{slug}/reports/{id}", {
+          params: { path: { slug, id }, query: preview ? { preview } : {} },
+        }),
+      ),
+    staleTime: 30_000,
   });
 
 export type Check = Schemas["Check"];

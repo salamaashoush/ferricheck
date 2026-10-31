@@ -46,8 +46,12 @@ test("a published status page shows its components", async ({ page }) => {
   await page.getByRole("dialog").getByLabel("Title").fill(title);
   await page.getByRole("dialog").getByRole("button", { name: "Create page" }).click();
   await expect(
-    page.getByRole("navigation", { name: "Status page" }).getByRole("link", { name: /^Components/ }),
+    page.getByRole("navigation", { name: "Status page" }).getByRole("link", { name: /^Reports/ }),
   ).toHaveAttribute("aria-current", "page");
+  await page
+    .getByRole("navigation", { name: "Status page" })
+    .getByRole("link", { name: /^Components/ })
+    .click();
   await page.getByRole("button", { name: "Add component" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill(apiHost);

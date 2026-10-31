@@ -1,22 +1,17 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useStore } from "@tanstack/react-form";
 import { useRef, useState } from "react";
-import { ExternalLink, Megaphone, MoreHorizontal, Plus, Trash2 } from "lucide-react";
+import { ExternalLink, MoreHorizontal, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys, noticesQuery, statusPageQuery } from "#/api/queries";
-import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
-import { EmptyState } from "#/components/app/empty-state";
+import { keys, statusPageQuery } from "#/api/queries";
+import { ConfirmDialog } from "#/components/app/dialog";
 import { clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
-import { PanelToolbar } from "#/components/app/detail-tabs";
-import { Panel } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
 import { LeaveGuard } from "#/components/app/form-page";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { StatusBadge, statusLabel } from "#/components/app/status";
-import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
@@ -26,13 +21,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
-import { Field, FieldGroup, FieldLabel } from "#/components/ui/field";
-import { Input } from "#/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
-import { Textarea } from "#/components/ui/textarea";
-
-const NOTICE_STATUS = ["investigating", "identified", "monitoring", "resolved", "scheduled"] as const;
-const IMPACT = ["none", "minor", "major", "critical"] as const;
+import { FieldGroup } from "#/components/ui/field";
 
 export function Settings({ org, page }: { org: string; page: Schemas["StatusPageDetail"] }) {
   const edit = useRights(org).org("status_pages.edit");
@@ -190,193 +179,10 @@ export function StatusPageActions({ org, page }: { org: string; page: Schemas["S
         open={deleting}
         onOpenChange={setDeleting}
         title={`Delete ${page.title}?`}
-        description={`The page, its components and its notices are deleted, and ${page.published ? `/status/${page.slug} stops answering at once` : "its address never goes live"}. Checks and their history stay. This cannot be undone.`}
+        description={`The page, its components and its reports are deleted, and ${page.published ? `/status/${page.slug} stops answering at once` : "its address never goes live"}. Checks and their history stay. This cannot be undone.`}
         action="Delete page"
         onConfirm={() => remove.mutateAsync(undefined)}
       />
-    </>
-  );
-}
-
-function PostNoticeDialog({
-  org,
-  page,
-  open,
-  onOpenChange,
-}: {
-  org: string;
-  page: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
-  const [status, setStatus] = useState<string>("investigating");
-  const [impact, setImpact] = useState<string>("minor");
-  const create = useAction(
-    () =>
-      unwrap(
-        api.POST("/api/v1/orgs/{org}/status-pages/{id}/notices", {
-          params: { path: { org, id: page } },
-          body: { title, body, status, impact },
-        }),
-      ),
-    { success: "Notice posted", invalidates: [[...keys.org(org), "status-pages", page, "notices"]], inline: true },
-  );
-  return (
-    <FormDialog
-      open={open}
-      onOpenChange={(next) => {
-        onOpenChange(next);
-        if (!next) {
-          setTitle("");
-          setBody("");
-        }
-      }}
-      title="Post a notice"
-      description="It appears on the page at once, in your words."
-      submitLabel="Post notice"
-      errorTitle="Notice not posted"
-      submitDisabled={!title.trim()}
-      onSubmit={() => create.mutateAsync(undefined)}
-    >
-      <Field>
-        <FieldLabel htmlFor="notice-title">Title</FieldLabel>
-        <DialogField name="title">
-          {(error) => (
-            <Input
-              id="notice-title"
-              placeholder="Slow checkout for some customers"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              aria-invalid={Boolean(error) || undefined}
-            />
-          )}
-        </DialogField>
-      </Field>
-      <Field>
-        <FieldLabel htmlFor="notice-body">Message</FieldLabel>
-        <DialogField name="body">
-          {(error) => (
-            <Textarea
-              id="notice-body"
-              placeholder="What users see, and what you are doing about it"
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              aria-invalid={Boolean(error) || undefined}
-            />
-          )}
-        </DialogField>
-      </Field>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field>
-          <FieldLabel>Status</FieldLabel>
-          <Select value={status} onValueChange={setStatus}>
-            <SelectTrigger aria-label="Notice status">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {NOTICE_STATUS.map((s) => (
-                <SelectItem key={s} value={s}>
-                  {statusLabel(s)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field>
-          <FieldLabel>Impact</FieldLabel>
-          <Select value={impact} onValueChange={setImpact}>
-            <SelectTrigger aria-label="Impact">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {IMPACT.map((s) => (
-                <SelectItem key={s} value={s}>
-                  {statusLabel(s)} impact
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-      </div>
-    </FormDialog>
-  );
-}
-
-export function Notices({ org, page }: { org: string; page: string }) {
-  const post_ = useRights(org).org("notices.post");
-  const notices = useQuery(noticesQuery(org, page));
-  const [posting, setPosting] = useState(false);
-  const update = useAction(
-    (notice: Schemas["Notice"] & { status: string }) =>
-      unwrap(
-        api.PUT("/api/v1/orgs/{org}/notices/{id}", {
-          params: { path: { org, id: notice.id } },
-          body: {
-            title: notice.title,
-            body: notice.body,
-            status: notice.status,
-            impact: notice.impact,
-          },
-        }),
-      ),
-    { invalidates: [[...keys.org(org), "status-pages", page, "notices"]] },
-  );
-  const list = notices.data ?? [];
-  const post = post_ && (
-    <Button size="sm" onClick={() => setPosting(true)}>
-      <Plus /> Post notice
-    </Button>
-  );
-  return (
-    <>
-      <PanelToolbar description="Tell your users what is happening, in your words.">
-        {list.length > 0 && post}
-      </PanelToolbar>
-      <Panel>
-        {list.length === 0 ? (
-          <EmptyState
-            icon={Megaphone}
-            title="No notices yet"
-            description="A notice tells your users on the public page what is happening and what you are doing about it."
-            action={post}
-          />
-        ) : (
-          <ul className="flex flex-col divide-y">
-            {list.map((notice) => (
-              <li key={notice.id} className="flex flex-col gap-1 px-4 py-3">
-                <div className="flex items-center gap-2">
-                  <StatusBadge status={notice.status} />
-                  <span className="min-w-0 flex-1 truncate font-medium">{notice.title}</span>
-                  {post_ && (
-                    <Select
-                      value={notice.status}
-                      onValueChange={(value) => update.mutate({ ...notice, status: value })}
-                    >
-                      <SelectTrigger size="sm" aria-label={`Status of ${notice.title}`} className="w-36">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {NOTICE_STATUS.map((s) => (
-                          <SelectItem key={s} value={s}>
-                            {statusLabel(s)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  )}
-                </div>
-                <span className="type-meta text-faint">
-                  {statusLabel(notice.impact)} impact, posted <Timestamp iso={notice.createdAt} />
-                </span>
-                {notice.body && <p className="type-prose">{notice.body}</p>}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Panel>
-      <PostNoticeDialog org={org} page={page} open={posting} onOpenChange={setPosting} />
     </>
   );
 }

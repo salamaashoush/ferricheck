@@ -413,7 +413,8 @@ export function Sparkline({
   );
 }
 
-export type Day = { day: string; uptime?: number | null; incidents?: number };
+/** A day's uptime; `notes` name what happened that day, such as the status reports that touched it. */
+export type Day = { day: string; uptime?: number | null; incidents?: number; notes?: string[] };
 
 /** Daily uptime as a tone: discrete steps, so colour-blind readers can tell them apart by tooltip and summary. */
 export function dayTone(uptime: number | null | undefined): "ok" | "warn" | "bad" | "none" {
@@ -468,6 +469,11 @@ export function UptimeBars({
                 {d.uptime != null && `, ${percent(d.uptime)}`}
                 {d.incidents ? `, ${d.incidents} ${d.incidents === 1 ? "incident" : "incidents"}` : ""}
               </div>
+              {d.notes?.map((note) => (
+                <div key={note} className="max-w-64 truncate">
+                  {note}
+                </div>
+              ))}
             </TooltipContent>
           </Tooltip>
         );

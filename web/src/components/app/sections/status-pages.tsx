@@ -48,9 +48,23 @@ function columns(org: string, projectName: Map<string, string> | null): Column<S
     },
     {
       id: "status",
-      header: "Status",
-      width: "w-28",
-      cell: (page) => <StatusBadge status={page.published ? "published" : "draft"} />,
+      header: "Readers see",
+      width: "w-40",
+      cell: (page) =>
+        page.published ? <StatusBadge status={page.status} /> : <StatusBadge status="draft" label="Not published" />,
+    },
+    {
+      id: "reports",
+      header: "Open reports",
+      align: "end",
+      width: "w-32",
+      hideBelow: "sm",
+      cell: (page) => (
+        <span className="text-muted-foreground tabular-nums">
+          {page.openReports}
+          {page.drafts > 0 && <span className="text-warn-foreground"> +{page.drafts} draft</span>}
+        </span>
+      ),
     },
     {
       id: "components",

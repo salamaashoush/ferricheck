@@ -1,5 +1,5 @@
 import { useLinkProps, useLocation, useMatches, useNavigate } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import {
   BellRing,
   Braces,
@@ -18,6 +18,7 @@ import {
   MapPin,
   Megaphone,
   MonitorPlay,
+  Newspaper,
   Plus,
   Route as RouteIcon,
   Siren,
@@ -30,7 +31,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import type { Schemas } from "#/api/client";
-import { orgQuery, projectsQuery } from "#/api/queries";
+import { orgQuery, projectsQuery, statusPagesQuery } from "#/api/queries";
 import { recentProjects } from "#/components/app/nav";
 import { NewProjectDialog } from "#/components/app/new-project";
 import { useProjectsWhere } from "#/components/app/scope";
@@ -269,6 +270,7 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
   const tunnels = useProjectsWhere(org, "tunnels.edit");
   const alerts = useProjectsWhere(org, "alerts.edit");
   const values = useProjectsWhere(org, "values.edit");
+  const statusPages = useQuery({ ...statusPagesQuery(org), enabled: can.org("status_reports.post") }).data ?? [];
 
   /** An item that opens a page, or a list with its create dialog (`?create=true`). */
   const go = (key: string, label: string, icon: ReactNode, to: string, search?: Record<string, unknown>) => (
@@ -397,6 +399,47 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
         New status page…
       </DropdownMenuItem>
     ),
+    can.org("status_reports.post") &&
+      statusPages.length > 0 &&
+      (statusPages.length === 1 ? (
+        <DropdownMenuItem
+          key="status-report"
+          onSelect={() =>
+            navigate({
+              to: "/$org/status-pages/$pageId",
+              params: { org, pageId: statusPages[0]!.id },
+              search: { create: true },
+            })
+          }
+        >
+          <Newspaper />
+          New status report…
+        </DropdownMenuItem>
+      ) : (
+        <DropdownMenuSub key="status-report">
+          <DropdownMenuSubTrigger>
+            <Newspaper />
+            New status report…
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="min-w-52">
+            <DropdownMenuLabel className="type-label text-faint">On which page?</DropdownMenuLabel>
+            {statusPages.map((page) => (
+              <DropdownMenuItem
+                key={page.id}
+                onSelect={() =>
+                  navigate({
+                    to: "/$org/status-pages/$pageId",
+                    params: { org, pageId: page.id },
+                    search: { create: true },
+                  })
+                }
+              >
+                <span className="truncate">{page.title}</span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      )),
     can.org("locations.manage") && (
       <DropdownMenuItem
         key="location"
