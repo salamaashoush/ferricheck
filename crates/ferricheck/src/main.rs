@@ -5,6 +5,7 @@ mod ci;
 mod deploy;
 mod ephemeral;
 mod files;
+mod keys;
 mod locations;
 mod oidc;
 mod output;
@@ -94,7 +95,21 @@ enum Command {
     database_url: String,
     #[arg(long, env = "FERRICHECK_SECRET_KEY", hide_env_values = true)]
     secret_key: String,
+    #[arg(
+      long,
+      env = "FERRICHECK_SECRET_KEYS_PREVIOUS",
+      default_value = "",
+      hide_env_values = true
+    )]
+    secret_keys_previous: String,
   },
+  /// What the operator keys and the organizations' data keys hold, while a
+  /// rotation moves values to the current keys. Run where the control
+  /// plane's database and keys are.
+  #[command(after_help = "Examples:
+  ferricheck keys status
+  ferricheck keys status --output json")]
+  Keys(keys::KeysArgs),
   /// Sync the checks, values, alert routes and maintenance windows declared
   /// in a file to a project.
   #[command(after_help = "Examples:
@@ -293,12 +308,13 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Migrate {
       database_url,
       secret_key,
+      secret_keys_previous,
     } => {
       let pool = sqlx::PgPool::connect(&database_url)
         .await
         .context("connecting to Postgres")?;
       ferricheck_server::MIGRATOR.run(&pool).await?;
-      let crypto = ferricheck_server::crypto::Crypto::from_base64(&secret_key)?;
+      let crypto = ferricheck_server::crypto::Crypto::new(&secret_key, &secret_keys_previous)?;
       ferricheck_server::data_migrations::run(&pool, &crypto).await?;
       tracing::info!("migrations applied");
       let version = ferricheck_server::MIGRATOR.iter().map(|m| m.version).max();
@@ -318,6 +334,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Locations(args) => locations::run(args, out).await,
     Command::Runners(args) => runners::run(args, out).await,
     Command::Variables(args) => variables::run(args, out).await,
+    Command::Keys(args) => keys::run(args, out).await,
     Command::Tunnels(args) => tunnels::run(args, out).await,
     Command::Openapi => {
       let document = ferricheck_server::api::openapi();

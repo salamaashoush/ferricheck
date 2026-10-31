@@ -9,20 +9,27 @@ use ferricheck_core::check::CheckConfig;
 use ferricheck_core::tls::TlsOptions;
 use sqlx::{PgPool, Postgres, Transaction};
 
-use crate::crypto::Crypto;
+use crate::crypto::{Crypto, OrgKeys};
 
 /// In the order they run. A step's name is its record; never rename one.
-const STEPS: &[&str] = &["reads"];
+const STEPS: &[&str] = &["reads", "data_keys"];
 
-async fn apply(name: &str, tx: &mut Transaction<'static, Postgres>, _crypto: &Crypto) -> anyhow::Result<()> {
+async fn apply(
+  name: &str,
+  tx: &mut Transaction<'static, Postgres>,
+  crypto: &Crypto,
+  keys: &OrgKeys,
+) -> anyhow::Result<()> {
   match name {
     "reads" => reads(tx).await,
+    "data_keys" => crate::engine::encryption::reseal_unversioned(tx, crypto, keys).await,
     other => anyhow::bail!("no data migration named {other}"),
   }
 }
 
 /// Runs every step not yet applied, each in its own transaction.
 pub async fn run(pool: &PgPool, crypto: &Crypto) -> anyhow::Result<()> {
+  let keys = OrgKeys::new(pool.clone(), crypto.clone());
   for name in STEPS {
     let mut tx = pool.begin().await?;
     sqlx::query_scalar!(
@@ -39,7 +46,7 @@ pub async fn run(pool: &PgPool, crypto: &Crypto) -> anyhow::Result<()> {
     if applied {
       continue;
     }
-    apply(name, &mut tx, crypto)
+    apply(name, &mut tx, crypto, &keys)
       .await
       .with_context(|| format!("data migration {name}"))?;
     sqlx::query!("INSERT INTO data_migrations (name) VALUES ($1)", name)

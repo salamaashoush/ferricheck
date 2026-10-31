@@ -1291,7 +1291,7 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
         project: Some(row.project_id),
         environment: id("environmentId"),
         variables: serde_json::from_value(payload["variables"].clone()).unwrap_or_default(),
-        overrides: crate::api::checks::trial_env(state, payload)?,
+        overrides: crate::api::checks::trial_env(state, row.org_id, payload).await?,
         names: Vec::new(),
       };
       (Task::Check { spec: Box::new(spec) }, values)
@@ -1413,7 +1413,7 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
     crate::engine::visual::job_settings(&mut conn, config, suite_project).await?
   };
   let files = match &task {
-    Task::Check { spec } => crate::api::browser_files::for_job(state, values.project, &spec.config).await?,
+    Task::Check { spec } => crate::api::browser_files::for_job(state, row.org_id, values.project, &spec.config).await?,
     _ => Vec::new(),
   };
   let received = values_for(state, row.org_id, &task, values).await?;
@@ -1554,7 +1554,9 @@ async fn values_for(state: &AppState, org: Uuid, task: &Task, values: Values) ->
     }
     let value = match (reading.value, reading.ciphertext) {
       (Some(value), _) => value,
-      (None, Some(sealed)) => String::from_utf8(state.crypto.open(&sealed)?)?,
+      (None, Some(sealed)) => {
+        String::from_utf8(state.keys.open(org, crate::crypto::Purpose::Variable, &sealed).await?)?
+      },
       (None, None) => continue,
     };
     used.extend(reading.variable.map(|(id, _)| id));

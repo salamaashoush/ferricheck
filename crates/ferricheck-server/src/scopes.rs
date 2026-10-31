@@ -295,7 +295,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     []
     | [
       "members" | "invitations" | "api-keys" | "agents" | "billing" | "sso" | "domains" | "group-roles" | "scim-tokens"
-      | "audit" | "data-controls" | "data-export" | "observability" | "deleted-projects" | "leave",
+      | "audit" | "data-controls" | "data-export" | "observability" | "deleted-projects" | "leave" | "encryption",
       ..,
     ] => Need::Scope(Admin),
     _ => return None,

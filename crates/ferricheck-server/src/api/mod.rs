@@ -21,6 +21,7 @@ pub mod deploy;
 pub mod deploy_alerts;
 pub mod drafts;
 pub mod editor;
+pub mod encryption;
 pub mod environments;
 pub mod escalation;
 pub mod events;
@@ -167,6 +168,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(maintenance::router())
     .merge(browser_files::router())
     .merge(variables::router())
+    .merge(encryption::router())
     .merge(environments::router())
     .merge(locations::router())
     .merge(signals::router())

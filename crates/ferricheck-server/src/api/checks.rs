@@ -1577,12 +1577,15 @@ pub struct Trial<'a> {
 pub const TRIAL_ENV: &str = "env";
 
 /// The overrides a trial job's payload carries, opened.
-pub fn trial_env(state: &AppState, payload: &Value) -> anyhow::Result<Vec<EnvOverride>> {
+pub async fn trial_env(state: &AppState, org: Uuid, payload: &Value) -> anyhow::Result<Vec<EnvOverride>> {
   let Some(sealed) = payload[TRIAL_ENV].as_str() else {
     return Ok(Vec::new());
   };
   let sealed = base64::engine::general_purpose::STANDARD.decode(sealed)?;
-  state.crypto.open_json(&sealed)
+  state
+    .keys
+    .open_json(org, crate::crypto::Purpose::TrialEnv, &sealed)
+    .await
 }
 
 /// Queues a one-off job carrying its own definition (`kind = trial`).
@@ -1611,7 +1614,10 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
     "tunnelId": tunnel,
   });
   if !env.is_empty() {
-    let sealed = state.crypto.seal_json(&env)?;
+    let sealed = state
+      .keys
+      .seal_json(org, crate::crypto::Purpose::TrialEnv, &env)
+      .await?;
     payload[TRIAL_ENV] = Value::String(base64::engine::general_purpose::STANDARD.encode(sealed));
   }
   let mut tx = state.db.begin().await?;

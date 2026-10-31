@@ -122,7 +122,12 @@ async fn load(state: &AppState, org: Uuid) -> ApiResult<ObservabilitySettings> {
   let otlp = match stored.otlp_endpoint {
     Some(endpoint) => {
       let headers: BTreeMap<String, String> = match &stored.otlp_headers {
-        Some(sealed) => state.crypto.open_json(sealed)?,
+        Some(sealed) => {
+          state
+            .keys
+            .open_json(org, crate::crypto::Purpose::OtlpHeaders, sealed)
+            .await?
+        },
         None => BTreeMap::new(),
       };
       let last_export = sqlx::query_as!(
@@ -260,9 +265,16 @@ async fn put_settings(
             .filter(|(name, _)| !name.is_empty())
             .collect();
           valid_headers(&headers)?;
-          (!headers.is_empty())
-            .then(|| state.crypto.seal_json(&headers))
-            .transpose()?
+          if headers.is_empty() {
+            None
+          } else {
+            Some(
+              state
+                .keys
+                .seal_json(access.org_id, crate::crypto::Purpose::OtlpHeaders, &headers)
+                .await?,
+            )
+          }
         },
         None => stored_headers,
       };

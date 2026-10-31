@@ -56,6 +56,7 @@ pub fn config(database_url: String) -> ServerConfig {
     bind: "127.0.0.1:0".parse().unwrap(),
     public_url: ORIGIN.parse().unwrap(),
     secret_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".to_owned(),
+    secret_keys_previous: String::new(),
     storage: format!(
       "file://{}",
       std::env::temp_dir()

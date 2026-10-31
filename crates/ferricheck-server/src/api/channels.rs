@@ -100,7 +100,10 @@ async fn create(
   }
   validate(&config)?;
   let events = subscriptions(&config, &input.events)?;
-  let sealed = state.crypto.seal_json(&config)?;
+  let sealed = state
+    .keys
+    .seal_json(access.org_id, crate::crypto::Purpose::Channel, &config)
+    .await?;
   let mut tx = state.db.begin().await?;
   let channel = sqlx::query_as!(
     Channel,
@@ -182,7 +185,10 @@ async fn get_channel(
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("channel"))?;
-  let config: ChannelConfig = state.crypto.open_json(&row.config)?;
+  let config: ChannelConfig = state
+    .keys
+    .open_json(access.org_id, crate::crypto::Purpose::Channel, &row.config)
+    .await?;
   Ok(Json(ChannelDetail {
     channel: Channel {
       id: row.id,
@@ -234,7 +240,10 @@ async fn update(
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("channel"))?;
-  let stored: ChannelConfig = state.crypto.open_json(&before.config)?;
+  let stored: ChannelConfig = state
+    .keys
+    .open_json(access.org_id, crate::crypto::Purpose::Channel, &before.config)
+    .await?;
   let config = match input.config {
     Some(change) => {
       let config = change
@@ -260,7 +269,10 @@ async fn update(
     id,
     access.org_id,
     name,
-    state.crypto.seal_json(&config)?,
+    state
+      .keys
+      .seal_json(access.org_id, crate::crypto::Purpose::Channel, &config)
+      .await?,
     config.summary(),
     config.kind().as_str(),
     input.enabled,
@@ -340,7 +352,10 @@ async fn test(
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("channel"))?;
-  let config: ChannelConfig = state.crypto.open_json(&row.config)?;
+  let config: ChannelConfig = state
+    .keys
+    .open_json(access.org_id, crate::crypto::Purpose::Channel, &row.config)
+    .await?;
   let message = Message {
     event: "test".to_owned(),
     incident_id: Some(Uuid::nil()),
@@ -447,7 +462,11 @@ async fn rotate_secret(
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("channel"))?;
-  let ChannelConfig::Webhook { url, secret, .. } = state.crypto.open_json(&stored)? else {
+  let ChannelConfig::Webhook { url, secret, .. } = state
+    .keys
+    .open_json(access.org_id, crate::crypto::Purpose::Channel, &stored)
+    .await?
+  else {
     return Err(ApiError::Unprocessable(
       "only webhooks have a signing secret".to_owned(),
     ));
@@ -463,7 +482,10 @@ async fn rotate_secret(
   sqlx::query!(
     "UPDATE alert_channels SET config = $2, summary = $3 WHERE id = $1",
     id,
-    state.crypto.seal_json(&config)?,
+    state
+      .keys
+      .seal_json(access.org_id, crate::crypto::Purpose::Channel, &config)
+      .await?,
     config.summary(),
   )
   .execute(&mut *tx)

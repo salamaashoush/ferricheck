@@ -17,9 +17,20 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_PUBLIC_URL", default_value = "http://localhost:3000")]
   pub public_url: url::Url,
 
-  /// 32 bytes, base64: encrypts secrets and channel credentials at rest.
+  /// 32 bytes, base64: the operator key, which wraps each organization's
+  /// data key and seals what belongs to no organization.
   #[arg(long, env = "FERRICHECK_SECRET_KEY", hide_env_values = true)]
   pub secret_key: String,
+
+  /// Earlier operator keys, comma separated, kept while a rotation moves
+  /// what they wrapped to `FERRICHECK_SECRET_KEY`; they open but never seal.
+  #[arg(
+    long,
+    env = "FERRICHECK_SECRET_KEYS_PREVIOUS",
+    default_value = "",
+    hide_env_values = true
+  )]
+  pub secret_keys_previous: String,
 
   /// `file:///abs/path`, `file://./relative`, or `s3://bucket/prefix`
   /// (credentials from the usual AWS environment).

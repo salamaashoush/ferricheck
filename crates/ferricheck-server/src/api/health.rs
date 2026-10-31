@@ -35,8 +35,12 @@ pub fn router(metrics: Option<PrometheusHandle>) -> Router<AppState> {
 
 /// Ready when the database answers.
 async fn ready(State(state): State<AppState>) -> (StatusCode, &'static str) {
-  match sqlx::query("SELECT 1").execute(&state.db).await {
-    Ok(_) => (StatusCode::OK, "ready"),
+  match crate::engine::encryption::ready(&state.db, &state.crypto).await {
+    Ok(true) => (StatusCode::OK, "ready"),
+    Ok(false) => (
+      StatusCode::SERVICE_UNAVAILABLE,
+      "a data key is wrapped under an operator key this replica lacks; add it to FERRICHECK_SECRET_KEYS_PREVIOUS",
+    ),
     Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "database unavailable"),
   }
 }

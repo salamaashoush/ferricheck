@@ -230,7 +230,11 @@ async fn send_one(state: &AppState, row: &Claimed) -> Result<Receipt, Failure> {
           ..Receipt::default()
         });
       }
-      state.crypto.open_json(&channel.config).map_err(|e| failed(&e))?
+      state
+        .keys
+        .open_json(row.org_id, crate::crypto::Purpose::Channel, &channel.config)
+        .await
+        .map_err(|e| failed(&e))?
     },
     None => platform::admins(state, row.org_id).await.map_err(|e| failed(&e))?,
   };
@@ -306,7 +310,11 @@ async fn export(state: &AppState, org: Uuid, body: &Value) -> Result<Receipt, Fa
     });
   };
   let headers: std::collections::BTreeMap<String, String> = match row.and_then(|row| row.otlp_headers) {
-    Some(sealed) => state.crypto.open_json(&sealed).map_err(|e| failed(&e))?,
+    Some(sealed) => state
+      .keys
+      .open_json(org, crate::crypto::Purpose::OtlpHeaders, &sealed)
+      .await
+      .map_err(|e| failed(&e))?,
     None => std::collections::BTreeMap::new(),
   };
   let url = otlp::traces_url(&endpoint);

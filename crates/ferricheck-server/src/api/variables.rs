@@ -1201,11 +1201,25 @@ async fn create_project(
   create_at(&state, Owner::Project(&access), input).await
 }
 
-/// The stored forms of a value of `kind`: in clear, or sealed.
-fn stored(state: &AppState, kind: VariableKind, value: &str) -> ApiResult<(Option<String>, Option<Vec<u8>>)> {
+/// The stored forms of a value of `kind`: in clear, or sealed with the
+/// organization's data key.
+async fn stored(
+  state: &AppState,
+  org: Uuid,
+  kind: VariableKind,
+  value: &str,
+) -> ApiResult<(Option<String>, Option<Vec<u8>>)> {
   Ok(match kind {
     VariableKind::Plain => (Some(value.to_owned()), None),
-    VariableKind::Secret => (None, Some(state.crypto.seal(value.as_bytes())?)),
+    VariableKind::Secret => (
+      None,
+      Some(
+        state
+          .keys
+          .seal(org, crate::crypto::Purpose::Variable, value.as_bytes())
+          .await?,
+      ),
+    ),
   })
 }
 
@@ -1227,7 +1241,7 @@ async fn create_at(
   let org = owner.org().org_id;
   let name = checked_name(&input.name)?;
   checked_value(&input.value)?;
-  let (value, ciphertext) = stored(state, input.kind, &input.value)?;
+  let (value, ciphertext) = stored(state, org, input.kind, &input.value).await?;
   let mut tx = state.db.begin().await?;
   let id = sqlx::query_scalar!(
     "INSERT INTO variables (org_id, project_id, environment_id, name, kind, value, ciphertext)
@@ -1334,7 +1348,7 @@ async fn update_at(state: &AppState, owner: Owner<'_>, id: Uuid, input: Variable
   let unchanged =
     kind == VariableKind::Plain && was == VariableKind::Plain && before.value.as_deref() == Some(input.value.as_str());
   if !unchanged {
-    let (value, ciphertext) = stored(state, kind, &input.value)?;
+    let (value, ciphertext) = stored(state, org, kind, &input.value).await?;
     let version = before.version + 1;
     write_version(
       &mut tx,

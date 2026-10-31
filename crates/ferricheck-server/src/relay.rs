@@ -44,11 +44,14 @@ const RELAY_TOKEN_TTL: i64 = 60;
 /// before tunnels still read it during a rolling upgrade.
 pub fn relay_token(crypto: &crate::crypto::Crypto, subject: Uuid, purpose: &str) -> anyhow::Result<String> {
   use base64::Engine as _;
-  let sealed = crypto.seal_json(&serde_json::json!({
-    "session": subject,
-    "purpose": purpose,
-    "expires": chrono::Utc::now().timestamp() + RELAY_TOKEN_TTL,
-  }))?;
+  let sealed = crypto.seal_json(
+    crate::crypto::Purpose::Relay,
+    &serde_json::json!({
+      "session": subject,
+      "purpose": purpose,
+      "expires": chrono::Utc::now().timestamp() + RELAY_TOKEN_TTL,
+    }),
+  )?;
   Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sealed))
 }
 
@@ -58,7 +61,7 @@ pub fn relay_token_valid(crypto: &crate::crypto::Crypto, token: &str, subject: U
   let Ok(sealed) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(token) else {
     return false;
   };
-  let Ok(claims) = crypto.open_json::<serde_json::Value>(&sealed) else {
+  let Ok(claims) = crypto.open_json::<serde_json::Value>(crate::crypto::Purpose::Relay, &sealed) else {
     return false;
   };
   claims["session"].as_str() == Some(subject.to_string().as_str())

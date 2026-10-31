@@ -168,7 +168,12 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
       .fetch_optional(&state.db)
       .await?
       .ok_or_else(|| anyhow::anyhow!("the browser file it starts from was deleted"))?;
-      Some(serde_json::from_slice(&state.crypto.open(&sealed)?)?)
+      Some(serde_json::from_slice(
+        &state
+          .keys
+          .open(row.org_id, crate::crypto::Purpose::BrowserFile, &sealed)
+          .await?,
+      )?)
     },
     None => None,
   };

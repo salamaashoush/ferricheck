@@ -66,7 +66,10 @@ pub fn require(
     digest,
     expires_at,
   };
-  let issued = format!("{PREFIX}{}", URL_SAFE_NO_PAD.encode(state.crypto.seal_json(&claims)?));
+  let issued = format!(
+    "{PREFIX}{}",
+    URL_SAFE_NO_PAD.encode(state.crypto.seal_json(crate::crypto::Purpose::Confirmation, &claims)?)
+  );
   let expired_note = if token.is_some() {
     " The confirmation sent has expired or was for a different plan."
   } else {
@@ -90,9 +93,12 @@ fn valid(state: &AppState, token: &str, org: Uuid, key: Uuid, digest: &str) -> b
   let Some(sealed) = token.strip_prefix(PREFIX).and_then(|t| URL_SAFE_NO_PAD.decode(t).ok()) else {
     return false;
   };
-  state.crypto.open_json::<Claims>(&sealed).is_ok_and(|claims| {
-    claims.org == org && claims.key == key && claims.digest == digest && claims.expires_at > Utc::now()
-  })
+  state
+    .crypto
+    .open_json::<Claims>(crate::crypto::Purpose::Confirmation, &sealed)
+    .is_ok_and(|claims| {
+      claims.org == org && claims.key == key && claims.digest == digest && claims.expires_at > Utc::now()
+    })
 }
 
 fn digest(action: &str, request: &Value, plan: &Value) -> String {
