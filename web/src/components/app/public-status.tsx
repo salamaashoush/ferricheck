@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { SubscribeDialog } from "#/components/app/subscribe";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { CircleAlert, CircleCheck, TriangleAlert, Wrench } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Schemas } from "#/api/client";
@@ -39,14 +39,17 @@ export function PublicFrame({
 }) {
   const canSubscribe = subscriptions && (subscriptions.email || subscriptions.webhook || subscriptions.feeds);
   const search = preview ? { preview: true } : {};
-  // The API refuses an accent white text cannot be read on, in either theme.
+  // On the root rather than this element, so dialogs portalled out of it
+  // take the accent too. The API stores only #rrggbb, dark enough for white
+  // text, so it cannot break out of the rule.
   const accent = look?.accent
-    ? ({ "--primary": look.accent, "--primary-foreground": "#ffffff", "--ring": look.accent } as CSSProperties)
+    ? `:root{--primary:${look.accent};--primary-foreground:#ffffff;--ring:${look.accent}}`
     : undefined;
-  const logo = look?.logoUrl && (preview ? `${look.logoUrl}&preview=1` : look.logoUrl);
+  const logo = look?.logoUrl && (preview ? `${look.logoUrl}&preview=true` : look.logoUrl);
   return (
     <TimeZone.Provider value={look?.timezone}>
-      <div className="min-h-svh bg-background" style={accent}>
+      {accent && <style>{accent}</style>}
+      <div className="min-h-svh bg-background">
         <div className="mx-auto flex max-w-[720px] flex-col px-4 py-12 md:py-16">
           {preview && (
             <p role="note" className="mb-6 rounded-lg bg-info-subtle px-4 py-3 text-info-foreground">
@@ -72,7 +75,7 @@ export function PublicFrame({
               Incident history
             </Link>
             <span className="flex items-center gap-2">
-              <Logo className="size-4" />
+              <Logo className="size-4 grayscale" />
               <span>
                 Monitored by ferricheck
                 {generatedAt && (

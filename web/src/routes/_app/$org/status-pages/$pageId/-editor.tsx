@@ -192,7 +192,7 @@ function AppearanceCard({ org, page, edit }: { org: string; page: Schemas["Statu
             <div className="flex h-12 w-40 items-center justify-center rounded-md border bg-background px-3">
               {page.logoUrl ? (
                 <img
-                  src={`${page.logoUrl}&preview=1`}
+                  src={`${page.logoUrl}&preview=true`}
                   alt="The page's logo"
                   className="max-h-8 max-w-full object-contain"
                 />

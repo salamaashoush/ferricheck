@@ -29,7 +29,7 @@ export function SubscribeDialog({
   const feed = (format: "atom" | "rss") => `${origin}/api/v1/public/status/${slug}/feed.${format}`;
   return (
     <>
-      <Button variant="outline" onClick={() => setOpen(true)} className="shrink-0">
+      <Button onClick={() => setOpen(true)} className="shrink-0">
         <Bell /> Subscribe
       </Button>
       <FormDialog

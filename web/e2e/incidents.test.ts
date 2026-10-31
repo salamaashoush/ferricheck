@@ -430,7 +430,8 @@ test("a status page takes a logo, an accent and a time zone, and a custom domain
     mimeType: "image/svg+xml",
     buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 1"><rect width="4" height="1"/></svg>'),
   });
-  await expect(appearance.getByRole("img", { name: "The page's logo" })).toBeVisible();
+  const preview = appearance.getByRole("img", { name: "The page's logo" });
+  await expect.poll(() => preview.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await appearance.getByLabel("Accent colour").fill("#ffcc00");
   await expect(appearance.getByText(/it needs 4.5:1/)).toBeVisible();
   await appearance.getByLabel("Accent colour").fill("#1d4ed8");
@@ -445,7 +446,10 @@ test("a status page takes a logo, an accent and a time zone, and a custom domain
   await expect(domain.getByText("Not verified")).toBeVisible();
 
   await open(page, `/status/${created.slug}`);
-  await expect(page.locator("header img")).toBeVisible();
+  const logo = page.locator("header img");
+  await expect.poll(() => logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  // The accent colours the page's own buttons.
+  await expect(page.getByRole("button", { name: "Subscribe" })).toHaveCSS("background-color", "rgb(29, 78, 216)");
 
   // An unverified domain is routed to the status page by host, and answers that it has none.
   const byHost = await page.request.get(`${baseURL}/`, { headers: { host: `status.${created.slug}.invalid` } });
