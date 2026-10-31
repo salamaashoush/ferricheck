@@ -260,17 +260,78 @@ export const tunnelQuery = (org: string, project: string, id: string) =>
       ),
   });
 
-export const tunnelStreamsQuery = (org: string, project: string, id: string) =>
+export const tunnelAgentsQuery = (org: string, project: string, id: string, removed = false) =>
   queryOptions({
-    queryKey: [...keys.tunnels(org), "detail", id, "streams"],
+    queryKey: [...keys.tunnels(org), "detail", id, "agents", removed],
     queryFn: () =>
       load(
-        api.GET("/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/streams", {
+        api.GET("/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/agents", {
+          params: { path: { org, project, id }, query: { removed } },
+        }),
+      ),
+  });
+
+export const tunnelKeysQuery = (org: string, project: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.tunnels(org), "detail", id, "keys"],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/keys", {
           params: { path: { org, project, id } },
         }),
       ),
+  });
+
+export const tunnelInstallQuery = (org: string, project: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.tunnels(org), "detail", id, "install"],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/install", {
+          params: { path: { org, project, id } },
+        }),
+      ),
+    staleTime: Infinity,
+  });
+
+export type TrafficFilter = { outcome?: string; kind?: string; host?: string; since?: string };
+
+export const tunnelTrafficQuery = (org: string, project: string, id: string, filter: TrafficFilter = {}) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.tunnels(org), "detail", id, "traffic", filter],
+    queryFn: ({ pageParam }) =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/streams", {
+          params: { path: { org, project, id }, query: { ...filter, before: pageParam, limit: 50 } },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
     // No event announces a stream, so the list polls.
     refetchInterval: 15_000,
+  });
+
+export const tunnelChecksQuery = (org: string, project: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.checks(org), "list", project, "tunnel", id],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/checks", {
+          params: { path: { org, project }, query: { tunnel: id } },
+        }),
+      ),
+  });
+
+export const runTrafficQuery = (org: string, project: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.runs(org), "detail", id, "traffic"],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/runs/{id}/traffic", {
+          params: { path: { org, project, id } },
+        }),
+      ),
+    staleTime: 30_000,
   });
 
 export const checksQuery = (org: string, project: string) =>
@@ -1109,6 +1170,8 @@ export type LocationCheck = Schemas["LocationCheck"];
 export type QueueDepth = Schemas["QueueDepth"];
 export type Tunnel = Schemas["Tunnel"];
 export type TunnelStream = Schemas["TunnelStream"];
+export type TunnelAgent = Schemas["TunnelAgent"];
+export type TunnelKey = Schemas["TunnelKey"];
 export type SuiteRunSummary = Schemas["SuiteRunSummary"];
 export type SuiteRun = Schemas["SuiteRun"];
 export type SuiteTest = Schemas["SuiteTest"];

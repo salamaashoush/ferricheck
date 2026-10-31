@@ -10,6 +10,8 @@ export const mailPort = process.env.FERRICHECK_E2E_MAIL_PORT || "2525";
 export const apiUrl = `http://127.0.0.1:${apiPort}`;
 /** What the mail sink received, as JSON (`scripts/mail-sink.ts`). */
 export const mailUrl = `http://127.0.0.1:${Number(mailPort) + 1}`;
+/** Protocol-level tunnel agents a spec connects (`scripts/tunnel-agent.ts`). */
+export const agentUrl = `http://127.0.0.1:${Number(mailPort) + 2}`;
 /** The web app, the origin every spec drives and every cookie belongs to. */
 export const webUrl = `http://localhost:${webPort}`;
 

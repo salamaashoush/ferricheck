@@ -1,19 +1,19 @@
 import { Link, Outlet, createFileRoute } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { ArrowUpRight, ChevronLeft, ChevronRight, MoreHorizontal, Sparkles, Wrench } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
-import { keys, locationNamesQuery, runContextQuery, runQuery } from "#/api/queries";
+import { keys, locationNamesQuery, runContextQuery, runQuery, runTrafficQuery } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { KeyValue } from "#/components/app/key-value";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
-import { Artifacts, LocationResult, RecentRuns, Redacted, Verdict } from "#/components/app/run/common";
+import { Artifacts, LocationResult, RecentRuns, Redacted, Verdict, size } from "#/components/app/run/common";
 import { TlsDetails } from "#/components/app/run/http";
 import { attemptsLine, streakLine } from "#/components/app/run/story";
 import type { Run, RunContext } from "#/components/app/run/types";
 import { PageSkeleton } from "#/components/app/skeletons";
-import { StatusBadge, StatusDot, TEXT, runStatus, statusLabel, toneOf } from "#/components/app/status";
+import { StatusBadge, StatusDot, TEXT, outcomeStatus, runStatus, statusLabel, toneOf } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
@@ -135,7 +135,7 @@ function RunDetail() {
       <DetailLayout>
         <DetailMain>
           <div className="flex flex-col gap-6">
-            <RunVerdict run={run} context={context} location={location} locationName={locationName} />
+            <RunVerdict org={org} run={run} context={context} location={location} locationName={locationName} />
             {context.attempts.length > 1 && <Attempts org={org} run={run} attempts={context.attempts} />}
           </div>
 
@@ -222,6 +222,7 @@ function RunDetail() {
               </Panel>
             </Section>
           )}
+          {run.tunnel && <RunTunnel org={org} run={run} tunnel={run.tunnel} />}
           {detail.exchange?.tls && (
             <Section id="tls" title="Certificate">
               <TlsDetails tls={detail.exchange.tls} now={now} />
@@ -383,11 +384,13 @@ function NavMenu({
 }
 
 function RunVerdict({
+  org,
   run,
   context,
   location,
   locationName,
 }: {
+  org: string;
   run: Run;
   context: RunContext;
   location: string;
@@ -419,7 +422,16 @@ function RunVerdict({
       </>,
     );
   }
-  if (runStatus(run) === "not_judged") {
+  const tunnelOffline = run.errorCause === "tunnel_offline" ? run.tunnel : undefined;
+  if (tunnelOffline) {
+    lines.push(
+      <>
+        The check goes through the tunnel <TunnelName org={org} project={run.projectSlug} tunnel={tunnelOffline} />, and
+        no agent of it was connected, so this run says nothing about the target. It does not count against the check: no
+        incident, no change to uptime. The tunnel&apos;s offline alert tells whoever runs its agent.
+      </>,
+    );
+  } else if (runStatus(run) === "not_judged") {
     lines.push(
       <>
         ferricheck could not run the check here, so this run says nothing about the target. It does not count against
@@ -433,13 +445,67 @@ function RunVerdict({
     <Verdict
       tone={tone}
       title={
-        <ErrorTitle
-          text={verdict?.summary ?? run.error ?? (tone === "warn" ? "Slower than the degraded limit." : "Failed.")}
-        />
+        tunnelOffline ? (
+          `Not judged: the tunnel ${tunnelOffline.name} had no agent`
+        ) : (
+          <ErrorTitle
+            text={verdict?.summary ?? run.error ?? (tone === "warn" ? "Slower than the degraded limit." : "Failed.")}
+          />
+        )
       }
       lines={lines}
       footer={footer}
     />
+  );
+}
+
+function TunnelName({ org, project, tunnel }: { org: string; project: string; tunnel: NonNullable<Run["tunnel"]> }) {
+  if (!tunnel.id) return <span className="font-mono type-meta">{tunnel.name}</span>;
+  return (
+    <Link
+      to="/$org/$project/settings/tunnels/$tunnelId"
+      params={{ org, project, tunnelId: tunnel.id }}
+      className="font-mono type-meta text-link hover:underline"
+    >
+      {tunnel.name}
+    </Link>
+  );
+}
+
+/** What the run sent through its tunnel, one line per target and outcome. */
+function RunTunnel({ org, run, tunnel }: { org: string; run: Run; tunnel: NonNullable<Run["tunnel"]> }) {
+  const traffic = useQuery(runTrafficQuery(org, run.projectSlug, run.id));
+  const items = traffic.data?.items ?? [];
+  return (
+    <Section id="tunnel" title="Tunnel">
+      <Panel className="flex flex-col gap-3 p-4">
+        <p>
+          Its connections went through <TunnelName org={org} project={run.projectSlug} tunnel={tunnel} />
+          {tunnel.ephemeral ? ", opened for one run." : "."}
+        </p>
+        {traffic.isPending ? (
+          <p className="text-muted-foreground">Loading traffic…</p>
+        ) : items.length === 0 ? (
+          <p className="text-muted-foreground">It sent nothing through the tunnel.</p>
+        ) : (
+          <ul aria-label="Tunnel traffic" className="flex flex-col gap-2">
+            {items.map((stream) => (
+              <li key={stream.id} className="flex flex-col gap-0.5">
+                <span className="flex items-center justify-between gap-3">
+                  <span className="truncate font-mono type-meta">{`${stream.host}:${stream.port}`}</span>
+                  <StatusBadge status={outcomeStatus(stream.outcome)} className="shrink-0" />
+                </span>
+                <span className="type-meta text-muted-foreground tabular-nums">
+                  {stream.streams === 1 ? "1 connection" : `${stream.streams} connections`}
+                  {stream.outcome === "ok" && `, ${size(stream.bytesUp)} up, ${size(stream.bytesDown)} down`}
+                </span>
+                {stream.error && <span className="type-meta break-words text-bad-foreground">{stream.error}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+    </Section>
   );
 }
 

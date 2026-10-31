@@ -27,6 +27,7 @@ const TONE: Record<string, Tone> = {
   finished: "ok",
   online: "ok",
   published: "ok",
+  connected: "ok",
   degraded: "warn",
   acknowledged: "warn",
   minor: "warn",
@@ -48,6 +49,9 @@ const TONE: Record<string, Tone> = {
   missing: "bad",
   expired: "bad",
   rejected: "bad",
+  refused: "bad",
+  unreachable: "bad",
+  no_agent: "warn",
   approved: "ok",
   new: "info",
   pending: "info",
@@ -74,6 +78,7 @@ const TONE: Record<string, Tone> = {
   draining: "info",
   disconnected: "neutral",
   removed: "neutral",
+  closed: "neutral",
   empty: "neutral",
 };
 
@@ -113,15 +118,30 @@ const LABEL: Record<string, string> = {
   ready: "Ready",
   never_connected: "Never connected",
   empty: "Empty",
+  connected: "Connected",
+  no_agent: "No agent",
+  timed_out: "Timed out",
 };
 
 /**
  * A run's status as shown: an error the platform caused (a runner lost, a job
- * it could not prepare) reads as not judged, since it never counts against
- * the check.
+ * it could not prepare) or a tunnel with no agent reads as not judged, since
+ * it never counts against the check.
  */
 export function runStatus(run: { status: string; errorCause?: string | null }): string {
-  return run.status === "error" && run.errorCause === "platform" ? "not_judged" : run.status;
+  return run.status === "error" && (run.errorCause === "platform" || run.errorCause === "tunnel_offline")
+    ? "not_judged"
+    : run.status;
+}
+
+/**
+ * A tunnel connection's outcome as the status words name it: `ok` is a
+ * connection made, `timeout` one that timed out.
+ */
+export function outcomeStatus(outcome: string): string {
+  if (outcome === "ok") return "connected";
+  if (outcome === "timeout") return "timed_out";
+  return outcome;
 }
 
 export function toneOf(status: string): Tone {

@@ -90,7 +90,11 @@ function Capabilities({ runner }: { runner: Runner }) {
                 "None"
               ),
             },
-            { label: "Tunnels", value: caps?.tunnels ? "Sends a job's traffic through its tunnel" : "No" },
+            {
+              label: "Tunnels",
+              value:
+                runner.protocol >= 4 ? "Sends a job's traffic through its tunnel" : "No; tunnel jobs need protocol 4",
+            },
             { label: "Protocol", value: runner.protocol },
           ]}
         />

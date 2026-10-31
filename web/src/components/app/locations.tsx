@@ -659,36 +659,34 @@ export function installCommands(target: InstallTarget, options: InstallOptions):
   return { docker, compose, kubernetes, systemd, binary };
 }
 
-const PLATFORMS: { value: keyof InstallCommands; label: string; note: string }[] = [
-  {
-    value: "docker",
-    label: "Docker",
-    note: "The image has ferridriver and Chromium. Each container joins as a runner of its own, named after the machine.",
-  },
-  {
-    value: "compose",
-    label: "Docker Compose",
-    note: "Add the service to a compose file on a machine inside the network, then docker compose up -d.",
-  },
-  {
-    value: "kubernetes",
-    label: "Kubernetes",
-    note: "kubectl apply -f this file. Each pod joins as a runner of its own, named after the pod; scale replicas freely.",
-  },
-  {
-    value: "systemd",
-    label: "Linux service",
-    note: "Then sudo systemctl enable --now ferricheck-runner. The machine needs ferricheck and ferridriver on its path.",
-  },
-  {
-    value: "binary",
-    label: "Binary",
-    note: "In a shell on the machine. Browser checks need ferridriver and its browsers: ferridriver install --with-deps chromium.",
-  },
+const PLATFORMS: { value: keyof InstallCommands; label: string }[] = [
+  { value: "docker", label: "Docker" },
+  { value: "compose", label: "Docker Compose" },
+  { value: "kubernetes", label: "Kubernetes" },
+  { value: "systemd", label: "Linux service" },
+  { value: "binary", label: "Binary" },
 ];
 
-/** The same commands, one tab per way of running a runner. */
-export function InstallTabs({ commands }: { commands: InstallCommands }) {
+export const RUNNER_NOTES: Record<keyof InstallCommands, string> = {
+  docker:
+    "The image has ferridriver and Chromium. Each container joins as a runner of its own, named after the machine.",
+  compose: "Add the service to a compose file on a machine inside the network, then docker compose up -d.",
+  kubernetes:
+    "kubectl apply -f this file. Each pod joins as a runner of its own, named after the pod; scale replicas freely.",
+  systemd:
+    "Then sudo systemctl enable --now ferricheck-runner. The machine needs ferricheck and ferridriver on its path.",
+  binary:
+    "In a shell on the machine. Browser checks need ferridriver and its browsers: ferridriver install --with-deps chromium.",
+};
+
+/** The same commands, one tab per way of running a runner or an agent. */
+export function InstallTabs({
+  commands,
+  notes = RUNNER_NOTES,
+}: {
+  commands: InstallCommands;
+  notes?: Record<keyof InstallCommands, string>;
+}) {
   return (
     <Tabs defaultValue="docker" className="gap-4">
       <TabsList variant="line" className="-mx-1">
@@ -701,7 +699,7 @@ export function InstallTabs({ commands }: { commands: InstallCommands }) {
       {PLATFORMS.map((platform) => (
         <TabsContent key={platform.value} value={platform.value} className="flex flex-col gap-3">
           <CodeBlock code={commands[platform.value]} label={`Copy ${platform.label} command`} />
-          <p className="type-meta text-muted-foreground">{platform.note}</p>
+          <p className="type-meta text-muted-foreground">{notes[platform.value]}</p>
         </TabsContent>
       ))}
     </Tabs>

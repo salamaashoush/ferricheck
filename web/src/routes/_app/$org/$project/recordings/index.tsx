@@ -197,7 +197,7 @@ function TunnelField({
           {tunnels.map((tunnel) => (
             <SelectItem key={tunnel.id} value={tunnel.id}>
               {tunnel.name}
-              {!tunnel.connected && " (no agent connected)"}
+              {tunnel.agentsOnline === 0 && " (no agent connected)"}
             </SelectItem>
           ))}
         </SelectContent>

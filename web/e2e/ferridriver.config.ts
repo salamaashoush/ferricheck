@@ -1,4 +1,4 @@
-import { apiPort, apiUrl, databaseUrl, mailPort, mailUrl, webPort, webUrl } from "./stack";
+import { agentUrl, apiPort, apiUrl, databaseUrl, mailPort, mailUrl, webPort, webUrl } from "./stack";
 
 // Servers already answering are reused; otherwise both are started here.
 // Only the control plane needs a database, and it gets one only when it is
@@ -18,6 +18,14 @@ export default {
         command: `bun scripts/mail-sink.ts ${mailPort} ${Number(mailPort) + 1}`,
         cwd: "..",
         url: `${mailUrl}/messages`,
+        reuseExistingServer: true,
+        timeout: 30000,
+      },
+      {
+        name: "tunnel agents",
+        command: `bun scripts/tunnel-agent.ts ${Number(mailPort) + 2}`,
+        cwd: "..",
+        url: `${agentUrl}/health`,
         reuseExistingServer: true,
         timeout: 30000,
       },

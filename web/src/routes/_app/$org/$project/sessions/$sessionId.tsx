@@ -1,10 +1,10 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
 import { CircleDot, Hand, Link2, Square, Eye } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { browserSessionQuery, keys, locationNamesQuery, tunnelQuery } from "#/api/queries";
+import { browserSessionQuery, keys, locationNamesQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { InlineAlert } from "#/components/app/inline-alert";
@@ -34,8 +34,6 @@ export const Route = createFileRoute("/_app/$org/$project/sessions/$sessionId")(
       ),
       context.queryClient.ensureQueryData(locationNamesQuery(params.org)),
     ]);
-    if (session.tunnelId)
-      await context.queryClient.prefetchQuery(tunnelQuery(params.org, params.project, session.tunnelId));
     return { crumb: sessionTitle(session) };
   },
   head: () => ({ meta: [{ title: "Session · ferricheck" }] }),
@@ -242,10 +240,7 @@ function SessionPage() {
 }
 
 function Details({ org, session, location }: { org: string; session: BrowserSession; location: string }) {
-  const tunnel = useQuery({
-    ...tunnelQuery(org, session.projectSlug, session.tunnelId ?? ""),
-    enabled: Boolean(session.tunnelId),
-  }).data;
+  const tunnel = session.tunnel;
   return (
     <Section title="Details">
       <Panel className="p-4">
@@ -261,7 +256,7 @@ function Details({ org, session, location }: { org: string; session: BrowserSess
                     value: (
                       <Link
                         to="/$org/$project/settings/tunnels/$tunnelId"
-                        params={{ org, project: tunnel.projectSlug, tunnelId: tunnel.id }}
+                        params={{ org, project: session.projectSlug, tunnelId: tunnel.id }}
                         className="font-mono text-link hover:underline"
                       >
                         {tunnel.name}
