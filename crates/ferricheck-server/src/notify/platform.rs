@@ -101,24 +101,10 @@ pub async fn message(
   let organization = sqlx::query!("SELECT name, slug FROM organizations WHERE id = $1", org)
     .fetch_one(&state.db)
     .await?;
-  let (url, project, location, tunnel) = match alert.subject {
-    Subject::Location { id, name } => (
-      format!("/{}/settings/locations/{id}", organization.slug),
-      None,
-      Some(name),
-      None,
-    ),
-    Subject::Tunnel {
-      id,
-      name,
-      project,
-      project_name,
-    } => (
-      format!("/{}/{project}/settings/tunnels/{id}", organization.slug),
-      Some(project_name),
-      None,
-      Some(name),
-    ),
+  let url = page(&organization.slug, &alert.subject);
+  let (project, location, tunnel) = match alert.subject {
+    Subject::Location { name, .. } => (None, Some(name), None),
+    Subject::Tunnel { name, project_name, .. } => (Some(project_name), None, Some(name)),
   };
   Ok(Message {
     event: event.to_owned(),
@@ -140,6 +126,15 @@ pub async fn message(
   })
 }
 
+/// The web page of what an alert is about: a location under the
+/// organization's Locations, a tunnel under its project's Tunnels.
+fn page(org: &str, subject: &Subject) -> String {
+  match subject {
+    Subject::Location { id, .. } => format!("/{org}/locations/{id}"),
+    Subject::Tunnel { id, project, .. } => format!("/{org}/{project}/tunnels/{id}"),
+  }
+}
+
 /// Email to the organization's owners and admins, for an alert no channel
 /// was picked for.
 pub async fn admins(state: &AppState, org: Uuid) -> anyhow::Result<ChannelConfig> {
@@ -154,4 +149,26 @@ pub async fn admins(state: &AppState, org: Uuid) -> anyhow::Result<ChannelConfig
     anyhow::bail!("the organization has no owner or admin to tell");
   }
   Ok(ChannelConfig::Email { to })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn links_open_the_section_pages() {
+    let id = Uuid::nil();
+    let location = Subject::Location {
+      id,
+      name: "Office".to_owned(),
+    };
+    assert_eq!(page("acme", &location), format!("/acme/locations/{id}"));
+    let tunnel = Subject::Tunnel {
+      id,
+      name: "office".to_owned(),
+      project: "web".to_owned(),
+      project_name: "Web".to_owned(),
+    };
+    assert_eq!(page("acme", &tunnel), format!("/acme/web/tunnels/{id}"));
+  }
 }
