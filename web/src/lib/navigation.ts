@@ -63,9 +63,9 @@ export type Entry = {
 
 export const ALERT_TABS: readonly Tab[] = [
   { key: "routes", label: "Routes", path: "" },
-  { key: "channels", label: "Channels", path: "channels" },
-  { key: "escalation", label: "Escalation policies", path: "escalation" },
-  { key: "deliveries", label: "Deliveries", path: "deliveries", level: "organization", gate: { member: true } },
+  { key: "channels", label: "Channels", path: "channels", gate: { org: "alerts.read" } },
+  { key: "escalation", label: "Escalation policies", path: "escalation", gate: { org: "alerts.read" } },
+  { key: "deliveries", label: "Deliveries", path: "deliveries", level: "organization", gate: { org: "alerts.read" } },
 ];
 
 export const VARIABLE_TABS: readonly Tab[] = [

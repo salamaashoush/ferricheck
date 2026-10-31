@@ -838,7 +838,7 @@ export function ChannelsPanel({ org, project }: { org: string; project: string |
                       </Button>
                       <ConfirmDialog
                         title={`Delete ${channel.name}?`}
-                        description="Its routes go with it, and incidents they covered are no longer announced there."
+                        description="It stops sending at once. Its deliveries are kept and it can be restored for 30 days. A channel a route, an escalation policy or an open incident uses cannot be deleted."
                         action="Delete channel"
                         onConfirm={() => remove.mutateAsync(channel.id)}
                       >

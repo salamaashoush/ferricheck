@@ -62,6 +62,7 @@ const EVENTS: Record<
   escalated: { icon: Siren, verb: () => "escalated", tone: "bad" },
   reminded: { icon: BellRing, verb: () => "sent a reminder" },
   acknowledged: { icon: Hand, verb: () => "acknowledged", tone: "warn" },
+  unacknowledged: { icon: Siren, verb: () => "reopened the incident", tone: "bad" },
   assigned: {
     icon: UserRound,
     verb: (event) => (event.body ? `assigned ${event.body}` : "unassigned the incident"),

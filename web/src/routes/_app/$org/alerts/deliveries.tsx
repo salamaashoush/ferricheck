@@ -7,13 +7,12 @@ export const Route = createFileRoute("/_app/$org/alerts/deliveries")({
   validateSearch: deliveriesSearch,
   loaderDeps: ({ search }) => ({ channel: search.channel }),
   loader: async ({ context, params, deps }) => {
-    const [organization] = await Promise.all([
-      context.queryClient.ensureQueryData(orgQuery(params.org)),
+    const organization = await context.queryClient.ensureQueryData(orgQuery(params.org));
+    if (!organization.can.includes("alerts.read")) throw notFound();
+    await Promise.all([
       context.queryClient.ensureQueryData(channelsQuery(params.org)),
       context.queryClient.ensureInfiniteQueryData(deliveriesQuery(params.org, deps.channel)),
     ]);
-    // Deliveries span every project, so a guest, who reaches only some, has none to read.
-    if (organization.role === "guest") throw notFound();
   },
   head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Deliveries") }] }),
   pendingComponent: () => <PanelSkeleton />,

@@ -44,18 +44,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#
 
 type Route = Schemas["Route"];
 
-type RouteValues = { owner: string; target: string; scope: string; tags: string; events: string[]; remind: string };
+type RouteValues = { owner: string; target: string; scope: string; tags: string; events: string[] };
 
-/** A route made at organization level covers every project (the organization's) or one project's checks. */
-const EVERY_PROJECT = "";
-
-const REMINDERS = [
-  { value: "off", label: "Never" },
-  { value: "15", label: "Every 15 minutes" },
-  { value: "30", label: "Every 30 minutes" },
-  { value: "60", label: "Every hour" },
-  { value: "120", label: "Every 2 hours" },
-];
+/**
+ * A route made at organization level covers every project (the
+ * organization's) or one project's checks. Not a slug a project can take,
+ * and not the empty string, which a select reads as no value.
+ */
+const EVERY_PROJECT = "~organization";
 
 function tagList(value: string): string[] {
   return value
@@ -111,7 +107,6 @@ export function RouteDialog({
       scope: route?.checkId ? `check:${route.checkId}` : route?.tags.length ? "tags" : "all",
       tags: route?.tags.join(", ") ?? "",
       events: route?.events ?? ["opened", "resolved"],
-      remind: route?.remindMinutes ? String(route.remindMinutes) : "off",
     } satisfies RouteValues as RouteValues,
     listeners: { onChange: retireServerError },
     onSubmit: async ({ value }) => {
@@ -121,7 +116,6 @@ export function RouteDialog({
         checkId: value.scope.startsWith("check:") ? value.scope.slice(6) : null,
         tags: value.scope === "tags" ? tagList(value.tags) : [],
         events: value.events,
-        remindMinutes: value.remind === "off" ? null : Number(value.remind),
       };
       if (chosen) {
         const path = { org, project: chosen.slug };
@@ -284,28 +278,6 @@ export function RouteDialog({
             </FieldSet>
           )}
         </form.Field>
-        <form.Field name="remind">
-          {(field) => (
-            <Field>
-              <FieldLabel>Remind</FieldLabel>
-              <Select value={field.state.value} onValueChange={field.handleChange}>
-                <SelectTrigger aria-label="Remind">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {REMINDERS.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>
-                      {r.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <FieldDescription>
-                Repeats the alert while the incident is open and nobody has acknowledged it.
-              </FieldDescription>
-            </Field>
-          )}
-        </form.Field>
       </FieldGroup>
     </FormDialog>
   );
@@ -315,23 +287,9 @@ export const routesSearch = z.object({ create: z.boolean().optional(), project: 
 export type RoutesSearch = z.infer<typeof routesSearch>;
 
 /** Where a route sends, by name. */
-function useTargets(org: string) {
-  const { data: channels } = useSuspenseQuery(channelsQuery(org));
-  const { data: policies } = useSuspenseQuery(escalationPoliciesQuery(org));
-  const channelName = new Map(channels.map((c) => [c.id, c.name]));
-  const policyName = new Map(policies.map((p) => [p.id, p.name]));
-  return {
-    channels,
-    policies,
-    targetOf: (route: Route) =>
-      route.policyId
-        ? `Escalation: ${policyName.get(route.policyId) ?? "deleted policy"}`
-        : ((route.channelId && channelName.get(route.channelId)) ?? "Deleted channel"),
-  };
-}
+const targetOf = (route: Route) => (route.policyId ? `Escalation: ${route.targetName}` : route.targetName);
 
-const whenOf = (route: Route) =>
-  route.events.map(statusLabel).join(", ") + (route.remindMinutes ? `; reminds every ${route.remindMinutes} min` : "");
+const whenOf = (route: Route) => route.events.map(statusLabel).join(", ");
 
 /**
  * A table of routes: where each sends, for which checks and when. With
@@ -363,7 +321,6 @@ function RoutesTable({
   editable: (route: Route) => boolean;
   onEdit: (route: Route) => void;
 }) {
-  const { targetOf } = useTargets(org);
   const names = useProjectNames(org);
   const remove = useAction(
     (route: Route) =>
@@ -482,7 +439,6 @@ export function RoutesPanel({
   const can = useRights(org);
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const { channels, policies } = useTargets(org);
   const project = slug ? projects.find((p) => p.slug === slug) : undefined;
   const facet = facetOf(slug, search.project);
   const routes = useQuery(routesQuery(org, slug, facet));
@@ -499,7 +455,11 @@ export function RoutesPanel({
     projects: slug ? managed.filter((p) => p.slug === slug) : managed,
   };
   const mayAdd = owners.organization || owners.projects.length > 0;
-  const noTarget = channels.length === 0 && policies.length === 0;
+  const channelList = useQuery({ ...channelsQuery(org), enabled: mayAdd });
+  const policyList = useQuery({ ...escalationPoliciesQuery(org), enabled: mayAdd });
+  const channels = channelList.data ?? [];
+  const policies = policyList.data ?? [];
+  const noTarget = channelList.isSuccess && policyList.isSuccess && channels.length === 0 && policies.length === 0;
   const own = slug ? routes.data?.filter((route) => route.projectId) : routes.data;
   const inherited = slug ? routes.data?.filter((route) => !route.projectId) : undefined;
   const add = mayAdd && !noTarget && (

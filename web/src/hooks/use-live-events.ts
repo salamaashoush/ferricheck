@@ -76,6 +76,9 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
       return [
         [...keys.org(org), "alert-routes"],
         [...keys.org(org), "maintenance"],
+        [...keys.org(org), "channels"],
+        [...keys.org(org), "escalation-policies"],
+        [...keys.org(org), "notifications"],
       ];
     case "visual.updated":
       return [keys.visual(org), ...check];

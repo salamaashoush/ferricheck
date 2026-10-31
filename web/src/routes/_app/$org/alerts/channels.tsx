@@ -1,12 +1,16 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, notFound } from "@tanstack/react-router";
 import { z } from "zod";
-import { channelsQuery } from "#/api/queries";
+import { channelsQuery, orgQuery } from "#/api/queries";
 import { ChannelsPanel } from "#/components/app/alert-channels";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 
 export const Route = createFileRoute("/_app/$org/alerts/channels")({
   validateSearch: z.object({ create: z.boolean().optional() }),
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(channelsQuery(params.org)),
+  loader: async ({ context, params }) => {
+    const organization = await context.queryClient.ensureQueryData(orgQuery(params.org));
+    if (!organization.can.includes("alerts.read")) throw notFound();
+    await context.queryClient.ensureQueryData(channelsQuery(params.org));
+  },
   head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Channels") }] }),
   pendingComponent: () => <PanelSkeleton />,
   component: Channels,

@@ -48,7 +48,7 @@ test("an escalation policy pages a second line for checks with a tag", async ({ 
   await page.getByRole("button", { name: "Add policy" }).click();
   await dialog.getByLabel("Name").fill("Payments on call");
   await dialog.getByRole("button", { name: "Step", exact: true }).click();
-  await dialog.getByLabel("Step 2 minutes after opening").fill("20");
+  await dialog.getByLabel("Step 2 minutes after the step before").fill("20");
   await dialog.getByRole("checkbox", { name: "Second line" }).nth(1).check();
   await dialog.getByRole("button", { name: "Add policy" }).click();
   const policies = page.getByRole("table", { name: "Escalation policies" });
@@ -61,11 +61,9 @@ test("an escalation policy pages a second line for checks with a tag", async ({ 
   await dialog.getByRole("combobox", { name: "For" }).click();
   await page.getByRole("option", { name: "Checks with a tag" }).click();
   await dialog.getByLabel("Tags").fill("payments");
-  await dialog.getByRole("combobox", { name: "Remind" }).click();
-  await page.getByRole("option", { name: "Every 30 minutes" }).click();
   await dialog.getByRole("button", { name: "Add route" }).click();
   const routes = page.getByRole("table", { name: "Routes" });
   await expect(routes.getByText("Escalation: Payments on call")).toBeVisible();
   await expect(routes.getByText("Tagged payments")).toBeVisible();
-  await expect(routes.getByText("Opened, Resolved; reminds every 30 min")).toBeVisible();
+  await expect(routes.getByText("Opened, Resolved")).toBeVisible();
 });

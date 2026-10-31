@@ -26,7 +26,7 @@ type Channel = Schemas["Channel"];
 export function describeSteps(policy: Policy, channelName: (id: string) => string): string {
   return policy.steps
     .map((step, index) => {
-      const who = step.channelIds.length ? step.channelIds.map(channelName).join(" and ") : "nobody";
+      const who = step.targets.map((target) => channelName(target.channel)).join(" and ");
       const when = step.delayMinutes === 0 ? "at once" : `after ${step.delayMinutes} min`;
       return `${index === 0 ? "" : "then "}${who} ${when}`;
     })
@@ -36,8 +36,9 @@ export function describeSteps(policy: Policy, channelName: (id: string) => strin
 type StepValues = { delayMinutes: number; channelIds: string[] };
 type PolicyValues = { name: string; steps: StepValues[] };
 
-/** `steps.1.delayMinutes` from the API is `steps[1].delayMinutes` in the form. */
-const policyField = (field: string) => field.replace(/^steps\.(\d+)\./, "steps[$1].");
+/** `steps.1.targets` from the API is `steps[1].channelIds` in the form. */
+const policyField = (field: string) =>
+  field.replace(/^steps\.(\d+)\./, "steps[$1].").replace(/\.targets$/, ".channelIds");
 
 function PolicyDialog({
   org,
@@ -56,13 +57,23 @@ function PolicyDialog({
   const form = useAppForm({
     defaultValues: {
       name: policy?.name ?? "",
-      steps: policy?.steps.map((step) => ({ ...step, channelIds: [...step.channelIds] })) ?? [
-        { delayMinutes: 0, channelIds: channels[0] ? [channels[0].id] : [] },
-      ],
+      steps: policy?.steps.map((step) => ({
+        delayMinutes: step.delayMinutes,
+        channelIds: step.targets.map((target) => target.channel),
+      })) ?? [{ delayMinutes: 0, channelIds: channels[0] ? [channels[0].id] : [] }],
     } as PolicyValues,
     listeners: { onChange: retireServerError },
     onSubmit: async ({ value }) => {
-      const body = { name: value.name, steps: value.steps };
+      const body = {
+        name: value.name,
+        repeat: policy?.repeat ?? 0,
+        repeatAfterMinutes: policy?.repeatAfterMinutes ?? 30,
+        ackTimeoutMinutes: policy?.ackTimeoutMinutes ?? null,
+        steps: value.steps.map((step) => ({
+          delayMinutes: step.delayMinutes,
+          targets: step.channelIds.map((channel) => ({ channel })),
+        })),
+      };
       await unwrap(
         policy
           ? api.PUT("/api/v1/orgs/{org}/escalation-policies/{id}", {
@@ -79,7 +90,7 @@ function PolicyDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={policy ? `Edit ${policy.name}` : "Add an escalation policy"}
-      description="Steps page in order; open incidents carry on from the step they reached."
+      description="Steps page in order; open incidents keep the policy they started with."
       submitLabel={policy ? "Save policy" : "Add policy"}
       errorTitle={policy ? "Policy not saved" : "Policy not added"}
       form={form}
@@ -94,7 +105,7 @@ function PolicyDialog({
             <FieldSet>
               <FieldLegend variant="label">Steps</FieldLegend>
               <FieldDescription>
-                Each step pages its channels once the incident has been open that long. Acknowledging stops the rest.
+                Each step pages its channels that long after the step before it. Acknowledging stops the rest.
               </FieldDescription>
               {steps.state.value.map((_, index) => (
                 <div key={index} className="flex flex-col gap-3 border-t pt-3">
@@ -104,7 +115,7 @@ function PolicyDialog({
                       {(field) => (
                         <>
                           <Input
-                            aria-label={`Step ${index + 1} minutes after opening`}
+                            aria-label={`Step ${index + 1} minutes after ${index === 0 ? "opening" : "the step before"}`}
                             type="number"
                             min={0}
                             max={1440}
@@ -113,7 +124,9 @@ function PolicyDialog({
                             onChange={(e) => field.handleChange(Number(e.target.value))}
                             aria-invalid={field.state.meta.errors.length > 0}
                           />
-                          <span className="text-muted-foreground">minutes after it opens</span>
+                          <span className="text-muted-foreground">
+                            {index === 0 ? "minutes after it opens" : "minutes after the step before"}
+                          </span>
                         </>
                       )}
                     </form.Field>
@@ -165,10 +178,7 @@ function PolicyDialog({
                   variant="outline"
                   size="sm"
                   className="w-fit"
-                  onClick={() => {
-                    const last = steps.state.value.at(-1)?.delayMinutes ?? 0;
-                    steps.pushValue({ delayMinutes: last + 15, channelIds: [] });
-                  }}
+                  onClick={() => steps.pushValue({ delayMinutes: 15, channelIds: [] })}
                 >
                   <Plus /> Step
                 </Button>
@@ -291,7 +301,7 @@ export function EscalationPanel({ org, project }: { org: string; project: string
                       </Button>
                       <ConfirmDialog
                         title={`Delete ${policy.name}?`}
-                        description="Routes that send to it go with it."
+                        description="Open incidents it is paging carry on. A policy a route sends to cannot be deleted."
                         action="Delete policy"
                         onConfirm={() => remove.mutateAsync(policy.id)}
                       >
