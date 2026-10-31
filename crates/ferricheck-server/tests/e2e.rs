@@ -2806,20 +2806,22 @@ test('waits', async ({ page }) => {
     })
     .await;
 
-    let runners = app
-      .get(&format!("/api/v1/orgs/{org}/locations/{location}/runners"), &cookie)
-      .await;
-    let capabilities = &runners.body[0]["capabilities"];
-    assert_eq!(capabilities["labels"], json!(["region:eu"]), "{}", runners.body);
-    assert_eq!(capabilities["slots"]["cpu"]["total"], 1);
-    assert!(
-      capabilities["browsers"]
-        .as_array()
-        .unwrap()
+    // A browser is listed once it has launched, which the runner reports
+    // separately from the claim that leased the slow check.
+    let runners = eventually("the runner to report chromium", || async {
+      let runners = app
+        .get(&format!("/api/v1/orgs/{org}/locations/{location}/runners"), &cookie)
+        .await;
+      let reported = runners.body[0]["capabilities"]["browsers"]
+        .as_array()?
         .iter()
-        .any(|b| b["name"] == "chromium"),
-      "{capabilities}"
-    );
+        .any(|b| b["name"] == "chromium");
+      reported.then_some(runners.body)
+    })
+    .await;
+    let capabilities = &runners[0]["capabilities"];
+    assert_eq!(capabilities["labels"], json!(["region:eu"]), "{runners}");
+    assert_eq!(capabilities["slots"]["cpu"]["total"], 1);
 
     let waiting = app
       .post(
