@@ -64,12 +64,14 @@ struct Stack {
   cookie: String,
   http: reqwest::Client,
   config_dir: PathBuf,
+  scratch: PathBuf,
 }
 
 impl Stack {
   async fn start(connect: PgConnectOptions) -> Self {
+    // The listener, the background loops and a runner each hold one.
     let pool = PgPoolOptions::new()
-      .max_connections(5)
+      .max_connections(10)
       .connect_with(connect)
       .await
       .unwrap();
@@ -77,6 +79,8 @@ impl Stack {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let state = ferricheck_server::AppState::new(pool, config(&scratch.join("storage"), &base)).unwrap();
+    ferricheck_server::engine::spawn_hub(&state);
+    ferricheck_server::engine::spawn_all(&state);
     let router = ferricheck_server::api::router(state, None);
     tokio::spawn(async move {
       axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
@@ -114,6 +118,7 @@ impl Stack {
       cookie,
       http,
       config_dir: scratch.join("config"),
+      scratch,
     };
     let created = stack
       .post("/api/v1/orgs/{org}/projects", json!({ "name": "Web" }))
@@ -407,4 +412,143 @@ async fn login_with_a_code_where_no_browser_opens(_: PgPoolOptions, connect: PgC
     .post("/api/v1/oauth/device/lookup", json!({ "userCode": "BCDF-GHJK" }))
     .await;
   assert_eq!(reused["error"]["field"], "userCode", "{reused}");
+}
+
+fn ferridriver() -> PathBuf {
+  std::env::var_os("FERRICHECK_FERRIDRIVER").map_or_else(|| "ferridriver".into(), Into::into)
+}
+
+/// Signs the CLI in with the device flow, the way an agent's person would
+/// from another machine, granting `scopes`.
+async fn device_login(stack: &Stack, scopes: &[&str]) {
+  let mut login = stack
+    .command(&["login", "--url", &stack.base, "--device", "--device-name", "build-box"])
+    .stderr(Stdio::piped())
+    .stdout(Stdio::piped())
+    .spawn()
+    .unwrap();
+  let mut lines = BufReader::new(login.stderr.take().unwrap()).lines();
+  let code = loop {
+    let line = lines.next_line().await.unwrap().expect("the CLI printed its code");
+    let trimmed = line.trim().to_owned();
+    if trimmed.len() == 9 && trimmed.as_bytes()[4] == b'-' {
+      break trimmed;
+    }
+  };
+  let lookup = stack
+    .post("/api/v1/oauth/device/lookup", json!({ "userCode": code }))
+    .await;
+  stack.approve(lookup["request"].as_str().unwrap(), scopes).await;
+  let ended = tokio::time::timeout(std::time::Duration::from_secs(60), login.wait_with_output())
+    .await
+    .expect("the CLI's poll found the grant")
+    .unwrap();
+  assert!(ended.status.success(), "{}", String::from_utf8_lossy(&ended.stdout));
+}
+
+/// An agent's loop with nothing but a stored login: it runs the specs it
+/// wrote on the project's workers, the run fails, and it reads which test
+/// failed and why, with the same credentials.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_agent_signed_in_runs_local_specs_and_reads_what_failed(_: PgPoolOptions, connect: PgConnectOptions) {
+  let stack = Stack::start(connect).await;
+  device_login(&stack, &["checks:read", "suites:run"]).await;
+  let location = stack
+    .post("/api/v1/orgs/{org}/locations", json!({ "name": "Office" }))
+    .await;
+  let runner = stack
+    .post(
+      &format!(
+        "/api/v1/orgs/{{org}}/locations/{}/runners",
+        location["id"].as_str().unwrap()
+      ),
+      json!({ "name": "grid-1" }),
+    )
+    .await;
+  let shutdown = tokio_util::sync::CancellationToken::new();
+  let worker = tokio::spawn(ferricheck_runner::run(
+    ferricheck_runner::RunnerConfig {
+      url: stack.base.parse().unwrap(),
+      location_key: None,
+      token: Some(runner["token"].as_str().unwrap().to_owned()),
+      name: None,
+      concurrency: 2,
+      browsers: 2,
+      ferridriver: ferridriver(),
+      work_dir: Some(stack.scratch.join("worker")),
+      allow_private_targets: true,
+      ca_file: None,
+      listen: None,
+      labels: Vec::new(),
+      egress_proxy: false,
+      sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
+    },
+    shutdown.clone(),
+  ));
+
+  let suite = stack.scratch.join("suite");
+  std::fs::create_dir_all(suite.join("tests")).unwrap();
+  std::fs::write(
+    suite.join("ferridriver.toml"),
+    "[test]\ntestDir = \"tests\"\nretries = 0\n",
+  )
+  .unwrap();
+  std::fs::write(
+    suite.join("tests/cart.spec.ts"),
+    "import { test, expect } from '@ferridriver/test';\n\
+     test('adds an item', async () => { expect([1].length).toBe(1); });\n\
+     test('totals the cart', async () => { expect(2 + 2).toBe(5); });\n",
+  )
+  .unwrap();
+  let mut run = stack.command(&["run", "--project", "web", "--location", "office", "--output", "json"]);
+  run.current_dir(&suite).env("FERRICHECK_FERRIDRIVER", ferridriver());
+  let ran = run.output().await.unwrap();
+  let document: Value = serde_json::from_slice(&ran.stdout).unwrap_or(Value::Null);
+  assert_eq!(
+    ran.status.code(),
+    Some(1),
+    "the tests failed, so the run does: {document}\n{}",
+    String::from_utf8_lossy(&ran.stderr)
+  );
+  let id = document["data"]["id"]
+    .as_str()
+    .or_else(|| document["error"]["data"]["id"].as_str())
+    .map(str::to_owned)
+    .or_else(|| {
+      String::from_utf8_lossy(&ran.stderr)
+        .split_whitespace()
+        .find(|word| uuid::Uuid::parse_str(word.trim_matches(':')).is_ok())
+        .map(|word| word.trim_matches(':').to_owned())
+    })
+    .unwrap_or_else(|| panic!("no suite run id in {document}"));
+
+  // What failed, read with the stored login as an agent's tools read it.
+  let stored = stack.stored();
+  let token = stored["servers"][&stack.base]["logins"][&stack.org]["accessToken"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let failing: Value = stack
+    .http
+    .get(format!(
+      "{}/api/v1/orgs/{}/projects/web/suite-runs/{id}/tests?outcome=failed",
+      stack.base, stack.org
+    ))
+    .bearer_auth(&token)
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+  let failing = failing.as_array().unwrap_or_else(|| panic!("{failing}"));
+  assert_eq!(failing.len(), 1, "{failing:?}");
+  assert_eq!(
+    failing[0]["titlePath"].as_array().unwrap().last().unwrap(),
+    "totals the cart"
+  );
+  let error = failing[0]["error"].to_string();
+  assert!(error.contains('5'), "the failure says what was expected: {error}");
+  shutdown.cancel();
+  let _ = worker.await;
 }

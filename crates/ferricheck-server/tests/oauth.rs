@@ -729,7 +729,7 @@ async fn api_and_mcp_tokens_are_each_refused_by_the_other(pool: PgPool) {
   )
   .await;
   assert_eq!(at_api.status, StatusCode::UNAUTHORIZED);
-  assert!(!tools(&app, &agent.access).await.is_empty());
+  assert!(tools(&app, &agent.access).await.contains(&"list_projects".to_owned()));
   let elsewhere = authorize(&app, &client_id, &[("resource", Some("http://localhost:3000/admin"))])
     .await
     .location();
