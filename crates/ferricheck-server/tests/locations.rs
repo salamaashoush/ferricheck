@@ -505,8 +505,9 @@ async fn a_deleted_location_keeps_its_history_frees_its_slug_and_stops_its_runne
   .unwrap();
   let project: Uuid = p.project.parse().unwrap();
   sqlx::query(
-    "INSERT INTO suite_runs (org_id, project_id, location_id, mode, manifest, listing, source, total)
-     VALUES ($1, $2, $3, 'test', 'm', 'l', 'cli', 0)",
+    "WITH s AS (INSERT INTO suites (org_id, project_id, source, name) VALUES ($1, $2, 'cli', 'cli') RETURNING id)
+     INSERT INTO suite_runs (org_id, project_id, location_id, mode, manifest, listing, suite_id, total)
+     SELECT $1, $2, $3, 'test', 'm', 'l', s.id, 0 FROM s",
   )
   .bind(p.org)
   .bind(project)

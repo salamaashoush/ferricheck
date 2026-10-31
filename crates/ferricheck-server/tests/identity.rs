@@ -1376,6 +1376,8 @@ struct Fixture {
   session: String,
   recording: String,
   suite_run: Uuid,
+  suite: Uuid,
+  test: Uuid,
   comparison: Uuid,
   outsider: Uuid,
   membership: Uuid,
@@ -1448,6 +1450,13 @@ async fn fixture(app: &TestApp, label: &str) -> (String, Fixture) {
   } = opened;
   let (tunnel, doomed_tunnel, policy, job) = tunnels_and_work(app, &owner, &base, &project, &location).await;
   let comparison = comparison(app, acme, &project, suite_run).await;
+  let (suite, test): (Uuid, Uuid) = sqlx::query_as(
+    "SELECT r.suite_id, c.test_id FROM visual_comparisons c JOIN suite_runs r ON r.id = c.suite_run_id WHERE c.id = $1",
+  )
+  .bind(comparison)
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap();
   let (_, outsider) = join(app, &org, &format!("outsider-{label}@example.com"), "member").await;
   grant(app, &owner, &org, &project, json!({ "userId": outsider }), "viewer").await;
   let membership: Uuid = sqlx::query_scalar("SELECT id FROM project_members WHERE user_id = $1 AND project_id = $2")
@@ -1495,6 +1504,8 @@ async fn fixture(app: &TestApp, label: &str) -> (String, Fixture) {
       session,
       recording,
       suite_run,
+      suite,
+      test,
       comparison,
       outsider,
       membership,
@@ -1519,8 +1530,9 @@ async fn draft_and_suite_run(app: &TestApp, org: Uuid, project: &str, location: 
   .await
   .unwrap();
   let suite_run: Uuid = sqlx::query_scalar(
-    "INSERT INTO suite_runs (org_id, project_id, location_id, mode, manifest, listing, source, total)
-     VALUES ($1, $2, $3, 'test', 'm', 'l', 'cli', 0) RETURNING id",
+    "WITH s AS (INSERT INTO suites (org_id, project_id, source, name) VALUES ($1, $2, 'cli', 'cli') RETURNING id)
+     INSERT INTO suite_runs (org_id, project_id, location_id, mode, manifest, listing, suite_id, total)
+     SELECT $1, $2, $3, 'test', 'm', 'l', s.id, 0 FROM s RETURNING suite_runs.id",
   )
   .bind(org)
   .bind(project)
@@ -2001,6 +2013,27 @@ const ROWS: &[Row] = &[
   ),
   (
     Some("suites.run"),
+    "POST",
+    "/projects/{project}/tests/{id}/mute",
+    "/projects/{project}/tests/{test}/mute",
+    Some(r#"{"reason": "Flaky on the payments sandbox"}"#),
+  ),
+  (
+    Some("suites.run"),
+    "DELETE",
+    "/projects/{project}/tests/{id}/mute",
+    "/projects/{project}/tests/{test}/mute",
+    None,
+  ),
+  (
+    Some("project.edit"),
+    "PATCH",
+    "/projects/{project}/suites/{id}",
+    "/projects/{project}/suites/{suite}",
+    Some(r#"{"defaultBranch": "main"}"#),
+  ),
+  (
+    Some("suites.run"),
     "DELETE",
     "/projects/{project}/tunnels/ephemeral/{id}",
     "/projects/{project}/tunnels/ephemeral/{ephemeral}",
@@ -2384,6 +2417,8 @@ fn fill(text: &str, fx: &Fixture, opened: &Opened) -> String {
     ("policy", fx.policy.clone()),
     ("job", fx.job.clone()),
     ("suite_run", fx.suite_run.to_string()),
+    ("suite", fx.suite.to_string()),
+    ("test", fx.test.to_string()),
     ("comparison", fx.comparison.to_string()),
     ("outsider", fx.outsider.to_string()),
     ("membership", fx.membership.to_string()),

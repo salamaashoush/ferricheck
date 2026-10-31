@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.failed FROM suites s\n       CROSS JOIN LATERAL (\n         SELECT o.id, o.failed, o.branch IS NOT DISTINCT FROM $2 AS here FROM suite_runs o\n         WHERE o.suite_id = s.id AND o.status IN ('passed', 'failed')\n           AND (o.branch IS NOT DISTINCT FROM $2 OR o.branch = s.default_branch)\n         ORDER BY (o.branch IS NOT DISTINCT FROM $2) DESC, o.id DESC LIMIT 1\n       ) r\n       WHERE s.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "failed",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "failed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "a704126d45b07aed3096fd832be8f1f259dd6845c8c201d5dfb5644c588083fd"
+}

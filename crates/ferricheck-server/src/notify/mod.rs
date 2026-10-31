@@ -246,7 +246,9 @@ async fn send_one(state: &AppState, row: &Claimed) -> Result<Receipt, Failure> {
       | platform::RECOVERED
       | platform::OUTDATED
       | platform::TUNNEL_OFFLINE
-      | platform::TUNNEL_RECOVERED,
+      | platform::TUNNEL_RECOVERED
+      | crate::engine::suites::FAILED
+      | crate::engine::suites::RECOVERED,
     ) => Payload::Incident(Box::new(
       platform::message(state, row.org_id, &row.event, row.created_at, row.payload.clone())
         .await
@@ -373,6 +375,7 @@ pub async fn build_message(state: &AppState, incident_id: Uuid, event: &str) -> 
       .link(&format!("/{}/{}/incidents/{}", row.slug, row.project_slug, row.id)),
     location: None,
     tunnel: None,
+    suite: None,
     dedup_key: None,
   })
 }

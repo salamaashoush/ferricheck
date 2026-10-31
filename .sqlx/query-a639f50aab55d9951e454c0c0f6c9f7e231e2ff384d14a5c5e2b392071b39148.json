@@ -1,0 +1,51 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH tests AS (\n         SELECT test_id,\n                bool_or(status IN ('failed', 'timed_out')) AS failed_once,\n                (array_agg(status ORDER BY delivery DESC, attempt DESC))[1] AS latest,\n                bool_or(final) AS settled\n         FROM test_results WHERE suite_run_id = $1 GROUP BY test_id\n       ),\n       run AS (SELECT muted FROM suite_runs WHERE id = $1)\n       SELECT count(*) FILTER (WHERE latest = 'passed' AND NOT failed_once) AS \"passed!\",\n              count(*) FILTER (WHERE latest = 'passed' AND failed_once) AS \"flaky!\",\n              count(*) FILTER (WHERE settled AND latest IN ('failed', 'timed_out', 'interrupted')\n                                 AND test_id <> ALL(run.muted)) AS \"failed!\",\n              count(*) FILTER (WHERE settled AND latest IN ('failed', 'timed_out', 'interrupted')\n                                 AND test_id = ANY(run.muted)) AS \"muted!\",\n              count(*) FILTER (WHERE latest = 'skipped') AS \"skipped!\"\n       FROM tests CROSS JOIN run",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "passed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "flaky!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "failed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "muted!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "skipped!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "a639f50aab55d9951e454c0c0f6c9f7e231e2ff384d14a5c5e2b392071b39148"
+}

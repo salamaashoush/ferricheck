@@ -297,6 +297,23 @@ async fn delete(
   let (_, id) = path;
   access.require(OrgAction::ChannelsEdit)?;
   let mut tx = state.db.begin().await?;
+  // A suite told through the channel would lose its notifications without a
+  // word, so it is taken off the suite first.
+  let suites = sqlx::query_scalar!(
+    r#"SELECT count(*) AS "n!" FROM suite_channels c JOIN alert_channels ch ON ch.id = c.channel_id
+       WHERE c.channel_id = $1 AND ch.org_id = $2"#,
+    id,
+    access.org_id
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  if suites > 0 {
+    return Err(ApiError::Conflict(format!(
+      "{suites} suite{} {} told through this channel; take it off their notifications first",
+      if suites == 1 { "" } else { "s" },
+      if suites == 1 { "is" } else { "are" }
+    )));
+  }
   let deleted = sqlx::query!(
     "DELETE FROM alert_channels WHERE id = $1 AND org_id = $2",
     id,
@@ -357,6 +374,7 @@ async fn test(
     url: state.config.link(&format!("/{slug}/alerts/channels")),
     location: None,
     tunnel: None,
+    suite: None,
     dedup_key: None,
   };
   let record = serde_json::to_value(&message).map_err(anyhow::Error::from)?;

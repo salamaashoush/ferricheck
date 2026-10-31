@@ -1,0 +1,265 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id, s.tunnel_id, s.job_id, s.job_kind, s.check_id, c.name AS \"check_name?\", s.suite_run_id,\n              (SELECT sr.suite_id FROM suite_runs sr WHERE sr.id = s.suite_run_id) AS suite_id, s.session_id, (SELECT r.id FROM runs r WHERE r.job_id = s.job_id LIMIT 1) AS run_id, s.host, s.port,\n              s.outcome, s.streams, s.bytes_up, s.bytes_down, s.duration_ms, s.max_duration_ms, s.error, s.first_at,\n              s.last_at\n       FROM tunnel_streams s LEFT JOIN checks c ON c.id = s.check_id\n       WHERE ($1::uuid IS NULL OR s.tunnel_id = $1) AND s.id < $2\n         AND ($3::text[] IS NULL OR s.outcome = ANY($3)) AND ($4::text IS NULL OR s.job_kind = $4)\n         AND ($5::text IS NULL OR strpos(s.host, $5) > 0) AND ($6::timestamptz IS NULL OR s.last_at > $6)\n         AND ($7::uuid IS NULL OR s.job_id = $7)\n       ORDER BY s.id DESC LIMIT $8",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tunnel_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "tunnel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "job_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "job_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "job_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "job_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "check_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "check_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "check_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "suite_run_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "suite_run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "suite_id",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "session_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "run_id",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "host",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "host"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "port",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "port"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "outcome",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "outcome"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "streams",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "streams"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "bytes_up",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "bytes_up"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "bytes_down",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "bytes_down"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "duration_ms",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "duration_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "max_duration_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "max_duration_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "error"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "first_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "first_at"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "last_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "last_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      null,
+      true,
+      null,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "d577537859e4ba9e13b8d1828e8866ac27ae1bd675a1401a5217b3db4ed35343"
+}

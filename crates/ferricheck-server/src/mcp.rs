@@ -656,7 +656,7 @@ pub struct StartSuiteRun {
   /// Runs the files and tests of this earlier suite run again. Without it,
   /// `manifest` and `listing` name what `ferricheck run` uploaded.
   pub rerun_of: Option<String>,
-  /// With `rerun_of`: only the tests that did not pass there.
+  /// With `rerun_of`: only the tests without a final pass there.
   #[serde(default)]
   pub only_failed: bool,
   /// The digest of an uploaded manifest of the suite's files.
@@ -669,7 +669,7 @@ pub struct StartSuiteRun {
   pub workdir: Option<String>,
   /// One of the project's environments, by name.
   pub environment: Option<String>,
-  /// The pool, by location slug.
+  /// The location, by slug.
   pub location: Option<String>,
   #[serde(default)]
   pub labels: Vec<String>,
@@ -691,9 +691,52 @@ pub struct StartSuiteRun {
 pub struct ListSuiteRuns {
   /// The project, by slug, from `list_projects`.
   pub project: String,
+  /// One suite's runs, by its id from `list_suites`.
+  pub suite: Option<String>,
+  /// Branches starting with this.
   pub branch: Option<String>,
   /// `running`, `passed`, `failed`, `not_judged` or `cancelled`.
   pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListSuites {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListSuiteTests {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The suite's id, from `list_suites`.
+  pub suite: String,
+  /// `flaky` (the default), `failing`, `slowest` or `all`.
+  pub view: Option<String>,
+  /// The branch to read; the suite's default branch when absent.
+  pub branch: Option<String>,
+  /// How many days back, 1 to 90; 30 by default.
+  pub days: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MuteTest {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The test's id, from `list_suite_tests` or `list_failing_tests`.
+  pub test: String,
+  /// Why, shown wherever the mute is.
+  pub reason: String,
+  /// How long, 1 to 90 days; 14 by default.
+  pub days: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UnmuteTest {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The test's id.
+  pub test: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1023,6 +1066,26 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "list_failing_tests",
     Method::GET,
     "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests",
+  ),
+  (
+    "list_suites",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/suites",
+  ),
+  (
+    "list_suite_tests",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/suites/{id}/tests",
+  ),
+  (
+    "mute_test",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/tests/{id}/mute",
+  ),
+  (
+    "unmute_test",
+    Method::DELETE,
+    "/api/v1/orgs/{org}/projects/{project}/tests/{id}/mute",
   ),
   (
     "create_session",
@@ -1954,7 +2017,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Start a suite run: a ferridriver suite (JS/TS specs or Cucumber features) run across a pool's workers. Rerun an earlier run with rerun_of (only_failed for just the tests that did not pass), or name the manifest and listing `ferricheck run` uploaded. wait_for_suite_run returns the verdict.",
+    description = "Start a suite run: a ferridriver suite (JS/TS specs or Cucumber features) run across a location's workers. The run joins the suite its source names. Rerun an earlier run with rerun_of (only_failed for just the tests without a final pass), or name the manifest and listing `ferricheck run` uploaded. wait_for_suite_run returns the verdict.",
     output_schema = output("SuiteRun"),
     annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
   )]
@@ -1985,7 +2048,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "A project's recent suite runs, newest first, with their verdicts and counts; filter by branch or status.",
+    description = "A project's recent suite runs, newest first, with their verdicts and counts; filter by suite, branch (a prefix) or status.",
     output_schema = output_items("SuiteRunSummary"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -1999,10 +2062,114 @@ impl Mcp {
         let base = self.in_project(&parts, &p.project).await?;
         let path = format!(
           "{base}/suite-runs{}",
-          query(&[("branch", p.branch.as_deref()), ("status", p.status.as_deref())])
+          query(&[
+            ("suite", p.suite.as_deref()),
+            ("branch", p.branch.as_deref()),
+            ("status", p.status.as_deref())
+          ])
         );
         let page = self.call(&parts, Method::GET, &path, None).await?;
         Ok(items(page["items"].clone()))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "A project's suites (each a ferridriver project in one repository directory, named by its source such as acme/web:e2e), failing first, each with its default branch's latest verdict, pass rate, flaky and muted tests over 30 days.",
+    output_schema = output_items("Suite"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_suites(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ListSuites>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let suites = self.call(&parts, Method::GET, &format!("{base}/suites"), None).await?;
+        Ok(items(suites))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "A suite's tests over its recent runs on its default branch: the flaky ones (failed then passed, or changing between passing and failing), the failing ones, or the slowest, with fail and flake rates, durations and mutes.",
+    output_schema = output("SuiteTests"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_suite_tests(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ListSuiteTests>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let days = p.days.map(|days| days.to_string());
+        let path = format!(
+          "{base}/suites/{}/tests{}",
+          p.suite,
+          query(&[
+            ("view", p.view.as_deref()),
+            ("branch", p.branch.as_deref()),
+            ("days", days.as_deref())
+          ])
+        );
+        self.call(&parts, Method::GET, &path, None).await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Mute a suite's test with a reason, for days (14 by default, at most 90): it still runs and records its attempts, and its failures fail no run started while the mute lasts. Ask the user before muting.",
+    output_schema = output("TestMute"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn mute_test(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<MuteTest>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let body = json!({ "reason": p.reason, "days": p.days });
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/tests/{}/mute", p.test),
+            Some(body),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "End a suite test's mute, so its failures fail runs again; answers with the test as it now stands.",
+    output_schema = output("TestDetail"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn unmute_test(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<UnmuteTest>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(&parts, Method::DELETE, &format!("{base}/tests/{}/mute", p.test), None)
+          .await?;
+        self
+          .call(&parts, Method::GET, &format!("{base}/tests/{}", p.test), None)
+          .await
       }
       .await,
     )
@@ -3072,8 +3239,9 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   create_check; change one with update_check. Checks read {{NAME}} and process.env.NAME from secrets and variables (list_variables, \
   set_variable), each name from the check's environment (list_environments) first, then its project, then the \
   organization. trigger_checks runs many checks at once and wait_for_batch returns when they settle. \
-  start_suite_run reruns a ferridriver suite `ferricheck run` shipped (or just its failed tests) across a pool's \
-  workers; wait_for_suite_run returns its verdict and list_failing_tests what failed. create_session opens a \
+  start_suite_run reruns a ferridriver suite `ferricheck run` shipped (or just its failed tests) across a location's \
+  workers; wait_for_suite_run returns its verdict and list_failing_tests what failed. list_suites shows each suite's \
+  health on its default branch and list_suite_tests its flaky tests, which mute_test mutes with a reason. create_session opens a \
   browser on a runner and answers with a CDP or MCP URL to drive it directly; end_session releases it. \
   list_visual_changes lists a suite run's or a check's screenshots that changed or are new; review_visual_changes \
   approves or rejects them, and merge_visual_baselines moves a merged branch's baselines onto the default branch, \

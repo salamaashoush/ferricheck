@@ -378,7 +378,7 @@ async fn managed_baselines_are_approved_per_branch_and_merged(pool: PgPool) {
     listed["url"]
       .as_str()
       .unwrap()
-      .ends_with(&format!("/suites/{first_run}/visual"))
+      .ends_with(&format!("/runs/{first_run}/visual"))
   );
   let run = place
     .app
