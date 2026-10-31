@@ -133,7 +133,13 @@ export function PartPanel({ part, page, org }: { part: Exclude<Part, "steps">; p
     case "assertions":
       return (
         <>
-          <PanelToolbar description="Each assertion the check makes, against what the run observed." />
+          <PanelToolbar
+            description={
+              run.errorCause === "tunnel_offline"
+                ? "Each assertion the check makes, against the tunnel's refusal: no agent carried the request, so the target never answered."
+                : "Each assertion the check makes, against what the run observed."
+            }
+          />
           <AssertionTable assertions={d.assertions ?? []} />
         </>
       );
