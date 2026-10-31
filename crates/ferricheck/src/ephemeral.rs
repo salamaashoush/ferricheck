@@ -282,7 +282,7 @@ pub async fn open(remote: &Remote, project: &str, scope: Scope, dir: &Path, out:
   let connected = async {
     let mut agent = ferricheck_runner::tunnel::start(
       ferricheck_runner::tunnel::TunnelConfig {
-        url: remote.base().clone(),
+        url: remote.base()?,
         key,
         name: Some(name),
         connections: 2,
