@@ -1316,17 +1316,35 @@ path, still succeeds, and a stray hard delete of a location fails.
 A route is a project's, covering its checks (every one, those carrying any
 of its tags, or one check), or the organization's, covering every project's
 (every one, or those with its tags); an incident is announced through its
-project's routes and the organization's. The schema holds the shape: a
-route names a check only beside its project, through a foreign key to the
-check in that project. A route sends to a channel or to an escalation
-policy, both the organization's: ordered steps, each paging its channels once the incident has been
-open for the step's delay. A route can also remind every N minutes while
-the incident stays open and unacknowledged. `incident_alerts` holds what
-each route still owes an open incident (the next step and when, the next
-reminder); the escalation loop claims due rows with `FOR UPDATE SKIP LOCKED`
-and queues their notifications in the same outbox the notifier delivers.
-Acknowledging clears the due times, so nobody further is paged; resolution
-goes to every channel already paged, then the rows are deleted.
+project's routes and the organization's, every matching route applying. The
+schema holds the shape: a route names a check only beside its project,
+through a foreign key to the check in that project, and its channel or
+escalation policy through keys that refuse their delete. A policy is
+ordered steps, each waiting its delay after the step before (the first,
+after the incident opens) and paging its targets, rows of
+`escalation_targets` with keys of their own; it repeats from its first step
+up to nine times while nobody acknowledges, and can page again an
+acknowledged incident still open after its acknowledgement timeout, which
+reopens it.
+
+Each matching route becomes an `escalation_runs` row on the incident with a
+copy of its plan (the channel, or the policy's steps as they were), so
+editing or deleting a route or policy never changes an open incident's
+paging. The escalation loop claims due runs with `FOR UPDATE SKIP LOCKED`
+and queues their messages in the outbox the notifier delivers; a run that
+comes due while a mute or maintenance window covers the check is held and
+pages once the window ends, so an incident that opens in a window is never
+silently forgotten. `escalation_recipients` remembers everyone a run paged:
+acknowledgement and resolution go to them, whatever the routes say by
+then, so an incident tool that opened an alert is always told to close it.
+Acknowledging stops the runs; resolving deletes them.
+
+A channel is deleted softly, kept for 30 days with its deliveries and
+restorable, then purged. Deleting one is refused while a route, a policy
+step, the location alerts or an open incident it was paged for uses it, and
+a policy's while a route sends to it, each refusal naming what depends on
+it. Channel and policy names are unique in the organization, since deploy
+files, the CLI and MCP name them. Every change publishes `alerting.updated`.
 
 A maintenance window is a project's, covering that project's checks, or
 the organization's, covering every project's; it covers every check in
