@@ -1,4 +1,7 @@
 //! `ferricheck`: the control plane, the runner, and their tooling in one binary.
+// Every line for stdout goes through `output::print`, which ends quietly
+// when the reader goes away; `println!` panics there.
+#![deny(clippy::print_stdout)]
 
 mod alerting;
 mod ci;
@@ -306,7 +309,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
       let document = ferricheck_server::api::openapi();
       if out.human() {
         // Printed from the document itself, so its sections keep their order.
-        println!("{}", serde_json::to_string_pretty(&document)?);
+        output::print(format_args!("{}\n", serde_json::to_string_pretty(&document)?));
         return Ok(Value::Null);
       }
       Ok(serde_json::to_value(document)?)

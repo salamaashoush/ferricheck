@@ -226,7 +226,7 @@ async fn open(args: OpenArgs, out: Output) -> anyhow::Result<Value> {
   match &url {
     // On stdout alone and at once, for a script reading the first line
     // while the session is kept.
-    Some(url) if out.human() || !args.detach => println!("{url}"),
+    Some(url) if out.human() || !args.detach => crate::output::print(format_args!("{url}\n")),
     _ => {},
   }
   eprintln!(

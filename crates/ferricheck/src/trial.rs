@@ -141,8 +141,8 @@ pub async fn run(args: TestArgs, out: Output) -> anyhow::Result<Value> {
   if out.human() {
     match args.reporter {
       Reporter::Human => {},
-      Reporter::Json => println!("{}", serde_json::to_string_pretty(&report)?),
-      Reporter::Junit => print!("{}", junit(&declaration.project, &tests, elapsed)),
+      Reporter::Json => crate::output::print(format_args!("{}\n", serde_json::to_string_pretty(&report)?)),
+      Reporter::Junit => crate::output::print(junit(&declaration.project, &tests, elapsed)),
     }
   }
   let count = |wanted: fn(&Outcome) -> bool| {

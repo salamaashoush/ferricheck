@@ -12,11 +12,28 @@
 //! suite, or it was cancelled), and 1 for anything else.
 
 use std::fmt::Write as _;
+use std::io::Write as _;
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
 use crate::remote::ApiFailure;
+
+/// Writes `text` to stdout. A reader that went away (`ferricheck skills |
+/// head`) ends the command quietly and successfully, as it would any other
+/// Unix tool, where `println!` would panic.
+pub fn print(text: impl std::fmt::Display) {
+  let mut stdout = std::io::stdout().lock();
+  let written = write!(stdout, "{text}").and_then(|()| stdout.flush());
+  match written {
+    Ok(()) => {},
+    Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => std::process::exit(0),
+    Err(error) => {
+      eprintln!("Error: writing to stdout: {error}");
+      std::process::exit(1);
+    },
+  }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
 pub enum Format {
@@ -85,7 +102,7 @@ impl Output {
   /// A line for people; nothing under `--output json`.
   pub fn line(self, text: impl std::fmt::Display) {
     if self.human() {
-      println!("{text}");
+      print(format_args!("{text}\n"));
     }
   }
 
@@ -94,7 +111,7 @@ impl Output {
   pub fn finish(self, outcome: &anyhow::Result<Value>) -> ExitCode {
     let (document, exit) = envelope(outcome);
     match (self.format, outcome) {
-      (Format::Json, _) => println!("{document}"),
+      (Format::Json, _) => print(format_args!("{document}\n")),
       (Format::Human, Ok(_)) => {},
       (Format::Human, Err(error)) => eprintln!("Error: {error:?}"),
     }

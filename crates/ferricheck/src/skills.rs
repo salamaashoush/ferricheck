@@ -150,7 +150,7 @@ pub fn run(args: &SkillsArgs, cli: &Command, out: Output) -> Value {
   let tools = ferricheck_server::mcp::tools();
   let markdown = render(args.topic, cli, &tools);
   if out.human() {
-    print!("{markdown}");
+    crate::output::print(&markdown);
   }
   json!({
     "markdown": markdown,
