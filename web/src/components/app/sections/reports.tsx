@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { keepPreviousData, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Download, ListChecks } from "lucide-react";
+import { Download, ListChecks, Plus } from "lucide-react";
 import { useMemo } from "react";
 import { z } from "zod";
 import { projectsQuery, slaReportQuery } from "#/api/queries";
@@ -10,6 +10,7 @@ import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { DateRangeFilter, FacetFilter, FilterBar } from "#/components/app/filter-bar";
 import { Page, PageHeader, Section } from "#/components/app/page";
+import { NewInProject } from "#/components/app/scope";
 import { StatStrip } from "#/components/app/stat";
 import { KindIcon, StatusBadge } from "#/components/app/status";
 import type { CheckKind } from "#/components/app/status";
@@ -320,7 +321,18 @@ export function ReportsSection({
             <EmptyState
               icon={ListChecks}
               title="No checks yet"
-              description="Reports fill in once checks run. Create one to start monitoring a URL."
+              description="A report measures each check's availability against a target; it fills in once checks run."
+              action={
+                <NewInProject
+                  org={org}
+                  project={project}
+                  action="checks.edit"
+                  label="New check"
+                  icon={<Plus />}
+                  size="sm"
+                  href={(slug) => `/${org}/${slug}/checks/new`}
+                />
+              }
             />
           }
         />

@@ -59,34 +59,34 @@ export function DraftsSection({
       0,
       projectColumn(org, names, (draft) => draft.projectSlug),
     );
+  const newDraft = project ? (
+    edit && (
+      <Button onClick={() => setCreating(true)}>
+        <Sparkles /> New draft
+      </Button>
+    )
+  ) : (
+    <NewInProject
+      org={org}
+      project={null}
+      action="checks.edit"
+      label="New draft"
+      icon={<Sparkles />}
+      open={(slug) =>
+        void navigate({ to: "/$org/$project/drafts", params: { org, project: slug }, search: { create: true } })
+      }
+    />
+  );
+  const any = (rows?.length ?? 0) > 0;
   return (
     <Page>
       <PageHeader
         title="AI drafts"
         description="Describe what a user should be able to do. ferricheck opens the page, writes a browser check, and runs it until it passes."
-        actions={
-          project ? (
-            edit && (
-              <Button onClick={() => setCreating(true)}>
-                <Sparkles /> New draft
-              </Button>
-            )
-          ) : (
-            <NewInProject
-              org={org}
-              project={null}
-              action="checks.edit"
-              label="New draft"
-              icon={<Sparkles />}
-              open={(slug) =>
-                void navigate({ to: "/$org/$project/drafts", params: { org, project: slug }, search: { create: true } })
-              }
-            />
-          )
-        }
+        actions={(any || facet.length > 0) && newDraft}
       />
       {project && edit && <NewDraftDialog org={org} project={project} open={creating} onOpenChange={setCreating} />}
-      {!project && (
+      {!project && (any || facet.length > 0) && (
         <FilterBar active={facet.length} onClear={() => set({ project: undefined })}>
           <ProjectFilter org={org} value={facet} onChange={(value) => set({ project: value })} />
         </FilterBar>
@@ -110,18 +110,23 @@ export function DraftsSection({
           )
         }
         empty={
-          <EmptyState
-            icon={Sparkles}
-            title="No drafts yet"
-            description="Describe a journey and ferricheck writes a browser check for it."
-            action={
-              edit && (
-                <Button size="sm" onClick={() => setCreating(true)}>
-                  New draft
+          facet.length > 0 ? (
+            <EmptyState
+              title="No drafts in these projects."
+              action={
+                <Button variant="outline" size="sm" onClick={() => set({ project: undefined })}>
+                  Clear filters
                 </Button>
-              )
-            }
-          />
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={Sparkles}
+              title="No drafts yet"
+              description="A draft turns a journey described in words into a browser check: ferricheck opens the page, writes the script and runs it until it passes."
+              action={newDraft}
+            />
+          )
         }
       />
     </Page>

@@ -63,7 +63,7 @@ function KeysTab() {
             : READ_ONLY
         }
       >
-        {create}
+        {(list.data?.length ?? 0) > 0 && create}
       </PanelToolbar>
       <DataTable<TunnelKey>
         label="Keys"

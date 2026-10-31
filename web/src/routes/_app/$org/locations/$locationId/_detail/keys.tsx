@@ -61,7 +61,7 @@ function KeysTab() {
   return (
     <>
       <PanelToolbar description="Runners join with a key. Make one per deployment so you can revoke one without stopping the others; to rotate, create a second, roll it out, then revoke the first.">
-        {create}
+        {(list.data?.length ?? 0) > 0 && create}
       </PanelToolbar>
       <DataTable<LocationKey>
         label="Keys"

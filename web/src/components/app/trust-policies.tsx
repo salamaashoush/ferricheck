@@ -96,26 +96,26 @@ export function TrustPolicies({
   admin: boolean;
 }) {
   const { data } = useSuspenseQuery(trustPoliciesQuery(org, project));
+  const add = admin && (
+    <Button size="sm" asChild>
+      <Link to="/$org/$project/settings/ci/new" params={{ org, project }}>
+        <Plus /> Add trust policy
+      </Link>
+    </Button>
+  );
   return (
     <SettingsCard
       id="trust-policies"
       title="CI trust policies"
       description="CI jobs whose OIDC id token matches a policy exchange it for a token valid an hour, with the policy's scopes in this project, so no API key sits in CI. An environment's secrets reach only the jobs whose policy names it."
-      headerActions={
-        admin && (
-          <Button size="sm" variant="outline" asChild>
-            <Link to="/$org/$project/settings/ci/new" params={{ org, project }}>
-              <Plus /> Add trust policy
-            </Link>
-          </Button>
-        )
-      }
+      headerActions={data.policies.length > 0 && add}
       list={
         data.policies.length === 0 ? (
           <EmptyState
             icon={ShieldCheck}
-            title="No trust policies"
-            description="CI authenticates with an API key until a policy trusts its provider's id tokens."
+            title="No trust policies yet"
+            description="A policy lets CI jobs sign in with their provider's id token, so no API key sits in CI; until one exists, CI authenticates with an API key."
+            action={add}
           />
         ) : (
           <div className="flex flex-col divide-y">

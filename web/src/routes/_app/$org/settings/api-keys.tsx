@@ -296,6 +296,11 @@ function ApiKeys() {
     (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/api-keys/{id}", { params: { path: { org, id } } })),
     { success: "Key revoked", invalidates: [[...keys.org(org), "api-keys"]], inline: true },
   );
+  const create = (
+    <Button size="sm" onClick={() => setCreating(true)}>
+      <Plus /> Create key
+    </Button>
+  );
   return (
     <>
       <PageHeader
@@ -315,11 +320,7 @@ function ApiKeys() {
         id="keys"
         title="Keys"
         description="Revoke a key the moment it may have leaked; anything using it stops at once."
-        headerActions={
-          <Button size="sm" onClick={() => setCreating(true)}>
-            <Plus /> Create key
-          </Button>
-        }
+        headerActions={apiKeys.length > 0 && create}
         hint={`${apiKeys.length} ${apiKeys.length === 1 ? "key" : "keys"}`}
         list={
           <DataTable
@@ -331,7 +332,8 @@ function ApiKeys() {
               <EmptyState
                 icon={KeyRound}
                 title="No API keys yet"
-                description="Create one for CI, a script or a coding agent."
+                description="A key lets CI, a script or a coding agent call ferricheck's API with the scopes you pick."
+                action={create}
               />
             }
             columns={[

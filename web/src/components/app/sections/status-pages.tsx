@@ -167,7 +167,7 @@ export function StatusPagesSection({ org, project }: { org: string; project: str
             ? `The public pages showing checks of ${name ?? project}, and what you are doing about the rest.`
             : "A public page showing your users which parts of your service work, and what you are doing about the rest."
         }
-        actions={create}
+        actions={pages.length > 0 && create}
       />
       <DataTable label="Status pages" rows={pages} rowKey={(page) => page.id} columns={columns(org)} empty={empty} />
       {edit && <NewPageDialog org={org} open={creating} onOpenChange={setCreating} />}

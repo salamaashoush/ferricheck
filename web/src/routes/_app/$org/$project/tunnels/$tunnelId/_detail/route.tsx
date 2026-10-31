@@ -69,16 +69,12 @@ function Condition({ org, project, tunnel, admin }: { org: string; project: stri
       </InlineAlert>
     );
   }
+  // A tunnel waiting for its first agent shows what an agent is in its summary instead, and Add an agent is the header's.
+  if (tunnel.status === "never_connected" && !tunnel.attention) return null;
   if (tunnel.status === "never_connected") {
     return (
-      <InlineAlert
-        tone={tunnel.offlineAlertedAt ? "bad" : "info"}
-        title={tunnel.attention ? "No agent has ever connected" : "Waiting for an agent to connect"}
-        action={add}
-      >
-        {tunnel.attention
-          ? `${plural(tunnel.checks, "check")} through it ${tunnel.checks === 1 ? "is" : "are"} not judged until one does.`
-          : "Start an agent inside the network with one of its keys. It shows here as soon as it connects."}
+      <InlineAlert tone={tunnel.offlineAlertedAt ? "bad" : "info"} title="No agent has ever connected">
+        {`${plural(tunnel.checks, "check")} through it ${tunnel.checks === 1 ? "is" : "are"} not judged until one does.`}
       </InlineAlert>
     );
   }
@@ -131,15 +127,6 @@ function TunnelDetail() {
               icon={Cable}
               title="No agent yet"
               description="An agent is a ferricheck process you start inside the network. It connects out to ferricheck and opens this tunnel's connections there."
-              action={
-                admin && (
-                  <Button asChild size="sm">
-                    <Link to="/$org/$project/tunnels/$tunnelId/agents/new" params={params}>
-                      Add an agent
-                    </Link>
-                  </Button>
-                )
-              }
             />
           </Panel>
         ) : (

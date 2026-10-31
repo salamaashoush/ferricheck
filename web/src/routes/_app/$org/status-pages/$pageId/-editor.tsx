@@ -2,7 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useStore } from "@tanstack/react-form";
 import { useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ExternalLink, MoreHorizontal, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ExternalLink, Megaphone, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
@@ -436,16 +436,24 @@ export function Notices({ org, page }: { org: string; page: string }) {
     { invalidates: [[...keys.org(org), "status-pages", page, "notices"]] },
   );
   const list = notices.data ?? [];
+  const post = (
+    <Button size="sm" onClick={() => setPosting(true)}>
+      <Plus /> Post notice
+    </Button>
+  );
   return (
     <>
       <PanelToolbar description="Tell your users what is happening, in your words.">
-        <Button size="sm" variant="outline" onClick={() => setPosting(true)}>
-          <Plus /> Post notice
-        </Button>
+        {list.length > 0 && post}
       </PanelToolbar>
       <Panel>
         {list.length === 0 ? (
-          <EmptyState variant="inline" title="No notices." description="Post one when something affects your users." />
+          <EmptyState
+            icon={Megaphone}
+            title="No notices yet"
+            description="A notice tells your users on the public page what is happening and what you are doing about it."
+            action={post}
+          />
         ) : (
           <ul className="flex flex-col divide-y">
             {list.map((notice) => (
