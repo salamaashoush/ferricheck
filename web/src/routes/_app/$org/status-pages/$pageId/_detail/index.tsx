@@ -4,7 +4,7 @@ import { Megaphone, Plus } from "lucide-react";
 import { z } from "zod";
 import type { Schemas } from "#/api/client";
 import { statusPageQuery, statusReportsQuery } from "#/api/queries";
-import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
+import { DataTable, LoadMore, Truncate, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
@@ -51,16 +51,20 @@ function ReportsTab() {
       header: "Report",
       grow: true,
       cell: (report) => (
-        <span className="flex min-w-0 flex-col">
-          <ReportLink org={org} page={pageId} report={report.id} className={`truncate ${rowLink}`}>
-            {report.title}
-          </ReportLink>
-          {report.incidents.length > 0 && (
-            <Truncate className={`type-meta text-muted-foreground ${aboveRowLink}`}>
-              {report.incidents.map((incident) => `INC-${incident.number}`).join(", ")}
-            </Truncate>
-          )}
-        </span>
+        <ReportLink org={org} page={pageId} report={report.id} className={`truncate ${rowLink}`}>
+          {report.title}
+        </ReportLink>
+      ),
+    },
+    {
+      id: "incidents",
+      header: "Incidents",
+      width: "w-32 max-w-32",
+      hideBelow: "lg",
+      cell: (report) => (
+        <Truncate className="text-muted-foreground tabular-nums">
+          {report.incidents.map((incident) => `INC-${incident.number}`).join(", ")}
+        </Truncate>
       ),
     },
     {

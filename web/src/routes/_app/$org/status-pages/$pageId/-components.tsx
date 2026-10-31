@@ -303,9 +303,9 @@ function ChecksCell({ org, component }: { org: string; component: Component }) {
     return <span className="text-faint">No checks</span>;
   }
   return (
-    <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+    <span className="flex min-w-0 items-center gap-x-3 overflow-hidden whitespace-nowrap">
       {component.checks.map((check) => (
-        <span key={check.id} className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
+        <span key={check.id} className="inline-flex min-w-0 shrink-0 items-center gap-1.5 text-muted-foreground">
           <KindIcon kind={check.kind as CheckKind} className="shrink-0" />
           <Link
             to="/$org/$project/checks/$checkId"
@@ -373,14 +373,7 @@ export function Components({ org, page }: { org: string; page: string }) {
       id: "name",
       header: "Component",
       width: "w-56 max-w-56",
-      cell: (component) => (
-        <span className="flex min-w-0 flex-col">
-          <Truncate className="font-medium">{component.name}</Truncate>
-          {component.description && (
-            <Truncate className="type-meta text-muted-foreground">{component.description}</Truncate>
-          )}
-        </span>
-      ),
+      cell: (component) => <Truncate className="font-medium">{component.name}</Truncate>,
     },
     {
       id: "shows",

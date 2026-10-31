@@ -318,23 +318,6 @@ function IncidentDetail() {
           </>
         }
       />
-      <div className="mt-6">
-        <StatStrip
-          items={[
-            {
-              label: open ? "Open for" : "Lasted",
-              value: <Elapsed from={incident.openedAt} to={incident.resolvedAt} />,
-            },
-            { label: "Acknowledged after", value: acknowledgedAfter },
-            {
-              label: "Failing locations",
-              value: incident.checkId ? failing.length : "No check",
-              tone: failing.length > 0 ? "bad" : undefined,
-            },
-            { label: "Status reports", value: incident.reports.length },
-          ]}
-        />
-      </div>
       <ResolveDialog
         incident={incident}
         open={resolving}
@@ -363,6 +346,23 @@ function IncidentDetail() {
 
       <DetailLayout>
         <DetailMain>
+          <div className="mb-8">
+            <StatStrip
+              items={[
+                {
+                  label: open ? "Open for" : "Lasted",
+                  value: <Elapsed from={incident.openedAt} to={incident.resolvedAt} />,
+                },
+                { label: "Acknowledged after", value: acknowledgedAfter },
+                {
+                  label: "Failing locations",
+                  value: incident.checkId ? failing.length : "No check",
+                  tone: failing.length > 0 ? "bad" : undefined,
+                },
+                { label: "Status reports", value: incident.reports.length },
+              ]}
+            />
+          </div>
           {incident.cause && (
             <InlineAlert tone="info" title="Likely cause" className="mb-8">
               <Sparkles className="mr-1 inline size-3.5 align-[-2px]" aria-hidden />
