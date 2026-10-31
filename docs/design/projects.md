@@ -4,9 +4,9 @@ How ferricheck models projects, who reaches each one and with what role,
 and what each screen shows of it. `DESIGN.md` holds the components;
 `ARCHITECTURE.md` (Tenancy and auth) holds how a request is checked. This
 document is the product design the two serve. It is built in five phases;
-the first three (the access model, the project in the path, and projects
-as the navigation) are built, and the rest are described as they are meant
-to be.
+the first four (the access model, the project in the path, projects as the
+navigation, and the project's lifecycle) are built, and the fifth is
+described as it is meant to be.
 
 ## What a project is
 
@@ -88,9 +88,13 @@ MCP agent acts as the person who authorized it, within the scopes granted.
   the organization, any role up to admin. Inviting someone new stays with
   organization admins, and an invitation can carry project memberships the
   invitee holds once they accept.
-- **Deleting a project**: its admins. The delete itself is unchanged in
-  this phase (hard, refused for the last project); phase 4 makes it a
-  restorable soft delete.
+- **Archiving, deleting and restoring a project**: its admins, which
+  includes the organization's owners and admins. A delete is restorable
+  for 30 days; the last project can go too.
+- **Moving checks between projects**: whoever is a member (`checks.edit`)
+  of both.
+- **Leaving the organization**: any person, on their account page; its
+  only owner is refused until someone else is made owner.
 - **API keys**: made in organization settings with any role, scopes and
   memberships, or from a project's Access cards, which makes a guest key
   holding that project alone. Revoking is in organization settings.
@@ -120,6 +124,7 @@ every project role over every project route the API documents.
 | `tunnels.edit` | admin | `tunnels:write` |
 | `alerts.edit` (the project's maintenance windows) | admin | `alerting:write` |
 | `project.edit` | admin | `admin` |
+| `project.archive` (and bringing it back) | admin | `admin` |
 | `access.edit` | admin | `admin` |
 | `project.delete` | admin | `admin` |
 | `audit.read` (the project's audit log) | admin | `admin` |
@@ -149,8 +154,9 @@ channel names) and change none of them.
 A project's settings are at `/$org/$project/settings/...`, a menu of their
 own that takes over the sidebar (DESIGN.md, Settings swap):
 
-- **General**: name, slug, description, visual comparison settings, and
-  deleting the project.
+- **General**: name, slug with the slugs it had before (each with
+  Release), description, visual comparison settings, and Archive or
+  delete.
 - **Access**: the cards below.
 - **Audit log**: the organization's log, its entries about this project,
   for the project's admins, with an export of its own.
@@ -202,6 +208,53 @@ Storefront                                          [Tunnels]
   project, its token shown once.
 - Everyone who reaches the project reads the cards; only its admins
   change them.
+
+### Archived, deleted and renamed projects
+
+```
+Legacy checkout / Checks                                   (top bar)
+[archive] Archived by Salama Ashoush on Oct 31, 2026.
+          Its history stays; nothing in it runs or changes.  [Restore]
+Checks
+...
+```
+
+- **Archived**: every page of the project keeps its content and reads
+  only, because the API's `can` for an archived project holds only
+  `project.archive`, `project.delete` and `audit.read`; every button that
+  reads `can` disappears with no page of its own deciding. A strip under
+  the top bar on each of its pages names who archived it and when, with
+  Restore for those holding `project.archive`. General says "Restore the
+  project to change this." where it would say only admins may.
+- **Archive or delete** closes General. Archive is a ConfirmDialog saying
+  what stops; Delete project is a ConfirmDialog listing what goes, from
+  `GET .../impact` (checks with their runs and incidents, suites,
+  sessions and recordings, drafts, environments, values, tunnels, browser
+  files, baselines, the status page components that disappear, and the
+  people and keys left with no project), with the slug typed to confirm.
+  A deleted project's admins land on All projects, Recently deleted.
+- **All projects** filters Active (the default), Archived and Recently
+  deleted, each with its count. Recently deleted lists the projects the
+  caller may restore, who deleted each and when, the days left before the
+  purge, and Restore; one whose slug was taken meanwhile restores through
+  a dialog asking for another.
+- **Archived projects are retired**: the switcher's lists and Recent
+  leave them out and its search finds them, marked Archived; the
+  organization overview's table and counts of projects leave them out,
+  and All projects lists them under Archived with an Archived badge after
+  the name. Archived is a badge, never a status: the status still says
+  what the checks say (paused, as archiving left them).
+- **Renamed**: a path naming a slug the project had before redirects to
+  the same page under its slug now. Slug on General lists the previous
+  slugs with when each was replaced and Release.
+- **Moving checks**: "Move…" in the checks list's selection bar and "Move
+  to project…" in a check's menu open one FormDialog: the target (projects
+  where the caller holds `checks.edit`), each environment the checks run
+  in mapped to one of the target's (the same name by default, or none), a
+  tunnel of the target for the checks going through one, and the dry
+  run's verdict on each check, re-asked on every change. Move stays off
+  while any check is refused. A check moved from its own page lands on
+  its page in the new project.
 
 ### Members and invitations
 
@@ -320,11 +373,35 @@ other paths to them and no `projectId` in a body or query string.
   run on the default branch), **paused** (every check paused and no suite),
   else **passing**. The default branch is the visual comparison branch.
   A suite is a source with a finished run there.
+- A project also carries `aliases` (each previous slug and when it was
+  replaced), `archivedAt` and `archivedBy`.
 - `PUT /projects/{project}/visit` records that the person opened it now;
   a key has no person and is refused. `GET /overview` answers
   `suiteRuns`, the default-branch runs of the last 30 days and how many
   passed. `PATCH /projects/{project}` takes any of
   `name`, `slug`, `description`, `defaultAccess`.
+- `{project}` in a path may be a slug the project had before and still
+  holds: the request goes ahead, and the answer carries
+  `ferricheck-warning: project shop is now storefront; update
+  ferricheck.toml`, which the CLI prints once on stderr. A deleted
+  project is not found under any name.
+- `POST .../archive` and `POST .../unarchive` (`project.archive`). In an
+  archived project every other change answers 409 "project storefront is
+  archived", deploys and runs included; its tunnels' agents are dropped
+  and refused, and its CI trust policies neither exchange tokens nor keep
+  tokens already exchanged working.
+- `DELETE /projects/{project}` (`project.delete`) answers the
+  `DeletedProject` (`purgeAt`, `slugTaken`); `GET .../impact` answers what
+  it takes. `GET /orgs/{org}/deleted-projects` lists the ones the caller
+  may restore, and `POST /orgs/{org}/deleted-projects/{id}/restore`
+  (`{ slug? }`) restores one, refusing a taken slug with a 409 on `slug`.
+- `DELETE .../slugs/{slug}` (`project.edit`) releases a previous slug.
+- `POST .../checks/move { checks, to, environments, tunnel, dryRun }`
+  answers a `MovePlan`: per check `moves`, `warns` (with `warnings`) or
+  `refused` (with why), and `notes` for the set. Without `dryRun` it moves
+  every check or, when one is refused, none (422 naming each).
+- `POST /orgs/{org}/leave`: a person leaves the organization; a key is
+  refused, and so is the only owner (409).
 - `GET /orgs/{org}/projects/{project}/members` answers people, groups and
   keys with their standing; `PUT` with one of `userId`, `groupName` or
   `keyId` and a `role` sets a membership; `DELETE .../members/{member}`
@@ -349,11 +426,19 @@ other paths to them and no `projectId` in a body or query string.
   fails naming the projects the credentials reach. Commands that read a
   deploy file take the file's `project`, which is required, and refuse a
   `--project` or `FERRICHECK_PROJECT` that names another.
-- `ferricheck projects list|show|create|rename`; output names the project
-  and prints project URLs (`/acme/storefront/checks/...`).
+- `ferricheck projects list|show|create|rename|archive|unarchive|delete|restore`;
+  output names the project and prints project URLs
+  (`/acme/storefront/checks/...`). `list` shows Archived as the status of
+  an archived project and `list --deleted` the projects the credentials
+  may restore. `delete` prints the impact and changes nothing without
+  `--yes` (exit 2, the plan under `--output json`). `restore` takes a
+  slug or id and `--slug` for one whose slug was taken.
+- Every command prints the control plane's `ferricheck-warning` once, on
+  stderr, so a pipeline naming an old slug keeps working and says so.
 - Every MCP tool about a project's objects takes `project`, a slug, and
   nothing else to name it. `list_projects` answers each project's role and
-  counts; `get_project` answers one.
+  counts; `get_project` answers one; `move_checks` takes `dry_run` and
+  answers the move's plan.
 
 ## Schema
 
@@ -387,6 +472,50 @@ other paths to them and no `projectId` in a body or query string.
   without a foreign key, so a deleted project's entries stay attributable.
   `alerting.rs` `windows_and_incidents_migrate_into_projects` proves the
   windows and incidents move as described.
+
+- Migration 0041 adds `projects.archived_at`, `deleted_at` and who did
+  each (`archived_by_user` or `_key`, `deleted_by_user` or `_key`, as a
+  muted check names its muter); `checks.paused_with_project`, set on the
+  checks archiving or deleting paused; and `project_slugs (org_id,
+  project_id, slug, created_at, replaced_at, freed_at)`, every slug a
+  project answers to, its own (`replaced_at` none) and its previous ones,
+  unique per organization among those not freed by a delete. It replaced
+  the unique slug on `projects`, so a deleted project keeps the slug it
+  comes back under.
+
+## Lifecycle
+
+- **Archive** pauses every enabled check, marking it
+  `paused_with_project`, drops schedules and heartbeat deadlines, cancels
+  queued and running jobs (checks, tests, drafts), ends open browser
+  sessions, cancels running suite runs, and drops the tunnels' agents.
+  Unarchive resumes exactly the marked checks, scheduled afresh within
+  seconds. The scheduler and the heartbeat sweep also skip checks of an
+  archived or deleted project, so an edit racing the archive still runs
+  nothing.
+- **Delete** stops the project the same way (unless archived already),
+  marks it deleted and frees its slugs. Reach leaves deleted projects out
+  for everyone, owners and admins included (their reach names the live
+  projects while any deleted one waits), so every list, aggregate, event
+  and URL drops it at once; public status pages hide its components.
+- **Restore** brings back the slugs no project took meanwhile; its own
+  taken, it needs another. A project archived when deleted comes back
+  archived; otherwise its paused checks resume.
+- **Purge**: the purge loop, each minute, claims a project deleted more
+  than 30 days ago `FOR UPDATE SKIP LOCKED`, deletes the storage prefixes
+  of its checks, suite runs and tests, then the rows of its runs and
+  test results (partitioned, so without foreign keys), its trial jobs and
+  the project, whose foreign keys take everything else. Storage that
+  fails keeps the project for the next pass. Shipped files and screenshots
+  are the organization's by digest and go once nothing names them.
+- **Move** validates each check against the target: a deploy key, a
+  browser file the target lacks, or a tunnel with none named in the
+  target refuses it; an environment with no match, values the target
+  does not define, and maintenance windows of this project naming it are
+  warnings. It moves the check with its incidents, tests, baselines and
+  comparisons (runs, stats and status page components hang off the check)
+  in one transaction, records a version, and writes the audit entry in
+  both projects.
 
 ## Decisions
 
@@ -461,13 +590,49 @@ Left open for navigation, and decided in phase 3:
   Routes page lists the organization's routes for the project or its
   checks and edits them for whoever holds the organization's
   `alerts.edit`, and lists every-project routes read-only.
-- **No one removes themselves**: removing a member is a members admin's,
-  and the API refuses it for one's own membership; there is no leaving an
-  organization from the Members page.
+- **No one removes themselves from the Members page**: removing a member
+  is a members admin's, and the API refuses it for one's own membership;
+  leaving is its own request (phase 4).
 - **A project's audit log exports** on its own path, as the organization's
   does.
-- **The last project still cannot be deleted** until phase 4's restorable
-  delete, though an organization starts with none.
+- **The last project can be deleted** now that a delete is restorable,
+  and an organization starts with none anyway.
+
+Left open by the proposal for the lifecycle, and decided in phase 4:
+
+- **Archiving is its own action**, `project.archive`, an admin's like
+  deleting: it is the reversible way to stop a project, and a key needs
+  `admin` for it as for every project-level setting.
+- **Read-only comes from `can`**: an archived project's `can` keeps only
+  what stays possible, and the API refuses the rest with 409, so no page
+  needs its own archived check, and a handler that forgets is caught by
+  the same `allow` call every handler already makes.
+- **Paused checks are marked, not inferred**: `paused_with_project`
+  records which checks archiving paused, so a check someone had paused by
+  hand stays paused after unarchive. The scheduler also checks the
+  project, which closes the race with an edit in flight.
+- **Deleted projects leave the owners' and admins' reach too**, which
+  costs their requests one indexed query while a deleted project waits;
+  filtering every aggregate by a deleted flag instead would have to be
+  remembered in every query.
+- **Aliases share one table with the slug in use**, so the database keeps
+  a slug and another project's alias from colliding. An alias is reserved
+  until released; a deleted project's slugs are freed at once, and those
+  still free return on restore.
+- **The old slug warns through a response header**, `ferricheck-warning`,
+  set wherever a project is resolved, so the deploy, every CLI command and
+  any other client see the same words without a field in each answer.
+- **Moving checks** maps environments by name with an explicit override
+  and needs one tunnel of the target for the checks going through one.
+  Values the target lacks are a warning, not a refusal, because the runs
+  failing is what the person can see and fix in the target; a missing
+  file or tunnel cannot be fixed by a value. A refused check stops the
+  whole move rather than moving the others, so a set never splits.
+- **Leaving is on the account page**, since it is about the person, not
+  the organization's configuration, and every member reaches that page,
+  guests included.
+- **Archived projects stay out of the switcher's lists and the overview**,
+  as retired products, and in All projects, its search and their URLs.
 
 ## Phases
 
@@ -484,8 +649,8 @@ Left open for navigation, and decided in phase 3:
    search), organization and project overviews, All projects, the two
    settings menus, onboarding's first project, the command menu, and
    moved-object resolution through `/resolve` and `/$org/go/$kind/$id`.
-4. **Lifecycle**: archive, soft delete with restore, slug aliases, moving
-   checks between projects.
+4. **Lifecycle** (built): archive, soft delete with restore and purge, slug
+   aliases, moving checks between projects, leaving an organization.
 5. **Inheritance and aggregates**: project routes and maintenance with
    inherited organization ones, the incidents inbox, report facets, the
    audit log per project.

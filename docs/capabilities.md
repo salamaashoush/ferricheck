@@ -113,7 +113,11 @@ MCP calls name files and the MCP tool `list_browser_files` lists them by
 name and what they hold; neither creates one, so an agent never handles a
 signed-in state. Tested by `api.rs`
 `browser_files_are_sealed_summarized_and_held_by_their_checks` and
-`conformance.rs` `deploys_and_agents_set_the_same_options`.
+`conformance.rs` `deploys_and_agents_set_the_same_options`. Moving a check
+to another project (`POST .../checks/move`, the MCP tool `move_checks`)
+refuses one naming a file the target lacks, since the file is the
+project's and never moves with it: `projects.rs`
+`checks_move_with_their_history_or_are_refused_with_why`.
 
 ## What a run keeps
 
@@ -155,6 +159,7 @@ plan's size; the run says which file was not kept and why.
 | At most N jobs at once at a location | Location, Settings, Concurrency | `maxRunning` on the location | `locations.rs` `the_cap_holds_exactly_with_serial_claims`, `the_cap_holds_within_one_batch_under_concurrent_claims`, `web/e2e/locations.test.ts` |
 | Refusing runners older than a version | `FERRICHECK_MIN_RUNNER_VERSION` on the control plane | `426` on register and claim; `versionStatus` on a runner | `locations.rs` `runners_older_than_the_minimum_are_refused_with_426`, `e2e.rs` `a_runner_older_than_the_minimum_stops_instead_of_retrying` |
 | Locations, keys and runners from a terminal | `ferricheck locations`, `ferricheck runners` | the same routes | `crates/ferricheck/tests/locations.rs` |
+| Nothing of an archived project | Project settings, General, Archive; `ferricheck projects archive` | `POST .../projects/{project}/archive` | `e2e.rs` `an_archived_projects_checks_do_not_run`, `projects.rs` `archive_pauses_exactly_the_enabled_checks_and_unarchive_restores_them` |
 
 A browser check's capabilities reach ferridriver the same way on any
 runner: a runner that joined with a key and one added by hand run the same

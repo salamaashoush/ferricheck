@@ -96,7 +96,13 @@ reach is 404 there, before any handler runs, and handlers query
 is 404 too. The organization paths keep only what is organization-level,
 and the aggregates (`/overview`, the `/incidents` inbox, `/reports/sla`)
 narrow with `?project=`. `GET /orgs/{org}/resolve?kind=&id=` answers the
-project an object is in. It resolves:
+project an object is in. `{project}` may also name a slug the project had
+before (`project_slugs`), and the answer then carries a
+`ferricheck-warning` header saying what it is called now; a deleted
+project answers to no name. An archived project's `ProjectAccess` allows
+only bringing it back, deleting it and reading its audit log, and its
+`can` says so, so every other change answers 409 "project storefront is
+archived". It resolves:
 
 - **The role**, from the membership (a suspended one counts as none) or,
   for a key, from the key; capped, for a key or agent, at what its scopes
@@ -110,8 +116,11 @@ project an object is in. It resolves:
   the organization role (a member is not capped, a viewer gets viewer at
   most, a guest nothing); and each membership it holds directly or
   through a group the provider last reported or SCIM provisioned. The
-  extractor computes this once per request (one query; none for owners and
-  admins) into a `Reach`.
+  extractor computes this once per request (one query; for owners and
+  admins, one indexed check for a deleted project) into a `Reach`. A
+  deleted project is in nobody's reach: an owner's or admin's names the
+  live projects while one waits for its purge, so every aggregate and the
+  event stream drop it at once.
 - **What the caller may do**. Handlers never compare roles: they ask
   `allow(ProjectAction)` of their `ProjectAccess`, or `require(OrgAction)`
   across the organization. Each action names the role
@@ -1269,7 +1278,11 @@ export streams every record as JSON Lines without credentials. Deleting an
 organization hides it at once (keys and runner tokens revoked, schedules
 dropped, status pages unpublished, slug freed); the purge loop removes its
 artifacts from storage and then its rows, after its audit stream has
-delivered the request.
+delivered the request. Deleting a project stops it as archiving does and
+hides it at once (slugs freed); it can be restored for 30 days, after
+which the same purge loop claims it (`FOR UPDATE SKIP LOCKED`), deletes
+its checks', suite runs' and tests' storage prefixes, then its runs and
+the project's rows (`docs/design/projects.md`, Lifecycle).
 
 ## Crates
 

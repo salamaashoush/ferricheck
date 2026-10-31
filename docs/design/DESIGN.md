@@ -347,6 +347,8 @@ and at least 256px:
   degraded `warn`, anything else `neutral`, so a healthy list stays calm
   and a failing project shows from anywhere) and says the status to screen
   readers.
+- Archived projects are left out of Recent and the list; a search finds
+  them, each marked "Archived" in `faint` at the row's end.
 - Recent comes from each project's `visitedAt`, which the project layout
   records with `PUT .../visit` whenever a project is opened, so it follows
   the person to every browser. It hides while a search is typed.
@@ -416,6 +418,17 @@ page's `useCreateDialog` turns into an open dialog and drops on close
 create one, and for admins Invite member…, API key…). An item that opens a
 dialog ends with an ellipsis.
 
+**Project banner** (`ArchivedBanner` in `project-lifecycle.tsx`). A
+condition of the whole project, true on every one of its pages, is a strip
+under the top bar rather than an InlineAlert on each page: `sunken` with a
+bottom border, the top bar's side padding, one line that wraps (a 16px
+icon in `muted-foreground`, the fact at 500, a sentence in
+`muted-foreground`) and its one action, an `sm` outline button at the end.
+It scrolls with the page. Only an archived project has one today:
+"Archived by Salama Ashoush on Oct 31, 2026. Its history stays; nothing in
+it runs or changes." with Restore for those who may. Page conditions stay
+InlineAlerts.
+
 **Skip link.** The first focusable element, "Skip to content", jumps to
 `#main`.
 
@@ -464,7 +477,8 @@ The overviews: PageHeader (no actions: the top bar's Create makes things);
 a status summary InlineAlert (`bad` or `warn` naming what is wrong, or a
 quiet `ok`); a StatStrip of four; then sections.
 
-- **A project's** (`/$org/$project`): "All 7 checks passing"; Checks
+- **A project's** (`/$org/$project`): "All 7 checks passing", or a
+  `neutral` "Every check is paused" when every check is; Checks
   passing, Uptime 7 days, Suite pass rate 30 days (the default branch's
   runs), Open incidents; sections Recent incidents, Checks worst first
   (the ten that most need a look), Runs chart, Latest suite runs. With
@@ -474,7 +488,9 @@ quiet `ok`); a StatStrip of four; then sections.
 - **The organization's** (`/$org`): "2 projects failing: Storefront (2
   checks), Payments (1 check)"; Projects failing, Open incidents, Checks
   failing, Uptime 7 days; sections Projects (worst first, with New
-  project) and Open incidents across the projects. With no project, a
+  project) and Open incidents across the projects. Archived projects are
+  out of its table and its counts of projects; with every project
+  archived the table reads "Every project is archived". With no project, a
   person who may create one gets the create fields inline as the page's one
   action; anyone else reads "You have not been added to a project in Acme
   yet." and the admins who can add them.
@@ -1070,7 +1086,10 @@ modal.
   the 3 runners that joined with it" when revoking a key, checked when it
   is the safe default.
 - `confirmText` asks the person to type a name first ("To confirm, type
-  acme"), with the input focused; only deleting an organization uses it.
+  acme"), with the input focused: deleting an organization (its slug) and
+  deleting a project (its slug), each of which takes a whole team's
+  history in one click. A project's delete also lists what goes in
+  `body`, from the API's impact, above the field.
 - A wide change that loses nothing (approving many screenshots) uses
   `destructive={false}`.
 - It wraps a trigger, or is controlled (`open`, `onOpenChange`) when
@@ -1113,7 +1132,10 @@ reasoning for them are in research.md section 12.
 - **Header.** 36px on `sunken`, `type-label` in `muted-foreground`,
   sentence case, a 1px line under it. It sticks under the top bar
   (`top-14`) while rows scroll past, which is why the frame uses
-  `overflow-clip` rather than `overflow-hidden`.
+  `overflow-clip` rather than `overflow-hidden`. The header row paints
+  `sunken` as well as each cell: automatic layout puts column boundaries
+  on fractional pixels, and WebKit drew the pixel two cells shared as a
+  thin vertical seam.
 - **Columns.** Status first where the record has one (a StatusBadge),
   then the name (500 weight, the row's link), then facts. One column
   `grow`s and truncates; the rest have widths that fit their content.
