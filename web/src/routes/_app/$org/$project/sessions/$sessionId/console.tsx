@@ -10,7 +10,7 @@ export const Route = createFileRoute("/_app/$org/$project/sessions/$sessionId/co
     const session = await context.queryClient.ensureQueryData(
       browserSessionQuery(params.org, params.project, params.sessionId),
     );
-    if (isOpen(session)) throw notFound();
+    if (isOpen(session) || !session.replay) throw notFound();
     await context.queryClient.ensureQueryData(sessionConsoleQuery(params.org, params.project, params.sessionId));
   },
   head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Session", "Console") }] }),
