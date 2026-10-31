@@ -46,6 +46,12 @@ const TONE: Record<string, Tone> = {
   major: "bad",
   critical: "bad",
   investigating: "bad",
+  major_outage: "bad",
+  partial_outage: "warn",
+  in_progress: "warn",
+  completed: "ok",
+  fixed: "ok",
+  maintenance: "info",
   missing: "bad",
   expired: "bad",
   rejected: "bad",
@@ -83,6 +89,7 @@ const TONE: Record<string, Tone> = {
   removed: "neutral",
   closed: "neutral",
   empty: "neutral",
+  not_an_incident: "neutral",
 };
 
 export const DOT: Record<Tone, string> = {
@@ -128,6 +135,10 @@ const LABEL: Record<string, string> = {
   live: "Live",
   ended: "Ended",
   no_runner: "No runner",
+  not_an_incident: "Not an incident",
+  partial_outage: "Partial outage",
+  major_outage: "Major outage",
+  in_progress: "In progress",
 };
 
 /**

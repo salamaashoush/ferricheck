@@ -17,7 +17,7 @@ test("a failing check opens an incident that can be acknowledged", async ({ page
   await page.getByRole("button", { name: "Acknowledge" }).click();
   await expect(page.getByRole("list", { name: "Timeline" }).getByText("acknowledged", { exact: true })).toBeVisible();
 
-  await page.getByPlaceholder("Add an update for your team").fill("Looking at the route table.");
+  await page.getByPlaceholder("Add a comment for your team").fill("Looking at the route table.");
   await page.getByRole("button", { name: "Comment" }).click();
   await expect(page.getByText("Looking at the route table.")).toBeVisible();
 });
@@ -48,11 +48,12 @@ test("a published status page shows its components", async ({ page }) => {
   await expect(
     page.getByRole("navigation", { name: "Status page" }).getByRole("link", { name: /^Components/ }),
   ).toHaveAttribute("aria-current", "page");
-  await page.getByRole("combobox").filter({ hasText: "Add a check" }).click();
-  await page.getByRole("option", { name: apiHost }).click();
-  await page.getByRole("button", { name: "Add", exact: true }).click();
-  await page.getByRole("button", { name: "Save components" }).click();
-  await expect(page.getByText("Components saved")).toBeVisible();
+  await page.getByRole("button", { name: "Add component" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill(apiHost);
+  await dialog.getByRole("checkbox", { name: apiHost }).check();
+  await dialog.getByRole("button", { name: "Add component" }).click();
+  await expect(page.getByRole("table", { name: "Components" }).getByText(apiHost).first()).toBeVisible();
   await page.getByRole("navigation", { name: "Status page" }).getByRole("link", { name: "Settings" }).click();
   await page.getByLabel("Published").click();
   await page.getByRole("button", { name: "Save", exact: true }).click();

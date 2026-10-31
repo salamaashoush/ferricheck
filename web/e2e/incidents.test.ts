@@ -1,0 +1,153 @@
+import type { Browser, Page } from "@ferridriver/test";
+import { mailUrl } from "./stack";
+import { expect, open, ready, signUp, test, unique } from "./support";
+
+const origin = (page: Page) => ({ origin: new URL(page.url()).origin });
+
+async function send<T = { id: string }>(page: Page, method: "post" | "patch" | "put", path: string, data: object) {
+  const response = await page.request[method](path, { headers: origin(page), data });
+  expect(response.status(), await response.text()).toBeLessThan(300);
+  return (await response.json()) as T;
+}
+
+/** Someone invited to the organization in `role`, in a browser of their own. */
+async function invited(page: Page, browser: Browser, baseURL: string | undefined, org: string, role: string) {
+  const email = `${role}-${unique()}@example.com`;
+  await send(page, "post", `/api/v1/orgs/${org}/invitations`, { email, role, projects: [] });
+  let token = "";
+  await expect
+    .poll(async () => {
+      const messages = (await (await page.request.get(`${mailUrl}/messages?to=${email}`)).json()) as {
+        text: string;
+      }[];
+      token = messages.at(-1)?.text.match(/\/invite\?token=(fci_[\w-]+)/)?.[1] ?? "";
+      return token;
+    })
+    .toMatch(/^fci_/);
+  const context = await browser.newContext({ baseURL });
+  const person = await context.newPage();
+  await open(person, `/signup?invitation=${token}`);
+  await person.getByLabel("Name", { exact: true }).fill("Vi Example");
+  await person.getByLabel("Email").fill(email);
+  await person.getByLabel("Password", { exact: true }).fill("correct horse battery");
+  await person.getByRole("button", { name: "Create account" }).click();
+  await expect.poll(() => new URL(person.url()).pathname).not.toMatch(/^\/signup/);
+  await ready(person);
+  return { context, page: person };
+}
+
+test("incidents are found by number, severity and words, and a false alarm says so", async ({ page }) => {
+  const org = await signUp(page, "Numbers");
+  const base = `/api/v1/orgs/${org}/projects/web/incidents`;
+  const declines = await send<{ id: string; number: number }>(page, "post", base, {
+    title: "Card declines spiking",
+    severity: "critical",
+  });
+  await send(page, "post", base, { title: "Slow logins", severity: "minor" });
+  const cdn = await send<{ id: string; number: number }>(page, "post", base, { title: "Stale stylesheet" });
+
+  await open(page, `/${org}/incidents`);
+  const table = page.getByRole("table", { name: "Incidents" });
+  await expect(table.getByRole("link")).toHaveCount(3);
+  await page.getByLabel("Filter incidents").fill(`INC-${declines.number}`);
+  await expect(table.getByRole("link")).toHaveCount(1);
+  await expect(table.getByRole("link", { name: "Card declines spiking" })).toBeVisible();
+  await expect.poll(() => decodeURIComponent(page.url())).toContain(`q=INC-${declines.number}`);
+  await page.getByLabel("Filter incidents").fill("");
+  await expect(table.getByRole("link")).toHaveCount(3);
+
+  await page.getByRole("button", { name: "Severity", exact: true }).click();
+  await page.getByRole("option", { name: "Minor" }).click();
+  await page.keyboard.press("Escape");
+  await expect(table.getByRole("link")).toHaveCount(1);
+  await expect(table.getByRole("link", { name: "Slow logins" })).toBeVisible();
+  await page.getByRole("button", { name: "Clear" }).click();
+
+  await open(page, `/${org}/web/incidents/${cdn.id}`);
+  await page.getByRole("button", { name: "Resolve", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: /Not an incident/ }).click();
+  await dialog.getByLabel("Why it was not one").fill("The CDN check pointed at a retired host.");
+  await dialog.getByRole("button", { name: "Resolve incident" }).click();
+  await expect(page.getByRole("heading", { name: "Stale stylesheet" })).toBeVisible();
+  await expect(page.getByText("Not an incident").first()).toBeVisible();
+
+  await open(page, `/${org}/incidents?status=resolved`);
+  await expect(table.getByRole("link")).toHaveCount(1);
+  await expect(
+    table.getByRole("row").filter({ hasText: "Stale stylesheet" }).getByText("Not an incident"),
+  ).toBeVisible();
+});
+
+test("an incident is renamed from its menu and the list shows its number and title", async ({ page }) => {
+  const org = await signUp(page, "Rename");
+  const incident = await send<{ id: string; number: number }>(
+    page,
+    "post",
+    `/api/v1/orgs/${org}/projects/web/incidents`,
+    { title: "Checkout slow" },
+  );
+  await open(page, `/${org}/web/incidents/${incident.id}`);
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Rename…" }).click();
+  await page.getByRole("dialog").getByLabel("Title").fill("Checkout times out in the EU");
+  await page.getByRole("dialog").getByRole("button", { name: "Rename" }).click();
+  await expect(page.getByRole("heading", { name: "Checkout times out in the EU" })).toBeVisible();
+  await expect(
+    page.getByRole("list", { name: "Timeline" }).getByText("renamed the incident to Checkout times out in the EU"),
+  ).toBeVisible();
+  await open(page, `/${org}/web/incidents`);
+  const row = page.getByRole("table", { name: "Incidents" }).getByRole("row").filter({ hasText: "Checkout times out" });
+  await expect(row.getByText(`INC-${incident.number}`)).toBeVisible();
+});
+
+test("a viewer reads an incident and a status page without being offered changes", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const org = await signUp(page, "Viewer rights");
+  const incident = await send(page, "post", `/api/v1/orgs/${org}/projects/web/incidents`, {
+    title: "Card declines spiking",
+  });
+  const statusPage = await send(page, "post", `/api/v1/orgs/${org}/status-pages`, {
+    title: `Viewer status ${unique()}`,
+  });
+  await send(page, "post", `/api/v1/orgs/${org}/status-pages/${statusPage.id}/components`, { name: "Website" });
+  const viewer = await invited(page, browser, baseURL, org, "viewer");
+
+  await open(viewer.page, `/${org}/web/incidents/${incident.id}`);
+  await expect(viewer.page.getByRole("heading", { name: "Card declines spiking" })).toBeVisible();
+  for (const name of ["Acknowledge", "Resolve", "More actions"]) {
+    await expect(viewer.page.getByRole("button", { name, exact: true })).toHaveCount(0);
+  }
+  await expect(viewer.page.getByRole("textbox", { name: "Comment" })).toHaveCount(0);
+  await expect(viewer.page.getByRole("combobox", { name: "Severity" })).toBeDisabled();
+
+  await open(viewer.page, `/${org}/status-pages/${statusPage.id}`);
+  await expect(viewer.page.getByRole("table", { name: "Components" }).getByText("Website")).toBeVisible();
+  for (const name of ["Add component", "More actions", "Edit Website", "Remove Website"]) {
+    await expect(viewer.page.getByRole("button", { name })).toHaveCount(0);
+  }
+  await open(viewer.page, `/${org}/status-pages/${statusPage.id}/settings`);
+  await expect(viewer.page.getByLabel("Title")).toBeDisabled();
+  await expect(viewer.page.getByText("Only owners and admins change a status page.")).toBeVisible();
+  await viewer.context.close();
+});
+
+test("a draft status page previews for its organization before it is published", async ({ page }) => {
+  const org = await signUp(page, "Preview");
+  const title = `Preview status ${unique()}`;
+  await open(page, `/${org}/status-pages`);
+  await page.getByRole("button", { name: "New status page" }).first().click();
+  await page.getByRole("dialog").getByLabel("Title").fill(title);
+  await page.getByRole("dialog").getByRole("button", { name: "Create page" }).click();
+  const preview = page.getByRole("link", { name: "Preview" });
+  await expect(preview).toHaveAttribute("href", /\?preview=true$/);
+  const href = (await preview.getAttribute("href"))!;
+  await open(page, href);
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  await expect(page.getByRole("note")).toHaveText(/This page is not published/);
+  await page.goto(href.replace("?preview=true", ""));
+  await expect(page.getByText("This status page does not exist")).toBeVisible();
+});

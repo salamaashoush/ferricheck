@@ -1,11 +1,11 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { CircleCheck, Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { checksQuery, incidentsQuery, keys, membersQuery, projectsQuery } from "#/api/queries";
+import { checksQuery, incidentsQuery, keys, projectAccessQuery, projectsQuery } from "#/api/queries";
 import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
@@ -19,12 +19,13 @@ import { FacetFilter, FilterBar } from "#/components/app/filter-bar";
 import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { useRights } from "#/hooks/use-rights";
+import { ACTIVE, incidentRef, incidentState } from "#/lib/incidents";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
 export const incidentsSearch = z.object({
-  status: z.enum(["open", "resolved", "all"]).default("open"),
+  status: z.enum(["active", "resolved", "all"]).default("active"),
   q: z.string().optional(),
   severity: z
     .array(z.enum(["critical", "major", "minor"]))
@@ -40,7 +41,12 @@ type Incident = Schemas["Incident"];
 
 function columns(org: string, projectName: Map<string, string> | null): Column<Incident>[] {
   return [
-    { id: "status", header: "Status", width: "w-32", cell: (i) => <StatusBadge status={i.status} /> },
+    {
+      id: "status",
+      header: "Status",
+      width: "w-36",
+      cell: (i) => <StatusBadge status={incidentState(i)} />,
+    },
     {
       id: "severity",
       header: "Severity",
@@ -51,16 +57,16 @@ function columns(org: string, projectName: Map<string, string> | null): Column<I
     {
       id: "incident",
       header: "Incident",
-      width: "w-64 max-w-64",
+      grow: true,
       cell: (i) => (
         <div className="flex min-w-0 items-center gap-2">
-          {i.checkKind && <KindIcon kind={i.checkKind as CheckKind} className="shrink-0" />}
+          <span className="shrink-0 text-muted-foreground tabular-nums">{incidentRef(i)}</span>
           <Link
             to="/$org/$project/incidents/$incidentId"
             params={{ org, project: i.projectSlug, incidentId: i.id }}
             className={`min-w-0 truncate ${rowLink}`}
           >
-            {i.checkName ?? i.title}
+            {i.title}
           </Link>
         </div>
       ),
@@ -79,11 +85,19 @@ function columns(org: string, projectName: Map<string, string> | null): Column<I
         ]
       : []),
     {
-      id: "cause",
-      header: "Cause",
-      grow: true,
+      id: "check",
+      header: "Check",
+      width: "w-44 max-w-44",
       hideBelow: "md",
-      cell: (i) => (i.checkName ? <Truncate className="text-muted-foreground">{i.cause ?? i.title}</Truncate> : null),
+      cell: (i) =>
+        i.checkName ? (
+          <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+            {i.checkKind && <KindIcon kind={i.checkKind as CheckKind} className="shrink-0" />}
+            <Truncate>{i.checkName}</Truncate>
+          </span>
+        ) : (
+          <span className="text-faint">Opened by hand</span>
+        ),
     },
     {
       id: "opened",
@@ -143,7 +157,6 @@ function OpenIncidentDialog({
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const members = useQuery({ ...membersQuery(org), enabled: open });
   const form = useAppForm({
     defaultValues: {
       project,
@@ -191,7 +204,15 @@ function OpenIncidentDialog({
           {(field) => <field.TextField label="Title" placeholder="Card payments fail for EU customers" />}
         </form.AppField>
         {projects.length > 1 && (
-          <form.Field name="project" listeners={{ onChange: () => form.setFieldValue("checkId", NONE) }}>
+          <form.Field
+            name="project"
+            listeners={{
+              onChange: () => {
+                form.setFieldValue("checkId", NONE);
+                form.setFieldValue("assigneeId", NONE);
+              },
+            }}
+          >
             {(field) => (
               <Field>
                 <FieldLabel>Project</FieldLabel>
@@ -239,26 +260,9 @@ function OpenIncidentDialog({
               </Field>
             )}
           </form.Field>
-          <form.Field name="assigneeId">
-            {(field) => (
-              <Field>
-                <FieldLabel>Assignee</FieldLabel>
-                <Select value={field.state.value} onValueChange={field.handleChange}>
-                  <SelectTrigger aria-label="Assignee">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NONE}>Nobody</SelectItem>
-                    {members.data?.map((member) => (
-                      <SelectItem key={member.userId} value={member.userId}>
-                        {member.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-            )}
-          </form.Field>
+          <form.Subscribe selector={(state) => state.values.project}>
+            {(chosen) => <AssigneeField org={org} project={chosen} open={open} form={form} />}
+          </form.Subscribe>
         </div>
         <form.AppField name="note">
           {(field) => (
@@ -304,6 +308,39 @@ const CheckField = withForm({
   },
 });
 
+/** Only people who reach the project can own its incident. */
+const AssigneeField = withForm({
+  defaultValues: {} as OpenValues,
+  props: { org: "", project: "", open: false },
+  render: function AssigneeField({ form, org, project, open }) {
+    const people = useQuery({ ...projectAccessQuery(org, project), enabled: open && Boolean(project) });
+    return (
+      <form.Field name="assigneeId">
+        {(field) => (
+          <Field>
+            <FieldLabel>Assignee</FieldLabel>
+            <Select value={field.state.value} onValueChange={field.handleChange}>
+              <SelectTrigger aria-label="Assignee">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE}>Nobody</SelectItem>
+                {people.data?.people
+                  .filter((person) => person.role && !person.suspended)
+                  .map((person) => (
+                    <SelectItem key={person.userId} value={person.userId}>
+                      {person.name}
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        )}
+      </form.Field>
+    );
+  },
+});
+
 /**
  * A project's incidents, or with `project` null the inbox of every project
  * the caller reaches, each row linking to its project's incident, with a
@@ -326,18 +363,23 @@ export function IncidentList({
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const [opening, setOpening] = useCreateDialog();
   const [query, setQuery] = useState(q ?? "");
+  useEffect(() => {
+    const next = query.trim() || undefined;
+    if (next === q) return;
+    const timer = setTimeout(() => set({ q: next }), 250);
+    return () => clearTimeout(timer);
+  }, [query, q, set]);
   const incidents = useInfiniteQuery(
-    incidentsQuery(org, project, status === "all" ? undefined : status, undefined, facet),
+    incidentsQuery(org, project, {
+      status: status === "all" ? undefined : status === "active" ? ACTIVE.status : ["resolved"],
+      severity,
+      q,
+      projects: facet,
+    }),
   );
   const responders = can.projectsWhere("incidents.respond").filter((p) => !p.archivedAt);
   const openIn = project ?? (facet.length === 1 ? facet[0] : responders[0]?.slug);
-  const all = incidents.data?.pages.flatMap((page) => page.items);
-  const needle = q?.toLowerCase();
-  const items = all?.filter(
-    (i) =>
-      (!severity?.length || severity.includes(i.severity)) &&
-      (!needle || [i.title, i.checkName, i.cause].some((text) => text?.toLowerCase().includes(needle))),
-  );
+  const items = incidents.data?.pages.flatMap((page) => page.items);
   const active = [q, severity?.length, facet.length].filter(Boolean).length;
   const clear = () => {
     setQuery("");
@@ -378,20 +420,12 @@ export function IncidentList({
           value={status}
           onChange={(value) => set({ status: value })}
           items={[
-            { value: "open", label: "Open", tone: "bad" },
+            { value: "active", label: "Active", tone: "bad" },
             { value: "resolved", label: "Resolved", tone: "ok" },
             { value: "all", label: "All" },
           ]}
         />
-        <SearchField
-          value={query}
-          onChange={(value) => {
-            setQuery(value);
-            set({ q: value || undefined });
-          }}
-          placeholder="Search incidents"
-          label="Filter incidents"
-        />
+        <SearchField value={query} onChange={setQuery} placeholder="Search or INC-42" label="Filter incidents" />
         <FacetFilter
           title="Severity"
           options={SEVERITIES.map((s) => ({ value: s.value, label: s.label }))}
@@ -440,9 +474,9 @@ export function IncidentList({
           ) : (
             <EmptyState
               icon={CircleCheck}
-              title={status === "open" ? "All clear" : "No incidents"}
+              title={status === "active" ? "All clear" : "No incidents"}
               description={
-                status === "open"
+                status === "active"
                   ? project
                     ? "Nothing is failing right now. Incidents open when a check keeps failing."
                     : `No open incidents in ${reach}. Incidents open when a check keeps failing.`

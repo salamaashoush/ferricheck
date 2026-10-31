@@ -1,12 +1,12 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useStore } from "@tanstack/react-form";
 import { useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ExternalLink, Megaphone, MoreHorizontal, Plus, Trash2 } from "lucide-react";
+import { ExternalLink, Megaphone, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys, noticesQuery, reachableChecksQuery, statusPageQuery } from "#/api/queries";
+import { keys, noticesQuery, statusPageQuery } from "#/api/queries";
 import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
@@ -14,10 +14,11 @@ import { PanelToolbar } from "#/components/app/detail-tabs";
 import { Panel } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
 import { LeaveGuard } from "#/components/app/form-page";
-import { InlineAlert, ActionError } from "#/components/app/inline-alert";
+import { InlineAlert } from "#/components/app/inline-alert";
 import { StatusBadge, statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
+import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
 import {
   DropdownMenu,
@@ -28,13 +29,13 @@ import {
 import { Field, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
-import { Spinner } from "#/components/ui/spinner";
 import { Textarea } from "#/components/ui/textarea";
 
 const NOTICE_STATUS = ["investigating", "identified", "monitoring", "resolved", "scheduled"] as const;
 const IMPACT = ["none", "minor", "major", "critical"] as const;
 
 export function Settings({ org, page }: { org: string; page: Schemas["StatusPageDetail"] }) {
+  const edit = useRights(org).org("status_pages.edit");
   const queryClient = useQueryClient();
   const [error, setError] = useState<string>();
   const saved = useRef(false);
@@ -52,9 +53,9 @@ export function Settings({ org, page }: { org: string; page: Schemas["StatusPage
       try {
         saved.current = true;
         const next = await unwrap(
-          api.PUT("/api/v1/orgs/{org}/status-pages/{id}", {
+          api.PATCH("/api/v1/orgs/{org}/status-pages/{id}", {
             params: { path: { org, id: page.id } },
-            body: { ...value, customDomain: value.customDomain.trim() || null },
+            body: { ...value, customDomain: value.customDomain.trim() },
           }),
         );
         await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "status-pages"] });
@@ -74,7 +75,8 @@ export function Settings({ org, page }: { org: string; page: Schemas["StatusPage
       <SettingsCard
         title="Page"
         description="What your users see at the top, and where it lives."
-        hint={dirty ? "Unsaved changes" : undefined}
+        hint={!edit ? "Only owners and admins change a status page." : dirty ? "Unsaved changes" : undefined}
+        readOnly={!edit}
         save={{
           dirty,
           pending: submitting,
@@ -142,6 +144,7 @@ export function Settings({ org, page }: { org: string; page: Schemas["StatusPage
 
 /** The page's own actions beside its title: deleting it is not a setting, so it is not a card. */
 export function StatusPageActions({ org, page }: { org: string; page: Schemas["StatusPageDetail"] }) {
+  const edit = useRights(org).org("status_pages.edit");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [deleting, setDeleting] = useState(false);
@@ -161,22 +164,28 @@ export function StatusPageActions({ org, page }: { org: string; page: Schemas["S
   return (
     <>
       <Button variant="outline" asChild>
-        <a href={`/status/${page.slug}`} target="_blank" rel="noreferrer">
-          <ExternalLink /> View page
+        <a
+          href={page.published ? `/status/${page.slug}` : `/status/${page.slug}?preview=true`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          <ExternalLink /> {page.published ? "View page" : "Preview"}
         </a>
       </Button>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="icon" aria-label="More actions">
-            <MoreHorizontal />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(true)}>
-            <Trash2 /> Delete page…
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      {edit && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="icon" aria-label="More actions">
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(true)}>
+              <Trash2 /> Delete page…
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       <ConfirmDialog
         open={deleting}
         onOpenChange={setDeleting}
@@ -185,128 +194,6 @@ export function StatusPageActions({ org, page }: { org: string; page: Schemas["S
         action="Delete page"
         onConfirm={() => remove.mutateAsync(undefined)}
       />
-    </>
-  );
-}
-
-export function Components({ org, page }: { org: string; page: Schemas["StatusPageDetail"] }) {
-  const { data: checks } = useSuspenseQuery(reachableChecksQuery(org));
-  const [components, setComponents] = useState(page.components);
-  const [adding, setAdding] = useState("");
-  const save = useAction(
-    () =>
-      unwrap(
-        api.PUT("/api/v1/orgs/{org}/status-pages/{id}/components", {
-          params: { path: { org, id: page.id } },
-          body: components,
-        }),
-      ),
-    { success: "Components saved", invalidates: [[...keys.org(org), "status-pages"]], inline: true },
-  );
-  const move = (index: number, by: number) => {
-    const next = [...components];
-    const [item] = next.splice(index, 1);
-    if (item) next.splice(index + by, 0, item);
-    setComponents(next);
-  };
-  const update = (index: number, patch: Partial<Schemas["Component"]>) =>
-    setComponents(components.map((c, i) => (i === index ? { ...c, ...patch } : c)));
-  const available = checks.filter((check) => !components.some((c) => c.checkId === check.id));
-  // A tab switch unmounts the list, so unsaved edits ask before they are lost.
-  const dirty = JSON.stringify(components) !== JSON.stringify(page.components);
-  return (
-    <>
-      <LeaveGuard shouldBlock={() => dirty} description="The components have changes that have not been saved." />
-      <PanelToolbar description="Each shows a check's status under a name your users understand.">
-        <Button size="sm" onClick={() => save.mutate(undefined)} disabled={save.isPending}>
-          {save.isPending && <Spinner />}
-          Save components
-        </Button>
-      </PanelToolbar>
-      <Panel className="flex flex-col gap-3 p-4">
-        <ActionError action={save} title="Components not saved" />
-        <div className="flex flex-col gap-2">
-          {components.length === 0 && (
-            <EmptyState
-              variant="inline"
-              className="px-0 py-1"
-              title="No components yet."
-              description="Add a check below."
-            />
-          )}
-          {components.map((component, index) => (
-            <div key={component.checkId} className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
-              <Input
-                aria-label="Name"
-                value={component.name}
-                onChange={(e) => update(index, { name: e.target.value })}
-                className="min-w-0 flex-1 basis-40"
-              />
-              <Input
-                aria-label="Group"
-                placeholder="Group"
-                value={component.groupName ?? ""}
-                onChange={(e) => update(index, { groupName: e.target.value })}
-                className="w-32 min-w-0"
-              />
-              <span className="hidden w-32 truncate type-meta text-faint md:block">
-                {checks.find((c) => c.id === component.checkId)?.name}
-              </span>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                disabled={index === 0}
-                onClick={() => move(index, -1)}
-                aria-label="Up"
-              >
-                <ArrowUp />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                disabled={index === components.length - 1}
-                onClick={() => move(index, 1)}
-                aria-label="Down"
-              >
-                <ArrowDown />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => setComponents(components.filter((_, i) => i !== index))}
-                aria-label="Remove"
-              >
-                <Trash2 />
-              </Button>
-            </div>
-          ))}
-          <div className="flex gap-2 pt-1">
-            <Select value={adding} onValueChange={setAdding}>
-              <SelectTrigger aria-label="Check to add" className="min-w-0 flex-1">
-                <SelectValue placeholder="Add a check" />
-              </SelectTrigger>
-              <SelectContent>
-                {available.map((check) => (
-                  <SelectItem key={check.id} value={check.id}>
-                    {check.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button
-              variant="outline"
-              disabled={!adding}
-              onClick={() => {
-                const check = checks.find((c) => c.id === adding);
-                if (check) setComponents([...components, { checkId: check.id, name: check.name, groupName: "" }]);
-                setAdding("");
-              }}
-            >
-              <Plus /> Add
-            </Button>
-          </div>
-        </div>
-      </Panel>
     </>
   );
 }
@@ -418,6 +305,7 @@ function PostNoticeDialog({
 }
 
 export function Notices({ org, page }: { org: string; page: string }) {
+  const post_ = useRights(org).org("notices.post");
   const notices = useQuery(noticesQuery(org, page));
   const [posting, setPosting] = useState(false);
   const update = useAction(
@@ -436,7 +324,7 @@ export function Notices({ org, page }: { org: string; page: string }) {
     { invalidates: [[...keys.org(org), "status-pages", page, "notices"]] },
   );
   const list = notices.data ?? [];
-  const post = (
+  const post = post_ && (
     <Button size="sm" onClick={() => setPosting(true)}>
       <Plus /> Post notice
     </Button>
@@ -461,18 +349,23 @@ export function Notices({ org, page }: { org: string; page: string }) {
                 <div className="flex items-center gap-2">
                   <StatusBadge status={notice.status} />
                   <span className="min-w-0 flex-1 truncate font-medium">{notice.title}</span>
-                  <Select value={notice.status} onValueChange={(value) => update.mutate({ ...notice, status: value })}>
-                    <SelectTrigger size="sm" aria-label={`Status of ${notice.title}`} className="w-36">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {NOTICE_STATUS.map((s) => (
-                        <SelectItem key={s} value={s}>
-                          {statusLabel(s)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  {post_ && (
+                    <Select
+                      value={notice.status}
+                      onValueChange={(value) => update.mutate({ ...notice, status: value })}
+                    >
+                      <SelectTrigger size="sm" aria-label={`Status of ${notice.title}`} className="w-36">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {NOTICE_STATUS.map((s) => (
+                          <SelectItem key={s} value={s}>
+                            {statusLabel(s)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
                 </div>
                 <span className="type-meta text-faint">
                   {statusLabel(notice.impact)} impact, posted <Timestamp iso={notice.createdAt} />

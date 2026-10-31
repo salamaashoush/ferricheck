@@ -566,19 +566,28 @@ export const devicesQuery = queryOptions({
   staleTime: Infinity,
 });
 
-/** A project's incidents, or with `project` null the inbox of every project the caller reaches. */
-/** A project's incidents, or with `project` null the inbox, narrowed to the `projects` facet when it names any. */
-export const incidentsQuery = (
-  org: string,
-  project: string | null,
-  status?: "open" | "resolved",
-  check?: string,
-  projects: readonly string[] = [],
-) =>
+export type IncidentFilter = {
+  status?: Schemas["IncidentStatus"][];
+  severity?: Schemas["Severity"][];
+  q?: string;
+  check?: string;
+  /** The inbox's project facet. */
+  projects?: readonly string[];
+};
+
+/** A project's incidents, or with `project` null the inbox of every project the caller reaches, filtered by the API. */
+export const incidentsQuery = (org: string, project: string | null, filter: IncidentFilter = {}) =>
   infiniteQueryOptions({
-    queryKey: [...keys.incidents(org), "list", project ?? "inbox", status ?? "all", check ?? "any", projects],
+    queryKey: [...keys.incidents(org), "list", project ?? "inbox", filter],
     queryFn: ({ pageParam }) => {
-      const query = { before: pageParam, limit: 50, status, check };
+      const query = {
+        before: pageParam,
+        limit: 50,
+        status: filter.status,
+        severity: filter.severity,
+        q: filter.q || undefined,
+        check: filter.check,
+      };
       return project
         ? load(
             api.GET("/api/v1/orgs/{org}/projects/{project}/incidents", {
@@ -587,7 +596,7 @@ export const incidentsQuery = (
           )
         : load(
             api.GET("/api/v1/orgs/{org}/incidents", {
-              params: { path: { org }, query: { ...query, project: [...projects] } },
+              params: { path: { org }, query: { ...query, project: [...(filter.projects ?? [])] } },
             }),
           );
     },
@@ -987,6 +996,17 @@ export const statusPageQuery = (org: string, id: string) =>
       ),
   });
 
+export const statusComponentsQuery = (org: string, page: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "status-pages", page, "components"],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/status-pages/{id}/components", {
+          params: { path: { org, id: page } },
+        }),
+      ),
+  });
+
 export const noticesQuery = (org: string, page: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "status-pages", page, "notices"],
@@ -1279,10 +1299,11 @@ export const scimTokensQuery = (org: string) =>
       ),
   });
 
-export const publicStatusQuery = (slug: string) =>
+export const publicStatusQuery = (slug: string, preview = false) =>
   queryOptions({
-    queryKey: ["public-status", slug],
-    queryFn: () => load(api.GET("/api/v1/public/status/{slug}", { params: { path: { slug } } })),
+    queryKey: ["public-status", slug, preview],
+    queryFn: () =>
+      load(api.GET("/api/v1/public/status/{slug}", { params: { path: { slug }, query: preview ? { preview } : {} } })),
     staleTime: 30_000,
     refetchInterval: 60_000,
   });

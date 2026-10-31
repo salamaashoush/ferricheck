@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { statusPagesQuery } from "#/api/queries";
 import { StatusPagesSection, statusPagesSearch } from "#/components/app/sections/status-pages";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -13,5 +13,13 @@ export const Route = createFileRoute("/_app/$org/$project/status-pages/")({
 
 function StatusPages() {
   const { org, project } = Route.useParams();
-  return <StatusPagesSection org={org} project={project} />;
+  const navigate = useNavigate({ from: Route.fullPath });
+  return (
+    <StatusPagesSection
+      org={org}
+      project={project}
+      search={Route.useSearch()}
+      onSearch={(patch) => void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true })}
+    />
+  );
 }

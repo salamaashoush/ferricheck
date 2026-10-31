@@ -36,6 +36,7 @@ import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
 import { count, percent } from "#/lib/format";
+import { ACTIVE, incidentRef } from "#/lib/incidents";
 
 const STATES = ["active", "archived", "deleted"] as const;
 type State = (typeof STATES)[number];
@@ -170,7 +171,7 @@ function incidentColumns(org: string, names: Map<string, string>): Column<Schema
             params={{ org, project: i.projectSlug, incidentId: i.id }}
             className={`block truncate ${rowLink}`}
           >
-            {i.checkName ?? i.title}
+            <span className="text-muted-foreground tabular-nums">{incidentRef(i)}</span> {i.title}
           </Link>
           <Truncate className={`type-meta text-muted-foreground ${aboveRowLink}`}>
             {names.get(i.projectSlug) ?? i.projectSlug}
@@ -240,7 +241,7 @@ function deletedColumns(org: string): Column<Schemas["DeletedProject"]>[] {
 /** The side column: how the projects are doing, and what is open across them. */
 function Health({ org, projects }: { org: string; projects: Schemas["Project"][] }) {
   const { data: overview } = useSuspenseQuery(overviewQuery(org));
-  const incidents = useInfiniteQuery(incidentsQuery(org, null, "open"));
+  const incidents = useInfiniteQuery(incidentsQuery(org, null, ACTIVE));
   const names = new Map(projects.map((p) => [p.slug, p.name]));
   const live = projects.filter((p) => !p.archivedAt);
   const failing = sortProjects(live).filter((p) => p.status === "failing");

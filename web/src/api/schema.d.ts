@@ -5658,45 +5658,6 @@ export interface components {
             expected: boolean;
             diff: boolean;
         };
-        Component: {
-            /** Format: uuid */
-            id: string;
-            name: string;
-            description: string;
-            groupName: string;
-            /** @description The checks it follows in projects the caller reaches. */
-            checks: components["schemas"]["ComponentCheck"][];
-            /**
-             * Format: int64
-             * @description Checks it follows in projects the caller does not reach.
-             */
-            hiddenChecks: number;
-        };
-        /** @description A check a component follows, as the caller sees it. */
-        ComponentCheck: {
-            /** Format: uuid */
-            id: string;
-            name: string;
-            kind: string;
-            projectSlug: string;
-            /**
-             * Format: uuid
-             * @description The check's open incident, if it has one.
-             */
-            incidentId?: string | null;
-            /** Format: int32 */
-            incidentNumber?: number | null;
-        };
-        ComponentInput: {
-            name: string;
-            description?: string;
-            groupName?: string;
-            /**
-             * @description The checks it follows. Checks in projects the caller does not reach
-             *     are not theirs to drop, and stay.
-             */
-            checkIds?: string[];
-        };
         Condition: {
             claim: string;
             match?: components["schemas"]["Match"];
@@ -9780,6 +9741,45 @@ export interface components {
             via: string;
             /** @description The MCP client's name, or the client's user agent. */
             client?: string | null;
+        };
+        StatusComponent: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description: string;
+            groupName: string;
+            /** @description The checks it follows in projects the caller reaches. */
+            checks: components["schemas"]["StatusComponentCheck"][];
+            /**
+             * Format: int64
+             * @description Checks it follows in projects the caller does not reach.
+             */
+            hiddenChecks: number;
+        };
+        /** @description A check a component follows, as the caller sees it. */
+        StatusComponentCheck: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            kind: string;
+            projectSlug: string;
+            /**
+             * Format: uuid
+             * @description The check's open incident, if it has one.
+             */
+            incidentId?: string | null;
+            /** Format: int32 */
+            incidentNumber?: number | null;
+        };
+        StatusComponentInput: {
+            name: string;
+            description?: string;
+            groupName?: string;
+            /**
+             * @description The checks it follows. Checks in projects the caller does not reach
+             *     are not theirs to drop, and stay.
+             */
+            checkIds?: string[];
         };
         StatusCounts: {
             /** Format: int64 */
@@ -18958,7 +18958,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Component"][];
+                    "application/json": components["schemas"]["StatusComponent"][];
                 };
             };
         };
@@ -18975,7 +18975,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ComponentInput"];
+                "application/json": components["schemas"]["StatusComponentInput"];
             };
         };
         responses: {
@@ -18984,7 +18984,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Component"][];
+                    "application/json": components["schemas"]["StatusComponent"][];
                 };
             };
         };
@@ -19010,7 +19010,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Component"][];
+                    "application/json": components["schemas"]["StatusComponent"][];
                 };
             };
         };
@@ -19028,7 +19028,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ComponentInput"];
+                "application/json": components["schemas"]["StatusComponentInput"];
             };
         };
         responses: {
@@ -19037,7 +19037,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Component"][];
+                    "application/json": components["schemas"]["StatusComponent"][];
                 };
             };
         };
@@ -19060,7 +19060,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Component"][];
+                    "application/json": components["schemas"]["StatusComponent"][];
                 };
             };
         };

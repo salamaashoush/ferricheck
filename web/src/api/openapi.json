@@ -13682,7 +13682,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Component"
+                    "$ref": "#/components/schemas/StatusComponent"
                   }
                 }
               }
@@ -13719,7 +13719,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ComponentInput"
+                "$ref": "#/components/schemas/StatusComponentInput"
               }
             }
           },
@@ -13732,7 +13732,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Component"
+                    "$ref": "#/components/schemas/StatusComponent"
                   }
                 }
               }
@@ -13788,7 +13788,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Component"
+                    "$ref": "#/components/schemas/StatusComponent"
                   }
                 }
               }
@@ -13835,7 +13835,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ComponentInput"
+                "$ref": "#/components/schemas/StatusComponentInput"
               }
             }
           },
@@ -13848,7 +13848,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Component"
+                    "$ref": "#/components/schemas/StatusComponent"
                   }
                 }
               }
@@ -13896,7 +13896,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Component"
+                    "$ref": "#/components/schemas/StatusComponent"
                   }
                 }
               }
@@ -18407,109 +18407,6 @@
           },
           "diff": {
             "type": "boolean"
-          }
-        }
-      },
-      "Component": {
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "description",
-          "groupName",
-          "checks",
-          "hiddenChecks"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          },
-          "groupName": {
-            "type": "string"
-          },
-          "checks": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ComponentCheck"
-            },
-            "description": "The checks it follows in projects the caller reaches."
-          },
-          "hiddenChecks": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Checks it follows in projects the caller does not reach."
-          }
-        }
-      },
-      "ComponentCheck": {
-        "type": "object",
-        "description": "A check a component follows, as the caller sees it.",
-        "required": [
-          "id",
-          "name",
-          "kind",
-          "projectSlug"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "projectSlug": {
-            "type": "string"
-          },
-          "incidentId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "The check's open incident, if it has one."
-          },
-          "incidentNumber": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32"
-          }
-        }
-      },
-      "ComponentInput": {
-        "type": "object",
-        "required": [
-          "name"
-        ],
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          },
-          "groupName": {
-            "type": "string"
-          },
-          "checkIds": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "description": "The checks it follows. Checks in projects the caller does not reach\nare not theirs to drop, and stay."
           }
         }
       },
@@ -29569,6 +29466,109 @@
               "null"
             ],
             "description": "The MCP client's name, or the client's user agent."
+          }
+        }
+      },
+      "StatusComponent": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "groupName",
+          "checks",
+          "hiddenChecks"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "groupName": {
+            "type": "string"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StatusComponentCheck"
+            },
+            "description": "The checks it follows in projects the caller reaches."
+          },
+          "hiddenChecks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Checks it follows in projects the caller does not reach."
+          }
+        }
+      },
+      "StatusComponentCheck": {
+        "type": "object",
+        "description": "A check a component follows, as the caller sees it.",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "projectSlug"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "projectSlug": {
+            "type": "string"
+          },
+          "incidentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The check's open incident, if it has one."
+          },
+          "incidentNumber": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "StatusComponentInput": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "groupName": {
+            "type": "string"
+          },
+          "checkIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The checks it follows. Checks in projects the caller does not reach\nare not theirs to drop, and stay."
           }
         }
       },

@@ -11,6 +11,7 @@ type Payload = {
   jobId?: string;
   runId?: string;
   suiteRunId?: string;
+  pageId?: string;
 };
 
 /** What each event makes stale. */
@@ -77,6 +78,8 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
         [...keys.org(org), "alert-routes"],
         [...keys.org(org), "maintenance"],
       ];
+    case "status_page.updated":
+      return [[...keys.org(org), "status-pages"]];
     case "visual.updated":
       return [keys.visual(org), ...check];
     case "suite.updated":
@@ -113,6 +116,7 @@ const EVENTS = [
   "project.updated",
   "access.updated",
   "alerting.updated",
+  "status_page.updated",
 ];
 
 /**

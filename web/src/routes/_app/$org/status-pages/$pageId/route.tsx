@@ -44,7 +44,7 @@ function StatusPageEditor() {
             label: "Components",
             to: "/$org/status-pages/$pageId",
             params,
-            count: page.components.length,
+            count: page.components,
           },
           {
             label: "Notices",

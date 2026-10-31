@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, CircleDashed, SearchX, TriangleAlert } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -15,7 +16,10 @@ import { percent } from "#/lib/format";
 import { Hydrated } from "#/components/app/hydrated";
 
 export const Route = createFileRoute("/status/$slug")({
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(publicStatusQuery(params.slug)),
+  validateSearch: z.object({ preview: z.boolean().optional() }),
+  loaderDeps: ({ search }) => ({ preview: search.preview ?? false }),
+  loader: ({ context, params, deps }) =>
+    context.queryClient.ensureQueryData(publicStatusQuery(params.slug, deps.preview)),
   head: ({ loaderData }) => ({
     meta: [
       { title: loaderData ? `${loaderData.title} status` : "Status" },
@@ -65,7 +69,8 @@ function headline(status: string, components: { name: string; status: string }[]
 
 function PublicStatus() {
   const { slug } = Route.useParams();
-  const { data } = useSuspenseQuery(publicStatusQuery(slug));
+  const { preview = false } = Route.useSearch();
+  const { data } = useSuspenseQuery(publicStatusQuery(slug, preview));
   const banner = BANNER[data.status] ?? BANNER.unknown!;
   const groups = new Map<string, typeof data.components>();
   for (const component of data.components) {
@@ -79,6 +84,11 @@ function PublicStatus() {
     <div className="min-h-svh bg-background">
       <div className="mx-auto flex max-w-[720px] flex-col px-4 py-12 md:py-16">
         <header>
+          {data.preview && (
+            <p role="note" className="mb-6 rounded-lg bg-info-subtle px-4 py-3 text-info-foreground">
+              A preview for your organization. This page is not published, so nobody else can see it.
+            </p>
+          )}
           <h1 className="type-stat">{data.title}</h1>
           {data.description && <p className="mt-1 type-prose text-muted-foreground">{data.description}</p>}
           <Hydrated />
@@ -110,7 +120,7 @@ function PublicStatus() {
             {group && <h2 className="mb-3 type-heading">{group}</h2>}
             <Panel className="divide-y">
               {components.map((component) => (
-                <div key={component.name} className="flex flex-col gap-2 px-4 py-4">
+                <div key={component.id} className="flex flex-col gap-2 px-4 py-4">
                   <div className="flex items-center gap-2.5">
                     <StatusDot status={component.status} />
                     <span className="min-w-0 flex-1 truncate font-medium">{component.name}</span>

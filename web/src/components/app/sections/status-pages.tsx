@@ -6,7 +6,9 @@ import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys, projectsQuery, statusPagesQuery } from "#/api/queries";
-import { DataTable, aboveRowLink, rowLink } from "#/components/app/data-table";
+import { DataTable, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
+import { FacetFilter, FilterBar } from "#/components/app/filter-bar";
+import { SearchField } from "#/components/app/toolbar";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { DialogField, FormDialog } from "#/components/app/dialog";
@@ -19,9 +21,15 @@ import { Button } from "#/components/ui/button";
 import { Field, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 
-export const statusPagesSearch = z.object({ create: z.boolean().optional() });
+export const statusPagesSearch = z.object({
+  create: z.boolean().optional(),
+  q: z.string().optional(),
+  project: z.array(z.string()).optional().catch(undefined),
+});
 
-function columns(org: string): Column<Schemas["StatusPage"]>[] {
+export type StatusPagesSearch = z.infer<typeof statusPagesSearch>;
+
+function columns(org: string, projectName: Map<string, string> | null): Column<Schemas["StatusPage"]>[] {
   return [
     {
       id: "title",
@@ -32,7 +40,9 @@ function columns(org: string): Column<Schemas["StatusPage"]>[] {
           <Link to="/$org/status-pages/$pageId" params={{ org, pageId: page.id }} className={`truncate ${rowLink}`}>
             {page.title}
           </Link>
-          <span className="hidden truncate font-mono type-meta text-faint sm:inline">/status/{page.slug}</span>
+          <span className="hidden truncate font-mono type-meta text-faint sm:inline">
+            {page.customDomain ?? `/status/${page.slug}`}
+          </span>
         </div>
       ),
     },
@@ -42,6 +52,29 @@ function columns(org: string): Column<Schemas["StatusPage"]>[] {
       width: "w-28",
       cell: (page) => <StatusBadge status={page.published ? "published" : "draft"} />,
     },
+    {
+      id: "components",
+      header: "Components",
+      align: "end",
+      width: "w-28",
+      hideBelow: "sm",
+      cell: (page) => <span className="text-muted-foreground tabular-nums">{page.components}</span>,
+    },
+    ...(projectName
+      ? [
+          {
+            id: "projects",
+            header: "Projects",
+            width: "w-56 max-w-56",
+            hideBelow: "lg",
+            cell: (page: Schemas["StatusPage"]) => (
+              <Truncate className="text-muted-foreground">
+                {page.projects.map((slug) => projectName.get(slug) ?? slug).join(", ")}
+              </Truncate>
+            ),
+          } satisfies Column<Schemas["StatusPage"]>,
+        ]
+      : []),
     {
       id: "open",
       header: <span className="sr-only">Open</span>,
@@ -74,7 +107,7 @@ function NewPageDialog({
       unwrap(
         api.POST("/api/v1/orgs/{org}/status-pages", {
           params: { path: { org } },
-          body: { title, description: "", published: false },
+          body: { title, description: "" },
         }),
       ),
     {
@@ -121,43 +154,74 @@ function NewPageDialog({
  * The organization's status pages, or inside a project the pages that show
  * one of its checks. Making one is the organization's, for whoever may.
  */
-export function StatusPagesSection({ org, project }: { org: string; project: string | null }) {
-  const { data: pages } = useSuspenseQuery(statusPagesQuery(org, project ? [project] : []));
+export function StatusPagesSection({
+  org,
+  project,
+  search,
+  onSearch: set,
+}: {
+  org: string;
+  project: string | null;
+  search: StatusPagesSearch;
+  onSearch: (patch: Partial<StatusPagesSearch>) => void;
+}) {
+  const facet = project ? [project] : (search.project ?? []);
+  const { data: pages } = useSuspenseQuery(statusPagesQuery(org, facet));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const [creating, setCreating] = useCreateDialog();
   const edit = useRights(org).org("status_pages.edit");
   const member = useGateRights(org).member;
   const name = projects.find((p) => p.slug === project)?.name;
+  const needle = search.q?.trim().toLowerCase();
+  const shown = needle
+    ? pages.filter((page) =>
+        [page.title, page.slug, page.customDomain].some((text) => text?.toLowerCase().includes(needle)),
+      )
+    : pages;
+  const active = [needle, !project && facet.length].filter(Boolean).length;
+  const clear = () => set({ q: undefined, project: undefined });
   const create = edit && (
     <Button onClick={() => setCreating(true)}>
       <Plus /> New status page
     </Button>
   );
-  const empty = project ? (
-    <EmptyState
-      icon={Megaphone}
-      title={`No status page shows a check of ${name ?? project}`}
-      description="A page lists the checks its components follow; add one of this project's to a page to see it here."
-      action={create}
-    />
-  ) : member ? (
-    <EmptyState
-      icon={Megaphone}
-      title="No status pages yet"
-      description={
-        edit
-          ? "Create one to show your users which parts of your service work."
-          : "An owner or admin can create one to show your users which parts of your service work."
-      }
-      action={create}
-    />
-  ) : (
-    <EmptyState
-      icon={Megaphone}
-      title="No status page shows a check of your projects"
-      description="You see the pages that follow a check of a project you reach."
-    />
-  );
+  const empty =
+    active > 0 ? (
+      <EmptyState
+        icon={Megaphone}
+        title={needle ? `No status pages match "${search.q}"` : "No status pages match these filters"}
+        description="Clear the filters to see every status page."
+        action={
+          <Button variant="outline" size="sm" onClick={clear}>
+            Clear filters
+          </Button>
+        }
+      />
+    ) : project ? (
+      <EmptyState
+        icon={Megaphone}
+        title={`No status page shows a check of ${name ?? project}`}
+        description="A page lists the checks its components follow; add one of this project's to a page to see it here."
+        action={create}
+      />
+    ) : member ? (
+      <EmptyState
+        icon={Megaphone}
+        title="No status pages yet"
+        description={
+          edit
+            ? "Create one to show your users which parts of your service work."
+            : "An owner or admin can create one to show your users which parts of your service work."
+        }
+        action={create}
+      />
+    ) : (
+      <EmptyState
+        icon={Megaphone}
+        title="No status page shows a check of your projects"
+        description="You see the pages that follow a check of a project you reach."
+      />
+    );
   return (
     <Page>
       <PageHeader
@@ -169,7 +233,31 @@ export function StatusPagesSection({ org, project }: { org: string; project: str
         }
         actions={pages.length > 0 && create}
       />
-      <DataTable label="Status pages" rows={pages} rowKey={(page) => page.id} columns={columns(org)} empty={empty} />
+      {(pages.length > 0 || active > 0) && (
+        <FilterBar active={active} onClear={clear}>
+          <SearchField
+            value={search.q ?? ""}
+            onChange={(value) => set({ q: value || undefined })}
+            placeholder="Search status pages"
+            label="Filter status pages"
+          />
+          {!project && projects.length > 1 && (
+            <FacetFilter
+              title="Project"
+              options={projects.map((p) => ({ value: p.slug, label: p.name }))}
+              value={facet}
+              onChange={(value) => set({ project: value.length > 0 ? value : undefined })}
+            />
+          )}
+        </FilterBar>
+      )}
+      <DataTable
+        label="Status pages"
+        rows={shown}
+        rowKey={(page) => page.id}
+        columns={columns(org, project ? null : new Map(projects.map((p) => [p.slug, p.name])))}
+        empty={empty}
+      />
       {edit && <NewPageDialog org={org} open={creating} onOpenChange={setCreating} />}
     </Page>
   );
