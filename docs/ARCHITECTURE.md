@@ -816,28 +816,66 @@ sweep leaves any digest a baseline or a comparison names.
 ## Variables, secrets and environments
 
 A check reads `{{NAME}}` in its HTTP, multistep, TCP, DNS and SSL fields
-and its browser context, and `process.env.NAME` in a script, from secrets
-and variables. Both live at the organization, a project, or one of the
-project's environments (`environments`, named like `staging`); a check
-targets one environment of its project or none, and may carry variable
-values of its own. Each name is read from the most specific place that
-defines it: a test's own values, the check's variables, its environment,
-its project, the organization. A name is a secret or a variable at one
-scope, never both: creating either takes a transaction-scoped advisory lock
-on the organization and name, then refuses the name if the other kind holds
-it there, so two replicas cannot create one of each.
+and its browser context, and `process.env.NAME` in a script, from
+variables. One table holds them (`variables`, `api/variables.rs`): a
+variable is `plain`, kept and returned in clear, or `secret`, sealed and
+write-only. Each lives at the organization, a project, or one of the
+project's environments (`environments`, named like `staging`), unique per
+name at its scope; a check targets one environment of its project or
+none, and may carry plain values of its own. Each name is read from the
+most specific place that defines it: a test's own values, the check's
+variables, its environment, its project, the organization. That order is
+written once: `variable_rank(project, environment)` in the schema ranks
+the stored scopes and every query choosing between them orders by it, and
+`variables::readings` puts a test's and a check's own values above them;
+the claim, the check form (through the project list) and the CLI all read
+the result rather than recomputing it. A narrower value hides a broader
+one whatever their kinds, so a project's plain `API_TOKEN` hides the
+organization's secret; the project's list marks the hidden row
+(`hiddenBy`).
 
-Secrets are sealed and write-only; variables are kept and returned in
-clear. Saving a check resolves every name it references and refuses an
-unknown one with a field error. When a runner claims a job, the control
-plane resolves the same way with one `DISTINCT ON (name)` query over both
-tables and sends only the names the definition mentions, each flagged
-`secret` or not. The runner substitutes both and redacts only secrets from
-everything it reports, so a variable such as `BASE_URL` shows on the run
-page as it is. An older runner, which ignores the flag, redacts both. A
-performance check's page takes variables only: Chromium's trace keeps the
-URL it loaded where no redaction reaches, so saving refuses a secret or
-test value there and the claim never sends one.
+Every change of value or kind is a version (`variable_versions`): who set
+it (person or key) and when, a plain value kept, a replaced secret's
+sealed value kept 30 days and then dropped by the maintenance loop.
+
+**What a check reads.** `CheckConfig::references` in `ferricheck-core` is
+the one rule: `{{NAME}}` in non-script fields, and in a browser script
+`process.env.NAME`, `process.env["NAME"]` and `const { NAME } =
+process.env`. Saving a check stores the result in `checks.reads` (a
+location's TLS defaults in `locations.reads`), filled for older rows by the
+`reads` data migration (`data_migrations.rs`, steps that need the
+application's code and run once after the SQL migrations). Saving refuses
+a name nothing defines with a field error, checked again inside the save's
+transaction under a shared advisory lock per organization. When a runner
+claims a job the control plane sends exactly the names the definition
+reads, each flagged `secret` or not, and moves each variable's
+`last_used_at` at most once a minute. The runner substitutes both and
+redacts only secrets from everything it reports. A performance check's
+page takes plain values only: Chromium's trace keeps the URL it loaded
+where no redaction reaches, so saving refuses a secret or test value there
+and the claim never sends one.
+
+**Used by and safe delete.** `variable_users(id)` lists the checks a row
+is what they read: in its scope, reading its name, not setting it
+themselves, with no more specific value of the name; `variable_locations`
+the private locations whose TLS defaults name an organization value. The
+list's counts, a variable's detail and its deletion all read them.
+Deleting takes the organization's advisory lock exclusively, so a check
+saved at the same moment is seen, and is refused with `409` when a check
+or location would read nothing; when a broader value of the name exists,
+it is refused unless the request sets `fallback`, naming what the checks
+would read instead (`GET .../variables/{id}/impact` says so first).
+Suite runs name values per run (`suite_runs.env_names`); those of the last
+30 days are listed, never a reason to refuse.
+
+**Reading them.** The organization's own variables belong to no project:
+listed and read at organization level only by callers who reach
+organization-wide objects (`org_wide`), so a guest reads them only inside
+its projects, as what their checks read. `GET /orgs/{org}/variables` pages
+the organization's own and every reached project's, narrowed by
+`?project=`, `?kind=`, `?level=` and `?q=`; `GET
+/orgs/{org}/projects/{project}/variables` returns everything that
+project's checks read, `?environment=` narrowing it to one environment's.
 
 A project also keeps files a browser check starts from (`browser_files`,
 `api/browser_files.rs`): storage states, so a page starts signed in, and
@@ -853,15 +891,18 @@ automatic fixture of the extension it writes beside the script, and
 redacts every cookie and local storage value of the state from what it
 reports, as `<secret>STORAGE_STATE</secret>`.
 
-Deleting an environment that checks still target is refused; deleting one
-otherwise takes its values with it. `deploy` manages the checks of one
+Deleting an environment that checks still target, or that a CI trust
+policy releases (`trust_policy_environments`, which a foreign key keeps
+from naming a deleted one), is refused; deleting one otherwise takes its
+values with it. `deploy` manages the checks of one
 project and environment: keys are unique per pair, so one declaration
 deployed with `--environment staging` and `--environment production` keeps
 a set of checks in each. A declaration's `[variables]` and
 `[environments.NAME.variables]` are set in the deploy's transaction (none
 is deleted), and changing them needs what changing them in the app needs:
-a project admin and, for a key, `secrets:write`. Export writes the same
-sections back, so its output deploys unchanged.
+a project admin and, for a key, `secrets:write`. A declaration sets plain
+values only, and refuses a name that is a secret at that scope. Export
+writes the same sections back, so its output deploys unchanged.
 
 ## Browser sessions
 

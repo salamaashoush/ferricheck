@@ -418,9 +418,10 @@ the person may make anything. It makes things in the scope the page is in:
   one), New channel…, New escalation policy… (the organization's at both
   levels).
 - Testing: New session…, New recording…, New AI draft…, New tunnel….
-- Configuration: New variable…, New secret… (the project's inside a
-  project, the organization's shared one at organization level), New
-  environment…, Upload file….
+- Configuration: New variable…, New secret… (one dialog, the second with
+  Secret chosen; inside a project the project's, at organization level the
+  dialog asks whether every project or one reads it), New environment…,
+  Upload file….
 - Organization: New project… (the dialog, in place), New status page…, New
   location…, Invite member…, New API key….
 - At organization level an item that belongs to a project asks which, in a
@@ -468,13 +469,26 @@ projects the person reaches and take `?project=` repeated.
   organization's: editable at organization level, read-only inside a
   project with a sentence linking to them.
 - **Variables** is what checks and suites read. Variables (the default
-  tab), Secrets, Environments and Files. At organization level Variables
-  and Secrets are the organization's shared values, Environments and Files
-  every reached project's; inside a project, its own values (each for
-  every environment or one, with an Environment facet), then the
-  organization's read-only, a name the project sets marked "Overridden
-  here". An environment's row links to its values, the Variables tab
-  narrowed to it.
+  tab), Environments and Files. Plain and secret variables are one table,
+  a secret's value cell reading "Secret, version 3"; a Kind facet narrows
+  it. At organization level the table holds the organization's own (Project
+  "Every project", muted) and every reached project's, with Project and
+  Environment columns; a guest, who reaches only projects, sees its
+  projects' alone. Inside a project it holds everything its checks read:
+  its own, its environments' and the organization's in one table, with a
+  Scope column ("production", "Every environment", "Acme, every project")
+  instead of a "From Acme" section, because which value a check reads is
+  a question across scopes: a row a more specific one hides is muted and
+  struck through with "Hidden by production". With the Environment facet
+  set, the table is exactly what checks in that environment read. The
+  organization's rows have no actions inside a project; their sheet links
+  to the organization's Variables. Each row opens the variable's
+  DetailSheet (`?value=`): its value or version, what reads it (checks,
+  private locations, recent suite runs), when a run last received it, and
+  its history. Deleting one opens a confirmation built from the server's
+  impact: what its checks read instead, or, when they would read nothing,
+  a dialog that names them and offers no delete. An environment's row
+  links to its values, the Variables tab narrowed to it.
 - **Usage** is what was used this month: at organization level the
   metered work, runs by day and each project's share; inside a project,
   that project's. The plan and its limits are Billing, in settings.
@@ -554,7 +568,9 @@ project keeps the tab where the other level has it.
 - Each panel opens with PanelToolbar: its sentence, then its filters (a
   Project or Environment facet) and its create action as the panel's one
   `sm` primary. A list is a DataTable straight in the panel; what is
-  inherited follows in a Section of its own ("From Acme").
+  inherited follows in a Section of its own ("From Acme"). Variables is the
+  exception: there the inherited rows are what a check reads unless
+  something hides them, so they sit in the one table with a Scope column.
 - With one tab left (a guest without Deliveries, say) there is no bar.
 
 ### Dashboard
@@ -1027,14 +1043,16 @@ Decide by the size of the input and what it changes:
    few fields (up to about six, no repeating rows), the person stays where
    they were, and the result appears in the list behind it:
    - create an API key (the key is then revealed in the same modal);
-   - add a variable or a secret (one dialog, the environment chosen in it
-     inside a project), a domain, a group role, a SCIM token;
+   - add a variable (one dialog for plain and secret, a SegmentedControl
+     choosing the kind, the environment chosen in it inside a project and
+     the reading scope at organization level), a domain, a group role, a
+     SCIM token;
    - invite a member, set a member's project access;
    - add an environment, rename one; add a private location, rename a
      runner, create a location key (revealed in the same modal), add a
      warm-floor window;
-   - upload a browser file or replace its content, replace a secret's
-     value;
+   - upload a browser file or replace its content, give a variable a new
+     value or kind (a new version);
    - add or edit an alert channel, a route, an escalation policy;
    - create a project, a tunnel, a status page (which then opens its editor);
    - open an incident, start an AI draft or a recording (which then open

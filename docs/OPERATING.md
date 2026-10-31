@@ -32,7 +32,7 @@
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string |
-| `FERRICHECK_SECRET_KEY` | 32 random bytes, base64; encrypts secrets and channel credentials. Keep it; losing it loses them |
+| `FERRICHECK_SECRET_KEY` | 32 random bytes, base64; encrypts secret variables and channel credentials. Keep it; losing it loses them |
 | `FERRICHECK_PUBLIC_URL` | The web app's origin, used in links and to check the `Origin` of cookie-authenticated writes |
 | `FERRICHECK_STORAGE` | `file:///path` or `s3://bucket/prefix` (AWS variables for credentials) |
 | `FERRICHECK_SMTP_URL`, `FERRICHECK_MAIL_FROM` | Email for verification, invitations and email alerts |
@@ -758,34 +758,45 @@ after.
 ## Variables, secrets and environments
 
 Checks read `{{NAME}}` (HTTP, multistep, TCP, DNS and SSL fields, a browser
-check's context) and `process.env.NAME` (browser scripts) from secrets and
-variables. A secret is encrypted, never shown again and redacted from every
-result; a variable is shown in the app and API and in results as it is, so
-use variables for base URLs, account names and feature flags, and secrets
-for anything that grants access.
+check's context) and `process.env.NAME` (browser scripts, including
+`const { NAME } = process.env`) from variables. A variable is plain, shown
+in the app, the API and results as it is, or secret: encrypted, never
+shown again and redacted from every result. Use plain ones for base URLs,
+account names and feature flags, and secrets for anything that grants
+access. A check reads only the names its definition names; a name a script
+builds at run time (`process.env[name]`) is not sent.
 
-Both can be defined for the whole organization (Variables at organization
-level, its Variables and Secrets tabs), for a project (the project's
-Variables), or for one of the project's environments (the same tabs with
-an environment chosen; Environments lists them). An environment such as
-`staging`
-holds its own values over the project's, and a check targets one
-environment or none; a check can also carry variable values of its own.
-A check reads each name from its own values first, then its environment,
-its project and the organization. One name is either a secret or a variable
-at a given scope.
+Each can be defined for the whole organization, for a project, or for one
+of the project's environments; all of them are in one table under
+Variables, at organization level the organization's own and every
+project's, inside a project everything its checks read. An environment
+such as `staging` holds its own values over the project's, and a check
+targets one environment or none; a check can also carry plain values of
+its own. A check reads each name from its own values first, then its
+environment, its project and the organization; a value another hides is
+marked "Hidden by" in the list, and the Environment filter shows exactly
+what one environment's checks read.
+
+Each row says how many checks read it and opens a panel with them, when a
+run last received it, and its history: every new value is a version, and
+a replaced secret can be restored for 30 days. Deleting a variable checks
+read is refused when nothing else defines the name; when a broader value
+does, the confirmation says what the checks read instead. An environment
+that checks run in, or that a CI trust policy releases, cannot be deleted.
 
 So one script that opens `process.env.BASE_URL` monitors staging and
 production as two checks, each targeting its environment. A performance
-check's page may use variables but not secrets, because the browser's trace
-keeps the URL it loaded. An environment that checks still run in cannot be
-deleted; move or delete those checks first.
+check's page may use plain values but not secrets, because the browser's
+trace keeps the URL it loaded.
 
-The API is `/api/v1/orgs/{org}/variables` and `/environments` beside
-`/secrets` (each with an optional `projectId` and `environmentId`), and
-the MCP tools `list_variables`, `set_variable` and `list_environments`.
-`GET /api/v1/orgs/{org}/environments` and `/browser-files` list every
-reached project's, paged and narrowed by `?project=`.
+From a terminal, `ferricheck variables list|set|unset|usage` (secret values
+from standard input or `--from-env`, never the command line); over MCP,
+`list_variables`, `set_variable` (plain only), `delete_variable` and
+`list_environments`. The API is `/api/v1/orgs/{org}/variables` and
+`/api/v1/orgs/{org}/projects/{project}/variables` (`kind` plain or secret),
+with `/environments` beside them; `GET /api/v1/orgs/{org}/environments`
+and `/browser-files` list every reached project's, paged and narrowed by
+`?project=`.
 
 ## Monitoring as code
 
