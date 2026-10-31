@@ -1371,6 +1371,23 @@ tells the owners and admins once per schedule (`schedule.left`). Each
 person's shifts are a calendar feed at `/api/v1/calendar/{token}`, the
 token stored hashed and replaced when renewed.
 
+Anyone paged can respond from where the page arrived. At delivery the
+notifier issues a respond link (`respond_tokens`, hashed, 14 days, useless
+once the incident is resolved) into emails, push notifications and chat
+messages: one for a person acts as them without a session, while their
+role still lets them respond in the project, and one in a chat room or to
+the admins names nobody, so the respond page asks for sign-in and uses the
+project's routes. The delivery log stores the message with the link
+withheld. PagerDuty, Jira Service Management and incident.io channels can
+also take back acknowledgements and resolutions at
+`/api/v1/inbound/{channel}`, verified as each tool signs (PagerDuty's
+`X-PagerDuty-Signature`, Standard Webhooks for incident.io, a bearer
+secret for JSM) and matched to the incident by the deduplication key the
+channel gave the alert; the acknowledgement the change queues back to
+that channel is marked not sent. Both act through
+`incidents::acknowledge` and `incidents::resolve`, the same code the
+incident's own routes run, with the audit methods `link` and `inbound`.
+
 A channel is deleted softly, kept for 30 days with its deliveries and
 restorable, then purged. Deleting one is refused while a route, a policy
 step, the location alerts or an open incident it was paged for uses it, and

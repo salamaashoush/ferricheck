@@ -511,6 +511,16 @@ projects the person reaches and take `?project=` repeated.
   Push (the browsers it reaches, Turn on in this browser, Send test page)
   and Your on-call shifts (the next 30 days in every organization, and a
   calendar link shown once).
+- **The respond page** (`/respond/$token`) sits in the sign-in frame: the
+  incident's title and project, its status, severity and when it opened,
+  then whom it acts as and Acknowledge and Resolve as large buttons with
+  an optional What fixed it, or for a link posted to a room, Sign in to
+  respond. A resolved incident says so instead. An expired link is an
+  EmptyState.
+- **A channel to an incident tool** shows, under its condition, a Panel
+  "Acknowledgements and resolutions from PagerDuty" with Not set up,
+  Nothing heard yet or Last heard, a sentence, and the address with Copy;
+  its Edit dialog has Signing secret (optional).
 - **A check's Alerts tab** (last, after History) lists the routes covering
   it at its severity, or the fallback when none does, and whom each pages
   first.

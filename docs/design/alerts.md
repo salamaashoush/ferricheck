@@ -77,5 +77,5 @@ and Rootly were read from their own docs.
    the check's Alerts tab.
 4. **On call** (built): schedules, people as targets, contact methods, rules, the
    calendar feed.
-5. **Acknowledge anywhere**: links in emails and push, inbound sync from
+5. **Acknowledge anywhere** (built): links in emails and push, inbound sync from
    PagerDuty, JSM and incident.io.
