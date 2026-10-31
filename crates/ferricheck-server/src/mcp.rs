@@ -442,6 +442,18 @@ fn output_items(name: &str) -> Arc<JsonObject> {
   }))
 }
 
+fn status_page_detail() -> Arc<JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["page", "components", "reports"],
+    "properties": {
+      "page": { "$ref": "#/components/schemas/StatusPage" },
+      "components": { "type": "array", "items": { "$ref": "#/components/schemas/StatusComponent" } },
+      "reports": { "type": "array", "items": { "$ref": "#/components/schemas/StatusReport" } },
+    },
+  }))
+}
+
 fn tunnel_detail() -> Arc<JsonObject> {
   output_shape(json!({
     "type": "object",
@@ -1938,6 +1950,7 @@ impl Mcp {
 
   #[tool(
     description = "A status page with its components (what each shows now and the checks it follows) and the reports open on it, drafts included.",
+    output_schema = status_page_detail(),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
   async fn get_status_page(
