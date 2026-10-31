@@ -93,6 +93,7 @@ import { Route as AppOrgVariablesIndexRouteImport } from './routes/_app/$org/var
 import { Route as AppOrgVariablesSplatRouteImport } from './routes/_app/$org/variables/$'
 import { Route as AppOrgVariablesEnvironmentsRouteImport } from './routes/_app/$org/variables/environments'
 import { Route as AppOrgVariablesFilesRouteImport } from './routes/_app/$org/variables/files'
+import { Route as AppOrgVariablesStoresRouteImport } from './routes/_app/$org/variables/stores'
 import { Route as AppOrgProjectAlertsIndexRouteImport } from './routes/_app/$org/$project/alerts/index'
 import { Route as AppOrgProjectAlertsSplatRouteImport } from './routes/_app/$org/$project/alerts/$'
 import { Route as AppOrgProjectAlertsChannelsRouteImport } from './routes/_app/$org/$project/alerts/channels'
@@ -622,6 +623,11 @@ const AppOrgVariablesEnvironmentsRoute =
 const AppOrgVariablesFilesRoute = AppOrgVariablesFilesRouteImport.update({
   id: '/files',
   path: '/files',
+  getParentRoute: () => AppOrgVariablesRouteRoute,
+} as any)
+const AppOrgVariablesStoresRoute = AppOrgVariablesStoresRouteImport.update({
+  id: '/stores',
+  path: '/stores',
   getParentRoute: () => AppOrgVariablesRouteRoute,
 } as any)
 const AppOrgProjectAlertsIndexRoute =
@@ -1268,6 +1274,7 @@ export interface FileRoutesByFullPath {
   '/$org/variables/$': typeof AppOrgVariablesSplatRoute
   '/$org/variables/environments': typeof AppOrgVariablesEnvironmentsRoute
   '/$org/variables/files': typeof AppOrgVariablesFilesRoute
+  '/$org/variables/stores': typeof AppOrgVariablesStoresRoute
   '/$org/$project/': typeof AppOrgProjectIndexRoute
   '/$org/alerts/': typeof AppOrgAlertsIndexRoute
   '/$org/checks/': typeof AppOrgChecksIndexRoute
@@ -1416,6 +1423,7 @@ export interface FileRoutesByTo {
   '/$org/variables/$': typeof AppOrgVariablesSplatRoute
   '/$org/variables/environments': typeof AppOrgVariablesEnvironmentsRoute
   '/$org/variables/files': typeof AppOrgVariablesFilesRoute
+  '/$org/variables/stores': typeof AppOrgVariablesStoresRoute
   '/$org/$project': typeof AppOrgProjectIndexRoute
   '/$org/alerts': typeof AppOrgAlertsIndexRoute
   '/$org/checks': typeof AppOrgChecksIndexRoute
@@ -1588,6 +1596,7 @@ export interface FileRoutesById {
   '/_app/$org/variables/$': typeof AppOrgVariablesSplatRoute
   '/_app/$org/variables/environments': typeof AppOrgVariablesEnvironmentsRoute
   '/_app/$org/variables/files': typeof AppOrgVariablesFilesRoute
+  '/_app/$org/variables/stores': typeof AppOrgVariablesStoresRoute
   '/_app/$org/$project/': typeof AppOrgProjectIndexRoute
   '/_app/$org/alerts/': typeof AppOrgAlertsIndexRoute
   '/_app/$org/checks/': typeof AppOrgChecksIndexRoute
@@ -1771,6 +1780,7 @@ export interface FileRouteTypes {
     | '/$org/variables/$'
     | '/$org/variables/environments'
     | '/$org/variables/files'
+    | '/$org/variables/stores'
     | '/$org/$project/'
     | '/$org/alerts/'
     | '/$org/checks/'
@@ -1919,6 +1929,7 @@ export interface FileRouteTypes {
     | '/$org/variables/$'
     | '/$org/variables/environments'
     | '/$org/variables/files'
+    | '/$org/variables/stores'
     | '/$org/$project'
     | '/$org/alerts'
     | '/$org/checks'
@@ -2090,6 +2101,7 @@ export interface FileRouteTypes {
     | '/_app/$org/variables/$'
     | '/_app/$org/variables/environments'
     | '/_app/$org/variables/files'
+    | '/_app/$org/variables/stores'
     | '/_app/$org/$project/'
     | '/_app/$org/alerts/'
     | '/_app/$org/checks/'
@@ -2799,6 +2811,13 @@ declare module '@tanstack/react-router' {
       path: '/files'
       fullPath: '/$org/variables/files'
       preLoaderRoute: typeof AppOrgVariablesFilesRouteImport
+      parentRoute: typeof AppOrgVariablesRouteRoute
+    }
+    '/_app/$org/variables/stores': {
+      id: '/_app/$org/variables/stores'
+      path: '/stores'
+      fullPath: '/$org/variables/stores'
+      preLoaderRoute: typeof AppOrgVariablesStoresRouteImport
       parentRoute: typeof AppOrgVariablesRouteRoute
     }
     '/_app/$org/$project/alerts/': {
@@ -4242,6 +4261,7 @@ interface AppOrgVariablesRouteRouteChildren {
   AppOrgVariablesSplatRoute: typeof AppOrgVariablesSplatRoute
   AppOrgVariablesEnvironmentsRoute: typeof AppOrgVariablesEnvironmentsRoute
   AppOrgVariablesFilesRoute: typeof AppOrgVariablesFilesRoute
+  AppOrgVariablesStoresRoute: typeof AppOrgVariablesStoresRoute
   AppOrgVariablesIndexRoute: typeof AppOrgVariablesIndexRoute
 }
 
@@ -4249,6 +4269,7 @@ const AppOrgVariablesRouteRouteChildren: AppOrgVariablesRouteRouteChildren = {
   AppOrgVariablesSplatRoute: AppOrgVariablesSplatRoute,
   AppOrgVariablesEnvironmentsRoute: AppOrgVariablesEnvironmentsRoute,
   AppOrgVariablesFilesRoute: AppOrgVariablesFilesRoute,
+  AppOrgVariablesStoresRoute: AppOrgVariablesStoresRoute,
   AppOrgVariablesIndexRoute: AppOrgVariablesIndexRoute,
 }
 

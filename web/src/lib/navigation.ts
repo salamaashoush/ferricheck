@@ -72,6 +72,7 @@ export const VARIABLE_TABS: readonly Tab[] = [
   { key: "variables", label: "Variables", path: "" },
   { key: "environments", label: "Environments", path: "environments" },
   { key: "files", label: "Files", path: "files" },
+  { key: "stores", label: "Stores", path: "stores", level: "organization", gate: { member: true } },
 ];
 
 export const SIDEBAR: readonly Entry[] = [

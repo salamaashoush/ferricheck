@@ -4119,6 +4119,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/secret-stores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's secret stores. */
+        get: operations["variables_list_stores"];
+        put?: never;
+        /**
+         * Adds a store. A Vault with a JWT role, or an AWS role, trusts
+         *     ferricheck's tokens; the answer says what to configure there.
+         */
+        post: operations["variables_create_store"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/secret-stores/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["variables_get_store"];
+        put?: never;
+        post?: never;
+        /** Deletes a store. Refused while a secret variable reads from it. */
+        delete: operations["variables_delete_store"];
+        options?: never;
+        head?: never;
+        /**
+         * Changes where a store is or how ferricheck signs in; values it gave are
+         *     fetched afresh.
+         */
+        patch: operations["variables_update_store"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/secret-stores/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Signs in to the store and, with a reference, reads it, without keeping
+         *     or showing the value.
+         */
+        post: operations["variables_test_store"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/sessions": {
         parameters: {
             query?: never;
@@ -8289,6 +8351,10 @@ export interface components {
                 /** Format: date-time */
                 updatedAt: string;
                 hiddenBy?: components["schemas"]["Hidden"] | null;
+                /** @description A secret read from an external store: the store's name. */
+                store?: string | null;
+                /** @description Where in that store, such as `web/stripe#api_key`. */
+                reference?: string | null;
                 can: components["schemas"]["VariableAction"][];
             }[];
             /** Format: uuid */
@@ -9429,6 +9495,8 @@ export interface components {
             setAt?: string | null;
             /** @description A plain value; never a secret's. */
             value?: string | null;
+            /** @description The external store a secret was read from. */
+            store?: string | null;
         };
         /** @description The values a run read, kept with it. */
         RunValues: {
@@ -9621,6 +9689,60 @@ export interface components {
          * @enum {string}
          */
         ScriptStyle: "test" | "script";
+        SecretStore: {
+            /** Format: uuid */
+            id: string;
+            /** @description Lowercase, as a variable or a declaration names it. */
+            name: string;
+            config: components["schemas"]["StoreConfig"];
+            /**
+             * Format: int32
+             * @description How long a value it gave is reused, in seconds.
+             */
+            cacheSeconds: number;
+            /** @description A Vault token is kept, sealed, rather than a role trusting ferricheck. */
+            hasToken: boolean;
+            /**
+             * Format: int64
+             * @description Secret variables that read from it.
+             */
+            usedBy: number;
+            /** Format: date-time */
+            lastFetchAt?: string | null;
+            /** @description The store's words when the last fetch failed, until one succeeds. */
+            lastError?: string | null;
+            /** Format: date-time */
+            lastErrorAt?: string | null;
+            /**
+             * @description What the store's trust setup accepts: ferricheck's issuer URL, the
+             *     subject its tokens for this store carry, and their audience.
+             */
+            issuer: string;
+            subject: string;
+            audience: string;
+            /** Format: date-time */
+            createdAt: string;
+            can: components["schemas"]["VariableAction"][];
+        };
+        SecretStoreChange: {
+            config?: components["schemas"]["StoreConfig"] | null;
+            /** @description A new Vault token; an empty one keeps none. */
+            token?: string | null;
+            /** Format: int32 */
+            cacheSeconds?: number | null;
+        };
+        SecretStoreInput: {
+            /** @description Lowercase letters, digits, dashes and underscores. */
+            name: string;
+            config: components["schemas"]["StoreConfig"];
+            /**
+             * @description A Vault token to keep, sealed, for a Vault that does not trust
+             *     ferricheck's tokens.
+             */
+            token?: string | null;
+            /** Format: int32 */
+            cacheSeconds?: number | null;
+        };
         /**
          * @description What a caller may do with a session now, by the rules its routes
          *     enforce: `drive` (take control of the live view, connect a client),
@@ -9951,6 +10073,46 @@ export interface components {
         };
         /** @enum {string} */
         StepStatus: "passed" | "failed" | "interrupted";
+        /** @description Where a store is and how ferricheck signs in to it. Nothing secret. */
+        StoreConfig: {
+            /** @description `https://vault.example.com:8200`. */
+            address: string;
+            /** @description The KV engine's mount, `secret` by default. */
+            mount?: string;
+            /**
+             * @description The JWT auth method's role that trusts ferricheck's tokens; absent
+             *     when a token is kept instead.
+             */
+            role?: string | null;
+            /** @description Where the JWT auth method is mounted, `jwt` by default. */
+            authPath?: string;
+            /** @description A Vault Enterprise namespace. */
+            namespace?: string | null;
+            /** @enum {string} */
+            provider: "vault";
+        } | {
+            region: string;
+            /**
+             * @description The role ferricheck's tokens assume, through an IAM OIDC
+             *     identity provider for ferricheck's public URL.
+             */
+            roleArn: string;
+            /** @description Another Secrets Manager endpoint, such as a VPC endpoint. */
+            endpoint?: string | null;
+            /** @description Another STS endpoint. */
+            stsEndpoint?: string | null;
+            /** @enum {string} */
+            provider: "aws";
+        };
+        StoreTest: {
+            /** @description A reference to read as well as signing in, such as `web/stripe#api_key`. */
+            reference?: string | null;
+        };
+        StoreTestResult: {
+            ok: boolean;
+            /** @description What happened, in the store's words when it refused. */
+            message: string;
+        };
         /** @description One attempt of a test, in a suite run or in a monitor's retry chain. */
         SuiteAttempt: {
             /** Format: uuid */
@@ -11109,6 +11271,10 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
             hiddenBy?: components["schemas"]["Hidden"] | null;
+            /** @description A secret read from an external store: the store's name. */
+            store?: string | null;
+            /** @description Where in that store, such as `web/stripe#api_key`. */
+            reference?: string | null;
             can: components["schemas"]["VariableAction"][];
         };
         /** @enum {string} */
@@ -11116,9 +11282,13 @@ export interface components {
         VariableChange: {
             /**
              * @description The new value. A secret's is never shown, so changing a secret to
-             *     plain takes its value typed again.
+             *     plain takes its value typed again. Absent for a secret read from a
+             *     store.
              */
-            value: string;
+            value?: string;
+            /** @description For a secret: read its value from this store instead. */
+            store?: string | null;
+            reference?: string | null;
             kind?: components["schemas"]["VariableKind"] | null;
         };
         VariableDetail: components["schemas"]["Variable"] & {
@@ -11153,7 +11323,12 @@ export interface components {
             /** @description `UPPER_SNAKE_CASE`. */
             name: string;
             kind: components["schemas"]["VariableKind"];
-            value: string;
+            /** @description The value; absent for a secret read from a store. */
+            value?: string;
+            /** @description For a secret: the external store holding its value, by name. */
+            store?: string | null;
+            /** @description Where in `store` the value is, such as `web/stripe#api_key`. */
+            reference?: string | null;
             /**
              * Format: uuid
              * @description In a project: one of its environments, whose checks read it over the
@@ -18880,6 +19055,153 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    variables_list_stores: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretStore"][];
+                };
+            };
+        };
+    };
+    variables_create_store: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretStoreInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretStore"];
+                };
+            };
+        };
+    };
+    variables_get_store: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretStore"];
+                };
+            };
+        };
+    };
+    variables_delete_store: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Variables read from it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    variables_update_store: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretStoreChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretStore"];
+                };
+            };
+        };
+    };
+    variables_test_store: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoreTest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreTestResult"];
+                };
             };
         };
     };

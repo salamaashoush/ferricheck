@@ -36,6 +36,7 @@ import {
   useProjectNames,
 } from "#/components/app/scope";
 import { Timestamp } from "#/components/app/time";
+import { secretStoresQuery } from "#/components/app/secret-stores";
 import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { useAction } from "#/hooks/use-action";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
@@ -210,6 +211,10 @@ function AddVariableDialog({
   const [value, setValue] = useState("");
   const [kind, setKind] = useState<Kind>(presetKind ?? "plain");
   const [multiline, setMultiline] = useState(false);
+  const stores = useQuery({ ...secretStoresQuery(org), enabled: open && kind === "secret" }).data ?? [];
+  const [store, setStore] = useState("");
+  const [reference, setReference] = useState("");
+  const fromStore = kind === "secret" && store !== "";
   const preset = environments.find((e) => e.name === environment)?.id ?? EVERY;
   const [scope, setScope] = useState<string>();
   const chosen = scope ?? preset;
@@ -219,10 +224,12 @@ function AddVariableDialog({
     setKind(presetKind ?? "plain");
     setMultiline(false);
     setScope(undefined);
+    setStore("");
+    setReference("");
   };
   const create = useAction(
     () => {
-      const body = { name, value, kind };
+      const body = fromStore ? { name, kind, store, reference } : { name, value, kind };
       if (owner === ORGANIZATION)
         return unwrap(api.POST("/api/v1/orgs/{org}/variables", { params: { path: { org } }, body }));
       return unwrap(
@@ -245,7 +252,7 @@ function AddVariableDialog({
       description={`Checks read it ${project ? "" : "anywhere it applies "}by name, as {{NAME}} or process.env.NAME.`}
       submitLabel={kind === "secret" ? "Add secret" : "Add variable"}
       errorTitle={kind === "secret" ? "Secret not added" : "Variable not added"}
-      submitDisabled={!name.trim() || !value}
+      submitDisabled={!name.trim() || (fromStore ? !reference.trim() : !value)}
       onSubmit={() => create.mutateAsync(undefined)}
     >
       <Field>
@@ -266,11 +273,51 @@ function AddVariableDialog({
         </DialogField>
       </Field>
       <KindField id="value-kind" value={kind} onChange={setKind} />
-      <Field>
-        <FieldLabel htmlFor="value-value">Value</FieldLabel>
-        <ValueInput id="value-value" kind={kind} value={value} onChange={setValue} multiline={multiline} />
-      </Field>
-      {kind === "secret" && <Multiline id="value-multiline" checked={multiline} onChange={setMultiline} />}
+      {kind === "secret" && stores.length > 0 && (
+        <Field>
+          <FieldLabel htmlFor="value-store">Kept in</FieldLabel>
+          <Select value={store || "here"} onValueChange={(next) => setStore(next === "here" ? "" : next)}>
+            <SelectTrigger id="value-store" className="sm:w-64">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="here">ferricheck, encrypted</SelectItem>
+              {stores.map((s) => (
+                <SelectItem key={s.id} value={s.name}>
+                  <span className="font-mono">{s.name}</span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <FieldDescription>A store's value is read when a run needs it and never kept here.</FieldDescription>
+        </Field>
+      )}
+      {fromStore ? (
+        <Field>
+          <FieldLabel htmlFor="value-reference">Reference</FieldLabel>
+          <DialogField name="reference" description="Where in the store, a field after #: web/stripe#api_key.">
+            {(error) => (
+              <Input
+                id="value-reference"
+                value={reference}
+                onChange={(e) => setReference(e.target.value)}
+                className="font-mono"
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={Boolean(error) || undefined}
+              />
+            )}
+          </DialogField>
+        </Field>
+      ) : (
+        <>
+          <Field>
+            <FieldLabel htmlFor="value-value">Value</FieldLabel>
+            <ValueInput id="value-value" kind={kind} value={value} onChange={setValue} multiline={multiline} />
+          </Field>
+          {kind === "secret" && <Multiline id="value-multiline" checked={multiline} onChange={setMultiline} />}
+        </>
+      )}
       {!project && (ownOrg || owners.length > 0) && (
         <Field>
           <FieldLabel htmlFor="value-owner">Read by</FieldLabel>
@@ -396,6 +443,15 @@ function hiddenLabel(row: Variable, projectName: string | undefined) {
 }
 
 function ValueCell({ row }: { row: Variable }) {
+  if (row.store)
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
+        <Lock className="size-3.5 shrink-0" aria-hidden />
+        <span className="truncate">
+          From {row.store}, <span className="font-mono type-meta">{row.reference}</span>
+        </span>
+      </span>
+    );
   if (row.kind === "secret")
     return (
       <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
@@ -605,7 +661,12 @@ function VariableSheet({
       {row && (
         <SheetFields>
           <SheetField label="Value">
-            {row.kind === "secret" ? (
+            {row.store ? (
+              <span>
+                Read from {row.store} when a run needs it:{" "}
+                <span className="font-mono type-meta break-all">{row.reference}</span>, version {row.version}.
+              </span>
+            ) : row.kind === "secret" ? (
               <span className="inline-flex items-center gap-1.5">
                 <Lock className="size-3.5" aria-hidden /> Secret, version {row.version}. Never shown.
               </span>
@@ -685,9 +746,7 @@ function VariableSheet({
                     <span className="w-8 shrink-0 tabular-nums text-muted-foreground">v{version.version}</span>
                     <span className="min-w-0 flex-1 truncate">
                       {version.kind === "plain" && <span className="font-mono type-meta">{version.value} </span>}
-                      <span className="text-muted-foreground">
-                        by {version.setBy ?? "a deleted account"}
-                      </span>
+                      <span className="text-muted-foreground">by {version.setBy ?? "a deleted account"}</span>
                     </span>
                     <Timestamp iso={version.setAt} className="shrink-0 text-muted-foreground" />
                     {editable && version.restorable && (

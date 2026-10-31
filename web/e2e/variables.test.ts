@@ -297,3 +297,38 @@ test("an admin rotates the organization's encryption key and its secrets move to
     .toBeNull();
   await expect(page.getByRole("button", { name: "Rotate key" })).toBeEnabled();
 });
+
+test("a secret can name a value in the organization's own store, which is kept while one does", async ({ page }) => {
+  const org = await signUp(page, "Stores");
+  await open(page, `/${org}/variables/stores`);
+  await page.getByRole("button", { name: "Add store" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a secret store" });
+  await dialog.getByLabel("Name", { exact: true }).fill("vault-prod");
+  await dialog.getByLabel("Address").fill("https://vault.example.com:8200");
+  await dialog.getByRole("button", { name: "Add store" }).click();
+  // Its sheet opens on what Vault's trust setup must accept.
+  const sheet = page.getByRole("dialog", { name: "vault-prod" });
+  await expect(sheet.getByText(/^org:.*:store:/)).toBeVisible();
+  await expect(sheet.getByText("vault", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await open(page, `/${org}/variables`);
+  await page.getByRole("button", { name: "Add variable" }).click();
+  const add = page.getByRole("dialog");
+  await add.getByRole("radio", { name: "Secret" }).click();
+  await add.getByLabel("Name", { exact: true }).fill("STRIPE_KEY");
+  await add.getByRole("combobox", { name: "Kept in" }).click();
+  await page.getByRole("option", { name: "vault-prod" }).click();
+  await add.getByLabel("Reference").fill("web/stripe#api_key");
+  await add.getByRole("button", { name: "Add secret" }).click();
+  await expect(
+    page
+      .getByRole("table", { name: "Variables" })
+      .getByRole("row", { name: /STRIPE_KEY/ })
+      .getByText(/From vault-prod/),
+  ).toBeVisible();
+
+  await open(page, `/${org}/variables/stores`);
+  await page.getByRole("button", { name: "Delete vault-prod" }).click();
+  await expect(page.getByRole("alertdialog").getByText("1 secret read from it")).toBeVisible();
+});
