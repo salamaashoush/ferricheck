@@ -119,8 +119,14 @@ const WORKFLOWS: &str = "\
 3. `diagnose_run` asks the model whether users are affected, the check drifted, or it was the network or
    flake.
 4. `acknowledge_incident` tells people someone is on it; `comment_on_incident` keeps the team's notes on
-   its timeline; `resolve_incident` closes it by hand, with `not_an_incident` for a false alarm.
-5. A problem no check caught yet: `open_incident`. Incidents are numbered (INC-42); `ferricheck incidents get 42`
+   its timeline. When several incidents are one outage, `update_incident` with `parent_id` attaches each to
+   the one the team works, which stops their paging.
+5. Tell customers: `publish_incident` writes a status report on a page from `list_status_pages`, naming
+   what each component (from `get_status_page`) suffers; `post_status_update` moves it on. Comments never
+   reach customers.
+6. `resolve_incident` closes it by hand, with `not_an_incident` for a false alarm. Afterwards
+   `write_postmortem` records what was learned and `add_follow_up` what will change.
+7. A problem no check caught yet: `open_incident`. Incidents are numbered (INC-42); `ferricheck incidents get 42`
    reads one from a shell.
 
 ### Smoke-test a release from CI

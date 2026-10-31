@@ -218,6 +218,21 @@ seconds.
 | Routes and windows as code, idempotent and exported | `ferricheck deploy`, `ferricheck export` | `.../deploy`, `.../export` | `inheritance.rs` `deploying_routes_and_windows_is_idempotent_and_prunes`, `crates/ferricheck/src/deploy.rs` `routes_and_windows_read_back_as_they_were` |
 | The incidents inbox across projects | All incidents, Project facet; `ferricheck incidents list`; the MCP tool `list_org_incidents` | `GET /orgs/{org}/incidents?project=` | `inheritance.rs` `the_inbox_lists_the_projects_each_person_reaches`, `web/e2e/inheritance.test.ts` |
 
+## Incidents and what customers read
+
+| Capability | Where it is set | API | Test |
+|---|---|---|---|
+| Incidents numbered and found by number, severity and words | Incidents, filters; `ferricheck incidents list\|get 42`; the MCP tools `list_incidents`, `list_org_incidents` | `GET .../incidents?status=&severity=&q=&parent=` | `incidents.rs` `incidents_are_numbered_and_filtered_on_the_server`, `web/e2e/incidents.test.ts` |
+| A false alarm resolved as not an incident | Resolve, Not an incident; `ferricheck incidents resolve 42 --not-an-incident`; `resolve_incident` | `POST .../incidents/{id}/resolve` (`resolution`) | `incidents.rs` `an_incident_says_what_the_caller_may_do_with_it`, `crates/ferricheck/tests/incidents.rs` |
+| An incident attached to the outage it is part of, its paging stopped | Incident menu, Attach to incident; `ferricheck incidents attach 42 --to 43`; `update_incident` `parent_id` | `PATCH .../incidents/{id}` (`parentId`) | `incidents.rs` `an_incident_attaches_to_one_open_parent_across_projects`, `attaching_needs_respond_rights_in_the_parents_project`, `engine.rs` `attaching_an_incident_stops_its_escalation`, `web/e2e/incidents.test.ts` |
+| A status report published from an incident, updated and resolved with it | Incident, Publish to a status page; `ferricheck incidents publish\|status-update`; `publish_incident`, `post_status_update` | `/orgs/{org}/status-pages/{id}/reports` | `incidents.rs` `a_report_tells_an_incident_from_first_update_to_resolved`, `web/e2e/incidents.test.ts` |
+| Components drafting or publishing a report when their checks fail | Status page, Components, automation | `.../status-pages/{id}/components` (`automation`) | `incidents.rs` `a_person_writing_takes_a_report_out_of_automation`, `web/e2e/incidents.test.ts` |
+| Readers subscribing by email, webhook or feed | Public page, Subscribe; Status page, Subscribers; `ferricheck status-pages subscribers` | `/public/status/{page}/subscriptions`, `/public/subscriptions/{token}` | `subscribers.rs`, `web/e2e/incidents.test.ts` |
+| A postmortem with key events and follow-ups, published under the report | Incident, Postmortem; Incidents, Follow-ups; `ferricheck incidents postmortem\|follow-ups`; `get_postmortem`, `write_postmortem`, `list_follow_ups`, `add_follow_up` | `.../incidents/{id}/postmortem`, `.../follow-ups` | `incidents.rs` `a_postmortem_is_written_followed_up_and_published`, `web/e2e/incidents.test.ts` |
+| A status page at a verified custom domain | Status page, Settings, Custom domain; `ferricheck status-pages domain` | `POST .../status-pages/{id}/domain/verify`, `GET /public/domains/check` | `incidents.rs` `a_custom_domain_answers_once_its_dns_points_here`, `web/e2e/incidents.test.ts` |
+| A page's logo, accent and time zone | Status page, Settings, Appearance; `ferricheck status-pages appearance` | `PUT .../status-pages/{id}/logo`, `PATCH .../status-pages/{id}` | `incidents.rs` `a_page_carries_its_logo_accent_and_time_zone`, `web/e2e/incidents.test.ts` |
+| Maintenance windows announced on a page, moved along at their times | Status page, Reports, Announce maintenance; a window's menu; `ferricheck status-pages announce` | `/orgs/{org}/status-pages/{id}/announcements` | `incidents.rs` `announced_maintenance_is_scheduled_started_and_completed_with_its_window`, `a_repeating_window_is_told_one_occurrence_at_a_time_and_cancelled_with_it`, `web/e2e/incidents.test.ts` |
+
 ## Every surface takes the same shape
 
 `conformance.rs` `deploys_and_agents_set_the_same_options` deploys a check

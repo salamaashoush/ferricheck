@@ -1362,6 +1362,63 @@ from a catalogue (`incident.*`, `check.created`/`updated`/`deleted`,
 queued in the outbox inside the transaction that caused it, with a body of
 `{ type, timestamp, data }`.
 
+## Incidents and status pages
+
+`docs/design/incidents.md` is the product design; this is how it is kept.
+
+An incident is numbered per organization by a trigger on insert
+(`organizations.incident_count`), so INC-42 is unique without a sequence
+per tenant. `incidents.parent_id` attaches one to another; the API keeps it
+one level deep and calls `alerts::stop` on the child in the same
+transaction, so its escalation and reminders end with the attach. Every
+change lands in `incident_events`, whose `kind` the web app maps to a line
+of the timeline (one entry per kind), and publishes `incident.updated` for
+each incident whose timeline changed, the parent's included.
+
+Status pages are the organization's (`api/status/`). `status_components`
+follow any number of checks (`status_component_checks`); deleting or moving
+a check a component shows answers 409 naming the pages and components.
+`status_reports` hold the public story: `status_report_updates` are never
+rewritten (an edit keeps the original time and marks it edited),
+`status_report_components` hold what each component suffers now, and
+`status_component_phases` record each impact's start and end, which is what
+public uptime is computed from (`public.rs`: a major outage counts fully, a
+partial outage 30%, overlaps once, days in the page's time zone from
+`generate_series` in Postgres). `status_report_incidents` links reports and
+incidents many to many. Component automation (`automation.rs`) runs inside
+the engine's incident transactions: an incident opening drafts or publishes
+a report on each page with components following its check, and the last of
+its incidents resolving resolves an automatic report.
+
+Every write to a page, component, report, subscriber or announcement calls
+`status::changed` inside its transaction, publishing `status_page.updated`.
+The public API caches each page's payload for 30 seconds per replica and
+sends `Cache-Control: public, max-age=30` for any CDN; each replica's
+`run_cache_invalidation` drops its copies on hearing a page, incident or
+project change. A preview (`?preview=1`, members only) is never cached.
+Public routes take a slug or `~` and a verified custom domain; the web app's
+router rewrites a custom host's paths to `/status/~<host>`, telling its own
+host from `FERRICHECK_PUBLIC_URL`. `dns::records` (shared with SSO's domain
+proof) verifies a domain's CNAME or addresses.
+
+Subscribers have their own outbox, `status_deliveries`, one row per
+recipient and message, claimed by `run_deliveries` with `FOR UPDATE SKIP
+LOCKED`, sent by email (`mail::send_subscribed`, with RFC 8058
+List-Unsubscribe) or as Standard Webhooks signed JSON, retried ten times
+with doubling waits, after which a webhook subscriber is disabled. Webhook
+URLs go through `state.egress`.
+
+Maintenance windows are announced on pages through
+`maintenance_announcements` (with the components each takes down);
+`run_announcements` claims each with `FOR UPDATE SKIP LOCKED` every 30
+seconds and keeps one maintenance report per occurrence in line with the
+window, using `maintenance_occurrence(w, now())`, which steps recurring
+windows in their own time zone the way `maintenance_active` does.
+
+Postmortems (`incident_postmortems`) are one per incident;
+`incident_follow_ups` are listed across projects for whoever reaches them,
+and their access follows the incident's project (`incidents.respond`).
+
 ## Audit
 
 Every change, sign-in and failed sign-in writes an `audit_log` row in its

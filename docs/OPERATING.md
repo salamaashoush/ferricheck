@@ -19,7 +19,10 @@
   socket from `/sockets/sessions/{org}/{project}/{id}`, so put only the web
   app on the public hostname. The server reads `FERRICHECK_API_URL` when it starts, not when
   the image is built, so one image serves any control plane; it refuses to
-  start without it rather than guess one.
+  start without it rather than guess one. Give it `FERRICHECK_PUBLIC_URL` as
+  well, the same origin the control plane has, so it can tell its own
+  address from a status page's custom domain; without it, custom domains are
+  not served.
 - The image runs browser checks on `linux/amd64`. On `linux/arm64`,
   ferridriver installs the x86-64 Chrome for Testing build, which cannot run
   there, so arm64 runners handle HTTP, TCP and heartbeat work only until
@@ -43,7 +46,7 @@
 | `FERRICHECK_SIGNUP` | `open` or `invite` |
 | `FERRICHECK_AUTH_ATTEMPTS` | Sign-in, signup and reset attempts per address in fifteen minutes, counted across every replica (default 20) |
 | `FERRICHECK_TRUST_PROXY` | Read the client address from `X-Forwarded-For` |
-| `FERRICHECK_DNS_RESOLVER` | The nameserver (`address` or `address:port`) asked for the TXT records that prove an organization's email domain; the system resolver when unset |
+| `FERRICHECK_DNS_RESOLVER` | The nameserver (`address` or `address:port`) asked for the TXT records that prove an organization's email domain and the CNAME records that verify a status page's custom domain; the system resolver when unset |
 | `FERRICHECK_RETENTION_DAYS` | Raw runs kept at most, whatever an organization's plan or setting allows; hourly rollups are kept 400 days |
 | `FERRICHECK_RUNNER_PRUNE_DAYS` | Days a runner that registered with a location key may stay offline before it is removed (default 7); runners added with their own token are kept |
 | `FERRICHECK_MIN_RUNNER_VERSION` | The oldest runner version (`0.9.0`) allowed to register and claim work; older runners are answered `426` and stop. Unset by default: older runners only read Outdated. See Upgrading runners |
@@ -723,6 +726,52 @@ endpoint answering `410 Gone` is switched off, with the reason shown.
 - Jira issue: an account email and API token, a project key and issue type.
   One issue per incident, commented on when it is acknowledged and resolved;
   with a resolve transition ID it is also moved, for example to Done.
+
+## Status pages
+
+Each status page is served at `/status/{slug}` on the public URL, and once
+verified, at its custom domain's root. Verification looks up the domain
+and accepts a CNAME naming the public URL's host, or, for an apex domain
+behind a DNS host that flattens CNAMEs, addresses that are all the public
+host's. Point the domain at the proxy in front of the web app; ferricheck
+issues no certificates. With Caddy, on-demand TLS issues one per verified
+domain on its first request, asking ferricheck first:
+
+```
+{
+  on_demand_tls {
+    ask http://web:3000/api/v1/public/domains/check
+  }
+}
+
+https:// {
+  tls {
+    on_demand
+  }
+  reverse_proxy web:3000
+}
+```
+
+`domains/check?domain=` answers 200 only for a verified domain of a
+published page, so nobody can make the proxy request certificates for
+names of their choosing. The proxy must pass the `Host` header through
+(Caddy does), since the web app routes by it.
+
+Subscriber email goes through `FERRICHECK_SMTP_URL` from
+`FERRICHECK_MAIL_FROM`, so publish SPF and DKIM for that sender's domain:
+a page's subscribers are many strangers' inboxes, and mail failing either
+lands in spam. Every message carries `List-Unsubscribe` and
+`List-Unsubscribe-Post` (RFC 8058), which large mailbox providers require
+of bulk senders. Deliveries are queued one per subscriber in
+`status_deliveries` and sent by every replica's delivery loop; a failed
+send is retried ten times over about eight and a half hours, and a webhook
+subscriber still failing then is disabled and shows so in the page's
+Subscribers tab.
+
+Announced maintenance is moved along every 30 seconds, so a report starts
+and completes within half a minute of its window. Public pages are cached
+30 seconds per replica and marked cacheable as long by any CDN in front;
+a change drops each replica's copy at once.
 
 ## Data controls
 

@@ -98,7 +98,15 @@ colour (`text-ok-foreground`) and a tint (`bg-ok-subtle`):
 Incident lifecycle maps to the same five: open is `bad`, acknowledged is
 `warn`, resolved is `ok`. That is deliberate: an acknowledged incident is
 still a problem, just an owned one. Severity does too: critical and major
-are `bad`, minor is `warn`.
+are `bad`, minor is `warn`. A false alarm reads "Not an incident"
+(`neutral`), and an attached incident shows "Attached to INC-43" beside
+its status rather than a status of its own.
+
+Status reports: investigating and identified are `bad`, monitoring is
+`warn`, resolved is `ok`; scheduled and in-progress maintenance are
+`info`, completed is `ok`; a draft is `warn` and says "Draft, not
+published". Component impact: degraded and partial outage are `warn`,
+major outage is `bad`, maintenance is `info`, operational is `ok`.
 
 Screenshots and their review map the same way. A changed screenshot and
 an unreviewed one are `warn`: a person has to decide, but nothing is known
@@ -916,7 +924,7 @@ maintenance window, the identity provider, a CI trust policy.
   settings page) and confirms in a toast.
 - Editors made of independent parts (the status page editor) are
   SettingsCards, each saving on its own, instead of one ActionBar, grouped
-  into the tabs of a detail page (Components, Notices, Settings) rather
+  into the tabs of a detail page (Reports, Components, Subscribers, Settings) rather
   than stacked. Such a page is a detail page at the default width; its
   form fields keep the 42rem form measure inside their cards, and deleting
   the object is in the header's overflow menu, not a danger card.
@@ -1001,11 +1009,17 @@ none does, so their inputs and help text line up.
 
 ### Public status page
 
-: no app chrome; 720px column; brand title and
-description; overall status banner; components grouped, each with UptimeBars
-(90 days) and uptime percentage; active notices with a `warn` rule; past
-notices as a list; footer "Monitored by ferricheck" and last updated time.
-Its title uses `type-stat`.
+: no app chrome; 720px column; the page's logo
+over its title and description, and Subscribe; a status banner naming what
+is wrong ("Card payments is down"); open reports and maintenance as cards
+with a left rule in their tone (maintenance says when it runs and what it
+takes down); components grouped, each with UptimeBars (90 days, from report
+impacts) and uptime percentage; past incidents of 14 days; footer with
+Incident history, "Monitored by ferricheck" and the last updated time.
+Times are the page's time zone, named ("2:00 AM CET"). The page's accent
+replaces `primary` there, and only there; the API refuses one white text
+does not read on at 4.5:1. The same routes answer at a verified custom
+domain's root. Its title uses `type-stat`.
 
 **Auth** (sign in, sign up, password reset, email confirmation, invitation,
 and onboarding and an agent's consent screen without the showcase): the split screen, with the form column
