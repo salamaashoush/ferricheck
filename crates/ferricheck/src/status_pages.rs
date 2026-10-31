@@ -1,0 +1,344 @@
+//! `ferricheck status-pages`: the organization's status pages, their
+//! components and the reports they show. Telling customers about an
+//! incident starts from `ferricheck incidents publish`.
+
+use anyhow::Context;
+use reqwest::Method;
+use serde_json::{Value, json};
+
+use crate::output::{Failure, Output, table};
+use crate::remote::Remote;
+
+#[derive(Debug, clap::Args)]
+pub struct StatusPagesArgs {
+  #[command(subcommand)]
+  command: StatusPagesCommand,
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum StatusPagesCommand {
+  /// List the status pages, published or draft, with their components.
+  #[command(after_help = "Examples:
+  ferricheck status-pages list")]
+  List(Plain),
+  /// Show a page by its address: its components, what each shows now, and
+  /// the reports open on it.
+  #[command(after_help = "Examples:
+  ferricheck status-pages get acme-status")]
+  Get(OnePage),
+  /// A page's status reports.
+  Reports(ReportsArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct Plain {
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+struct OnePage {
+  /// The page's address (`acme-status` for /status/acme-status) or id.
+  page: String,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+struct ReportsArgs {
+  #[command(subcommand)]
+  command: ReportsCommand,
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum ReportsCommand {
+  /// List a page's reports, newest first; `--open` for those not yet
+  /// resolved.
+  #[command(after_help = "Examples:
+  ferricheck status-pages reports list acme-status --open")]
+  List(ListReports),
+  /// Post an update to a report: its state, what readers should know, and
+  /// what each component suffers now.
+  #[command(after_help = "Examples:
+  ferricheck status-pages reports update acme-status 0193… --state monitoring \\
+    --message 'A fix is out; we are watching.'")]
+  Update(UpdateReport),
+  /// Publish a draft automation wrote.
+  #[command(after_help = "Examples:
+  ferricheck status-pages reports publish acme-status 0193…")]
+  Publish(OneReport),
+}
+
+#[derive(Debug, clap::Args)]
+struct ListReports {
+  /// The page's address or id.
+  page: String,
+  #[arg(long)]
+  open: bool,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+struct OneReport {
+  /// The page's address or id.
+  page: String,
+  /// The report's id.
+  report: String,
+  /// Do not tell the page's subscribers.
+  #[arg(long)]
+  quiet: bool,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+pub(crate) struct UpdateReport {
+  /// The page's address or id.
+  page: String,
+  /// The report's id.
+  report: String,
+  #[command(flatten)]
+  pub(crate) update: UpdateFields,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+/// What an update says, from either command that posts one.
+#[derive(Debug, clap::Args)]
+pub(crate) struct UpdateFields {
+  /// `investigating`, `identified`, `monitoring` or `resolved`.
+  #[arg(long)]
+  pub(crate) state: String,
+  /// What readers should know, in your words.
+  #[arg(long)]
+  pub(crate) message: String,
+  /// A component and what it suffers (`degraded`, `partial_outage`,
+  /// `major_outage`), as `NAME=IMPACT`; repeat for more. Left out, the
+  /// components stay as they were.
+  #[arg(long = "component", value_name = "NAME=IMPACT")]
+  pub(crate) components: Vec<String>,
+  /// Do not tell the page's subscribers.
+  #[arg(long)]
+  pub(crate) quiet: bool,
+}
+
+pub async fn run(args: StatusPagesArgs, out: Output) -> anyhow::Result<Value> {
+  match args.command {
+    StatusPagesCommand::List(args) => list(&args.remote, out).await,
+    StatusPagesCommand::Get(args) => get(args, out).await,
+    StatusPagesCommand::Reports(reports) => match reports.command {
+      ReportsCommand::List(args) => list_reports(args, out).await,
+      ReportsCommand::Update(args) => {
+        let page = find(&args.remote, &args.page).await?;
+        let report = post_update(&args.remote, &page, &args.report, &args.update).await?;
+        out.line(format!(
+          "Posted to {}: {}.",
+          text(&page["title"]),
+          text(&report["title"])
+        ));
+        Ok(report)
+      },
+      ReportsCommand::Publish(args) => {
+        let page = find(&args.remote, &args.page).await?;
+        let report = args
+          .remote
+          .send(
+            Method::POST,
+            &format!("status-pages/{}/reports/{}/publish", text(&page["id"]), args.report),
+            Some(&json!({ "notify": !args.quiet })),
+          )
+          .await?;
+        out.line(format!(
+          "Published {} on {}.",
+          text(&report["title"]),
+          text(&page["title"])
+        ));
+        Ok(report)
+      },
+    },
+  }
+}
+
+pub(crate) fn text(value: &Value) -> String {
+  value.as_str().unwrap_or("-").to_owned()
+}
+
+/// The organization's page with this address or id.
+pub(crate) async fn find(remote: &Remote, wanted: &str) -> anyhow::Result<Value> {
+  let pages = remote.send(Method::GET, "status-pages", None).await?;
+  let wanted = wanted.trim().trim_start_matches("/status/");
+  pages
+    .as_array()
+    .into_iter()
+    .flatten()
+    .find(|page| page["id"] == wanted || page["slug"] == wanted)
+    .cloned()
+    .ok_or_else(|| Failure::new("not_found", format!("no status page {wanted}")).into())
+}
+
+/// `[{componentId, impact}]` from `NAME=IMPACT` pairs, against the page's
+/// components.
+pub(crate) async fn impacts(remote: &Remote, page: &Value, pairs: &[String]) -> anyhow::Result<Vec<Value>> {
+  if pairs.is_empty() {
+    return Ok(Vec::new());
+  }
+  let components = remote
+    .send(
+      Method::GET,
+      &format!("status-pages/{}/components", text(&page["id"])),
+      None,
+    )
+    .await?;
+  pairs
+    .iter()
+    .map(|pair| {
+      let (name, impact) = pair
+        .rsplit_once('=')
+        .ok_or_else(|| Failure::new("invalid", format!("--component takes NAME=IMPACT, not {pair}")))?;
+      let component = components
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|c| c["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name.trim())))
+        .ok_or_else(|| Failure::new("not_found", format!("{} has no component {name}", text(&page["title"]))))?;
+      Ok(json!({ "componentId": component["id"], "impact": impact.trim() }))
+    })
+    .collect()
+}
+
+pub(crate) async fn post_update(
+  remote: &Remote,
+  page: &Value,
+  report: &str,
+  update: &UpdateFields,
+) -> anyhow::Result<Value> {
+  let components = impacts(remote, page, &update.components).await?;
+  let mut body = json!({ "state": update.state, "message": update.message, "notify": !update.quiet });
+  if !components.is_empty() {
+    body["components"] = Value::Array(components);
+  }
+  remote
+    .send(
+      Method::POST,
+      &format!("status-pages/{}/reports/{report}/updates", text(&page["id"])),
+      Some(&body),
+    )
+    .await
+}
+
+async fn list(remote: &Remote, out: Output) -> anyhow::Result<Value> {
+  let pages = remote.send(Method::GET, "status-pages", None).await?;
+  let rows: Vec<Vec<String>> = pages
+    .as_array()
+    .into_iter()
+    .flatten()
+    .map(|page| {
+      vec![
+        text(&page["slug"]),
+        text(&page["title"]),
+        if page["published"] == true {
+          "published"
+        } else {
+          "draft"
+        }
+        .to_owned(),
+        page["components"].as_i64().unwrap_or(0).to_string(),
+        page["customDomain"].as_str().unwrap_or("-").to_owned(),
+      ]
+    })
+    .collect();
+  if rows.is_empty() {
+    out.line("No status pages.");
+  } else {
+    out.line(table(&["ADDRESS", "TITLE", "STATE", "COMPONENTS", "DOMAIN"], &rows));
+  }
+  Ok(pages)
+}
+
+async fn get(args: OnePage, out: Output) -> anyhow::Result<Value> {
+  let page = find(&args.remote, &args.page).await?;
+  let id = text(&page["id"]);
+  let components = args
+    .remote
+    .send(Method::GET, &format!("status-pages/{id}/components"), None)
+    .await?;
+  let reports = args
+    .remote
+    .send(Method::GET, &format!("status-pages/{id}/reports?open=true"), None)
+    .await?;
+  out.line(format!(
+    "{} (/status/{}, {})",
+    text(&page["title"]),
+    text(&page["slug"]),
+    if page["published"] == true {
+      "published"
+    } else {
+      "draft"
+    }
+  ));
+  let rows: Vec<Vec<String>> = components
+    .as_array()
+    .into_iter()
+    .flatten()
+    .map(|c| {
+      vec![
+        text(&c["name"]),
+        c["groupName"]
+          .as_str()
+          .filter(|g| !g.is_empty())
+          .unwrap_or("-")
+          .to_owned(),
+        text(&c["status"]).replace('_', " "),
+        text(&c["automation"]["mode"]),
+      ]
+    })
+    .collect();
+  out.line("");
+  out.line(table(&["COMPONENT", "GROUP", "SHOWS", "WHEN A CHECK FAILS"], &rows));
+  report_table(&reports["items"], out);
+  Ok(json!({ "page": page, "components": components, "reports": reports["items"] }))
+}
+
+fn report_table(items: &Value, out: Output) {
+  let rows: Vec<Vec<String>> = items
+    .as_array()
+    .into_iter()
+    .flatten()
+    .map(|r| {
+      vec![
+        text(&r["id"]),
+        text(&r["title"]),
+        format!(
+          "{}{}",
+          text(&r["state"]).replace('_', " "),
+          if r["draft"] == true { " (draft)" } else { "" }
+        ),
+        text(&r["updatedAt"]),
+      ]
+    })
+    .collect();
+  out.line("");
+  if rows.is_empty() {
+    out.line("No reports.");
+  } else {
+    out.line(table(&["REPORT", "TITLE", "STATE", "UPDATED"], &rows));
+  }
+}
+
+async fn list_reports(args: ListReports, out: Output) -> anyhow::Result<Value> {
+  let page = find(&args.remote, &args.page).await?;
+  let path = format!(
+    "status-pages/{}/reports{}",
+    text(&page["id"]),
+    if args.open { "?open=true" } else { "" }
+  );
+  let reports = args.remote.send(Method::GET, &path, None).await?;
+  report_table(
+    reports
+      .get("items")
+      .context("the control plane answered without reports")?,
+    out,
+  );
+  Ok(reports)
+}

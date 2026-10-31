@@ -189,6 +189,64 @@ async fn incidents_are_worked_by_number_from_the_cli(_: PgPoolOptions, connect: 
     .json(&["incidents", "update", "#1", "--title", "Card acquirer outage"])
     .await;
   assert_eq!(renamed["title"], "Card acquirer outage");
+  let page = http
+    .post(format!("{base}/api/v1/orgs/{}/status-pages", cli.org))
+    .header("authorization", format!("Bearer {}", cli.key))
+    .json(&json!({ "title": "Acme status", "slug": "acme-status" }))
+    .send()
+    .await
+    .unwrap();
+  assert!(page.status().is_success(), "{}", page.text().await.unwrap());
+  let page: Value = page.json().await.unwrap();
+  let component = http
+    .post(format!(
+      "{base}/api/v1/orgs/{}/status-pages/{}/components",
+      cli.org,
+      page["id"].as_str().unwrap()
+    ))
+    .header("authorization", format!("Bearer {}", cli.key))
+    .json(&json!({ "name": "Card payments" }))
+    .send()
+    .await
+    .unwrap();
+  assert!(component.status().is_success(), "{}", component.text().await.unwrap());
+  let published = cli
+    .json(&[
+      "incidents",
+      "publish",
+      "1",
+      "--page",
+      "acme-status",
+      "--title",
+      "Card payments failing",
+      "--state",
+      "investigating",
+      "--message",
+      "We are looking into failed card payments.",
+      "--component",
+      "Card payments=major_outage",
+    ])
+    .await;
+  assert_eq!(published["components"][0]["impact"], "major_outage", "{published}");
+  let updated = cli
+    .json(&[
+      "incidents",
+      "status-update",
+      "INC-1",
+      "--state",
+      "identified",
+      "--message",
+      "Our acquirer has an outage.",
+    ])
+    .await;
+  assert_eq!(updated[0]["state"], "identified", "{updated}");
+  let shown_page = cli.run(&["status-pages", "get", "acme-status"]).await;
+  assert_eq!(shown_page.code, 0, "{}", shown_page.stderr);
+  assert!(
+    shown_page.stdout.contains("Card payments failing") && shown_page.stdout.contains("major outage"),
+    "{}",
+    shown_page.stdout
+  );
   let resolved = cli.json(&["incidents", "resolve", "1", "--not-an-incident"]).await;
   assert_eq!(resolved["resolution"], "not_an_incident");
   let shown = cli.run(&["incidents", "get", "INC-1"]).await;

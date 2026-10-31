@@ -54,6 +54,54 @@ enum IncidentsCommand {
   ferricheck incidents resolve 42 --note 'Rolled back the release'
   ferricheck incidents resolve 43 --not-an-incident")]
   Resolve(ResolveArgs),
+  /// Tell customers: write a status report about the incident on a page,
+  /// naming what each component suffers.
+  #[command(after_help = "Examples:
+  ferricheck incidents publish 42 --page acme-status --component 'Card payments=major_outage' \\
+    --message 'We are investigating failed card payments.'")]
+  Publish(PublishArgs),
+  /// Post an update to the status reports telling the incident, on every
+  /// page or the one named.
+  #[command(after_help = "Examples:
+  ferricheck incidents status-update 42 --state identified \\
+    --message 'Our card acquirer has an outage; we are moving traffic.'")]
+  StatusUpdate(StatusUpdateArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct PublishArgs {
+  /// The incident's number (`42`, `INC-42`), or its id with `--project`.
+  incident: String,
+  /// The status page, by address (`acme-status`) or id.
+  #[arg(long)]
+  page: String,
+  /// What readers see as the report's title; the incident's unless given.
+  #[arg(long)]
+  title: Option<String>,
+  #[command(flatten)]
+  update: crate::status_pages::UpdateFields,
+  /// Save it unpublished, for someone to review and publish.
+  #[arg(long)]
+  draft: bool,
+  #[command(flatten)]
+  project: ProjectArg,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+struct StatusUpdateArgs {
+  /// The incident's number (`42`, `INC-42`), or its id with `--project`.
+  incident: String,
+  /// Only the report on this page, by address or id.
+  #[arg(long)]
+  page: Option<String>,
+  #[command(flatten)]
+  update: crate::status_pages::UpdateFields,
+  #[command(flatten)]
+  project: ProjectArg,
+  #[command(flatten)]
+  remote: Remote,
 }
 
 #[derive(Debug, clap::Args)]
@@ -190,6 +238,8 @@ pub async fn run(args: IncidentsArgs, out: Output) -> anyhow::Result<Value> {
       Ok(event)
     },
     IncidentsCommand::Update(args) => update(args, out).await,
+    IncidentsCommand::Publish(args) => publish(args, out).await,
+    IncidentsCommand::StatusUpdate(args) => status_update(args, out).await,
     IncidentsCommand::Resolve(args) => {
       let at = locate(&args.remote, &args.project, &args.incident).await?;
       let body = json!({
@@ -434,4 +484,74 @@ async fn update(args: UpdateArgs, out: Output) -> anyhow::Result<Value> {
     .await?;
   out.line(format!("Updated {}.", name(&incident)));
   Ok(incident)
+}
+
+async fn publish(args: PublishArgs, out: Output) -> anyhow::Result<Value> {
+  let at = locate(&args.remote, &args.project, &args.incident).await?;
+  let incident = args.remote.send(Method::GET, &at.path, None).await?;
+  let page = crate::status_pages::find(&args.remote, &args.page).await?;
+  let components = crate::status_pages::impacts(&args.remote, &page, &args.update.components).await?;
+  let body = json!({
+    "title": args.title.clone().unwrap_or_else(|| text(&incident["title"])),
+    "state": args.update.state,
+    "message": args.update.message,
+    "components": components,
+    "incidentIds": [incident["id"]],
+    "notify": !args.update.quiet,
+    "draft": args.draft,
+  });
+  let report = args
+    .remote
+    .send(
+      Method::POST,
+      &format!("status-pages/{}/reports", text(&page["id"])),
+      Some(&body),
+    )
+    .await?;
+  out.line(format!(
+    "{} {} on {}: {}.",
+    if args.draft { "Drafted" } else { "Published" },
+    at.label,
+    text(&page["title"]),
+    text(&report["title"])
+  ));
+  Ok(report)
+}
+
+async fn status_update(args: StatusUpdateArgs, out: Output) -> anyhow::Result<Value> {
+  let at = locate(&args.remote, &args.project, &args.incident).await?;
+  let incident = args.remote.send(Method::GET, &at.path, None).await?;
+  let wanted = match &args.page {
+    Some(page) => Some(crate::status_pages::find(&args.remote, page).await?),
+    None => None,
+  };
+  let reports: Vec<&Value> = incident["reports"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter(|report| !matches!(report["state"].as_str(), Some("resolved" | "completed")))
+    .filter(|report| wanted.as_ref().is_none_or(|page| report["pageId"] == page["id"]))
+    .collect();
+  if reports.is_empty() {
+    return Err(
+      Failure::new(
+        "not_found",
+        format!(
+          "{} has no open status report{}; publish one with ferricheck incidents publish",
+          at.label,
+          if args.page.is_some() { " on that page" } else { "" }
+        ),
+      )
+      .into(),
+    );
+  }
+  let mut posted = Vec::new();
+  for report in reports {
+    let page = json!({ "id": report["pageId"], "title": report["pageTitle"] });
+    let result =
+      crate::status_pages::post_update(&args.remote, &page, &text(&report["reportId"]), &args.update).await?;
+    out.line(format!("Posted to {}.", text(&report["pageTitle"])));
+    posted.push(result);
+  }
+  Ok(Value::Array(posted))
 }

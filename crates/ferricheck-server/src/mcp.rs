@@ -279,6 +279,62 @@ pub struct UpdateIncident {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct StatusPageRef {
+  /// The page's address (`acme-status` for /status/acme-status) or id, from
+  /// `list_status_pages`.
+  pub page: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ComponentImpact {
+  /// The component's name on the page, from `get_status_page`.
+  pub component: String,
+  /// `degraded`, `partial_outage` or `major_outage`.
+  pub impact: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PublishIncident {
+  /// The incident's project, by slug, from `list_projects`.
+  pub project: String,
+  /// The incident's id.
+  pub id: String,
+  /// The status page's address or id, from `list_status_pages`.
+  pub page: String,
+  /// What readers see as the report's title; the incident's when omitted.
+  /// Write it for customers, not for the team.
+  pub title: Option<String>,
+  /// `investigating`, `identified`, `monitoring` or `resolved`.
+  pub state: String,
+  /// The first update, in plain words for customers.
+  pub message: String,
+  /// The components affected and how.
+  #[serde(default)]
+  pub components: Vec<ComponentImpact>,
+  /// Tell the page's subscribers; true unless false.
+  pub notify: Option<bool>,
+  /// Save it unpublished, for a person to review and publish.
+  #[serde(default)]
+  pub draft: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PostStatusUpdate {
+  /// The status page's address or id.
+  pub page: String,
+  /// The report's id, from `get_status_page` or an incident's `reports`.
+  pub report: String,
+  /// `investigating`, `identified`, `monitoring` or `resolved`.
+  pub state: String,
+  /// What readers should know now, in plain words for customers.
+  pub message: String,
+  /// The components affected now and how; omit to leave them as they are.
+  pub components: Option<Vec<ComponentImpact>>,
+  /// Tell the page's subscribers; true unless false.
+  pub notify: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct CommentOnIncident {
   /// The project, by slug, from `list_projects`.
   pub project: String,
@@ -993,6 +1049,18 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     Method::POST,
     "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/comments",
   ),
+  ("list_status_pages", Method::GET, "/api/v1/orgs/{org}/status-pages"),
+  ("get_status_page", Method::GET, "/api/v1/orgs/{org}/status-pages/{id}"),
+  (
+    "publish_incident",
+    Method::POST,
+    "/api/v1/orgs/{org}/status-pages/{id}/reports",
+  ),
+  (
+    "post_status_update",
+    Method::POST,
+    "/api/v1/orgs/{org}/status-pages/{id}/reports/{report}/updates",
+  ),
   (
     "create_check",
     Method::POST,
@@ -1344,6 +1412,61 @@ impl Mcp {
   }
 
   /// The organization an API key or agent token acts in.
+  /// The API path of the organization's status page with this address or
+  /// id, and the page.
+  async fn status_page(&self, parts: &http::request::Parts, wanted: &str) -> Result<(String, Value), Failure> {
+    let org = self.org(parts).await?;
+    let pages = self
+      .call(parts, Method::GET, &format!("/api/v1/orgs/{org}/status-pages"), None)
+      .await?;
+    let wanted = wanted.trim().trim_start_matches("/status/");
+    let page = pages
+      .as_array()
+      .into_iter()
+      .flatten()
+      .find(|page| page["id"] == wanted || page["slug"] == wanted)
+      .cloned()
+      .ok_or_else(|| Failure::new("not_found", format!("no status page {wanted}; see list_status_pages")))?;
+    let id = page["id"].as_str().unwrap_or_default().to_owned();
+    Ok((format!("/api/v1/orgs/{org}/status-pages/{id}"), page))
+  }
+
+  /// `[{componentId, impact}]` for components named on the page at `base`.
+  async fn impacts(
+    &self,
+    parts: &http::request::Parts,
+    base: &str,
+    wanted: &[ComponentImpact],
+  ) -> Result<Vec<Value>, Failure> {
+    if wanted.is_empty() {
+      return Ok(Vec::new());
+    }
+    let components = self
+      .call(parts, Method::GET, &format!("{base}/components"), None)
+      .await?;
+    wanted
+      .iter()
+      .map(|want| {
+        components
+          .as_array()
+          .into_iter()
+          .flatten()
+          .find(|c| {
+            c["name"]
+              .as_str()
+              .is_some_and(|name| name.eq_ignore_ascii_case(want.component.trim()))
+          })
+          .map(|c| json!({ "componentId": c["id"], "impact": want.impact }))
+          .ok_or_else(|| {
+            Failure::new(
+              "not_found",
+              format!("the page has no component {}; see get_status_page", want.component),
+            )
+          })
+      })
+      .collect()
+  }
+
   async fn org(&self, parts: &http::request::Parts) -> Result<String, Failure> {
     let who = self.call(parts, Method::GET, "/api/v1/whoami", None).await?;
     who["org"].as_str().map(str::to_owned).ok_or_else(|| {
@@ -1789,6 +1912,113 @@ impl Mcp {
         let path = format!("{base}/incidents/{}/comments", p.id);
         self
           .call(&parts, Method::POST, &path, Some(json!({ "body": p.body })))
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "The organization's status pages: address (slug), title, whether published, how many components.",
+    output_schema = output_items("StatusPage"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_status_pages(&self, Extension(parts): Extension<http::request::Parts>) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let pages = self
+          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/status-pages"), None)
+          .await?;
+        Ok(items(pages))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "A status page with its components (what each shows now and the checks it follows) and the reports open on it, drafts included.",
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn get_status_page(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<StatusPageRef>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let (base, page) = self.status_page(&parts, &p.page).await?;
+        let components = self
+          .call(&parts, Method::GET, &format!("{base}/components"), None)
+          .await?;
+        let reports = self
+          .call(&parts, Method::GET, &format!("{base}/reports?open=true"), None)
+          .await?;
+        Ok(json!({ "page": page, "components": components, "reports": reports["items"] }))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Tell customers about an incident: write a status report on a page, linked to the incident, naming what each component suffers. Subscribers are told unless notify is false; draft keeps it for a person to publish.",
+    output_schema = output("StatusReportDetail"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+  )]
+  async fn publish_incident(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<PublishIncident>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let project = self.in_project(&parts, &p.project).await?;
+        let incident = self
+          .call(&parts, Method::GET, &format!("{project}/incidents/{}", p.id), None)
+          .await?;
+        let (base, _) = self.status_page(&parts, &p.page).await?;
+        let components = self.impacts(&parts, &base, &p.components).await?;
+        let body = json!({
+          "title": p.title.unwrap_or_else(|| incident["title"].as_str().unwrap_or_default().to_owned()),
+          "state": p.state,
+          "message": p.message,
+          "components": components,
+          "incidentIds": [incident["id"]],
+          "notify": p.notify.unwrap_or(true),
+          "draft": p.draft,
+        });
+        self
+          .call(&parts, Method::POST, &format!("{base}/reports"), Some(body))
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Post an update to a status report: its new state, what customers should know, and what each component suffers now. resolved closes it.",
+    output_schema = output("StatusReportDetail"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+  )]
+  async fn post_status_update(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<PostStatusUpdate>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let (base, _) = self.status_page(&parts, &p.page).await?;
+        let mut body = json!({ "state": p.state, "message": p.message, "notify": p.notify.unwrap_or(true) });
+        if let Some(components) = &p.components {
+          body["components"] = Value::Array(self.impacts(&parts, &base, components).await?);
+        }
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/reports/{}/updates", p.report),
+            Some(body),
+          )
           .await
       }
       .await,
@@ -3223,7 +3453,8 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   holds is reached through it: every such tool takes `project`, a slug from list_projects. Work an incident with \
   acknowledge_incident, comment_on_incident, update_incident and resolve_incident (not_an_incident for a false \
   alarm), or open one by hand with open_incident; list_org_incidents reads every project's, and both lists take \
-  INC numbers in search. A \
+  INC numbers in search. Tell customers with publish_incident (a status report on a page from list_status_pages, \
+  components from get_status_page) and post_status_update; comments stay internal. A \
   project's alert routes (list_alert_routes) and maintenance windows (list_maintenance_windows) come with the \
   organization's, which cover every project and change only at organization level. To write a check, take location \
   ids from list_locations with its project, try the definition with test_check and wait_for_job, then \

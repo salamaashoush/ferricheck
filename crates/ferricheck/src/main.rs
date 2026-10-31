@@ -15,6 +15,7 @@ mod run;
 mod runners;
 mod session;
 mod skills;
+mod status_pages;
 mod telemetry;
 mod trial;
 mod trigger;
@@ -162,6 +163,14 @@ enum Command {
   ferricheck incidents list --project storefront
   ferricheck incidents acknowledge INC-42")]
   Incidents(incidents::IncidentsArgs),
+  /// The organization's status pages, their components and reports.
+  #[command(
+    name = "status-pages",
+    after_help = "Examples:
+  ferricheck status-pages list
+  ferricheck status-pages get acme-status"
+  )]
+  StatusPages(status_pages::StatusPagesArgs),
   /// List locations, choose which projects a private one runs, and manage
   /// the keys runners join one with.
   #[command(after_help = "Examples:
@@ -302,6 +311,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Routes(args) => alerting::routes(args, out).await,
     Command::Maintenance(args) => alerting::maintenance(args, out).await,
     Command::Incidents(args) => incidents::run(args, out).await,
+    Command::StatusPages(args) => status_pages::run(args, out).await,
     Command::Locations(args) => locations::run(args, out).await,
     Command::Runners(args) => runners::run(args, out).await,
     Command::Tunnels(args) => tunnels::run(args, out).await,
