@@ -52,7 +52,7 @@ async fn place(pool: PgPool) -> Place {
 /// What a runner of the current protocol says about itself.
 fn capabilities(browsers: &[&str], labels: &[&str], cpu: u32, browser: u32) -> Value {
   json!({
-    "kinds": ["run", "trial", "recording"],
+    "kinds": ["run", "trial"],
     "browsers": browsers.iter().map(|name| json!({ "name": name, "version": "1.0" })).collect::<Vec<_>>(),
     "browsersProbed": true,
     "os": "linux",
@@ -69,12 +69,11 @@ async fn claim(app: &TestApp, runner: &str, capabilities: &Value) -> Vec<Value> 
     .post(
       "/runner/v1/claim",
       runner,
-      json!({ "capacity": free, "waitMs": 0, "version": "test", "protocol": 2, "capabilities": capabilities }),
+      json!({ "capacity": free, "waitMs": 0, "version": "test", "protocol": 5, "capabilities": capabilities }),
     )
     .await;
   assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
   assert_eq!(claimed.body["protocol"], 5);
-  assert!(claimed.body["jobs"].as_array().unwrap().is_empty(), "{}", claimed.body);
   claimed.body["offers"].as_array().cloned().unwrap_or_default()
 }
 
@@ -194,14 +193,14 @@ async fn runners_are_offered_only_work_they_can_run(pool: PgPool) {
   let runners = app
     .get(&format!("/api/v1/orgs/{}/locations/{at}/runners", p.slug), &p.cookie)
     .await;
-  assert_eq!(runners.body[0]["protocol"], 2);
+  assert_eq!(runners.body[0]["protocol"], 5);
   assert_eq!(runners.body[0]["capabilities"]["slots"]["browser"]["total"], 2);
 
   let bad = app
     .post(
       "/runner/v1/claim",
       &p.runner,
-      json!({ "capacity": 1, "waitMs": 0, "version": "test", "protocol": 2,
+      json!({ "capacity": 1, "waitMs": 0, "version": "test", "protocol": 5,
               "capabilities": capabilities(&[], &["Not A Label"], 1, 1) }),
     )
     .await;
@@ -429,7 +428,7 @@ async fn heartbeats_renew_leases_and_say_which_jobs_to_stop(pool: PgPool) {
     .post(
       "/runner/v1/heartbeat",
       &p.runner,
-      json!({ "version": "test", "running": [job, gone], "waitMs": 0,
+      json!({ "protocol": 5, "version": "test", "running": [job, gone], "waitMs": 0,
               "capabilities": capabilities(&[], &["region:eu"], 2, 0) }),
     )
     .await;
@@ -510,7 +509,7 @@ async fn a_cancel_reaches_the_runner_while_its_heartbeat_waits(_: PgPoolOptions,
   let heartbeat = app.post(
     "/runner/v1/heartbeat",
     &p.runner,
-    json!({ "version": "test", "running": [job], "waitMs": 20_000, "capabilities": capabilities(&[], &[], 2, 0) }),
+    json!({ "protocol": 5, "version": "test", "running": [job], "waitMs": 20_000, "capabilities": capabilities(&[], &[], 2, 0) }),
   );
   let delete = async {
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -746,14 +745,15 @@ async fn job_tokens_reach_only_their_own_job(pool: PgPool) {
     .await;
   assert_eq!(
     as_runner.status,
-    StatusCode::CONFLICT,
-    "a job offered with a token takes only its token"
+    StatusCode::UNAUTHORIZED,
+    "a runner's own token acts on no job"
   );
   let claimed = app
     .post(
       "/runner/v1/claim",
       &token,
-      json!({ "capacity": 1, "waitMs": 0, "version": "test" }),
+      json!({ "capacity": 1, "waitMs": 0, "version": "test", "protocol": 5,
+              "capabilities": capabilities(&[], &[], 1, 0) }),
     )
     .await;
   assert_eq!(claimed.status, StatusCode::UNAUTHORIZED, "a job token cannot claim");
@@ -761,7 +761,7 @@ async fn job_tokens_reach_only_their_own_job(pool: PgPool) {
     .post(
       "/runner/v1/heartbeat",
       &token,
-      json!({ "version": "test", "waitMs": 0, "capabilities": capabilities(&[], &[], 1, 0) }),
+      json!({ "protocol": 5, "version": "test", "waitMs": 0, "capabilities": capabilities(&[], &[], 1, 0) }),
     )
     .await;
   assert_eq!(beat.status, StatusCode::UNAUTHORIZED, "nor send heartbeats");
@@ -1205,92 +1205,71 @@ async fn requirements_and_priority_follow_from_the_work(pool: PgPool) {
   }
 }
 
+/// A runner older than the current protocol is refused every job, told
+/// which protocol it needs, so a verdict always comes from a runner that
+/// judges it the current way.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn runners_of_the_first_protocol_keep_working(pool: PgPool) {
+async fn runners_below_the_current_protocol_are_refused(pool: PgPool) {
   let p = place(pool).await;
   let app = &p.app;
-  // It never said which browsers it has, so it is handed anything.
-  let firefox = trial(app, p.org, p.location, browser("firefox"), None).await;
-  let claimed = app
+  let job = trial(app, p.org, p.location, browser("chromium"), None).await;
+  let first = app
     .post(
       "/runner/v1/claim",
       &p.runner,
       json!({ "capacity": 2, "waitMs": 0, "version": "0.1.0", "slots": 2 }),
     )
     .await;
-  assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
-  assert_eq!(claimed.body["jobs"][0]["id"], firefox.to_string());
-  assert_eq!(claimed.body["jobs"][0]["delivery"], 1);
-  assert!(claimed.body.get("offers").is_none(), "{}", claimed.body);
-  let (state, token_hash): (String, Option<Vec<u8>>) =
-    sqlx::query_as("SELECT status, token_hash FROM jobs WHERE id = $1")
-      .bind(firefox)
-      .fetch_one(&app.state.db)
-      .await
-      .unwrap();
-  assert_eq!((state.as_str(), token_hash), ("leased", None));
-  let (capabilities, protocol): (Option<Value>, i16) =
+  assert_eq!(first.status, StatusCode::UPGRADE_REQUIRED, "{}", first.body);
+  let message = first.body["error"]["message"].as_str().unwrap();
+  assert!(
+    message.starts_with("this runner speaks runner protocol 1, and this control plane needs 5."),
+    "{message}"
+  );
+  assert!(message.contains("Upgrade it to"), "{message}");
+  let older = app
+    .post(
+      "/runner/v1/claim",
+      &p.runner,
+      json!({ "capacity": 2, "waitMs": 0, "version": "0.1.0", "protocol": 4,
+              "capabilities": capabilities(&["chromium"], &[], 2, 1) }),
+    )
+    .await;
+  assert_eq!(older.status, StatusCode::UPGRADE_REQUIRED, "{}", older.body);
+  assert!(
+    older.body["error"]["message"]
+      .as_str()
+      .unwrap()
+      .contains("runner protocol 4"),
+    "{}",
+    older.body
+  );
+  let beat = app
+    .post(
+      "/runner/v1/heartbeat",
+      &p.runner,
+      json!({ "version": "0.1.0", "protocol": 4, "running": [], "waitMs": 0,
+              "capabilities": capabilities(&["chromium"], &[], 2, 1) }),
+    )
+    .await;
+  assert_eq!(beat.status, StatusCode::UPGRADE_REQUIRED, "{}", beat.body);
+  assert_eq!(status(app, job).await, "queued", "nothing was handed out");
+  let stored: (Option<Value>, i16) =
     sqlx::query_as("SELECT capabilities, protocol FROM runners WHERE location_id = $1")
       .bind(p.location)
       .fetch_one(&app.state.db)
       .await
       .unwrap();
-  assert_eq!((capabilities, protocol), (None, 1));
+  assert_eq!(stored, (None, 1), "a refused runner is not recorded as calling in");
 
-  let renewing = app
-    .post(
-      "/runner/v1/claim",
-      &p.runner,
-      json!({ "capacity": 0, "waitMs": 0, "version": "0.1.0", "inFlight": [firefox, Uuid::nil()] }),
-    )
-    .await;
-  assert_eq!(renewing.body["cancelled"], json!([Uuid::nil()]));
-  let reported = app
-    .post(
-      &format!("/runner/v1/jobs/{firefox}/report"),
-      &p.runner,
-      json!({ "status": "passed", "startedAt": "2026-10-22T10:00:00Z", "durationMs": 5 }),
-    )
-    .await;
-  assert_eq!(reported.status, StatusCode::NO_CONTENT, "{}", reported.body);
-}
-
-/// A runner from before plain scripts would run one as a test file and
-/// fail the check for declaring no tests; it is told to upgrade instead,
-/// as a platform error, and a current runner gets the script.
-#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn plain_scripts_go_only_to_runners_that_run_them(pool: PgPool) {
-  let p = place(pool).await;
-  let app = &p.app;
   let plain = json!({ "kind": "browser",
                       "config": { "script": "await page.goto('https://example.com/');", "style": "script" } });
-  let job = trial(app, p.org, p.location, plain.clone(), None).await;
-  let offers = claim(app, &p.runner, &capabilities(&["chromium"], &[], 2, 1)).await;
-  let token = token_for(&offers, job);
-  let refused = app.post(&format!("/runner/v1/jobs/{job}/ack"), &token, json!({})).await;
-  assert_ne!(refused.status, StatusCode::OK, "{}", refused.body);
-  let (state, platform, result): (String, bool, Value) =
-    sqlx::query_as("SELECT status, platform_error, result FROM jobs WHERE id = $1")
-      .bind(job)
-      .fetch_one(&app.state.db)
-      .await
-      .unwrap();
-  assert_eq!((state.as_str(), platform), ("cancelled", true), "{result}");
-  assert_eq!(result["cause"], "platform", "{result}");
-  assert!(
-    result["error"]
-      .as_str()
-      .unwrap()
-      .contains("too old to run one; upgrade it"),
-    "{result}"
-  );
-
-  let job = trial(app, p.org, p.location, plain, None).await;
-  let mut current = capabilities(&["chromium"], &[], 2, 1);
-  current["plainScripts"] = json!(true);
-  let offers = claim(app, &p.runner, &current).await;
-  let token = token_for(&offers, job);
-  let started = app.post(&format!("/runner/v1/jobs/{job}/ack"), &token, json!({})).await;
+  let script = trial(app, p.org, p.location, plain, None).await;
+  let offers = claim(app, &p.runner, &capabilities(&["chromium"], &[], 4, 2)).await;
+  let token = token_for(&offers, script);
+  let started = app
+    .post(&format!("/runner/v1/jobs/{script}/ack"), &token, json!({}))
+    .await;
   assert_eq!(started.status, StatusCode::OK, "{}", started.body);
   assert_eq!(started.body["task"]["config"]["style"], "script", "{}", started.body);
 }

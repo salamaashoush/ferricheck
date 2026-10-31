@@ -391,14 +391,8 @@ async fn secrets_are_read_from_vault_and_aws_with_ferricheck_s_own_token(pool: P
     )
     .await;
   assert_eq!(run.status, StatusCode::ACCEPTED, "{}", run.body);
-  let claimed = app
-    .post(
-      "/runner/v1/claim",
-      &runner,
-      json!({ "capacity": 5, "waitMs": 0, "version": "test" }),
-    )
-    .await;
-  let env = &claimed.body["jobs"][0]["env"];
+  let started = app.start_jobs(&runner, 5).await;
+  let env = &started[0].job["env"];
   let value = |name: &str| {
     env
       .as_array()
@@ -488,14 +482,26 @@ async fn a_secret_its_store_will_not_give_leaves_the_run_not_judged(pool: PgPool
       None,
     )
     .await;
+  // The runner is offered the job, and asking for it gets a refusal, never
+  // a value.
   let claimed = app
     .post(
       "/runner/v1/claim",
       &runner,
-      json!({ "capacity": 5, "waitMs": 0, "version": "test" }),
+      json!({ "capacity": 5, "waitMs": 0, "version": "test", "protocol": common::PROTOCOL,
+              "capabilities": common::every_job(5) }),
     )
     .await;
-  assert_eq!(claimed.body["jobs"], json!([]), "nothing is sent");
+  let offer = &claimed.body["offers"][0];
+  let refused = app
+    .post(
+      &format!("/runner/v1/jobs/{}/ack", offer["id"].as_str().unwrap()),
+      offer["token"].as_str().unwrap(),
+      json!({}),
+    )
+    .await;
+  assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+  assert!(refused.body["env"].is_null(), "nothing is sent: {}", refused.body);
   let runs = app.get(&format!("{base}/projects/web/checks/{id}/runs"), &cookie).await;
   let run = &runs.body["items"][0];
   assert_eq!(run["errorCause"], "configuration", "{run}");
@@ -541,20 +547,13 @@ async fn claimed_values(
     )
     .await;
   assert_eq!(run.status, StatusCode::ACCEPTED, "{}", run.body);
-  let claimed = app
-    .post(
-      "/runner/v1/claim",
-      runner,
-      json!({ "capacity": 5, "waitMs": 0, "version": "test" }),
-    )
-    .await;
-  let job = &claimed.body["jobs"][0];
-  if job.is_null() {
+  let started = app.start_jobs(runner, 5).await;
+  let Some(job) = started.first().map(|started| &started.job) else {
     let runs = app
       .get(&format!("{base}/projects/{project}/checks/{id}/runs"), cookie)
       .await;
     panic!("nothing was claimed: {}", runs.body["items"][0]);
-  }
+  };
   job["env"]
     .as_array()
     .unwrap()

@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT test_id, bool_or(final AND status IN ('failed', 'timed_out', 'interrupted'))\n                    AND NOT bool_or(status = 'passed') AS \"failed!\"\n           FROM test_results WHERE suite_run_id = $1 GROUP BY test_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "test_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "test_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "failed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "6494d34cf8a92e7b08ffed0fa320640a8fd16ade6f4217f732e55842010fddfe"
+}

@@ -19,6 +19,11 @@ use url::Url;
 
 use crate::state::AppState;
 
+/// The device authorization grant's type (RFC 8628 section 3.4).
+pub const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+/// The ferricheck CLI's client id, a first-party client the migrations seed.
+pub const CLI_CLIENT_ID: &str = "ferricheck-cli";
+
 /// Ids handed out by dynamic registration.
 pub const REGISTERED_PREFIX: &str = "fcoc";
 /// The secrets of registered clients that authenticate at the token endpoint.
@@ -37,6 +42,8 @@ const MAX_URL: usize = 2000;
 pub enum Kind {
   Registered,
   MetadataDocument,
+  /// One of ferricheck's own, such as the CLI, seeded by a migration.
+  FirstParty,
 }
 
 impl Kind {
@@ -45,14 +52,15 @@ impl Kind {
     match self {
       Self::Registered => "registered",
       Self::MetadataDocument => "metadata_document",
+      Self::FirstParty => "first_party",
     }
   }
 
   fn parse(text: &str) -> Self {
-    if text == "registered" {
-      Self::Registered
-    } else {
-      Self::MetadataDocument
+    match text {
+      "registered" => Self::Registered,
+      "first_party" => Self::FirstParty,
+      _ => Self::MetadataDocument,
     }
   }
 }
@@ -74,6 +82,12 @@ impl Client {
   #[must_use]
   pub fn refreshes(&self) -> bool {
     self.grant_types.iter().any(|grant| grant == "refresh_token")
+  }
+
+  /// Whether the client may use the device authorization grant.
+  #[must_use]
+  pub fn uses_devices(&self) -> bool {
+    self.grant_types.iter().any(|grant| grant == DEVICE_GRANT)
   }
 
   /// The registered redirect URI a request's `redirect_uri` stands for.
@@ -349,7 +363,7 @@ pub async fn resolve(state: &AppState, id: &str) -> Result<Client, String> {
     return load(&state.db, id)
       .await
       .map_err(|error| error.to_string())?
-      .filter(|client| client.kind == Kind::Registered)
+      .filter(|client| client.kind != Kind::MetadataDocument)
       .ok_or_else(|| "this application is not registered with ferricheck".to_owned());
   }
   let url = document_url(id)?;

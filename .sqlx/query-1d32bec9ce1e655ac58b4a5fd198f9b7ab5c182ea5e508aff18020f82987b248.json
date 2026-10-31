@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM suite_channels c JOIN alert_channels ch ON ch.id = c.channel_id\n       WHERE c.channel_id = $1 AND ch.org_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1d32bec9ce1e655ac58b4a5fd198f9b7ab5c182ea5e508aff18020f82987b248"
+}

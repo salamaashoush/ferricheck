@@ -1,8 +1,9 @@
 //! `ferricheck run`: runs a ferridriver suite (JS/TS specs or Cucumber
-//! features) on a pool's workers instead of this machine. It lists the
+//! features) on a location's workers instead of this machine. It lists the
 //! suite with ferridriver here, ships the files it needs (only those the
 //! control plane lacks), starts the run, prints results as they arrive,
-//! and exits with the verdict, so a CI step gates on it.
+//! and exits with the verdict, so a CI step gates on it. A re-attempt of a
+//! CI build reruns only the tests that failed in the attempt before.
 //!
 //! `ferricheck test` is something else: it tries the checks a declaration
 //! file describes, once, without deploying them.
@@ -60,9 +61,9 @@ pub struct RunArgs {
   /// Run JS/TS specs (`ferridriver test`).
   #[arg(long)]
   specs: bool,
-  /// The pool to run on, by location slug. Defaults to a location with a
-  /// worker online that runs suites.
-  #[arg(long, alias = "pool", value_name = "SLUG")]
+  /// The location to run on, by slug. Defaults to one with a worker online
+  /// that runs suites.
+  #[arg(long, value_name = "SLUG")]
   location: Option<String>,
   /// A label every worker taking the run's tests must carry; repeat for more.
   #[arg(long = "label", value_name = "LABEL")]
@@ -86,8 +87,8 @@ pub struct RunArgs {
   /// How long a unit of tests should take, in seconds.
   #[arg(long, value_name = "SECONDS")]
   unit_seconds: Option<u32>,
-  /// What test identities are scoped to in the project, such as
-  /// `acme/web:e2e`. Defaults to the repository and the suite's directory.
+  /// The suite, such as `acme/web:e2e`: what test identities are scoped to
+  /// in the project. Defaults to the repository and the suite's directory.
   #[arg(long)]
   source: Option<String>,
   /// The CI build this run belongs to. Detected on GitHub Actions, GitLab
@@ -101,6 +102,10 @@ pub struct RunArgs {
   /// Start the run and print it without waiting for its verdict.
   #[arg(long)]
   no_wait: bool,
+  #[command(flatten)]
+  attempts: Attempts,
+  #[command(flatten)]
+  github: GitHubArgs,
   /// How long to follow the run before giving up on it (it keeps running).
   #[arg(long, value_name = "SECONDS", default_value_t = 3600)]
   timeout: u64,
@@ -128,6 +133,32 @@ pub struct RunArgs {
   remote: Remote,
   #[command(flatten)]
   idempotency: Idempotency,
+}
+
+/// What a re-attempt runs, and what a flaky test does to the exit status.
+#[derive(Debug, clap::Args)]
+struct Attempts {
+  /// On a re-attempt of a CI build, run every test, not only those that
+  /// had no final pass in the attempt before.
+  #[arg(long)]
+  rerun_all: bool,
+  /// Exit 1 when any test was flaky (failed, then passed on a retry).
+  #[arg(long)]
+  fail_on_flaky: bool,
+}
+
+/// What the run tells GitHub, with the job's `GITHUB_TOKEN`.
+#[derive(Debug, clap::Args)]
+struct GitHubArgs {
+  /// Post the run as a commit status (`ferricheck/<suite>`) on the commit
+  /// it tested; the token needs `statuses: write`.
+  #[arg(long)]
+  github_status: bool,
+  /// Write the run's verdict, failed and flaky tests to the pull request it
+  /// tested, as one comment per suite edited on each run; the token needs
+  /// `pull-requests: write`.
+  #[arg(long)]
+  pr_comment: bool,
 }
 
 /// What screenshots that changed, are new or could not be taken do to the
@@ -460,21 +491,25 @@ async fn ship(
   })
 }
 
-/// Starts the run, idempotently: a retried step of the same CI build gets
-/// the run it started.
-async fn start(
-  args: &RunArgs,
-  project: &str,
-  dir: &Path,
-  config: Option<&Path>,
-  mode: SuiteMode,
-  shipped: &Shipped,
-  ephemeral: Option<&crate::ephemeral::Ephemeral>,
-) -> anyhow::Result<Value> {
+/// Where the run comes from: the CI build, or the local checkout.
+fn identity(args: &RunArgs, dir: &Path) -> crate::ci::Identity {
   let mut ci = crate::ci::detect(|name| std::env::var(name).ok()).unwrap_or_else(|| crate::ci::local(dir));
   if args.build_id.is_some() {
     ci.build_id.clone_from(&args.build_id);
   }
+  ci
+}
+
+/// Starts the run, idempotently: a retried step of the same CI build gets
+/// the run it started. A re-attempt asks for only the tests the attempt
+/// before left without a final pass.
+async fn start(
+  args: &RunArgs,
+  suite: &Suite<'_>,
+  ci: &crate::ci::Identity,
+  ephemeral: Option<&crate::ephemeral::Ephemeral>,
+) -> anyhow::Result<Value> {
+  let (project, dir, config, mode, shipped) = (suite.project, suite.dir, suite.config, suite.mode, suite.shipped);
   let config_name = config
     .filter(|_| args.config.is_some())
     .and_then(|path| path.strip_prefix(dir).ok())
@@ -488,6 +523,7 @@ async fn start(
     "config": config_name,
     "source": args.source,
     "ci": ci.to_json(),
+    "onlyFailed": ci.attempt.is_some_and(|attempt| attempt > 1) && !args.attempts.rerun_all,
     "location": args.location,
     "labels": args.labels,
     "browser": args.browser,
@@ -567,44 +603,49 @@ async fn start_and_follow(
   out: Output,
 ) -> anyhow::Result<Value> {
   let project = suite.project;
-  let started = start(
-    args,
-    project,
-    suite.dir,
-    suite.config,
-    suite.mode,
-    suite.shipped,
-    ephemeral,
-  )
-  .await?;
+  let ci = identity(args, suite.dir);
+  let started = start(args, suite, &ci, ephemeral).await?;
   let id = started["id"]
     .as_str()
     .context("the control plane returned no suite run")?
     .to_owned();
   let units = started["units"].as_array().map_or(0, Vec::len) as u64;
+  let attempt = ci.attempt.unwrap_or(1);
+  if started["ci"]["attempt"]
+    .as_i64()
+    .is_some_and(|ran| ran < i64::from(attempt))
+  {
+    out.line(format!(
+      "attempt {} left no test to rerun; this is its run",
+      started["ci"]["attempt"]
+    ));
+  } else if started["onlyFailed"] == true {
+    out.line(format!(
+      "attempt {attempt} reruns the {} that had no final pass before",
+      plural(started["counts"]["total"].as_u64().unwrap_or(0), "test")
+    ));
+  }
   out.line(format!(
-    "suite run {id} in {project}: {} in {} on {}",
+    "suite run {id} of {} in {project}: {} in {} at {}",
+    started["suite"]["name"].as_str().unwrap_or("?"),
     plural(started["counts"]["total"].as_u64().unwrap_or(0), "test"),
     plural(units, "unit"),
-    started["location"].as_str().unwrap_or("?"),
+    started["location"]["name"].as_str().unwrap_or("?"),
   ));
   if let Some(url) = started["url"].as_str() {
     out.line(format!("  {url}"));
+  }
+  let github = github(args, out);
+  if let Some(github) = &github {
+    tell_github(github, args, &ci, &started, None, out).await;
   }
   if args.no_wait {
     return Ok(started);
   }
   let followed = tokio::select! {
     followed = follow(&args.remote, project, &id, args.timeout, out) => followed?,
-    _ = tokio::signal::ctrl_c() => {
-      out.line("interrupted; cancelling the run");
-      let cancelled = args
-        .remote
-        .send(Method::POST, &projects::path(project, &format!("suite-runs/{id}/cancel")), None)
-        .await;
-      let failure = Failure::new("interrupted", "interrupted; the run was cancelled").with_data(cancelled.unwrap_or(Value::Null));
-      return Err(Failure { exit: NOT_JUDGED_EXIT, ..failure }.into());
-    },
+    () = interrupted() => return Err(cancel(args, project, &id, false, out).await),
+    () = terminated() => return Err(cancel(args, project, &id, true, out).await),
   };
   let run = args
     .remote
@@ -617,7 +658,133 @@ async fn start_and_follow(
   if let Some(visual) = &visual {
     out.line(&visual.line);
   }
-  verdict(run, followed, visual.as_ref(), args.visual_changes, out)
+  if let Some(github) = &github {
+    let tests = args
+      .remote
+      .send(
+        Method::GET,
+        &projects::path(project, &format!("suite-runs/{id}/tests?outcome=failed,flaky")),
+        None,
+      )
+      .await
+      .ok();
+    tell_github(github, args, &ci, &run, tests.as_ref(), out).await;
+  }
+  verdict(run, followed, visual.as_ref(), args, out)
+}
+
+async fn interrupted() {
+  let _ = tokio::signal::ctrl_c().await;
+}
+
+/// SIGTERM, which a CI system sends a job it cancels.
+#[cfg(unix)]
+async fn terminated() {
+  match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+    Ok(mut signal) => {
+      signal.recv().await;
+    },
+    Err(_) => std::future::pending().await,
+  }
+}
+
+#[cfg(not(unix))]
+async fn terminated() {
+  std::future::pending::<()>().await;
+}
+
+/// Cancels the run this command started, as by CI when CI cancelled the
+/// job, and the failure the command exits with.
+async fn cancel(args: &RunArgs, project: &str, id: &str, ci: bool, out: Output) -> anyhow::Error {
+  out.line(if ci {
+    "the CI job was cancelled; cancelling the run"
+  } else {
+    "interrupted; cancelling the run"
+  });
+  let cancelled = args
+    .remote
+    .send(
+      Method::POST,
+      &projects::path(project, &format!("suite-runs/{id}/cancel")),
+      Some(&json!({ "ci": ci })),
+    )
+    .await;
+  let failure =
+    Failure::new("interrupted", "interrupted; the run was cancelled").with_data(cancelled.unwrap_or(Value::Null));
+  Failure {
+    exit: NOT_JUDGED_EXIT,
+    ..failure
+  }
+  .into()
+}
+
+/// GitHub, when `--github-status` or `--pr-comment` asks for it and the job
+/// can reach it.
+fn github(args: &RunArgs, out: Output) -> Option<crate::github::GitHub> {
+  if !args.github.github_status && !args.github.pr_comment {
+    return None;
+  }
+  match crate::github::GitHub::from_env() {
+    Ok(github) => Some(github),
+    Err(error) => {
+      out.line(format!("github: {error:#}; nothing is posted"));
+      None
+    },
+  }
+}
+
+/// Posts the run to GitHub as `--github-status` and `--pr-comment` ask: a
+/// pending status when it starts, then its verdict, and the comment once it
+/// ends. What GitHub refuses is said and never fails the run.
+async fn tell_github(
+  github: &crate::github::GitHub,
+  args: &RunArgs,
+  ci: &crate::ci::Identity,
+  run: &Value,
+  tests: Option<&Value>,
+  out: Output,
+) {
+  let status = run["status"].as_str().unwrap_or("running");
+  let url = run["url"].as_str().unwrap_or_default();
+  let suite = run["suite"]["name"].as_str().unwrap_or("suite");
+  let count = |field: &str| run["counts"][field].as_u64().unwrap_or(0);
+  let (state, description) = match status {
+    "running" => ("pending", format!("{} running", plural(count("total"), "test"))),
+    "passed" => (
+      "success",
+      format!("{} passed, {} flaky", count("passed"), count("flaky")),
+    ),
+    "failed" => (
+      "failure",
+      format!("{} failed, {} passed", count("failed"), count("passed")),
+    ),
+    "cancelled" => ("error", "cancelled".to_owned()),
+    _ => ("error", "not judged: the platform could not run every test".to_owned()),
+  };
+  if let Some(sha) = ci.commit.as_deref().filter(|_| args.github.github_status) {
+    match github
+      .status(sha, &format!("ferricheck/{suite}"), state, &description, url)
+      .await
+    {
+      Ok(()) => {
+        if status != "running" {
+          out.line(format!("github: commit status {state} on {}", &sha[..sha.len().min(7)]));
+        }
+      },
+      Err(error) => out.line(format!("github: the commit status was not posted: {error:#}")),
+    }
+  }
+  if let (true, Some(pull_request), Some(tests)) = (args.github.pr_comment, ci.pull_request, tests) {
+    let tests = tests.as_array().cloned().unwrap_or_default();
+    let marker = crate::github::marker(run["suite"]["id"].as_str().unwrap_or(suite));
+    match github
+      .comment(pull_request, &marker, &crate::github::comment_body(run, &tests))
+      .await
+    {
+      Ok(()) => out.line(format!("github: commented on pull request #{pull_request}")),
+      Err(error) => out.line(format!("github: the pull request comment was not written: {error:#}")),
+    }
+  }
 }
 
 /// The run's screenshot comparisons, when it made any: what is left to
@@ -774,16 +941,16 @@ fn result_line(item: &Value, failed_before: &mut HashSet<String>) -> String {
 /// when there is none (the platform could not run it, or it was cancelled).
 /// Screenshots left to review fail a passing run unless `--visual-changes
 /// pass`, which instead passes a run whose only failures they are.
-fn verdict(
-  run: Value,
-  ended: bool,
-  visual: Option<&Visual>,
-  mode: VisualChanges,
-  out: Output,
-) -> anyhow::Result<Value> {
+fn verdict(run: Value, ended: bool, visual: Option<&Visual>, args: &RunArgs, out: Output) -> anyhow::Result<Value> {
+  let mode = args.visual_changes;
   let count = |field: &str| run["counts"][field].as_u64().unwrap_or(0);
+  let muted = match count("muted") {
+    0 => String::new(),
+    1 => "; 1 muted test failed".to_owned(),
+    n => format!("; {n} muted tests failed"),
+  };
   let summary = format!(
-    "{}: {} passed, {} flaky, {} failed, {} skipped",
+    "{}: {} passed, {} flaky, {} failed, {} skipped{muted}",
     plural(count("total"), "test"),
     count("passed"),
     count("flaky"),
@@ -817,6 +984,14 @@ fn verdict(
             format!("{outstanding} screenshots need review")
           }
         ),
+      )
+      .with_data(run)
+      .into(),
+    ),
+    Some("passed") if args.attempts.fail_on_flaky && count("flaky") > 0 => Err(
+      Failure::new(
+        "flaky",
+        format!("failed: {summary}, and --fail-on-flaky counts a flaky test as failed"),
       )
       .with_data(run)
       .into(),

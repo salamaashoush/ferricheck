@@ -33,6 +33,14 @@ pub enum Subject {
     project: String,
     project_name: String,
   },
+  /// A suite, about the run that changed its verdict on a branch.
+  Suite {
+    id: Uuid,
+    run: Uuid,
+    name: String,
+    project: String,
+    project_name: String,
+  },
 }
 
 /// What an outbox row for a platform alert carries.
@@ -102,9 +110,10 @@ pub async fn message(
     .fetch_one(&state.db)
     .await?;
   let url = page(&organization.slug, &alert.subject);
-  let (project, location, tunnel) = match alert.subject {
-    Subject::Location { name, .. } => (None, Some(name), None),
-    Subject::Tunnel { name, project_name, .. } => (Some(project_name), None, Some(name)),
+  let (project, location, tunnel, suite) = match alert.subject {
+    Subject::Location { name, .. } => (None, Some(name), None, None),
+    Subject::Tunnel { name, project_name, .. } => (Some(project_name), None, Some(name), None),
+    Subject::Suite { name, project_name, .. } => (Some(project_name), None, None, Some(name)),
   };
   Ok(Message {
     event: event.to_owned(),
@@ -118,20 +127,23 @@ pub async fn message(
     error: None,
     cause: None,
     opened_at: created_at,
-    resolved_at: matches!(event, RECOVERED | TUNNEL_RECOVERED).then(Utc::now),
+    resolved_at: matches!(event, RECOVERED | TUNNEL_RECOVERED | crate::engine::suites::RECOVERED).then(Utc::now),
     url: state.config.link(&url),
     location,
     tunnel,
+    suite,
     dedup_key: Some(alert.dedup_key),
   })
 }
 
 /// The web page of what an alert is about: a location under the
-/// organization's Locations, a tunnel under its project's Tunnels.
+/// organization's Locations, a tunnel under its project's Tunnels, a
+/// suite's run under the suite.
 fn page(org: &str, subject: &Subject) -> String {
   match subject {
     Subject::Location { id, .. } => format!("/{org}/locations/{id}"),
     Subject::Tunnel { id, project, .. } => format!("/{org}/{project}/tunnels/{id}"),
+    Subject::Suite { id, run, project, .. } => format!("/{org}/{project}/suites/{id}/runs/{run}"),
   }
 }
 

@@ -76,7 +76,7 @@ impl Place {
       .post(
         "/runner/v1/claim",
         &self.runner,
-        json!({ "capacity": 3, "waitMs": 0, "version": "test", "protocol": 2, "capabilities": {
+        json!({ "capacity": 3, "waitMs": 0, "version": "test", "protocol": 5, "capabilities": {
           "kinds": ["run", "trial", "suite"], "browsers": [{ "name": "chromium", "version": "1.0" }],
           "browsersProbed": true, "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process",
           "slots": { "cpu": { "total": 4, "free": 3 }, "browser": { "total": 2, "free": 1 } } } }),

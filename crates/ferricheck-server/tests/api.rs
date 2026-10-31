@@ -453,14 +453,8 @@ async fn tests_take_their_own_values_for_secrets(pool: PgPool) {
     .unwrap();
   assert!(!stored.contains("ci-only-token"), "values are sealed at rest: {stored}");
 
-  let claimed = app
-    .post(
-      "/runner/v1/claim",
-      &runner,
-      json!({ "capacity": 1, "waitMs": 0, "version": "test" }),
-    )
-    .await;
-  let env = &claimed.body["jobs"][0]["env"];
+  let started = app.start_jobs(&runner, 1).await;
+  let env = &started[0].job["env"];
   let value = |name: &str| {
     env
       .as_array()
@@ -479,7 +473,7 @@ async fn tests_take_their_own_values_for_secrets(pool: PgPool) {
   let reported = app
     .post(
       &format!("/runner/v1/jobs/{job}/report"),
-      &runner,
+      &started[0].token,
       json!({ "status": "passed", "startedAt": "2026-10-22T10:00:00Z", "durationMs": 80 }),
     )
     .await;
@@ -970,22 +964,16 @@ async fn batches_run_tagged_checks_and_settle_once(pool: PgPool) {
       .to_owned()
   };
 
-  let claimed = app
-    .post(
-      "/runner/v1/claim",
-      &runner,
-      json!({ "capacity": 8, "waitMs": 0, "version": "test" }),
-    )
-    .await;
-  assert_eq!(claimed.body["jobs"].as_array().unwrap().len(), 2, "{}", claimed.body);
+  let started = app.start_jobs(&runner, 8).await;
+  assert_eq!(started.len(), 2);
   let running = app.get(&format!("{batches}/{batch}"), &token).await;
   assert_eq!(running.body["runs"][0]["status"], "running");
 
   let report = |job: String, status: &str, error: Option<&str>| {
     let body = json!({ "status": status, "startedAt": "2026-10-22T10:00:00Z", "durationMs": 120, "error": error });
-    let (app, runner) = (&app, runner.clone());
+    let (app, token) = (&app, started.iter().find(|s| s.id == job).unwrap().token.clone());
     async move {
-      let reported = app.post(&format!("/runner/v1/jobs/{job}/report"), &runner, body).await;
+      let reported = app.post(&format!("/runner/v1/jobs/{job}/report"), &token, body).await;
       assert_eq!(reported.status, StatusCode::NO_CONTENT, "{}", reported.body);
     }
   };
@@ -1527,10 +1515,10 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   assert_eq!(resolved["status"], "resolved", "{resolved}");
 }
 
-/// The runner claims what is queued and reports `job` with `status`; with
-/// `evidence`, a trace and a long log come along.
+/// The runner claims what is queued, starts `job` and reports it with
+/// `status`; with `evidence`, a trace and a long log come along.
 async fn runner_reports(router: &axum::Router, runner: &str, job: &str, status: &str, evidence: bool) {
-  let send = |path: String, body: Vec<u8>, content_type: &'static str| {
+  let send = |path: String, token: String, body: Vec<u8>, content_type: &'static str| {
     let method = if path.contains("/artifacts/") {
       Method::PUT
     } else {
@@ -1539,25 +1527,53 @@ async fn runner_reports(router: &axum::Router, runner: &str, job: &str, status: 
     let request = axum::http::Request::builder()
       .method(method)
       .uri(path)
-      .header("authorization", format!("Bearer {runner}"))
+      .header("authorization", format!("Bearer {token}"))
       .header("content-type", content_type)
       .body(axum::body::Body::from(body))
       .unwrap();
     tower::ServiceExt::oneshot(router.clone(), request)
   };
-  let claim = json!({ "capacity": 8, "waitMs": 0, "version": "test" });
+  let body = |response: axum::response::Response| async move {
+    let bytes = http_body_util::BodyExt::collect(response.into_body())
+      .await
+      .unwrap()
+      .to_bytes();
+    serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+  };
+  let claim = json!({ "capacity": 8, "waitMs": 0, "version": "test", "protocol": common::PROTOCOL,
+                      "capabilities": common::every_job(8) });
   let claimed = send(
     "/runner/v1/claim".to_owned(),
+    runner.to_owned(),
     claim.to_string().into_bytes(),
     "application/json",
   )
   .await
   .unwrap();
   assert_eq!(claimed.status(), StatusCode::OK);
+  let offers = body(claimed).await;
+  let token = offers["offers"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|offer| offer["id"] == job)
+    .and_then(|offer| offer["token"].as_str())
+    .unwrap()
+    .to_owned();
+  let acked = send(
+    format!("/runner/v1/jobs/{job}/ack"),
+    token.clone(),
+    b"{}".to_vec(),
+    "application/json",
+  )
+  .await
+  .unwrap();
+  assert_eq!(acked.status(), StatusCode::OK);
   let mut artifacts = Vec::new();
   if evidence {
     let uploaded = send(
       format!("/runner/v1/jobs/{job}/artifacts/trace.zip"),
+      token.clone(),
       b"PK not really a zip".to_vec(),
       "application/zip",
     )
@@ -1577,6 +1593,7 @@ async fn runner_reports(router: &axum::Router, runner: &str, job: &str, status: 
                        "error": "expected 200, got 500", "detail": { "log": log }, "artifacts": artifacts });
   let reported = send(
     format!("/runner/v1/jobs/{job}/report"),
+    token,
     report.to_string().into_bytes(),
     "application/json",
   )
@@ -2148,7 +2165,7 @@ async fn failed_drafts_retry_from_the_page(pool: PgPool) {
     .post(
       "/runner/v1/heartbeat",
       &runner,
-      json!({ "running": [], "waitMs": 0, "version": "test", "capabilities": {
+      json!({ "protocol": 5, "running": [], "waitMs": 0, "version": "test", "capabilities": {
         "kinds": ["session"], "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
         "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process",
         "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 4, "free": 4 } } } }),
@@ -2594,7 +2611,7 @@ async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
     .post(
       "/runner/v1/heartbeat",
       &runner,
-      json!({ "running": [], "waitMs": 0, "version": "test", "capabilities": {
+      json!({ "protocol": 5, "running": [], "waitMs": 0, "version": "test", "capabilities": {
         "kinds": ["session"], "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
         "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process",
         "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 8, "free": 8 } } } }),
@@ -3257,7 +3274,7 @@ async fn agents_drive_sessions_and_ask_for_a_person_over_mcp(pool: PgPool) {
     .post(
       "/runner/v1/heartbeat",
       &runner,
-      json!({ "running": [], "waitMs": 0, "version": "test", "capabilities": {
+      json!({ "protocol": 5, "running": [], "waitMs": 0, "version": "test", "capabilities": {
         "kinds": ["session"], "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
         "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process",
         "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 4, "free": 4 } } } }),

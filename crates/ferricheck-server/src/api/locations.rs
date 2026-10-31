@@ -1433,8 +1433,7 @@ pub struct Runner {
   /// When it was removed.
   pub revoked_at: Option<DateTime<Utc>>,
   /// What it last said it can do: job kinds, browsers, slots per resource,
-  /// labels, isolation, platform. Absent for a runner of the first
-  /// protocol, which takes any job.
+  /// labels, isolation, platform. Absent until it first calls in.
   pub capabilities: Option<Capabilities>,
   /// The runner protocol it speaks.
   pub protocol: i16,
@@ -1855,8 +1854,7 @@ async fn remove_runners(
 }
 
 /// Asks the runner to stop: it is offered no more work, finishes what it
-/// holds and exits, and its orchestrator may start a replacement. Only a
-/// runner of protocol 3 or later knows to.
+/// holds and exits, and its orchestrator may start a replacement.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/runners/{id}/drain", tag = "locations",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Runner), (status = 409)))]
 async fn drain_runner(
@@ -1869,11 +1867,6 @@ async fn drain_runner(
   let current = runner(&state, &access, id).await?;
   if current.revoked_at.is_some() {
     return Err(ApiError::Conflict("the runner was removed".to_owned()));
-  }
-  if current.protocol < 3 {
-    return Err(ApiError::Conflict(
-      "this runner is too old to drain; upgrade it, or remove it".to_owned(),
-    ));
   }
   if current.drain_at.is_none() {
     let mut tx = state.db.begin().await?;
@@ -2244,9 +2237,8 @@ pub struct QueueDepth {
   pub queued: i64,
   /// When the longest-waiting of them fell due.
   pub oldest_due_at: Option<DateTime<Utc>>,
-  /// Whether any runner here has said it can run this work, or one of the
-  /// first protocol, which takes anything, is online. Work no runner can
-  /// run is settled as unrunnable shortly after it falls due.
+  /// Whether any runner here has said it can run this work. Work no runner
+  /// can run is settled as unrunnable shortly after it falls due.
   pub satisfiable: bool,
   /// Held back by the location's cap: its runners hold as many jobs as
   /// `maxRunning` allows, so this waits for one to finish.
@@ -2310,9 +2302,9 @@ pub async fn queue_depth(db: &sqlx::PgPool, location: Option<Uuid>, org: Option<
               EXISTS (
                 SELECT 1 FROM runners r
                 WHERE r.location_id = j.location_id AND r.revoked_at IS NULL
-                  AND CASE WHEN r.capabilities IS NULL THEN r.last_seen_at > now() - interval '2 minutes'
-                           ELSE job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels,
-                                         j.isolation, true) END
+                  AND r.capabilities IS NOT NULL
+                  AND job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels,
+                               j.isolation, true)
               ) AS "satisfiable!",
               location_room(j.location_id, 1) = 0 AS "capped!"
        FROM jobs j

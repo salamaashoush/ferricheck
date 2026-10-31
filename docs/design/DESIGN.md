@@ -421,9 +421,14 @@ the person may make anything. It makes things in the scope the page is in:
 - Configuration: New variable…, New secret… (one dialog, the second with
   Secret chosen; inside a project the project's, at organization level the
   dialog asks whether every project or one reads it), New environment…,
-  Upload file….
+  Upload file…, New secret store (its page, organization-wide).
 - Organization: New project… (the dialog, in place), New status page…, New
   location…, Invite member…, New API key….
+- Connect an agent… (with Testing) opens the Connect an agent dialog in
+  place: a `lg` Modal with line tabs per client (Claude Code, Cursor, VS
+  Code, ferricheck CLI, Other clients), each a copyable CodeBlock. Anyone who sees Create
+  sees it; Find offers it to everyone, and both Connected agents lists
+  offer it from their empty state.
 - At organization level an item that belongs to a project asks which, in a
   submenu of the projects where the person may (`NewInProject` does the
   same for a page's own "New" button). An item that opens a page goes
@@ -433,7 +438,8 @@ the person may make anything. It makes things in the scope the page is in:
 project's, or every reached project's with the project's name beside
 each. Then the projects, recent first, an archived one only when searched
 for. Then every section of the level and each of its tabs ("Alerts /
-Channels"), the locations and the status pages. Last come the settings the
+Channels"), the locations and the status pages, and Connect an agent….
+Last come the settings the
 person may read: a viewer is offered no Members, API keys or Single
 sign-on. The objects load only once Find opens; sections, tabs and
 settings come from `navigation.ts`, never a second list.
@@ -515,7 +521,10 @@ projects the person reaches and take `?project=` repeated.
   and the person's role; beside them the health of the projects and the
   open incidents across them.
 - The account is the person's, at `/account`, in the frame of the
-  organization they had open last.
+  organization they had open last. It is a settings page with its own
+  menu, "Account settings": Profile (name, theme, email, leaving the
+  organization), Security (password, two-factor, sessions) and Connected
+  agents (the person's own, in every organization).
 
 ### Content widths
 
@@ -568,7 +577,8 @@ page title as a table title).
 
 ### Section page
 
-A sidebar section that holds several kinds of thing (Alerts, Variables):
+A sidebar section that holds several kinds of thing (Alerts, Variables,
+Suites):
 `SectionPage` renders the section's PageHeader (its title and one
 sentence, no actions), then DetailTabs over the tabs `navigation.ts`
 declares for the level and the person's rights, then the active tab's
@@ -754,6 +764,20 @@ ended with its reason. The rail holds Details and the session's Timeline.
 A draft's page embeds its session's live view or replay in a Browser
 section with an Open session link rather than a second detail page.
 
+**A suite** (`design/suites.md`) is a detail page whose object CI makes:
+the Suites section's Suites tab lists them and its Runs tab every run, each
+filtered in a FilterBar under the panel's toolbar. A suite's header leads
+with its default branch's latest verdict (No runs, `neutral`, before any),
+its source in mono in the meta row; the one condition is the failing streak
+(`bad`, with Open run), else flaky tests (`warn`), else muted ones
+(`neutral`); a StatStrip of four over 30 days on the default branch; then
+Runs (the default), Tests and Settings. A run sits under its suite
+(`/suites/$suiteId/runs/$runId`), named by its commit's subject, with
+Rerun failed as its primary while it has failures and Rerun every test in
+the overflow. A test in a run reads Muted (`neutral`) when it failed while
+muted, and a run reads Failing (`bad`) while it runs with a failure. Set up
+CI is a page of instructions and live state, like Add a runner.
+
 Incident, run and suite run keep their 300px rail at `lg` beside the main
 column; their tab bar and panel sit in the main column. The incident rail
 opens with Ownership, the severity and assignee as InlineSelects, which save
@@ -781,7 +805,7 @@ a Missed badge, and a budget past zero reads "120% over" in `bad`
 ### Review
 
 A suite run's or a browser check's screenshots: breadcrumb
-(Suites › run › Visual review, or Checks › check › Visual review);
+(Suites › suite › run › Visual review, or Checks › check › Visual review);
 PageHeader with the review state as its lead (a `warn` dot while anything
 is unreviewed), the run or check name in the meta row, and at most two
 page actions (Approve all, and an outline Merge baselines where a branch
@@ -858,7 +882,11 @@ what people work with day to day (that is a sidebar section):
   was used is Usage. Data ends with Encryption for admins: when the
   organization's key was made and Rotate key (a ConfirmDialog with
   `destructive={false}`, since nothing is lost), its hint following a
-  rotation until the values have moved.
+  rotation until the values have moved. Connected agents is the admins'
+  view of every member's agents and the agent policy; anyone else opening
+  it reads who manages it and a link to their own, on their account.
+- Account settings (`/account`, `ACCOUNT_SETTINGS`): Profile, Security,
+  Connected agents, under the same `SettingsLayout`.
 - Project settings: General, Access, Audit log, CI.
 
 ```
@@ -1041,6 +1069,19 @@ description; overall status banner; components grouped, each with UptimeBars
 (90 days) and uptime percentage; active notices with a `warn` rule; past
 notices as a list; footer "Monitored by ferricheck" and last updated time.
 Its title uses `type-stat`.
+
+An agent's consent screen names the client and where the browser goes
+back to, lets the person pick an organization, and lists the scopes as
+what each lets the agent do with its tools ("Run test suites, including
+specs it just wrote"), the ones asked for ticked within what the
+person's role and the organization's agent policy allow. An organization
+whose policy keeps the client out says so in a `warn` InlineAlert, and
+Allow access is disabled there. A device sign-in (the CLI's `--device`)
+starts at `/device`, one Code field (prefilled from the link the CLI
+prints) and Continue to sign in; its consent screen adds the Machine and
+Code rows and a `warn` InlineAlert asking the person to check the code
+against their terminal, and ends on "Return to your terminal" rather than
+a redirect.
 
 **Auth** (sign in, sign up, password reset, email confirmation, invitation,
 and onboarding and an agent's consent screen without the showcase): the split screen, with the form column
@@ -1682,7 +1723,9 @@ current specifications.
 - Status words: locations and runners are Online, Never connected,
   Paused; locations also Offline, runners Draining, Disconnected, Lost and
   Removed; checks are Passing, Degraded, Failing, Paused; runs Passed,
-  Degraded, Failed; incidents Open, Acknowledged, Resolved; screenshots
+  Degraded, Failed; suite runs Running, Failing, Passed, Failed, Not judged,
+  Cancelled, and their tests Passed, Flaky, Failed, Muted, Skipped;
+  incidents Open, Acknowledged, Resolved; screenshots
   Passed, Changed, New, Missing; reviews Unreviewed, Approved, Rejected.
 - Empty states name the next action: "No checks yet. Create one to start
   monitoring a URL."

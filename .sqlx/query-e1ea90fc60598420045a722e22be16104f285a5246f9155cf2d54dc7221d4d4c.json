@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE suite_runs SET muted = ARRAY(SELECT test_id FROM test_mutes WHERE test_id = ANY($2) AND until > now())\n     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e1ea90fc60598420045a722e22be16104f285a5246f9155cf2d54dc7221d4d4c"
+}

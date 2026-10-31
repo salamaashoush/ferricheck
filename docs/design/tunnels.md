@@ -65,9 +65,9 @@ and it opens no incident, counts in no streak or uptime and alerts none of
 the check's routes; the tunnel's own offline alert tells the people who
 run its agent. It is not retried from another location either, since
 every location goes through the same tunnel. A run that failed for any
-other reason stays failed. Runner protocol 4 carries the verdict, so a
-verdict means one thing: an older runner handed a job naming a tunnel
-settles it as a platform error that says to upgrade it.
+other reason stays failed. Runner protocol 4 carries the verdict, and the
+control plane refuses every runner older than the current protocol, so a
+verdict means one thing.
 
 ## Keys and rotation
 

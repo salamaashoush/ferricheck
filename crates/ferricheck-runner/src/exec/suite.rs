@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use anyhow::Context as _;
 use ferricheck_core::protocol::Job;
 use ferricheck_core::suite::{
-  AttachedArtifact, EventBatch, ForwardedEvent, Hasher, Manifest, ManifestFile, PackDecoder, PackEvent, SuiteTask,
-  UnitOutcome, exit,
+  AttachedArtifact, EventBatch, ForwardedEvent, Hasher, Listing, ListingOutcome, ListingTask, Manifest, ManifestFile,
+  PackDecoder, PackEvent, SuiteTask, UnitOutcome, exit, pack_header, sha256_hex,
 };
 use ferricheck_core::{ErrorCause, SuiteMode};
 use futures::StreamExt as _;
@@ -285,6 +285,126 @@ fn sweep_dir(root: &Path, now: std::time::SystemTime) -> std::io::Result<()> {
     }
   }
   Ok(())
+}
+
+/// The longest a suite takes to list; loading its specs is all it does.
+pub const LISTING_LIMIT: Duration = Duration::from_mins(2);
+/// The largest listing read.
+const MAX_LISTING: usize = 32 * 1024 * 1024;
+
+fn unlisted(cause: ErrorCause, error: String) -> ListingOutcome {
+  ListingOutcome {
+    cause: Some(cause),
+    error: Some(error),
+    ..ListingOutcome::default()
+  }
+}
+
+/// Lists a suite from its shipped files, as `ferricheck run` does on the
+/// developer's machine: `ferridriver test --list` (or `bdd`) in the
+/// suite's tree, in a sandbox when the runner has one, since loading the
+/// specs runs their code. The listing goes up as a blob, which the suite
+/// run then names. A suite whose files do not load is the suite's fault;
+/// anything else is the worker's.
+pub async fn list(
+  ctx: &Context,
+  cache: &Cache,
+  plane: &ControlPlane,
+  job: &Job,
+  task: &ListingTask,
+  sandbox: Option<&crate::sandbox::Plan>,
+) -> ListingOutcome {
+  let tree = match cache.tree(plane, job.id, &task.manifest).await {
+    Ok(tree) => tree,
+    Err(error) => {
+      return unlisted(
+        ErrorCause::Platform,
+        format!("could not fetch the suite's files: {error:#}"),
+      );
+    },
+  };
+  let cwd = if task.workdir.is_empty() {
+    tree.clone()
+  } else {
+    tree.join(&task.workdir)
+  };
+  let dir = job_dir(ctx, job.id);
+  if let Err(error) = tokio::fs::create_dir_all(&dir).await {
+    return unlisted(ErrorCause::Platform, format!("could not prepare the listing: {error}"));
+  }
+  let (ctx, container) = match sandbox {
+    Some(plan) => match plan
+      .start(&[
+        Mount {
+          path: dir.clone(),
+          writable: true,
+        },
+        Mount {
+          path: tree,
+          writable: false,
+        },
+      ])
+      .await
+    {
+      Ok(container) => (ctx.in_sandbox(container.clone()), Some(container)),
+      Err(error) => {
+        return unlisted(
+          ErrorCause::Platform,
+          format!("could not start the listing's sandbox: {error:#}"),
+        );
+      },
+    },
+    None => (ctx.clone(), None),
+  };
+  let secrets = Secrets::new(Vec::new());
+  let mut child = command(&ctx, &cwd, &secrets);
+  child.arg(task.mode.as_str());
+  if let Some(config) = &task.config {
+    child.args(["-c", config]);
+  }
+  child.args(["--list", "--format", "json", "--no-inherit"]);
+  child.env("FERRIDRIVER_TEST__OUTPUT_DIR", dir.join("out"));
+  let ended = run_child(child, LISTING_LIMIT, MAX_LISTING).await;
+  if let Some(container) = container {
+    container.destroy().await;
+  }
+  let finished = match ended {
+    Ok(finished) => finished,
+    Err((_, error)) => return unlisted(ErrorCause::Platform, error),
+  };
+  let Ok(listing) = serde_json::from_str::<Listing>(&finished.stdout) else {
+    let log = first_lines(&format!("{}{}", finished.stderr, finished.stdout), 30);
+    let cause = if matches!(finished.code, Some(exit::FAILED | exit::USAGE)) {
+      ErrorCause::Check
+    } else {
+      ErrorCause::Platform
+    };
+    return unlisted(cause, format!("ferridriver could not list the suite\n{log}"));
+  };
+  let bytes = finished.stdout.into_bytes();
+  let digest = sha256_hex(&bytes);
+  let uploaded = async {
+    if !plane
+      .missing_blobs(job.id, std::slice::from_ref(&digest))
+      .await?
+      .is_empty()
+    {
+      let mut pack = pack_header(&digest, bytes.len() as u64).into_bytes();
+      pack.extend_from_slice(&bytes);
+      plane.upload_blobs(job.id, pack).await?;
+    }
+    anyhow::Ok(())
+  };
+  if let Err(error) = uploaded.await {
+    return unlisted(ErrorCause::Platform, format!("could not upload the listing: {error:#}"));
+  }
+  ListingOutcome {
+    listing: Some(digest),
+    tests: u32::try_from(listing.tests.len()).unwrap_or(u32::MAX),
+    problems: listing.problems(),
+    cause: None,
+    error: None,
+  }
 }
 
 /// What a unit needs from the job running it.

@@ -782,8 +782,13 @@ function VariableSheet({
             <SheetField label="Suite runs">
               {plural(detail.data.suiteRuns.length, "run")} of the last 30 days asked for it, the latest{" "}
               <Link
-                to="/$org/$project/suites/$runId"
-                params={{ org, project: detail.data.suiteRuns[0]!.projectSlug, runId: detail.data.suiteRuns[0]!.id }}
+                to="/$org/$project/suites/$suiteId/runs/$runId"
+                params={{
+                  org,
+                  project: detail.data.suiteRuns[0]!.projectSlug,
+                  suiteId: detail.data.suiteRuns[0]!.suiteId,
+                  runId: detail.data.suiteRuns[0]!.id,
+                }}
                 className="text-link hover:underline"
               >
                 <Timestamp iso={detail.data.suiteRuns[0]!.createdAt} />

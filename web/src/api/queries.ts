@@ -873,6 +873,18 @@ export const agentsQuery = (org: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/agents", { params: { path: { org } } })),
   });
 
+/** The agents the person connected, in every organization. */
+export const myAgentsQuery = queryOptions({
+  queryKey: ["me", "agents"],
+  queryFn: () => load(api.GET("/api/v1/me/agents")),
+});
+
+export const agentPolicyQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "agents", "policy"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/agent-policy", { params: { path: { org } } })),
+  });
+
 export const authorizationRequestQuery = (id: string) =>
   queryOptions({
     queryKey: ["oauth-request", id],
@@ -1166,7 +1178,63 @@ export const sessionTimelineQuery = (org: string, project: string, id: string) =
       ),
   });
 
-export type SuiteRunFilter = { branch?: string; status?: string };
+export type SuiteFilter = { q?: string; status?: string };
+
+/** Suites: a project's, or with `project` null every reached project's, failing first. */
+export const suitesQuery = (
+  org: string,
+  project: string | null,
+  filter: SuiteFilter,
+  projects: readonly string[] = [],
+) =>
+  queryOptions({
+    queryKey: [...keys.suites(org), "suites", project ?? "all", filter, projects],
+    queryFn: () =>
+      project
+        ? load(
+            api.GET("/api/v1/orgs/{org}/projects/{project}/suites", {
+              params: { path: { org, project }, query: filter },
+            }),
+          )
+        : load(
+            api.GET("/api/v1/orgs/{org}/suites", {
+              params: { path: { org }, query: { ...filter, project: [...projects] } },
+            }),
+          ),
+  });
+
+export const suiteQuery = (org: string, project: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.suites(org), "suite", id],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/suites/{id}", {
+          params: { path: { org, project, id } },
+        }),
+      ),
+  });
+
+export type SuiteTestsView = "flaky" | "failing" | "slowest" | "all";
+
+/** A suite's tests over its recent runs on a branch. */
+export const suiteTestStatsQuery = (
+  org: string,
+  project: string,
+  id: string,
+  view: SuiteTestsView,
+  branch: string | undefined,
+) =>
+  queryOptions({
+    queryKey: [...keys.suites(org), "suite", id, "tests", view, branch ?? null],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/suites/{id}/tests", {
+          params: { path: { org, project, id }, query: { view, branch } },
+        }),
+      ),
+  });
+
+export type SuiteRunFilter = { suite?: string; branch?: string; status?: string };
 
 export const suiteRunsQuery = (
   org: string,
@@ -1175,7 +1243,7 @@ export const suiteRunsQuery = (
   projects: readonly string[] = [],
 ) =>
   infiniteQueryOptions({
-    queryKey: [...keys.suites(org), "list", project ?? "all", filter, projects],
+    queryKey: [...keys.suites(org), "runs", project ?? "all", filter, projects],
     queryFn: ({ pageParam }) => {
       const query = { before: pageParam, limit: 50, ...filter };
       return project
@@ -1196,7 +1264,7 @@ export const suiteRunsQuery = (
 
 export const suiteRunQuery = (org: string, project: string, id: string) =>
   queryOptions({
-    queryKey: [...keys.suites(org), "detail", id],
+    queryKey: [...keys.suites(org), "run", id],
     queryFn: () =>
       load(
         api.GET("/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}", {
@@ -1207,7 +1275,7 @@ export const suiteRunQuery = (org: string, project: string, id: string) =>
 
 export const suiteTestsQuery = (org: string, project: string, id: string) =>
   queryOptions({
-    queryKey: [...keys.suites(org), "detail", id, "tests"],
+    queryKey: [...keys.suites(org), "run", id, "tests"],
     queryFn: () =>
       load(
         api.GET("/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests", {
@@ -1228,13 +1296,13 @@ export const checkTestsQuery = (org: string, project: string, id: string) =>
       ),
   });
 
-export const testQuery = (org: string, project: string, id: string) =>
+export const testQuery = (org: string, project: string, id: string, branch?: string) =>
   queryOptions({
-    queryKey: [...keys.suites(org), "tests", id],
+    queryKey: [...keys.suites(org), "test", id, branch ?? null],
     queryFn: () =>
       load(
         api.GET("/api/v1/orgs/{org}/projects/{project}/tests/{id}", {
-          params: { path: { org, project, id } },
+          params: { path: { org, project, id }, query: { branch } },
         }),
       ),
   });
@@ -1345,6 +1413,8 @@ export type SuiteRun = Schemas["SuiteRun"];
 export type SuiteTest = Schemas["SuiteTest"];
 export type SuiteAttempt = Schemas["SuiteAttempt"];
 export type TestDetail = Schemas["TestDetail"];
+export type Suite = Schemas["Suite"];
+export type SuiteTestStat = Schemas["SuiteTestStat"];
 export type CheckTest = Schemas["CheckTest"];
 
 /** What a check's next run would read for each name, and which differ from its last run. */

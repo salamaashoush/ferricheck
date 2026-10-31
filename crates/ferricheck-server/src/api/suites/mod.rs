@@ -1,0 +1,526 @@
+//! Suites: one ferridriver project in one repository directory, named by
+//! its source (`acme/web:e2e`), which the first run of that source in a
+//! project creates. A suite holds its runs (see `runs`), its tests' history
+//! and mutes (see `tests`), its default branch and who it tells when it
+//! fails.
+
+mod runs;
+mod tests;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use chrono::{DateTime, Utc};
+use ferricheck_core::ProjectRole;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+pub use runs::{SuiteCi, SuiteRun, SuiteRunSummary};
+pub(crate) use runs::{labels_of, location_for};
+pub(crate) use tests::chain_tests;
+pub use tests::{SuiteAttempt, SuiteTest};
+
+use crate::access::ProjectAction;
+use crate::api::audit;
+use crate::api::types::ProjectFacet;
+use crate::auth::{OrgAccess, ProjectAccess, Within};
+use crate::error::{ApiError, ApiResult};
+use crate::events::publish;
+use crate::state::AppState;
+
+pub fn router() -> OpenApiRouter<AppState> {
+  OpenApiRouter::new()
+    .routes(routes!(list_suites))
+    .routes(routes!(list_org_suites))
+    .routes(routes!(get_suite, update_suite))
+    .merge(runs::router())
+    .merge(tests::router())
+}
+
+/// What the suites and runs answer carries of the caller's rights there:
+/// running, rerunning, cancelling and muting, and changing a suite's
+/// settings.
+const SUITE_ACTIONS: [ProjectAction; 2] = [ProjectAction::SuitesRun, ProjectAction::ProjectEdit];
+
+pub(crate) fn can_in(access: &OrgAccess, project: Uuid) -> (Option<ProjectRole>, Vec<ProjectAction>) {
+  let can = access
+    .can_in(project)
+    .into_iter()
+    .filter(|action| SUITE_ACTIONS.contains(action))
+    .collect();
+  (access.role_in(project), can)
+}
+
+/// A suite's page in the web app.
+pub(crate) fn suite_path(org: &str, project: &str, suite: Uuid) -> String {
+  format!("/{org}/{project}/suites/{suite}")
+}
+
+/// A run's page in the web app, under its suite.
+pub(crate) fn run_path(org: &str, project: &str, suite: Uuid, run: Uuid) -> String {
+  format!("/{org}/{project}/suites/{suite}/runs/{run}")
+}
+
+/// A suite as a run names it.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SuiteRef {
+  pub id: Uuid,
+  pub name: String,
+  pub source: String,
+}
+
+/// A run as a suite's summary names it.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunBrief {
+  pub id: Uuid,
+  /// As a run's `status`.
+  pub status: String,
+  /// Running with a test failed already.
+  pub failing: bool,
+  pub branch: Option<String>,
+  pub commit: Option<String>,
+  /// The commit's subject.
+  pub message: Option<String>,
+  pub created_at: DateTime<Utc>,
+  pub finished_at: Option<DateTime<Utc>>,
+}
+
+/// A channel a suite tells.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SuiteChannel {
+  pub id: Uuid,
+  pub name: String,
+  pub kind: String,
+}
+
+/// Who a suite tells when a run fails after not failing, or passes after
+/// failing.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SuiteNotify {
+  pub channels: Vec<SuiteChannel>,
+  /// Every branch, each against its own last verdict; otherwise the default
+  /// branch only.
+  pub every_branch: bool,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Suite {
+  pub id: Uuid,
+  pub project_id: Uuid,
+  pub project_slug: String,
+  pub project_name: String,
+  pub source: String,
+  pub name: String,
+  /// Where its health, flakiness and baselines are read; every branch
+  /// until a run reports one or someone sets it.
+  pub default_branch: Option<String>,
+  /// The latest run's verdict on the default branch, or `none` before any.
+  pub status: String,
+  pub latest_run: Option<RunBrief>,
+  /// The first failed run since the default branch last passed, while it
+  /// is failing.
+  pub failing_since: Option<RunBrief>,
+  /// Over the last 30 days on the default branch: passed runs over passed
+  /// and failed ones.
+  pub pass_rate: Option<f64>,
+  /// Runs on the default branch in the last 30 days.
+  pub runs: i64,
+  /// Tests that were flaky in a default-branch run in the last 30 days.
+  pub flaky_tests: i64,
+  /// Tests muted now.
+  pub muted_tests: i64,
+  /// The median default-branch run in the last 30 days, start to finish.
+  pub median_ms: Option<i64>,
+  /// Runs of any branch running now.
+  pub running: i64,
+  pub notify: SuiteNotify,
+  pub created_at: DateTime<Utc>,
+  pub last_run_at: Option<DateTime<Utc>>,
+  pub role: Option<ProjectRole>,
+  pub can: Vec<ProjectAction>,
+  /// The suite's page in the web app.
+  pub url: String,
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct SuiteFilter {
+  /// Part of the name or source.
+  pub q: Option<String>,
+  /// The default branch's latest verdict: `failed`, `passed`, `not_judged`,
+  /// `cancelled`, `running` or `none`.
+  pub status: Option<String>,
+}
+
+const NIL: Uuid = Uuid::nil();
+
+/// A suite as [`suites`] reads it, with its latest runs and 30 days.
+struct SuiteRow {
+  id: Uuid,
+  project_id: Uuid,
+  project_slug: String,
+  project_name: String,
+  source: String,
+  name: String,
+  default_branch: Option<String>,
+  notify_every_branch: bool,
+  created_at: DateTime<Utc>,
+  last_run_at: Option<DateTime<Utc>>,
+  latest_id: Option<Uuid>,
+  latest_status: Option<String>,
+  latest_branch: Option<String>,
+  latest_commit: Option<String>,
+  latest_message: Option<String>,
+  latest_created_at: Option<DateTime<Utc>>,
+  latest_finished_at: Option<DateTime<Utc>>,
+  latest_failing: Option<bool>,
+  since_id: Option<Uuid>,
+  since_branch: Option<String>,
+  since_commit: Option<String>,
+  since_message: Option<String>,
+  since_created_at: Option<DateTime<Utc>>,
+  since_finished_at: Option<DateTime<Utc>>,
+  runs: i64,
+  passed: i64,
+  failed: i64,
+  median_ms: Option<i64>,
+  running: i64,
+  muted: i64,
+  flaky: i64,
+  channel_ids: Vec<Uuid>,
+  channel_names: Vec<String>,
+  channel_kinds: Vec<String>,
+}
+
+fn suite_of(state: &AppState, access: &OrgAccess, row: SuiteRow) -> Suite {
+  let (role, can) = can_in(access, row.project_id);
+  let latest = row
+    .latest_id
+    .zip(row.latest_created_at)
+    .map(|(id, created_at)| RunBrief {
+      id,
+      status: row.latest_status.clone().unwrap_or_default(),
+      failing: row.latest_failing.unwrap_or(false),
+      branch: row.latest_branch,
+      commit: row.latest_commit,
+      message: row.latest_message,
+      created_at,
+      finished_at: row.latest_finished_at,
+    });
+  let since = row.since_id.zip(row.since_created_at).map(|(id, created_at)| RunBrief {
+    id,
+    status: "failed".to_owned(),
+    failing: false,
+    branch: row.since_branch,
+    commit: row.since_commit,
+    message: row.since_message,
+    created_at,
+    finished_at: row.since_finished_at,
+  });
+  let judged = row.passed + row.failed;
+  let channels = row
+    .channel_ids
+    .into_iter()
+    .zip(row.channel_names)
+    .zip(row.channel_kinds)
+    .map(|((id, name), kind)| SuiteChannel { id, name, kind })
+    .collect();
+  Suite {
+    id: row.id,
+    url: state.config.link(&suite_path(&access.slug, &row.project_slug, row.id)),
+    project_id: row.project_id,
+    project_slug: row.project_slug,
+    project_name: row.project_name,
+    source: row.source,
+    name: row.name,
+    default_branch: row.default_branch,
+    status: latest
+      .as_ref()
+      .map_or_else(|| "none".to_owned(), |run| run.status.clone()),
+    latest_run: latest,
+    failing_since: since,
+    pass_rate: (judged > 0).then(|| ratio(row.passed) / ratio(judged)),
+    runs: row.runs,
+    flaky_tests: row.flaky,
+    muted_tests: row.muted,
+    median_ms: row.median_ms,
+    running: row.running,
+    notify: SuiteNotify {
+      channels,
+      every_branch: row.notify_every_branch,
+    },
+    created_at: row.created_at,
+    last_run_at: row.last_run_at,
+    role,
+    can,
+  }
+}
+
+pub(crate) fn ratio(n: i64) -> f64 {
+  f64::from(u32::try_from(n).unwrap_or(u32::MAX))
+}
+
+/// Suites of the projects `within`, failing ones first; only `id` when
+/// given.
+async fn suites(
+  state: &AppState,
+  access: &OrgAccess,
+  within: &Within,
+  filter: &SuiteFilter,
+  id: Option<Uuid>,
+) -> ApiResult<Vec<Suite>> {
+  let q = filter
+    .q
+    .as_deref()
+    .map(str::trim)
+    .filter(|q| !q.is_empty())
+    .map(|q| format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")));
+  let rows = sqlx::query_as!(
+    SuiteRow,
+    r#"SELECT s.id, s.project_id, p.slug AS project_slug, p.name AS project_name, s.source, s.name,
+              s.default_branch, s.notify_every_branch, s.created_at, s.last_run_at,
+              latest.id AS "latest_id?", latest.status AS "latest_status?", latest.branch AS latest_branch,
+              latest.commit_sha AS latest_commit, latest.message AS latest_message,
+              latest.created_at AS "latest_created_at?", latest.finished_at AS latest_finished_at,
+              latest.failing AS "latest_failing?",
+              since.id AS "since_id?", since.branch AS since_branch, since.commit_sha AS since_commit,
+              since.message AS since_message, since.created_at AS "since_created_at?",
+              since.finished_at AS since_finished_at,
+              month.runs AS "runs!", month.passed AS "passed!", month.failed AS "failed!",
+              month.median_ms::bigint AS median_ms,
+              (SELECT count(*) FROM suite_runs r WHERE r.suite_id = s.id AND r.status = 'running') AS "running!",
+              (SELECT count(*) FROM test_mutes m JOIN tests t ON t.id = m.test_id
+               WHERE t.project_id = s.project_id AND t.source = s.source AND m.until > now()) AS "muted!",
+              (SELECT count(DISTINCT f.test_id) FROM (
+                 SELECT tr.test_id FROM test_results tr JOIN suite_runs r ON r.id = tr.suite_run_id
+                 WHERE r.suite_id = s.id AND (s.default_branch IS NULL OR r.branch = s.default_branch)
+                   AND r.created_at > now() - interval '30 days'
+                 GROUP BY tr.suite_run_id, tr.test_id
+                 HAVING bool_or(tr.status IN ('failed', 'timed_out')) AND bool_or(tr.status = 'passed')) f
+              ) AS "flaky!",
+              coalesce((SELECT array_agg(c.id ORDER BY c.name) FROM suite_channels sc
+                        JOIN alert_channels c ON c.id = sc.channel_id WHERE sc.suite_id = s.id), '{}') AS "channel_ids!",
+              coalesce((SELECT array_agg(c.name ORDER BY c.name) FROM suite_channels sc
+                        JOIN alert_channels c ON c.id = sc.channel_id WHERE sc.suite_id = s.id), '{}') AS "channel_names!",
+              coalesce((SELECT array_agg(c.kind ORDER BY c.name) FROM suite_channels sc
+                        JOIN alert_channels c ON c.id = sc.channel_id WHERE sc.suite_id = s.id), '{}') AS "channel_kinds!"
+       FROM suites s JOIN projects p ON p.id = s.project_id
+       LEFT JOIN LATERAL (
+         SELECT r.id, r.status, r.branch, r.commit_sha, r.message, r.created_at, r.finished_at,
+                r.status = 'running' AND EXISTS (
+                  SELECT 1 FROM test_results t WHERE t.suite_run_id = r.id AND t.final
+                    AND t.status IN ('failed', 'timed_out') AND t.test_id <> ALL(r.muted)) AS failing
+         FROM suite_runs r WHERE r.suite_id = s.id AND (s.default_branch IS NULL OR r.branch = s.default_branch)
+         ORDER BY r.id DESC LIMIT 1
+       ) latest ON true
+       LEFT JOIN LATERAL (
+         SELECT r.id, r.branch, r.commit_sha, r.message, r.created_at, r.finished_at
+         FROM suite_runs r
+         WHERE latest.status = 'failed' AND r.suite_id = s.id AND r.status = 'failed'
+           AND (s.default_branch IS NULL OR r.branch = s.default_branch)
+           AND r.id > coalesce((SELECT o.id FROM suite_runs o
+                                WHERE o.suite_id = s.id AND o.status = 'passed'
+                                  AND (s.default_branch IS NULL OR o.branch = s.default_branch)
+                                ORDER BY o.id DESC LIMIT 1), $6)
+         ORDER BY r.id LIMIT 1
+       ) since ON true
+       CROSS JOIN LATERAL (
+         SELECT count(*) AS runs, count(*) FILTER (WHERE r.status = 'passed') AS passed,
+                count(*) FILTER (WHERE r.status = 'failed') AS failed,
+                percentile_cont(0.5) WITHIN GROUP (
+                  ORDER BY extract(epoch FROM r.finished_at - coalesce(r.started_at, r.created_at)) * 1000)
+                  FILTER (WHERE r.finished_at IS NOT NULL AND r.status IN ('passed', 'failed')) AS median_ms
+         FROM suite_runs r
+         WHERE r.suite_id = s.id AND (s.default_branch IS NULL OR r.branch = s.default_branch)
+           AND r.created_at > now() - interval '30 days'
+       ) month
+       WHERE ($1::uuid IS NULL OR p.org_id = $1) AND p.deleted_at IS NULL
+         AND ($2::uuid[] IS NULL OR s.project_id = ANY($2)) AND ($3::uuid IS NULL OR s.id = $3)
+         AND ($4::text IS NULL OR s.name ILIKE $4 OR s.source ILIKE $4)
+         AND ($5::text IS NULL OR coalesce(latest.status, 'none') = $5)
+       ORDER BY CASE coalesce(latest.status, 'none') WHEN 'failed' THEN 0 WHEN 'running' THEN 1 ELSE 2 END,
+                lower(s.name), s.id"#,
+    within.org(),
+    within.projects(),
+    id,
+    q,
+    filter.status.as_deref().filter(|status| !status.is_empty()),
+    NIL,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(rows.into_iter().map(|row| suite_of(state, access, row)).collect())
+}
+
+/// The project's suites, failing ones first, each with its health on its
+/// default branch.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suites", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), SuiteFilter), responses((status = 200, body = Vec<Suite>)))]
+async fn list_suites(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Query(filter): Query<SuiteFilter>,
+) -> ApiResult<Json<Vec<Suite>>> {
+  Ok(Json(
+    suites(&state, &access, &Within::project(&access), &filter, None).await?,
+  ))
+}
+
+/// The suites of every project the caller reaches, or of those `project`
+/// names, failing ones first.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/suites", tag = "suites",
+  params(("org" = String, Path), SuiteFilter, ProjectFacet), responses((status = 200, body = Vec<Suite>)))]
+async fn list_org_suites(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Query(filter): Query<SuiteFilter>,
+  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+) -> ApiResult<Json<Vec<Suite>>> {
+  let within = Within::reached(&state, &access, &facet.project).await?;
+  Ok(Json(suites(&state, &access, &within, &filter, None).await?))
+}
+
+pub(crate) async fn load_suite(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<Suite> {
+  suites(
+    state,
+    access,
+    &Within::project(access),
+    &SuiteFilter::default(),
+    Some(id),
+  )
+  .await?
+  .pop()
+  .ok_or(ApiError::NotFound("suite"))
+}
+
+/// A suite with its health on its default branch and its settings.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suites/{id}", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Suite)))]
+async fn get_suite(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+) -> ApiResult<Json<Suite>> {
+  Ok(Json(load_suite(&state, &access, path.2).await?))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NotifyInput {
+  /// The organization's alert channels, by id.
+  #[serde(default)]
+  pub channel_ids: Vec<Uuid>,
+  #[serde(default)]
+  pub every_branch: bool,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SuiteUpdate {
+  pub name: Option<String>,
+  /// The branch its health is read on; an empty string reads every branch.
+  pub default_branch: Option<String>,
+  pub notify: Option<NotifyInput>,
+}
+
+/// Renames a suite, sets its default branch, or who it tells.
+#[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}/suites/{id}", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = SuiteUpdate,
+  responses((status = 200, body = Suite)))]
+async fn update_suite(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Json(update): Json<SuiteUpdate>,
+) -> ApiResult<Json<Suite>> {
+  let id = path.2;
+  access.allow(ProjectAction::ProjectEdit)?;
+  let name = match update.name.as_deref().map(str::trim) {
+    Some("") => return Err(ApiError::invalid("name", "give the suite a name")),
+    Some(name) if name.chars().count() > 100 => {
+      return Err(ApiError::invalid("name", "use 100 characters at most"));
+    },
+    other => other.map(str::to_owned),
+  };
+  let default_branch = match update.default_branch.as_deref().map(str::trim) {
+    Some(branch) if branch.chars().count() > 255 => {
+      return Err(ApiError::invalid("defaultBranch", "use 255 characters at most"));
+    },
+    Some(branch) => Some(branch.to_owned()),
+    None => None,
+  };
+  let mut tx = state.db.begin().await?;
+  let found = sqlx::query_scalar!(
+    "UPDATE suites SET name = coalesce($3, name),
+                       default_branch = CASE WHEN $4::text IS NULL THEN default_branch ELSE nullif($4, '') END
+     WHERE id = $1 AND project_id = $2 RETURNING id",
+    id,
+    access.project_id,
+    name,
+    default_branch,
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+  if found.is_none() {
+    return Err(ApiError::NotFound("suite"));
+  }
+  if let Some(notify) = &update.notify {
+    let known = sqlx::query_scalar!(
+      r#"SELECT count(*) AS "n!" FROM alert_channels WHERE org_id = $1 AND id = ANY($2)"#,
+      access.org_id,
+      &notify.channel_ids,
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut wanted = notify.channel_ids.clone();
+    wanted.sort_unstable();
+    wanted.dedup();
+    if usize::try_from(known).unwrap_or(0) != wanted.len() {
+      return Err(ApiError::invalid("notify", "name the organization's alert channels"));
+    }
+    sqlx::query!("DELETE FROM suite_channels WHERE suite_id = $1", id)
+      .execute(&mut *tx)
+      .await?;
+    sqlx::query!(
+      "INSERT INTO suite_channels (suite_id, channel_id) SELECT $1, unnest($2::uuid[])",
+      id,
+      &wanted,
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+      "UPDATE suites SET notify_every_branch = $2 WHERE id = $1",
+      id,
+      notify.every_branch
+    )
+    .execute(&mut *tx)
+    .await?;
+  }
+  audit::record(
+    &mut *tx,
+    &access,
+    "suite.updated",
+    id,
+    json!({ "name": name, "defaultBranch": default_branch,
+            "channels": update.notify.as_ref().map(|notify| notify.channel_ids.len()) }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    "suite.updated",
+    json!({ "suiteId": id }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(Json(load_suite(&state, &access, id).await?))
+}

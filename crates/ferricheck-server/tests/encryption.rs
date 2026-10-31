@@ -54,20 +54,14 @@ async fn delivered(app: &TestApp, cookie: &str, org: &str, name: &str, at: &(Str
     )
     .await;
   assert_eq!(trial.status, StatusCode::ACCEPTED, "{}", trial.body);
-  let claimed = app
-    .post(
-      "/runner/v1/claim",
-      runner,
-      json!({ "capacity": 5, "waitMs": 0, "version": "test" }),
-    )
-    .await;
-  claimed.body["jobs"][0]["env"]
+  let started = app.start_jobs(runner, 5).await;
+  started[0].job["env"]
     .as_array()
     .unwrap()
     .iter()
     .find(|var| var["name"] == name)
     .map_or_else(
-      || panic!("{name} not sent: {}", claimed.body),
+      || panic!("{name} not sent: {}", started[0].job),
       |var| var["value"].as_str().unwrap().to_owned(),
     )
 }

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notifications (org_id, channel_id, event, payload)\n     SELECT $1, c.channel_id, $2, $3 FROM suite_channels c JOIN alert_channels ch ON ch.id = c.channel_id AND ch.enabled\n     WHERE c.suite_id = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Jsonb",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "38b8707c0f9ff571483675b17225f3bfccdd0463e96df1b7e61235a3898534e5"
+}

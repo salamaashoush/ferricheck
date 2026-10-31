@@ -103,7 +103,7 @@ test("a suite test's recording plays in its attempt", async ({ page }) => {
     data: { manifest: sha("sha256", manifest), listing: sha("sha256", listing), mode: "test" },
   });
   expect(started.status()).toBe(201);
-  const run = (await started.json()) as { id: string };
+  const run = (await started.json()) as { id: string; suite: { id: string } };
   await expect
     .poll(
       async () =>
@@ -113,7 +113,7 @@ test("a suite test's recording plays in its attempt", async ({ page }) => {
     )
     .toBe("passed");
 
-  await open(page, `/${org}/web/suites/${run.id}`);
+  await open(page, `/${org}/web/suites/${run.suite.id}/runs/${run.id}`);
   await page.getByRole("link", { name: "banner" }).click();
   await scrubs(page);
 });

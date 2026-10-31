@@ -1,6 +1,7 @@
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 import { ApiError } from "#/api/client";
 import { meQuery } from "#/api/queries";
+import { ConnectAgentProvider } from "#/components/app/connect-agent";
 
 export const Route = createFileRoute("/_app")({
   beforeLoad: async ({ context, location }) => {
@@ -14,5 +15,13 @@ export const Route = createFileRoute("/_app")({
       throw error;
     }
   },
-  component: Outlet,
+  component: App,
 });
+
+function App() {
+  return (
+    <ConnectAgentProvider>
+      <Outlet />
+    </ConnectAgentProvider>
+  );
+}

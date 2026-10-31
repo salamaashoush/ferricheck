@@ -1,0 +1,374 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id, s.project_id, p.slug AS project_slug, p.name AS project_name, s.source, s.name,\n              s.default_branch, s.notify_every_branch, s.created_at, s.last_run_at,\n              latest.id AS \"latest_id?\", latest.status AS \"latest_status?\", latest.branch AS latest_branch,\n              latest.commit_sha AS latest_commit, latest.message AS latest_message,\n              latest.created_at AS \"latest_created_at?\", latest.finished_at AS latest_finished_at,\n              latest.failing AS \"latest_failing?\",\n              since.id AS \"since_id?\", since.branch AS since_branch, since.commit_sha AS since_commit,\n              since.message AS since_message, since.created_at AS \"since_created_at?\",\n              since.finished_at AS since_finished_at,\n              month.runs AS \"runs!\", month.passed AS \"passed!\", month.failed AS \"failed!\",\n              month.median_ms::bigint AS median_ms,\n              (SELECT count(*) FROM suite_runs r WHERE r.suite_id = s.id AND r.status = 'running') AS \"running!\",\n              (SELECT count(*) FROM test_mutes m JOIN tests t ON t.id = m.test_id\n               WHERE t.project_id = s.project_id AND t.source = s.source AND m.until > now()) AS \"muted!\",\n              (SELECT count(DISTINCT f.test_id) FROM (\n                 SELECT tr.test_id FROM test_results tr JOIN suite_runs r ON r.id = tr.suite_run_id\n                 WHERE r.suite_id = s.id AND (s.default_branch IS NULL OR r.branch = s.default_branch)\n                   AND r.created_at > now() - interval '30 days'\n                 GROUP BY tr.suite_run_id, tr.test_id\n                 HAVING bool_or(tr.status IN ('failed', 'timed_out')) AND bool_or(tr.status = 'passed')) f\n              ) AS \"flaky!\",\n              coalesce((SELECT array_agg(c.id ORDER BY c.name) FROM suite_channels sc\n                        JOIN alert_channels c ON c.id = sc.channel_id WHERE sc.suite_id = s.id), '{}') AS \"channel_ids!\",\n              coalesce((SELECT array_agg(c.name ORDER BY c.name) FROM suite_channels sc\n                        JOIN alert_channels c ON c.id = sc.channel_id WHERE sc.suite_id = s.id), '{}') AS \"channel_names!\",\n              coalesce((SELECT array_agg(c.kind ORDER BY c.name) FROM suite_channels sc\n                        JOIN alert_channels c ON c.id = sc.channel_id WHERE sc.suite_id = s.id), '{}') AS \"channel_kinds!\"\n       FROM suites s JOIN projects p ON p.id = s.project_id\n       LEFT JOIN LATERAL (\n         SELECT r.id, r.status, r.branch, r.commit_sha, r.message, r.created_at, r.finished_at,\n                r.status = 'running' AND EXISTS (\n                  SELECT 1 FROM test_results t WHERE t.suite_run_id = r.id AND t.final\n                    AND t.status IN ('failed', 'timed_out') AND t.test_id <> ALL(r.muted)) AS failing\n         FROM suite_runs r WHERE r.suite_id = s.id AND (s.default_branch IS NULL OR r.branch = s.default_branch)\n         ORDER BY r.id DESC LIMIT 1\n       ) latest ON true\n       LEFT JOIN LATERAL (\n         SELECT r.id, r.branch, r.commit_sha, r.message, r.created_at, r.finished_at\n         FROM suite_runs r\n         WHERE latest.status = 'failed' AND r.suite_id = s.id AND r.status = 'failed'\n           AND (s.default_branch IS NULL OR r.branch = s.default_branch)\n           AND r.id > coalesce((SELECT o.id FROM suite_runs o\n                                WHERE o.suite_id = s.id AND o.status = 'passed'\n                                  AND (s.default_branch IS NULL OR o.branch = s.default_branch)\n                                ORDER BY o.id DESC LIMIT 1), $6)\n         ORDER BY r.id LIMIT 1\n       ) since ON true\n       CROSS JOIN LATERAL (\n         SELECT count(*) AS runs, count(*) FILTER (WHERE r.status = 'passed') AS passed,\n                count(*) FILTER (WHERE r.status = 'failed') AS failed,\n                percentile_cont(0.5) WITHIN GROUP (\n                  ORDER BY extract(epoch FROM r.finished_at - coalesce(r.started_at, r.created_at)) * 1000)\n                  FILTER (WHERE r.finished_at IS NOT NULL AND r.status IN ('passed', 'failed')) AS median_ms\n         FROM suite_runs r\n         WHERE r.suite_id = s.id AND (s.default_branch IS NULL OR r.branch = s.default_branch)\n           AND r.created_at > now() - interval '30 days'\n       ) month\n       WHERE ($1::uuid IS NULL OR p.org_id = $1) AND p.deleted_at IS NULL\n         AND ($2::uuid[] IS NULL OR s.project_id = ANY($2)) AND ($3::uuid IS NULL OR s.id = $3)\n         AND ($4::text IS NULL OR s.name ILIKE $4 OR s.source ILIKE $4)\n         AND ($5::text IS NULL OR coalesce(latest.status, 'none') = $5)\n       ORDER BY CASE coalesce(latest.status, 'none') WHEN 'failed' THEN 0 WHEN 'running' THEN 1 ELSE 2 END,\n                lower(s.name), s.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suites",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suites",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "project_slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "project_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suites",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suites",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "default_branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suites",
+            "name": "default_branch"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "notify_every_branch",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "suites",
+            "name": "notify_every_branch"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "suites",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "last_run_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "suites",
+            "name": "last_run_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "latest_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "latest_status?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "latest_branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "branch"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "latest_commit",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "commit_sha"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "latest_message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "message"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "latest_created_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "latest_finished_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "finished_at"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "latest_failing?",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 18,
+        "name": "since_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "since_branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "branch"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "since_commit",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "commit_sha"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "since_message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "message"
+          }
+        }
+      },
+      {
+        "ordinal": 22,
+        "name": "since_created_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 23,
+        "name": "since_finished_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "finished_at"
+          }
+        }
+      },
+      {
+        "ordinal": 24,
+        "name": "runs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 25,
+        "name": "passed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 26,
+        "name": "failed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 27,
+        "name": "median_ms",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 28,
+        "name": "running!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 29,
+        "name": "muted!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 30,
+        "name": "flaky!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 31,
+        "name": "channel_ids!",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 32,
+        "name": "channel_names!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 33,
+        "name": "channel_kinds!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      null,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "1cda925590b3ffb827d132cb30dc877f0c9730b766a0e4165e080e2c6fff903b"
+}

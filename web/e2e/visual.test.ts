@@ -19,7 +19,11 @@ test('banner', async ({ page }) => {
 const CONFIG = "[test]\nretries = 0\n";
 
 /** Ships the suite as `ferricheck run` does, runs it on `main`, and waits for its verdict. */
-async function runSuite(page: Page, org: string, source: string): Promise<{ id: string; status: string }> {
+async function runSuite(
+  page: Page,
+  org: string,
+  source: string,
+): Promise<{ id: string; status: string; suite: string }> {
   const headers = { origin: new URL(page.url()).origin };
   const base = `/api/v1/orgs/${org}`;
   const tests = [
@@ -66,7 +70,7 @@ async function runSuite(page: Page, org: string, source: string): Promise<{ id: 
     },
   });
   expect(started.status()).toBe(201);
-  const run = (await started.json()) as { id: string };
+  const run = (await started.json()) as { id: string; suite: { id: string } };
   let status = "running";
   await expect
     .poll(
@@ -79,7 +83,7 @@ async function runSuite(page: Page, org: string, source: string): Promise<{ id: 
       { timeout: 120000 },
     )
     .not.toBe("running");
-  return { id: run.id, status };
+  return { id: run.id, status, suite: run.suite.id };
 }
 
 test("screenshots are reviewed in the diff viewer and approved into baselines", async ({ page }) => {
@@ -94,7 +98,7 @@ test("screenshots are reviewed in the diff viewer and approved into baselines", 
   // The first screenshot is new: the run passes and it waits for review.
   const first = await runSuite(page, org, spec("#1e3a8a"));
   expect(first.status).toBe("passed");
-  await open(page, `/${org}/web/suites/${first.id}`);
+  await open(page, `/${org}/web/suites/${first.suite}/runs/${first.id}`);
   await expect(page.getByText("1 screenshot needs review")).toBeVisible();
   await page.getByRole("link", { name: "Review screenshots" }).click();
   await expect(page.getByRole("heading", { name: "Visual review", level: 1 })).toBeVisible();
@@ -109,7 +113,7 @@ test("screenshots are reviewed in the diff viewer and approved into baselines", 
   // The banner changes colour: the comparison fails the test as changed.
   const changed = await runSuite(page, org, spec("#c2185b"));
   expect(changed.status).toBe("failed");
-  await open(page, `/${org}/web/suites/${changed.id}/visual`);
+  await open(page, `/${org}/web/suites/${changed.suite}/runs/${changed.id}/visual`);
   await expect(page.getByText("1 screenshot needs review")).toBeVisible();
   await expect(list.getByRole("button", { name: /banner\.png/ })).toContainText("Changed");
   await expect(page.getByRole("group", { name: /^Baseline\./ })).toBeVisible();
@@ -148,6 +152,6 @@ test("screenshots are reviewed in the diff viewer and approved into baselines", 
   await expect(list.getByRole("button", { name: /banner\.png/ })).toContainText("Approved");
   const approved = await runSuite(page, org, spec("#c2185b"));
   expect(approved.status).toBe("passed");
-  await open(page, `/${org}/web/suites/${approved.id}`);
+  await open(page, `/${org}/web/suites/${approved.suite}/runs/${approved.id}`);
   await expect(page.getByText("The screenshot matches its baseline")).toBeVisible();
 });

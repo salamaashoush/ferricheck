@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO oauth_requests (client_id, scopes, resource, device_name, user_code, device_code_hash,\n                                   poll_seconds, expires_at)\n       VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8))\n       ON CONFLICT (user_code) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray",
+        "Text",
+        "Text",
+        "Text",
+        "Bytea",
+        "Int4",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d1ea41eaf08ddc47a648c0fcf1cf9eb93a13bdc713cf1abd3a20fd7bedfd3b3a"
+}

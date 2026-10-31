@@ -1141,6 +1141,8 @@ pub struct UsingLocation {
 #[serde(rename_all = "camelCase")]
 pub struct NamingSuiteRun {
   pub id: Uuid,
+  /// The suite the run belongs to, whose page holds it.
+  pub suite_id: Uuid,
   pub project_slug: String,
   pub branch: Option<String>,
   pub created_at: DateTime<Utc>,
@@ -1207,7 +1209,7 @@ async fn locations_of(state: &AppState, id: Uuid) -> sqlx::Result<Vec<UsingLocat
 async fn suite_runs_of(state: &AppState, id: Uuid, reachable: Option<&[Uuid]>) -> sqlx::Result<Vec<NamingSuiteRun>> {
   sqlx::query_as!(
     NamingSuiteRun,
-    r#"SELECT r.id, p.slug AS project_slug, r.branch, r.created_at
+    r#"SELECT r.id, r.suite_id, p.slug AS project_slug, r.branch, r.created_at
        FROM variables v
        JOIN suite_runs r ON r.org_id = v.org_id AND v.name = ANY(r.env_names)
        JOIN projects p ON p.id = r.project_id

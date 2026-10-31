@@ -40,7 +40,7 @@ covered by `web/e2e/browser-options.test.ts` and `web/e2e/video.test.ts`.
 | Headers for some hosts only | the script: `check.setHeaders(headers, { hosts })` | none | none | same test |
 | A run fails on a metric outside its budget | Script, Metric budgets | `config.metricBudgets` | none | same test; `browser.rs` `a_metric_outside_its_budget_or_missing_fails_the_run` |
 | A metric's history | none yet | `GET .../checks/{id}/metrics` | none | same test |
-| No plain script for a runner from before them | none | none | none | `execution.rs` `plain_scripts_go_only_to_runners_that_run_them`, `sessions.rs` `a_recording_is_written_in_the_style_its_runner_records` |
+| A runner older than the current protocol is refused every job | none | `426` from `/runner/v1/*` | none | `execution.rs` `runners_below_the_current_protocol_are_refused` |
 | Completion of the check API and a plain script's globals | the editor | `GET /api/v1/editor/types` | none | `api.rs` `the_editor_knows_the_globals_of_each_script_style`, `web/e2e/plain-scripts.test.ts` |
 
 New checks, recordings and AI drafts are plain scripts; a check saved with
@@ -170,6 +170,27 @@ New session dialog, `ferricheck session open` and the MCP tool
 
 Sessions run Chromium only.
 
+## Suites from CI
+
+What `ferricheck run` and a suite's pages do beyond running ferridriver's
+own suite. The design is `design/suites.md`.
+
+| Capability | Where | API | Test |
+|---|---|---|---|
+| A suite made by its first run, under its source | Suites | `suite` on a run, `GET .../suites` | `suites.rs` `a_source_makes_its_suite_and_later_runs_join_it` |
+| Health on the default branch: pass rate, failing streak, flaky and muted tests | Suite page | `GET .../suites/{id}` | `suites.rs` `a_run_is_compared_with_the_last_settled_run_of_the_default_branch`, `web/e2e/suites.test.ts` |
+| New failures against the default branch | Run, Tests | `baseline` on a run, `onBaseline` on its tests | same test; `ferricheck run --pr-comment` |
+| Flaky tests across runs | Suite, Tests; the MCP tool `list_suite_tests` | `GET .../suites/{id}/tests?view=flaky` | `suites.rs` `flakiness_reads_across_the_default_branch` |
+| Matrix legs as runs of their own | none: legs that differ in browser, labels or files | `fingerprint` on a run | `suites.rs` `legs_of_one_build_are_runs_of_their_own` |
+| A re-attempt reruns only what failed | `ferricheck run` on a re-attempt; `--rerun-all` | `onlyFailed` without `rerunOf` | `suites.rs` `a_re_attempt_reruns_only_what_had_no_final_pass`, `crates/ferricheck/tests/run.rs` |
+| Rerun failed, or every test | Run, Rerun failed | `rerunOf`, `onlyFailed` | `web/e2e/suites.test.ts` |
+| Failed tests first | none | `prioritized` on a run | `suites.rs` `tests_that_failed_last_time_go_first` |
+| A muted test fails nothing | Suite, Tests, Mute test; the test's page; the MCP tools `mute_test`, `unmute_test` | `POST\|DELETE .../tests/{id}/mute` | `suites.rs` `a_muted_failure_fails_nothing`, `web/e2e/suites.test.ts` |
+| Told when the default branch fails and recovers | Suite, Settings, Notifications | `notify` on a suite | `suites.rs` `a_suite_tells_its_channels_when_the_default_branch_fails_and_recovers` |
+| Commit status and pull request comment | `ferricheck run --github-status --pr-comment` | GitHub's API, with `GITHUB_TOKEN` | `crates/ferricheck/tests/run.rs` `suites_run_on_the_grid_through_the_cli` |
+| CI cancelling the job cancels the run | SIGTERM to `ferricheck run` | `POST .../suite-runs/{id}/cancel` with `ci` | same test |
+| A job file for the project | Suites, Set up CI | none | `web/e2e/suites.test.ts` |
+
 ## Where it runs
 
 | Capability | Where it is set | API | Test |
@@ -183,6 +204,8 @@ Sessions run Chromium only.
 | Refusing runners older than a version | `FERRICHECK_MIN_RUNNER_VERSION` on the control plane | `426` on register and claim; `versionStatus` on a runner | `locations.rs` `runners_older_than_the_minimum_are_refused_with_426`, `e2e.rs` `a_runner_older_than_the_minimum_stops_instead_of_retrying` |
 | A private location kept to chosen projects | Location, Settings, Projects; project settings, Locations; `ferricheck locations projects`; the MCP tool `list_locations` (`grant`, `project`) | `GET\|PUT .../locations/{id}/grant`, `GET .../projects/{project}/locations` | `grants.rs` `a_project_a_location_does_not_run_is_refused_it_wherever_work_picks_one`, `a_runner_at_a_limited_location_is_never_handed_another_projects_work`, `narrowing_a_grant_is_refused_while_checks_of_projects_left_out_use_it`, `a_move_into_a_project_a_location_does_not_run_is_refused_in_the_dry_run`, `a_deleted_projects_grant_waits_for_its_restore`, `web/e2e/location-grants.test.ts` |
 | Locations, keys and runners from a terminal | `ferricheck locations`, `ferricheck runners` | the same routes | `crates/ferricheck/tests/locations.rs` |
+| A suite listed on a worker, for a client with no ferridriver | the MCP tool `run_suite_files` | `POST\|GET .../projects/{project}/suite-listings`; job kind `listing` | `e2e.rs` `mcp_agents_run_suites_from_inline_files` |
+| Commands signed in as a person, with no key | `ferricheck login`, `logout`, `whoami` | the OAuth endpoints, for the API's resource | `crates/ferricheck/tests/login.rs` |
 | A tunnel's keys, rotated without an outage | Tunnel, Keys; Add an agent; `ferricheck tunnels keys`; `FERRICHECK_TUNNEL_KEY` on the agent | `POST\|GET .../tunnels/{id}/keys`, `DELETE .../keys/{key}?disconnect=` | `tunnels.rs` `keys_overlap_and_revoke_with_or_without_their_agents`, `e2e.rs` `a_tunnel_rotates_its_key_without_a_failed_connection`, `web/e2e/tunnels.test.ts` |
 | A tunnel's status and agents, kept 30 days | Tunnels list and Tunnel, Agents; `ferricheck tunnels get`; the MCP tool `get_tunnel` | `status`, `attention`, `recent` on a tunnel, `GET .../tunnels/{id}/agents`, `POST .../agents/{agent}/disconnect` | `tunnels.rs` `status_follows_the_agents`, `disconnecting_an_agent_drops_it_alone`, `agents_follow_their_tunnel_and_survive_a_rename` |
 | A tunnel's offline alert | Tunnel, Settings, Offline alert | `offlineAlertMinutes` on the tunnel | `tunnels.rs` `the_offline_alert_fires_once_with_checks_and_recovers` |

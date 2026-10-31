@@ -393,6 +393,43 @@ export interface paths {
         patch: operations["auth_update_me"];
         trace?: never;
     };
+    "/api/v1/me/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The person's own agents, in every organization they belong to. */
+        get: operations["agents_list_mine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/agents/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnects one of the person's own agents, in whichever organization
+         *     it acts.
+         */
+        delete: operations["agents_revoke_mine"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/mfa": {
         parameters: {
             query?: never;
@@ -535,6 +572,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/oauth/device/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The device authorization a user code names, for the consent screen. */
+        post: operations["agents_look_up_device"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/oauth/requests/{id}": {
         parameters: {
             query?: never;
@@ -627,6 +681,27 @@ export interface paths {
         patch: operations["organizations_update_org"];
         trace?: never;
     };
+    "/api/v1/orgs/{org}/agent-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's agent policy, with the clients its list may name. */
+        get: operations["agents_get_policy"];
+        /**
+         * Replaces the organization's agent policy. It applies to every grant at
+         *     once, at its next use.
+         */
+        put: operations["agents_put_policy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/agents": {
         parameters: {
             query?: never;
@@ -635,8 +710,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Admins see every agent connected to the organization; anyone else sees
-         *     their own.
+         * Every agent connected to the organization, whoever authorized it: the
+         *     admin's view. A person's own agents, in every organization, are at
+         *     `/me/agents`.
          */
         get: operations["agents_list"];
         put?: never;
@@ -658,8 +734,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Disconnects an agent at once: its tokens stop working on the next
-         *     request. Anyone may disconnect their own; an admin, anyone's.
+         * Disconnects any member's agent at once: its tokens stop working on the
+         *     next request.
          */
         delete: operations["agents_revoke"];
         options?: never;
@@ -3231,6 +3307,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/suite-listings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Asks a worker to list a suite whose files and manifest are uploaded. */
+        post: operations["suites_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/suite-listings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A listing at once, or with `waitSeconds` once a worker has made it. */
+        get: operations["suites_read"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/suite-runs": {
         parameters: {
             query?: never;
@@ -3242,9 +3352,10 @@ export interface paths {
         get: operations["suites_list_suite_runs"];
         put?: never;
         /**
-         * Starts a suite run: its tests are grouped into units that the pool's
-         *     workers take as they free up. A CI build and attempt that already has a
-         *     run gets it back (`200`), so a retried step does not run the suite twice.
+         * Starts a suite run: its tests are grouped into units that the
+         *     location's workers take as they free up. A CI build and attempt that
+         *     already has a run doing the same work gets it back (`200`), so a
+         *     retried step does not run the suite twice.
          */
         post: operations["suites_create_suite_run"];
         delete?: never;
@@ -3385,6 +3496,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/suites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The project's suites, failing ones first, each with its health on its
+         *     default branch.
+         */
+        get: operations["suites_list_suites"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/suites/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A suite with its health on its default branch and its settings. */
+        get: operations["suites_get_suite"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Renames a suite, sets its default branch, or who it tells. */
+        patch: operations["suites_update_suite"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/suites/{id}/tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A suite's tests over its recent runs on a branch: the flaky, the
+         *     failing, or the slowest first.
+         */
+        get: operations["suites_suite_tests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/tests/{id}": {
         parameters: {
             query?: never;
@@ -3401,6 +3570,27 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/tests/{id}/mute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mutes a suite's test: it still runs and records its attempts, and its
+         *     failures fail no run started while the mute lasts.
+         */
+        post: operations["suites_mute_test"];
+        /** Ends a test's mute before it runs out. */
+        delete: operations["suites_unmute_test"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4036,8 +4226,7 @@ export interface paths {
         put?: never;
         /**
          * Asks the runner to stop: it is offered no more work, finishes what it
-         *     holds and exits, and its orchestrator may start a replacement. Only a
-         *     runner of protocol 3 or later knows to.
+         *     holds and exits, and its orchestrator may start a replacement.
          */
         post: operations["locations_drain_runner"];
         delete?: never;
@@ -4313,6 +4502,26 @@ export interface paths {
          *     `project` names, newest first.
          */
         get: operations["suites_list_org_suite_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/suites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The suites of every project the caller reaches, or of those `project`
+         *     names, failing ones first.
+         */
+        get: operations["suites_list_org_suites"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4632,6 +4841,33 @@ export interface components {
             nodeCount: number;
             nodes: components["schemas"]["AccessibilityNode"][];
         };
+        AgentClients: {
+            /**
+             * @description Hosts serving Client ID Metadata Documents, such as `claude.ai`: any
+             *     client whose `client_id` is a document there.
+             */
+            hosts: string[];
+            /** @description Client ids: a registered client's, or the ferricheck CLI's. */
+            ids: string[];
+        };
+        AgentOrganization: {
+            slug: string;
+            name: string;
+        };
+        AgentPolicy: {
+            /** @description Whether agents may connect at all. */
+            allowed: boolean;
+            /**
+             * @description The most scope an agent may hold; `null` leaves it to each person's
+             *     role.
+             */
+            scopes?: components["schemas"]["Scope"][] | null;
+            clients?: components["schemas"]["AgentClients"] | null;
+        };
+        AgentPolicyView: {
+            policy: components["schemas"]["AgentPolicy"];
+            clients: components["schemas"]["KnownClient"][];
+        };
         /**
          * @description How an agent stands.
          * @enum {string}
@@ -4815,14 +5051,23 @@ export interface components {
             /** Format: uuid */
             id: string;
             client: components["schemas"]["ConsentClient"];
-            redirectUri: string;
+            /** @description `null` for a device authorization, which returns nowhere. */
+            redirectUri?: string | null;
             /** @description Where the browser goes back to. */
-            redirectHost: string;
+            redirectHost?: string | null;
             /**
              * @description The redirect stays on this computer (a loopback address or an app's
              *     own scheme), which any program there could be listening on.
              */
             local: boolean;
+            /**
+             * @description For a device authorization: the code the client shows, for the person
+             *     to check against it (RFC 8628 section 5.4).
+             */
+            userCode?: string | null;
+            /** @description The name the client gives the machine it runs on; its own claim. */
+            deviceName?: string | null;
+            resource: components["schemas"]["GrantResource"];
             /** @description What the client asked for. */
             scopes: components["schemas"]["Scope"][];
             /** Format: date-time */
@@ -5194,6 +5439,10 @@ export interface components {
             /** @description `run`: the queued jobs. */
             jobs: string[];
         };
+        CancelSuiteRun: {
+            /** @description The CI job running `ferricheck run` was cancelled. */
+            ci?: boolean;
+        };
         /**
          * @description What a runner can do and has room for, sent with every claim and
          *     heartbeat; the control plane keeps the latest.
@@ -5222,12 +5471,6 @@ export interface components {
             /** @description What the runner's operator says about it (`gpu`, `region:eu`). */
             labels?: string[];
             isolation?: components["schemas"]["Isolation"];
-            /**
-             * @description Whether it runs a browser check written as a plain script and asks
-             *     the recorder for one. A runner from before plain scripts runs every
-             *     script as a test file.
-             */
-            plainScripts?: boolean;
         };
         /**
          * @description When to keep an artifact, as a check's owner chooses it.
@@ -5853,11 +6096,22 @@ export interface components {
             clientName: string;
             /** @description As for [`ConsentClient::host`]. */
             clientHost?: string | null;
-            redirectHost: string;
+            /** @description `null` for a device authorization. */
+            redirectHost?: string | null;
+            /**
+             * @description The name the client gave the machine it runs on, such as the CLI's
+             *     host name; its own claim.
+             */
+            deviceName?: string | null;
+            resource: components["schemas"]["GrantResource"];
             scopes: components["schemas"]["Scope"][];
+            /** @description The organization it acts in. */
+            organization: components["schemas"]["AgentOrganization"];
             /** @description Who authorized it. */
             user: components["schemas"]["AgentUser"];
             mine: boolean;
+            /** @description Why the organization's agent policy stops it now, if it does. */
+            blocked?: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -5875,9 +6129,12 @@ export interface components {
             defaultRole?: components["schemas"]["Role"];
             groupsClaim?: string | null;
         };
-        /** @description Where the browser goes next: back to the client. */
+        /**
+         * @description Where the browser goes next: back to the client, or for a device
+         *     authorization nowhere, since the client is polling.
+         */
         ConsentAnswer: {
-            redirectTo: string;
+            redirectTo?: string | null;
         };
         ConsentClient: {
             id: string;
@@ -5894,8 +6151,13 @@ export interface components {
             slug: string;
             name: string;
             role: string;
-            /** @description The scopes the person may grant here: no more than their role holds. */
+            /**
+             * @description The scopes the person may grant here: no more than their role holds
+             *     and the organization's agent policy allows.
+             */
             allowed: components["schemas"]["Scope"][];
+            /** @description Why the organization's agent policy keeps this client out, if it does. */
+            blocked?: string | null;
         };
         ConsoleEntry: {
             /** Format: int32 */
@@ -6238,6 +6500,17 @@ export interface components {
             /** @description The engine the real device uses: `chromium`, `firefox` or `webkit`. */
             defaultBrowserType: string;
         };
+        DeviceLookup: {
+            /** @description As the device shows it; case, spaces and the dash do not matter. */
+            userCode: string;
+        };
+        DeviceRequest: {
+            /**
+             * Format: uuid
+             * @description The authorization request to answer on the consent screen.
+             */
+            request: string;
+        };
         Diagnosis: {
             category: components["schemas"]["FailureCategory"];
             /** @description One or two sentences a person on call can act on. */
@@ -6463,6 +6736,7 @@ export interface components {
             /** @description The input field at fault, as a dotted path (`config.assertions.2`). */
             field?: string | null;
             confirmation?: components["schemas"]["Confirmation"] | null;
+            scope?: components["schemas"]["Scope"] | null;
         };
         EscalationPolicy: {
             /** Format: uuid */
@@ -6647,6 +6921,11 @@ export interface components {
              */
             accuracy?: number | null;
         };
+        /**
+         * @description What the tokens of a grant are for (RFC 8707).
+         * @enum {string}
+         */
+        GrantResource: "mcp" | "api";
         GrantedProject: {
             /** Format: uuid */
             id: string;
@@ -7001,7 +7280,7 @@ export interface components {
          */
         Isolation: "process" | "sandbox";
         /** @enum {string} */
-        JobKind: "run" | "trial" | "recording" | "suite" | "session";
+        JobKind: "run" | "trial" | "suite" | "session" | "listing";
         JobView: {
             /** Format: uuid */
             id: string;
@@ -7082,6 +7361,18 @@ export interface components {
              */
             platformJobs: number;
         };
+        /**
+         * @description A client the policy's list may name: one that connected here, one the
+         *     list names already, or ferricheck's own.
+         */
+        KnownClient: {
+            kind: components["schemas"]["KnownClientKind"];
+            /** @description The host, or the client id. */
+            value: string;
+            name: string;
+        };
+        /** @enum {string} */
+        KnownClientKind: "host" | "client";
         /**
          * @description Where a variable is defined.
          * @enum {string}
@@ -7185,6 +7476,22 @@ export interface components {
             /** Format: int32 */
             repeatEachIndex?: number;
         };
+        ListingRequest: {
+            /** @description The manifest's digest, uploaded first. */
+            manifest: string;
+            mode?: components["schemas"]["SuiteMode"] | null;
+            /** @description The config's directory inside the tree; empty for its root. */
+            workdir?: string | null;
+            /** @description The config file in `workdir`, when ferridriver is not to find it. */
+            config?: string | null;
+            /**
+             * @description A location's slug; the first the project may use with a worker
+             *     online that runs suites when left out.
+             */
+            location?: string | null;
+        };
+        /** @enum {string} */
+        ListingStatus: "pending" | "listed" | "failed";
         /** @enum {string} */
         LiveStatus: "running" | "passed" | "failed";
         /** @description A step of a test as it runs, for someone watching it from the editor. */
@@ -7757,10 +8064,24 @@ export interface components {
              */
             reason?: string | null;
         };
+        MuteInput: {
+            /** @description Why, shown wherever the mute is. */
+            reason: string;
+            /**
+             * Format: int32
+             * @description How long, 1 to 90 days; 14 by default.
+             */
+            days?: number | null;
+        };
         /** @description A suite run that asked for a variable by name. */
         NamingSuiteRun: {
             /** Format: uuid */
             id: string;
+            /**
+             * Format: uuid
+             * @description The suite the run belongs to, whose page holds it.
+             */
+            suiteId: string;
             projectSlug: string;
             branch?: string | null;
             /** Format: date-time */
@@ -7851,11 +8172,16 @@ export interface components {
             impact: string;
             body?: string;
         };
+        NotifyInput: {
+            /** @description The organization's alert channels, by id. */
+            channelIds?: string[];
+            everyBranch?: boolean;
+        };
         /**
          * @description The kinds of object [`resolve`] finds.
          * @enum {string}
          */
-        ObjectKind: "check" | "run" | "incident" | "suite_run" | "test" | "session" | "recording" | "draft" | "tunnel";
+        ObjectKind: "check" | "run" | "incident" | "suite" | "suite_run" | "test" | "session" | "recording" | "draft" | "tunnel";
         ObservabilityInput: {
             tracePropagation: boolean;
             traceState?: string | null;
@@ -7888,7 +8214,7 @@ export interface components {
          * @description Something a caller may do across the organization.
          * @enum {string}
          */
-        OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "sso.manage" | "billing.manage" | "locations.manage" | "values.edit" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "notices.post" | "audit.read";
+        OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "agents.manage" | "sso.manage" | "billing.manage" | "locations.manage" | "values.edit" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "notices.post" | "audit.read";
         OrgRow: {
             /** Format: uuid */
             id: string;
@@ -8297,9 +8623,9 @@ export interface components {
                 /** Format: uuid */
                 projectId: string;
                 projectSlug: string;
+                suite: components["schemas"]["SuiteRef"];
                 environment?: string | null;
-                /** @description The pool's location slug. */
-                location: string;
+                location: components["schemas"]["RunLocation"];
                 mode: components["schemas"]["SuiteMode"];
                 source: string;
                 ci: components["schemas"]["SuiteCi"];
@@ -8308,9 +8634,22 @@ export interface components {
                  *     not run some tests) or `cancelled`.
                  */
                 status: string;
+                /** @description Running with a test failed already. */
+                failing: boolean;
                 /** @description Why it stopped early or was not judged. */
                 reason?: string | null;
+                stoppedBy?: components["schemas"]["StoppedBy"] | null;
                 counts: components["schemas"]["SuiteCounts"];
+                /**
+                 * Format: uuid
+                 * @description The run whose files and tests this one ran again.
+                 */
+                rerunOf?: string | null;
+                /** @description It ran only the tests without a final pass before. */
+                onlyFailed: boolean;
+                prioritized?: components["schemas"]["Prioritized"] | null;
+                browser: string;
+                labels: string[];
                 /** Format: date-time */
                 createdAt: string;
                 /** Format: date-time */
@@ -8319,8 +8658,10 @@ export interface components {
                 finishedAt?: string | null;
                 /** @description Who started it: a person's name or an API key's. */
                 createdBy?: string | null;
-                /** @description The run's page in the web app. */
+                /** @description The run's page in the web app, under its suite. */
                 url: string;
+                role?: components["schemas"]["ProjectRole"] | null;
+                can: components["schemas"]["ProjectAction"][];
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -8497,6 +8838,16 @@ export interface components {
             /** @description Receives the weekly digest email. */
             weeklyDigest: boolean;
             theme: components["schemas"]["Theme"];
+        };
+        /**
+         * @description The tests put into the first units because they failed in an earlier
+         *     run of the suite.
+         */
+        Prioritized: {
+            /** Format: int32 */
+            tests: number;
+            /** Format: uuid */
+            from: string;
         };
         Project: {
             /** Format: uuid */
@@ -8847,9 +9198,8 @@ export interface components {
              */
             oldestDueAt?: string | null;
             /**
-             * @description Whether any runner here has said it can run this work, or one of the
-             *     first protocol, which takes anything, is online. Work no runner can
-             *     run is settled as unrunnable shortly after it falls due.
+             * @description Whether any runner here has said it can run this work. Work no runner
+             *     can run is settled as unrunnable shortly after it falls due.
              */
             satisfiable: boolean;
             /**
@@ -9113,6 +9463,11 @@ export interface components {
             /** Format: uuid */
             projectId: string;
             projectSlug: string;
+            /**
+             * @description The object's page below its project's, such as
+             *     `suites/{suite}/runs/{run}`.
+             */
+            path: string;
         };
         /**
          * @description The slot a job holds on its runner while it runs. Every job holds a
@@ -9293,6 +9648,23 @@ export interface components {
             tunnel?: components["schemas"]["RunTunnel"] | null;
             values?: components["schemas"]["RunValues"] | null;
         };
+        /** @description A run as a suite's summary names it. */
+        RunBrief: {
+            /** Format: uuid */
+            id: string;
+            /** @description As a run's `status`. */
+            status: string;
+            /** @description Running with a test failed already. */
+            failing: boolean;
+            branch?: string | null;
+            commit?: string | null;
+            /** @description The commit's subject. */
+            message?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            finishedAt?: string | null;
+        };
         /**
          * @description Where this run sits: what came before it at its location, what else ran
          *     at the same time, and what changed since the last pass.
@@ -9373,6 +9745,13 @@ export interface components {
             requests?: components["schemas"]["RequestDiff"] | null;
             http?: components["schemas"]["HttpDiff"] | null;
             accessibility?: components["schemas"]["AccessibilityDiff"] | null;
+        };
+        /** @description A location as a run names it. */
+        RunLocation: {
+            /** Format: uuid */
+            id: string;
+            slug: string;
+            name: string;
         };
         RunNow: {
             /** @description Defaults to every location of the check. */
@@ -10110,6 +10489,15 @@ export interface components {
         };
         /** @enum {string} */
         StepStatus: "passed" | "failed" | "interrupted";
+        /** @description Who or what stopped a run before its tests ran out. */
+        StoppedBy: {
+            /**
+             * @description `person`, `api_key`, `ci` (the CI job running it was cancelled) or
+             *     `max_failures`.
+             */
+            kind: string;
+            name?: string | null;
+        };
         /** @description Where a store is and how ferricheck signs in to it. Nothing secret. */
         StoreConfig: {
             /** @description `https://vault.example.com:8200`. */
@@ -10206,6 +10594,65 @@ export interface components {
             projectSlug: string;
             projectName: string;
         };
+        Suite: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            projectSlug: string;
+            projectName: string;
+            source: string;
+            name: string;
+            /**
+             * @description Where its health, flakiness and baselines are read; every branch
+             *     until a run reports one or someone sets it.
+             */
+            defaultBranch?: string | null;
+            /** @description The latest run's verdict on the default branch, or `none` before any. */
+            status: string;
+            latestRun?: components["schemas"]["RunBrief"] | null;
+            failingSince?: components["schemas"]["RunBrief"] | null;
+            /**
+             * Format: double
+             * @description Over the last 30 days on the default branch: passed runs over passed
+             *     and failed ones.
+             */
+            passRate?: number | null;
+            /**
+             * Format: int64
+             * @description Runs on the default branch in the last 30 days.
+             */
+            runs: number;
+            /**
+             * Format: int64
+             * @description Tests that were flaky in a default-branch run in the last 30 days.
+             */
+            flakyTests: number;
+            /**
+             * Format: int64
+             * @description Tests muted now.
+             */
+            mutedTests: number;
+            /**
+             * Format: int64
+             * @description The median default-branch run in the last 30 days, start to finish.
+             */
+            medianMs?: number | null;
+            /**
+             * Format: int64
+             * @description Runs of any branch running now.
+             */
+            running: number;
+            notify: components["schemas"]["SuiteNotify"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastRunAt?: string | null;
+            role?: components["schemas"]["ProjectRole"] | null;
+            can: components["schemas"]["ProjectAction"][];
+            /** @description The suite's page in the web app. */
+            url: string;
+        };
         /** @description One attempt of a test, in a suite run or in a monitor's retry chain. */
         SuiteAttempt: {
             /** Format: uuid */
@@ -10241,9 +10688,18 @@ export interface components {
             artifacts: components["schemas"]["ResultArtifact"][];
             runner?: string | null;
         };
+        /** @description A channel a suite tells. */
+        SuiteChannel: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            kind: string;
+        };
         /**
-         * @description Where a run came from in CI. `buildId` and `attempt` together name at
-         *     most one run per project: starting it again returns that run.
+         * @description Where a run came from in CI. `buildId`, `attempt` and what the run does
+         *     together name at most one run per project: starting it again returns
+         *     that run, while legs of one build that differ (a browser, labels,
+         *     files) are runs of their own.
          */
         SuiteCi: {
             /** @description `github`, `gitlab`, `buildkite`, or any name. */
@@ -10251,6 +10707,12 @@ export interface components {
             repository?: string | null;
             branch?: string | null;
             commit?: string | null;
+            /** @description The commit's subject. */
+            message?: string | null;
+            /** Format: int32 */
+            pullRequest?: number | null;
+            /** @description `push`, `pull_request`, `schedule`, `manual` or `local`. */
+            trigger?: string | null;
             buildId?: string | null;
             /**
              * Format: int32
@@ -10276,9 +10738,26 @@ export interface components {
             skipped: number;
             /**
              * Format: int64
+             * @description Failed while muted, which cannot fail the run.
+             */
+            muted: number;
+            /**
+             * Format: int64
              * @description No final result yet.
              */
             pending: number;
+        };
+        SuiteListing: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["ListingStatus"];
+            /** @description The listing's digest, for `listing` when starting the suite run. */
+            listing?: string | null;
+            /** Format: int32 */
+            tests: number;
+            /** @description What keeps the suite from running as listed, one line each. */
+            problems: string[];
+            error?: string | null;
         };
         /**
          * @description Which ferridriver command runs a suite: `test` for JS/TS specs, `bdd`
@@ -10286,6 +10765,25 @@ export interface components {
          * @enum {string}
          */
         SuiteMode: "test" | "bdd";
+        /**
+         * @description Who a suite tells when a run fails after not failing, or passes after
+         *     failing.
+         */
+        SuiteNotify: {
+            channels: components["schemas"]["SuiteChannel"][];
+            /**
+             * @description Every branch, each against its own last verdict; otherwise the default
+             *     branch only.
+             */
+            everyBranch: boolean;
+        };
+        /** @description A suite as a run names it. */
+        SuiteRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            source: string;
+        };
         SuiteResult: {
             /** Format: uuid */
             id: string;
@@ -10344,8 +10842,10 @@ export interface components {
             manifest: string;
             workdir: string;
             config?: string | null;
-            labels: string[];
-            browser: string;
+            /** @description What the run does, hashed: one CI build's runs differ in it. */
+            fingerprint: string;
+            trustPolicy?: components["schemas"]["SuiteRunPolicy"] | null;
+            baseline?: components["schemas"]["RunBrief"] | null;
             /** Format: int32 */
             maxFailures?: number | null;
             /** Format: int32 */
@@ -10367,6 +10867,12 @@ export interface components {
             finished: number;
             /** Format: int64 */
             passed: number;
+        };
+        /** @description The CI trust policy whose exchanged token started a run. */
+        SuiteRunPolicy: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         SuiteRunRequest: {
             /**
@@ -10390,15 +10896,15 @@ export interface components {
              */
             config?: string | null;
             /**
-             * @description What tests' identities are scoped to inside the project: a repository
-             *     and directory, such as `acme/web:e2e`. Defaults to the repository and
-             *     workdir, or `default`.
+             * @description The suite: a repository and directory, such as `acme/web:e2e`, which
+             *     tests' identities are scoped to inside the project. Defaults to the
+             *     repository and workdir, or `default`. Its first run makes the suite.
              */
             source?: string | null;
             ci?: components["schemas"]["SuiteCi"];
             /**
-             * @description The pool to run on, by location slug. Defaults to a location with a
-             *     worker online that runs suites, the organization's own first.
+             * @description The location to run on, by slug. Defaults to one with a worker online
+             *     that runs suites, the organization's own first.
              */
             location?: string | null;
             /** @description Labels every worker taking a unit must carry. */
@@ -10432,7 +10938,11 @@ export interface components {
              *     replace its settings.
              */
             rerunOf?: string | null;
-            /** @description With `rerunOf`, only the tests that did not pass there. */
+            /**
+             * @description Only the tests without a final pass: in `rerunOf`, or without it in
+             *     the previous attempt of this CI build (the same `ci.buildId` and the
+             *     same work), counting the attempts before that one reran.
+             */
             onlyFailed?: boolean;
             /**
              * @description One of the project's tunnels, by name or id, that the tests'
@@ -10451,9 +10961,9 @@ export interface components {
             /** Format: uuid */
             projectId: string;
             projectSlug: string;
+            suite: components["schemas"]["SuiteRef"];
             environment?: string | null;
-            /** @description The pool's location slug. */
-            location: string;
+            location: components["schemas"]["RunLocation"];
             mode: components["schemas"]["SuiteMode"];
             source: string;
             ci: components["schemas"]["SuiteCi"];
@@ -10462,9 +10972,22 @@ export interface components {
              *     not run some tests) or `cancelled`.
              */
             status: string;
+            /** @description Running with a test failed already. */
+            failing: boolean;
             /** @description Why it stopped early or was not judged. */
             reason?: string | null;
+            stoppedBy?: components["schemas"]["StoppedBy"] | null;
             counts: components["schemas"]["SuiteCounts"];
+            /**
+             * Format: uuid
+             * @description The run whose files and tests this one ran again.
+             */
+            rerunOf?: string | null;
+            /** @description It ran only the tests without a final pass before. */
+            onlyFailed: boolean;
+            prioritized?: components["schemas"]["Prioritized"] | null;
+            browser: string;
+            labels: string[];
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -10473,8 +10996,10 @@ export interface components {
             finishedAt?: string | null;
             /** @description Who started it: a person's name or an API key's. */
             createdBy?: string | null;
-            /** @description The run's page in the web app. */
+            /** @description The run's page in the web app, under its suite. */
             url: string;
+            role?: components["schemas"]["ProjectRole"] | null;
+            can: components["schemas"]["ProjectAction"][];
         };
         SuiteTest: {
             /** Format: uuid */
@@ -10489,7 +11014,8 @@ export interface components {
             configProject: string;
             /**
              * @description `passed`, `failed`, `flaky` (failed, then passed on a retry),
-             *     `skipped`, or `pending` while it has no final result.
+             *     `skipped`, `muted` (failed while muted, which fails nothing), or
+             *     `pending` while it has no final result.
              */
             outcome: string;
             /**
@@ -10499,6 +11025,56 @@ export interface components {
             durationMs?: number | null;
             error?: string | null;
             attempts: components["schemas"]["SuiteAttempt"][];
+            /** @description Muted when the run started. */
+            muted: boolean;
+            /**
+             * @description How it ended in the run's baseline: `passed`, `failed` or `absent`;
+             *     none without a baseline.
+             */
+            onBaseline?: string | null;
+        };
+        /** @description A test of a suite over a window of its runs. */
+        SuiteTestStat: {
+            /** Format: uuid */
+            testId: string;
+            stableId: string;
+            titlePath: string[];
+            file: string;
+            /** Format: int32 */
+            line?: number | null;
+            /**
+             * Format: int64
+             * @description Runs with a verdict for the test.
+             */
+            runs: number;
+            /** Format: int64 */
+            failed: number;
+            /** Format: int64 */
+            flaky: number;
+            /** Format: double */
+            failRate: number;
+            /** Format: double */
+            flakeRate: number;
+            /**
+             * Format: int64
+             * @description Times it went from passing to failing or back between consecutive
+             *     runs.
+             */
+            transitions: number;
+            /** Format: int64 */
+            p50Ms?: number | null;
+            /** Format: int64 */
+            p95Ms?: number | null;
+            /** Format: date-time */
+            lastFailedAt?: string | null;
+            mute?: components["schemas"]["TestMute"] | null;
+        };
+        SuiteTests: {
+            /** @description The branch read; none for every branch. */
+            branch?: string | null;
+            /** Format: int32 */
+            days: number;
+            items: components["schemas"]["SuiteTestStat"][];
         };
         SuiteUnit: {
             /** Format: uuid */
@@ -10511,8 +11087,11 @@ export interface components {
              */
             status: string;
             tests: number;
-            /** Format: int32 */
-            expectedMs: number;
+            /**
+             * Format: int32
+             * @description How long it was planned to take, from its tests' recent passes.
+             */
+            plannedMs: number;
             /**
              * Format: int32
              * @description How often these tests had been handed out, this time included.
@@ -10523,6 +11102,8 @@ export interface components {
              * @description The lost unit whose tests this one runs again.
              */
             replaces?: string | null;
+            /** Format: uuid */
+            runnerId?: string | null;
             runner?: string | null;
             /** Format: int32 */
             exitCode?: number | null;
@@ -10533,6 +11114,12 @@ export interface components {
             startedAt?: string | null;
             /** Format: date-time */
             finishedAt?: string | null;
+        };
+        SuiteUpdate: {
+            name?: string | null;
+            /** @description The branch its health is read on; an empty string reads every branch. */
+            defaultBranch?: string | null;
+            notify?: components["schemas"]["NotifyInput"] | null;
         };
         /**
          * @description What an exchanged token was issued for, in words common to every
@@ -10614,9 +11201,31 @@ export interface components {
              */
             checkId?: string | null;
             checkName?: string | null;
+            /**
+             * Format: uuid
+             * @description The suite whose test it is; absent for a browser check's.
+             */
+            suiteId?: string | null;
+            suiteName?: string | null;
+            /**
+             * @description The branch the history and stats are read on, when one was asked
+             *     for or the suite has a default.
+             */
+            branch?: string | null;
+            mute?: components["schemas"]["TestMute"] | null;
             stats: components["schemas"]["TestStats"];
             /** @description The test's recent runs, newest first. */
             history: components["schemas"]["TestRun"][];
+        };
+        /** @description Why a test cannot fail a run for now, and who said so. */
+        TestMute: {
+            reason: string;
+            /** Format: date-time */
+            until: string;
+            /** @description The person or API key that muted it. */
+            by?: string | null;
+            /** Format: date-time */
+            createdAt: string;
         };
         TestOutcome: {
             title: string;
@@ -10702,10 +11311,24 @@ export interface components {
              */
             flakeRate: number;
             /**
+             * Format: double
+             * @description Failed runs over runs with a verdict for the test.
+             */
+            failRate: number;
+            /**
+             * @description Times it went from passing to failing or back between consecutive
+             *     runs.
+             */
+            transitions: number;
+            /**
              * Format: int32
              * @description Median of the passing attempts.
              */
             medianMs?: number | null;
+            /** Format: int32 */
+            p95Ms?: number | null;
+            /** Format: date-time */
+            lastFailedAt?: string | null;
         };
         /**
          * @description The web app's colour theme; `system` follows the browser.
@@ -11154,6 +11777,11 @@ export interface components {
             checkName?: string | null;
             /** Format: uuid */
             suiteRunId?: string | null;
+            /**
+             * Format: uuid
+             * @description The suite of the suite run, whose page holds it.
+             */
+            suiteId?: string | null;
             /** Format: uuid */
             sessionId?: string | null;
             /**
@@ -11193,6 +11821,11 @@ export interface components {
         TunnelSuiteRun: {
             /** Format: uuid */
             id: string;
+            /**
+             * Format: uuid
+             * @description The suite the run belongs to, whose page holds it.
+             */
+            suiteId: string;
             branch?: string | null;
             commit?: string | null;
         };
@@ -11704,8 +12337,14 @@ export interface components {
          */
         WebhookEvent: "incident.opened" | "incident.acknowledged" | "incident.resolved" | "check.created" | "check.updated" | "check.deleted" | "run.failed" | "run.recovered" | "deploy.completed" | "session.started" | "session.ended" | "audit.recorded";
         WhoAmI: {
-            /** @description `user`, `api_key`, or `agent` for an MCP client's OAuth token. */
+            /**
+             * @description `user`, `api_key`, or `agent` for an OAuth token (an MCP client's, or
+             *     the CLI's).
+             */
             kind: string;
+            user?: components["schemas"]["WhoAmIUser"] | null;
+            /** @description For an agent: its client's registered name. */
+            client?: string | null;
             /** @description For an API key or agent: the organization it acts in. */
             org?: string | null;
             role?: string | null;
@@ -11716,6 +12355,10 @@ export interface components {
              *     each; `null` when it reaches every one as an admin.
              */
             projects?: components["schemas"]["ProjectGrant"][] | null;
+        };
+        WhoAmIUser: {
+            name: string;
+            email: string;
         };
         Window: {
             /** Format: uuid */
@@ -12336,6 +12979,44 @@ export interface operations {
             };
         };
     };
+    agents_list_mine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectedAgent"][];
+                };
+            };
+        };
+    };
+    agents_revoke_mine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     auth_status: {
         parameters: {
             query?: never;
@@ -12535,6 +13216,29 @@ export interface operations {
             };
         };
     };
+    agents_look_up_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceLookup"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceRequest"];
+                };
+            };
+        };
+    };
     agents_request: {
         parameters: {
             query?: never;
@@ -12705,6 +13409,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Organization"];
+                };
+            };
+        };
+    };
+    agents_get_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentPolicyView"];
+                };
+            };
+        };
+    };
+    agents_put_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentPolicy"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentPolicyView"];
                 };
             };
         };
@@ -17560,12 +18310,74 @@ export interface operations {
             };
         };
     };
+    suites_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListingRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteListing"];
+                };
+            };
+        };
+    };
+    suites_read: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Hold the request until it has settled, for up to this many seconds
+                 *     (at most 25), instead of answering at once.
+                 */
+                waitSeconds?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteListing"];
+                };
+            };
+        };
+    };
     suites_list_suite_runs: {
         parameters: {
             query?: {
                 before?: string;
                 limit?: number;
+                /** @description One suite's runs. */
+                suite?: string;
+                /** @description Branches starting with this. */
                 branch?: string;
+                /** @description Commits starting with this. */
+                commit?: string;
+                /** @description `push`, `pull_request`, `schedule`, `manual` or `local`. */
+                trigger?: string;
                 /** @description `running`, `passed`, `failed`, `not_judged` or `cancelled`. */
                 status?: string;
             };
@@ -17665,7 +18477,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CancelSuiteRun"] | null;
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -17816,7 +18632,37 @@ export interface operations {
             };
         };
     };
-    suites_get_test: {
+    suites_list_suites: {
+        parameters: {
+            query?: {
+                /** @description Part of the name or source. */
+                q?: string;
+                /**
+                 * @description The default branch's latest verdict: `failed`, `passed`, `not_judged`,
+                 *     `cancelled`, `running` or `none`.
+                 */
+                status?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Suite"][];
+                };
+            };
+        };
+    };
+    suites_get_suite: {
         parameters: {
             query?: never;
             header?: never;
@@ -17834,8 +18680,151 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["Suite"];
+                };
+            };
+        };
+    };
+    suites_update_suite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuiteUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Suite"];
+                };
+            };
+        };
+    };
+    suites_suite_tests: {
+        parameters: {
+            query?: {
+                /**
+                 * @description `flaky` (flaky or changing between passing and failing, most first),
+                 *     `failing` (failed at least once, most first), `slowest`, or `all` by
+                 *     file; `flaky` by default.
+                 */
+                view?: string;
+                /**
+                 * @description The branch to read: the suite's default branch when absent, every
+                 *     branch when empty.
+                 */
+                branch?: string;
+                /** @description How many days back, 1 to 90; 30 by default. */
+                days?: number;
+                /** @description At most this many tests, up to 500; 200 by default. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteTests"];
+                };
+            };
+        };
+    };
+    suites_get_test: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The branch to read a suite test's history on: its suite's default
+                 *     branch when absent, every branch when empty.
+                 */
+                branch?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": components["schemas"]["TestDetail"];
                 };
+            };
+        };
+    };
+    suites_mute_test: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MuteInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestMute"];
+                };
+            };
+        };
+    };
+    suites_unmute_test: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -19600,7 +20589,14 @@ export interface operations {
             query?: {
                 before?: string;
                 limit?: number;
+                /** @description One suite's runs. */
+                suite?: string;
+                /** @description Branches starting with this. */
                 branch?: string;
+                /** @description Commits starting with this. */
+                commit?: string;
+                /** @description `push`, `pull_request`, `schedule`, `manual` or `local`. */
+                trigger?: string;
                 /** @description `running`, `passed`, `failed`, `not_judged` or `cancelled`. */
                 status?: string;
                 /**
@@ -19623,6 +20619,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_SuiteRunSummary"];
+                };
+            };
+        };
+    };
+    suites_list_org_suites: {
+        parameters: {
+            query?: {
+                /** @description Part of the name or source. */
+                q?: string;
+                /**
+                 * @description The default branch's latest verdict: `failed`, `passed`, `not_judged`,
+                 *     `cancelled`, `running` or `none`.
+                 */
+                status?: string;
+                /**
+                 * @description Only these projects', each by slug or id; repeat it for more than
+                 *     one. A project the caller does not reach is not found.
+                 */
+                project?: string[];
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Suite"][];
                 };
             };
         };

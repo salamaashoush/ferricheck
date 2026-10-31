@@ -42,13 +42,35 @@ ferricheck runs synthetic checks (HTTP, multistep, TCP, DNS, SSL, browser, perfo
 heartbeat) against websites and APIs on a schedule, opens incidents when they fail and notifies people. Drive
 it with the CLI from a repository or CI, or with the MCP server at `/mcp`.
 
+## First five minutes
+
+1. Sign in. `ferricheck login --url https://<host>` opens a browser where the person picks the organization and
+   what the CLI may do; over SSH or with no browser, `ferricheck login --device` prints a code to enter
+   elsewhere. Through MCP, add the server and approve it in the browser when the client asks.
+   `ferricheck whoami` says who the credentials are, where they came from and their scopes.
+2. Pick the project: `ferricheck projects list` (MCP: `list_projects`), then `--project <slug>` on every
+   command, or `project` in `ferricheck.toml`.
+3. Write a check and try it before saving it: `test_check`, then `wait_for_job`; save it with `create_check`.
+   From a repository, declare it in `ferricheck.toml` and run `ferricheck test`.
+4. Run the specs you wrote on the project's workers: `ferricheck run --project <slug>` in the suite's directory.
+   With no shell, `run_suite_files` takes the files inline; `wait_for_suite_run` returns the verdict.
+5. Read what failed: `list_failing_tests` gives each failing test's error; for a check, `get_run` gives the run
+   and `diagnose_run` explains it. Fix, and run again.
+6. Ship: `ferricheck deploy --dry-run`, then `ferricheck deploy` (MCP: `deploy` with `dry_run` first). Exit code 2,
+   or a plan with a confirmation token, means a person must approve first.
+
 ## Connecting
 
-- The CLI reads `FERRICHECK_URL`, `FERRICHECK_ORG` and `FERRICHECK_API_KEY` (an organization API key with the
-  member role or above). The MCP server takes the same key as `Authorization: Bearer fck_...`.
+- The CLI takes, first found: `--api-key`, `FERRICHECK_API_KEY` (an organization API key with the member role or
+  above), in a CI job its OIDC id token, then the login `ferricheck login` stored. A login names the server
+  and organization too, so `FERRICHECK_URL` and `FERRICHECK_ORG` are needed only with a key.
 - In a CI job with no `FERRICHECK_API_KEY`, the CLI exchanges the job's OIDC id token (GitHub Actions with
   `id-token: write`, a GitLab id token declared as `FERRICHECK_ID_TOKEN`, Buildkite's agent) for a short-lived
   token under one of the project's trust policies.
+- The MCP server at `/mcp` signs a client in over OAuth (the person approves in the browser) or takes an API
+  key as `Authorization: Bearer fck_...`. It offers every scope its tools need; a tool refused for a scope
+  says which one and how to get it. Login and MCP tokens are not interchangeable: each works only where it
+  was issued for.
 - `ferricheck openapi` prints the HTTP API's OpenAPI document, including the full check schema.
 
 ## Projects
@@ -142,11 +164,15 @@ const WORKFLOWS: &str = "\
 ### Run a test suite from CI
 
 1. `ferricheck run --project <slug>` in the suite's directory lists it with ferridriver, ships its files, runs
-   it across a pool's workers and prints results as they arrive; `--bdd` runs Cucumber features. It exits 0
+   it across a location's workers and prints results as they arrive; `--bdd` runs Cucumber features. It exits 0
    passed, 1 failed, 3 not judged, and `--reporter junit=results.xml` writes a report for the CI's test tab.
-2. Through MCP, `list_suite_runs` finds a run, `wait_for_suite_run` returns its verdict, `list_failing_tests`
-   says what failed with each attempt's error, and `start_suite_run` with `rerun_of` and `only_failed` runs just
-   those again.
+   The run joins the suite its directory names; a re-attempt of the CI build reruns only what failed
+   (`--rerun-all` runs everything), and `--github-status` and `--pr-comment` post the verdict with the job's
+   `GITHUB_TOKEN`.
+2. Through MCP, `list_suites` shows each suite's health and `list_suite_tests` its flaky tests; `mute_test`
+   mutes one with a reason, after the user agrees. `list_suite_runs` finds a run, `wait_for_suite_run` returns
+   its verdict, `list_failing_tests` says what failed with each attempt's error, and `start_suite_run` with
+   `rerun_of` and `only_failed` runs just those again.
 
 ### Drive a browser on a runner
 
@@ -163,7 +189,7 @@ pub fn run(args: &SkillsArgs, cli: &Command, out: Output) -> Value {
   let tools = ferricheck_server::mcp::tools();
   let markdown = render(args.topic, cli, &tools);
   if out.human() {
-    print!("{markdown}");
+    crate::output::print(&markdown);
   }
   json!({
     "markdown": markdown,
@@ -315,8 +341,9 @@ fn option_line(arg: &clap::Arg) -> String {
 
 fn mcp(out: &mut String, tools: &[Tool]) {
   out.push_str(
-    "## MCP tools\n\nConnect with `claude mcp add --transport http ferricheck https://<host>/mcp --header \
-     \"Authorization: Bearer fck_...\"`. Each tool returns structured content matching its output schema.\n\n",
+    "## MCP tools\n\nConnect with `claude mcp add --transport http ferricheck https://<host>/mcp` and approve it \
+     in the browser, or add `--header \"Authorization: Bearer fck_...\"` with an API key. Each tool returns \
+     structured content matching its output schema.\n\n",
   );
   for tool in tools {
     let _ = writeln!(out, "### `{}` ({})\n", tool.name, traits(tool).join(", "));

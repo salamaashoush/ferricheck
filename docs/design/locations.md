@@ -118,8 +118,7 @@ process sharing its token.
 
 **Drain a runner** (`POST /runners/{id}/drain`): it is offered nothing,
 its answers say `drain`, and the process finishes its jobs, says goodbye
-and exits 0, so its orchestrator may start a replacement. Only a runner of
-protocol 3 or later knows to; an older one is refused with `409`.
+and exits 0, so its orchestrator may start a replacement.
 
 **Remove a runner** (`DELETE /runners/{id}`): its next call is answered
 `410 Gone` with the reason and the process exits instead of retrying; the

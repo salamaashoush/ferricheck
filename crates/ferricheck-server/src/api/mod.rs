@@ -50,6 +50,7 @@ pub mod signals;
 pub mod sso;
 pub mod stats;
 pub mod status_pages;
+pub mod suite_listings;
 pub mod suites;
 pub mod trace_viewer;
 pub mod trust_policies;
@@ -157,6 +158,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(batches::router())
     .merge(blobs::router())
     .merge(suites::router())
+    .merge(suite_listings::router())
     .merge(visual::router())
     .merge(jobs::router())
     .merge(stats::router())

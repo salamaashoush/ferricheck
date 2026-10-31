@@ -2,6 +2,7 @@ import { useLinkProps, useLocation, useMatches, useNavigate } from "@tanstack/re
 import { useSuspenseQuery } from "@tanstack/react-query";
 import {
   BellRing,
+  Bot,
   Braces,
   Cable,
   DatabaseZap,
@@ -32,6 +33,7 @@ import type { ReactNode } from "react";
 import { cn } from "cn";
 import type { Schemas } from "#/api/client";
 import { orgQuery, projectsQuery } from "#/api/queries";
+import { useConnectAgent } from "#/components/app/connect-agent";
 import { recentProjects } from "#/components/app/nav";
 import { NewProjectDialog } from "#/components/app/new-project";
 import { useProjectsWhere } from "#/components/app/scope";
@@ -264,6 +266,7 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
   const can = useRights(org);
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const [creating, setCreating] = useState(false);
+  const connectAgent = useConnectAgent();
   const checks = useProjectsWhere(org, "checks.edit");
   const responders = useProjectsWhere(org, "incidents.respond");
   const runners = useProjectsWhere(org, "sessions.run");
@@ -439,6 +442,17 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
     { label: "Organization", items: organizationItems },
   ].filter((group) => group.items.length > 0);
   if (groups.length === 0) return null;
+  // Someone who may make something here may also connect an agent, which
+  // acts as them; a viewer reaches the same dialog from Find and their account.
+  const agent = (
+    <DropdownMenuItem key="agent" onSelect={connectAgent}>
+      <Bot />
+      Connect an agent…
+    </DropdownMenuItem>
+  );
+  const testingGroup = groups.find((group) => group.label === "Testing");
+  if (testingGroup) testingGroup.items.push(agent);
+  else groups.splice(Math.min(1, groups.length), 0, { label: "Testing", items: [agent] });
   return (
     <>
       <DropdownMenu>

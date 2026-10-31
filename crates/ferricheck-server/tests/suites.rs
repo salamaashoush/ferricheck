@@ -167,7 +167,7 @@ async fn lease(place: &Place) -> Vec<(Value, String)> {
     .post(
       "/runner/v1/claim",
       &place.runner,
-      json!({ "capacity": 8, "waitMs": 0, "version": "test", "protocol": 2, "capabilities": capabilities() }),
+      json!({ "capacity": 8, "waitMs": 0, "version": "test", "protocol": 5, "capabilities": capabilities() }),
     )
     .await;
   assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
@@ -387,9 +387,13 @@ async fn a_build_gets_one_run(pool: PgPool) {
     "a retried step gets the run it started"
   );
 
+  // A leg of the same build and attempt doing other work, such as a
+  // matrix leg shipping other files, is a run of its own.
   let (_, other) = ship(&place, &[("one", None), ("three", None)]).await;
-  let clash = start(&place, run_body(&manifest, &other, &json!({ "ci": ci }))).await;
-  assert_eq!(clash.status, StatusCode::CONFLICT, "{}", clash.body);
+  let leg = start(&place, run_body(&manifest, &other, &json!({ "ci": ci }))).await;
+  assert_eq!(leg.status, StatusCode::CREATED, "{}", leg.body);
+  assert_ne!(leg.body["id"], first.body["id"], "another leg's work gets its own run");
+  assert_eq!(leg.body["suite"]["id"], first.body["suite"]["id"], "of the same suite");
 
   let mut rerun = ci.clone();
   rerun["attempt"] = json!(2);
@@ -633,7 +637,7 @@ async fn units_run_and_fold_into_a_verdict(pool: PgPool) {
   assert_eq!(settled["status"], "failed", "{settled}");
   assert_eq!(
     settled["counts"],
-    json!({ "total": 5, "passed": 3, "failed": 1, "flaky": 1, "skipped": 0, "pending": 0 })
+    json!({ "total": 5, "passed": 3, "failed": 1, "flaky": 1, "skipped": 0, "muted": 0, "pending": 0 })
   );
   let tests = place
     .app
@@ -909,4 +913,560 @@ async fn failing_fast_stops_the_other_units(pool: PgPool) {
       .all(|unit| unit["status"] == "cancelled")
   );
   assert_eq!(lease(&place).await.len(), 0);
+}
+
+/// Runs every unit on offer to its end, each test's attempts as `attempts`
+/// says: `["passed"]`, `["failed", "failed"]` (its retry spent) or
+/// `["failed", "passed"]` (flaky).
+async fn play(place: &Place, attempts: impl Fn(&str) -> Vec<&'static str>) {
+  for (job, token) in lease(place).await {
+    let mut sent = Vec::new();
+    let mut failed = false;
+    for title in titles(&job) {
+      let tries = attempts(&title);
+      failed |= tries.last() == Some(&"failed");
+      for (at, status) in tries.into_iter().enumerate() {
+        sent.push(finished(sent.len() as u64 + 1, &title, at as u64 + 1, status));
+      }
+    }
+    let last = sent.len() as u64;
+    let ack = events(place, &job, &token, sent).await;
+    assert_eq!(ack.status, StatusCode::OK, "{}", ack.body);
+    let done = outcome(
+      place,
+      &job,
+      &token,
+      json!({ "exitCode": i32::from(failed), "seq": last, "durationMs": 10 }),
+    )
+    .await;
+    assert_eq!(done, StatusCode::NO_CONTENT);
+  }
+}
+
+/// A run of the shipped suite from CI on `branch`, as build `build`.
+async fn ci_run(place: &Place, manifest: &str, listed: &str, branch: &str, build: &str, extra: Value) -> Value {
+  let mut body = run_body(
+    manifest,
+    listed,
+    &json!({ "ci": { "provider": "github", "repository": "acme/web", "branch": branch, "commit": "4f2c1aa",
+                     "message": "Fix coupon rounding\n\nlonger body", "defaultBranch": "main", "buildId": build,
+                     "attempt": 1, "trigger": "push" } }),
+  );
+  for (key, value) in extra.as_object().unwrap() {
+    if key == "ci" {
+      for (field, value) in value.as_object().unwrap() {
+        body["ci"][field] = value.clone();
+      }
+    } else {
+      body[key] = value.clone();
+    }
+  }
+  let started = start(place, body).await;
+  assert!(started.status.is_success(), "{}", started.body);
+  started.body
+}
+
+const FAILS: &[&str] = &["failed", "failed"];
+const PASSES: &[&str] = &["passed"];
+
+async fn read(place: &Place, path: &str) -> Value {
+  let response = place
+    .app
+    .get(
+      &format!("/api/v1/orgs/{}/projects/web/{path}", place.slug),
+      &place.cookie,
+    )
+    .await;
+  assert_eq!(response.status, StatusCode::OK, "{path}: {}", response.body);
+  response.body
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_source_makes_its_suite_and_later_runs_join_it(pool: PgPool) {
+  let place = place(pool).await;
+  let (manifest, listed) = ship(&place, &[("one", None)]).await;
+  let first = ci_run(&place, &manifest, &listed, "main", "1/e2e", json!({})).await;
+  assert_eq!(first["suite"]["source"], "acme/web");
+  assert_eq!(first["ci"]["message"], "Fix coupon rounding", "the subject alone");
+  let suite = first["suite"]["id"].as_str().unwrap().to_owned();
+  assert!(
+    first["url"].as_str().unwrap().ends_with(&format!(
+      "/acme/web/suites/{suite}/runs/{}",
+      first["id"].as_str().unwrap()
+    )),
+    "{}",
+    first["url"]
+  );
+  let second = ci_run(&place, &manifest, &listed, "feature/login", "2/e2e", json!({})).await;
+  assert_eq!(second["suite"]["id"], suite.as_str(), "the second run joins it");
+  let other = ci_run(
+    &place,
+    &manifest,
+    &listed,
+    "main",
+    "3/e2e",
+    json!({ "source": "acme/web:admin" }),
+  )
+  .await;
+  assert_ne!(other["suite"]["id"], suite.as_str(), "another source is another suite");
+
+  let suites = read(&place, "suites").await;
+  assert_eq!(suites.as_array().unwrap().len(), 2, "{suites}");
+  let mine = read(&place, &format!("suites/{suite}")).await;
+  assert_eq!(mine["name"], "acme/web", "named by its source until renamed");
+  assert_eq!(mine["defaultBranch"], "main", "taken from CI");
+  assert_eq!(mine["status"], "running");
+  assert_eq!(mine["running"], 2);
+  assert_eq!(mine["can"], json!(["suites.run", "project.edit"]));
+
+  let renamed = place
+    .app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{}/projects/web/suites/{suite}", place.slug),
+      Some(&place.cookie),
+      Some(json!({ "name": "Checkout e2e", "defaultBranch": "trunk" })),
+    )
+    .await;
+  assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+  assert_eq!(renamed.body["name"], "Checkout e2e");
+  assert_eq!(renamed.body["defaultBranch"], "trunk");
+  let again = ci_run(&place, &manifest, &listed, "main", "4/e2e", json!({})).await;
+  assert_eq!(
+    again["suite"]["name"], "Checkout e2e",
+    "a later run keeps the suite's own name"
+  );
+  assert_eq!(
+    read(&place, &format!("suites/{suite}")).await["defaultBranch"],
+    "trunk",
+    "CI never overrides it"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_run_is_compared_with_the_last_settled_run_of_the_default_branch(pool: PgPool) {
+  let place = place(pool).await;
+  let (manifest, listed) = ship(&place, &[("cart", None), ("coupon", None)]).await;
+  let main = ci_run(&place, &manifest, &listed, "main", "1/e2e", json!({})).await;
+  assert!(main["baseline"].is_null(), "nothing ran before it");
+  play(&place, |title| {
+    if title == "cart" {
+      FAILS.to_vec()
+    } else {
+      PASSES.to_vec()
+    }
+  })
+  .await;
+  let branch = ci_run(&place, &manifest, &listed, "feature/coupon", "2/e2e", json!({})).await;
+  assert_eq!(branch["baseline"]["id"], main["id"], "{}", branch["baseline"]);
+  play(&place, |_| FAILS.to_vec()).await;
+  let id = branch["id"].as_str().unwrap();
+  let tests = read(&place, &format!("suite-runs/{id}/tests?outcome=failed")).await;
+  let on = |title: &str| {
+    tests
+      .as_array()
+      .unwrap()
+      .iter()
+      .find(|test| test["titlePath"][1] == title)
+      .map(|test| test["onBaseline"].clone())
+      .unwrap()
+  };
+  assert_eq!(on("cart"), "failed", "failing on main too");
+  assert_eq!(on("coupon"), "passed", "a new failure");
+
+  let suite = read(&place, &format!("suites/{}", main["suite"]["id"].as_str().unwrap())).await;
+  assert_eq!(suite["status"], "failed", "main's own latest, not the branch's");
+  assert_eq!(suite["failingSince"]["id"], main["id"]);
+  assert_eq!(suite["passRate"], 0.0);
+  assert_eq!(suite["runs"], 1, "runs on the default branch");
+
+  let prefixed = read(&place, "suite-runs?branch=feat").await;
+  assert_eq!(
+    prefixed["items"].as_array().unwrap().len(),
+    1,
+    "a branch is searched by its start"
+  );
+  assert_eq!(prefixed["items"][0]["id"], branch["id"]);
+  let none = read(&place, "suite-runs?branch=coupon").await;
+  assert!(none["items"].as_array().unwrap().is_empty(), "only from its start");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn flakiness_reads_across_the_default_branch(pool: PgPool) {
+  let place = place(pool).await;
+  let (manifest, listed) = ship(&place, &[("steady", None), ("wobbly", None), ("shaky", None)]).await;
+  let mut suite = String::new();
+  for (build, wobbly) in [("1/e2e", PASSES), ("2/e2e", FAILS), ("3/e2e", PASSES)] {
+    let run = ci_run(&place, &manifest, &listed, "main", build, json!({})).await;
+    suite = run["suite"]["id"].as_str().unwrap().to_owned();
+    play(&place, |title| match title {
+      "wobbly" => wobbly.to_vec(),
+      "shaky" if build == "2/e2e" => vec!["failed", "passed"],
+      _ => PASSES.to_vec(),
+    })
+    .await;
+  }
+  let flaky = read(&place, &format!("suites/{suite}/tests")).await;
+  assert_eq!(flaky["branch"], "main");
+  let items = flaky["items"].as_array().unwrap();
+  let names: Vec<&str> = items
+    .iter()
+    .map(|test| test["titlePath"][1].as_str().unwrap())
+    .collect();
+  assert_eq!(names, ["wobbly", "shaky"], "steady is not flaky: {flaky}");
+  assert_eq!(items[0]["transitions"], 2, "passed, failed, passed again");
+  assert_eq!(items[0]["failed"], 1);
+  assert_eq!(items[0]["runs"], 3);
+  assert_eq!(items[1]["flaky"], 1, "failed, then passed in one run");
+  assert_eq!(items[1]["transitions"], 0, "a flaky run passed");
+  let failing = read(&place, &format!("suites/{suite}/tests?view=failing")).await;
+  assert_eq!(failing["items"].as_array().unwrap().len(), 1);
+  let summary = read(&place, &format!("suites/{suite}")).await;
+  assert_eq!(summary["flakyTests"], 1, "{summary}");
+  let wobbly = items[0]["testId"].as_str().unwrap();
+  let detail = read(&place, &format!("tests/{wobbly}")).await;
+  assert_eq!(detail["suiteId"], suite.as_str());
+  assert_eq!(detail["stats"]["transitions"], 2);
+  assert_eq!(detail["stats"]["failed"], 1);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn legs_of_one_build_are_runs_of_their_own(pool: PgPool) {
+  let place = place(pool).await;
+  let (manifest, listed) = ship(&place, &[("one", None)]).await;
+  let chromium = ci_run(&place, &manifest, &listed, "main", "9/e2e", json!({})).await;
+  let firefox = ci_run(
+    &place,
+    &manifest,
+    &listed,
+    "main",
+    "9/e2e",
+    json!({ "browser": "firefox" }),
+  )
+  .await;
+  assert_ne!(chromium["id"], firefox["id"], "a matrix leg on another browser");
+  assert_ne!(chromium["fingerprint"], firefox["fingerprint"]);
+  assert_eq!(firefox["browser"], "firefox");
+  let labelled = ci_run(
+    &place,
+    &manifest,
+    &listed,
+    "main",
+    "9/e2e",
+    json!({ "labels": ["gpu"] }),
+  )
+  .await;
+  assert_ne!(labelled["id"], chromium["id"], "and on other labels");
+  let retried = ci_run(
+    &place,
+    &manifest,
+    &listed,
+    "main",
+    "9/e2e",
+    json!({ "browser": "firefox" }),
+  )
+  .await;
+  assert_eq!(retried["id"], firefox["id"], "a retried step finds its own leg's run");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_re_attempt_reruns_only_what_had_no_final_pass(pool: PgPool) {
+  let place = place(pool).await;
+  let (manifest, listed) = ship(&place, &[("a", None), ("b", None), ("c", None)]).await;
+  let first = ci_run(&place, &manifest, &listed, "main", "7/e2e", json!({})).await;
+  play(
+    &place,
+    |title| if title == "a" { PASSES.to_vec() } else { FAILS.to_vec() },
+  )
+  .await;
+  let attempt = |n: i32| json!({ "ci": { "attempt": n }, "onlyFailed": true });
+  let second = ci_run(&place, &manifest, &listed, "main", "7/e2e", attempt(2)).await;
+  assert_eq!(second["counts"]["total"], 2, "b and c: {second}");
+  assert_eq!(second["rerunOf"], first["id"]);
+  assert_eq!(second["onlyFailed"], true);
+  play(
+    &place,
+    |title| if title == "b" { PASSES.to_vec() } else { FAILS.to_vec() },
+  )
+  .await;
+  let third = ci_run(&place, &manifest, &listed, "main", "7/e2e", attempt(3)).await;
+  assert_eq!(
+    third["counts"]["total"], 1,
+    "only c, counting what attempt 1 passed: {third}"
+  );
+  assert_eq!(third["rerunOf"], second["id"]);
+  play(&place, |_| PASSES.to_vec()).await;
+  assert_eq!(run(&place, third["id"].as_str().unwrap()).await["status"], "passed");
+  let fourth = start(
+    &place,
+    run_body(
+      &manifest,
+      &listed,
+      &json!({ "ci": { "provider": "github", "repository": "acme/web", "branch": "main", "buildId": "7/e2e",
+                       "attempt": 4 }, "onlyFailed": true }),
+    ),
+  )
+  .await;
+  assert_eq!(fourth.status, StatusCode::OK, "{}", fourth.body);
+  assert_eq!(
+    fourth.body["id"], third["id"],
+    "nothing left to rerun: the attempt before answers"
+  );
+
+  let everything = ci_run(
+    &place,
+    &manifest,
+    &listed,
+    "main",
+    "7/e2e",
+    json!({ "ci": { "attempt": 5 } }),
+  )
+  .await;
+  assert_eq!(everything["counts"]["total"], 3, "without onlyFailed, every test runs");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn tests_that_failed_last_time_go_first(pool: PgPool) {
+  let place = place(pool).await;
+  let tests = [("slow", None), ("slower", None), ("quick", None)];
+  let (manifest, listed) = ship(&place, &tests).await;
+  let first = ci_run(&place, &manifest, &listed, "main", "1/e2e", json!({})).await;
+  assert!(first["prioritized"].is_null());
+  play(&place, |title| {
+    if title == "quick" {
+      FAILS.to_vec()
+    } else {
+      PASSES.to_vec()
+    }
+  })
+  .await;
+  let second = ci_run(&place, &manifest, &listed, "feature/x", "2/e2e", json!({})).await;
+  assert_eq!(
+    second["prioritized"],
+    json!({ "tests": 1, "from": first["id"] }),
+    "the branch has no run, so main's"
+  );
+  let jobs = lease(&place).await;
+  let unit_one = jobs
+    .iter()
+    .find(|(job, _)| {
+      second["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|unit| unit["ordinal"] == 1 && Some(unit["id"].as_str().unwrap()) == job["task"]["unitId"].as_str())
+    })
+    .unwrap();
+  assert_eq!(titles(&unit_one.0), ["quick"], "the first unit holds what failed");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_muted_failure_fails_nothing(pool: PgPool) {
+  let place = place(pool).await;
+  let (manifest, listed) = ship(&place, &[("fine", None), ("sandbox", None)]).await;
+  let first = ci_run(&place, &manifest, &listed, "main", "1/e2e", json!({})).await;
+  play(&place, |title| {
+    if title == "sandbox" {
+      FAILS.to_vec()
+    } else {
+      PASSES.to_vec()
+    }
+  })
+  .await;
+  let failed = read(
+    &place,
+    &format!("suite-runs/{}/tests?outcome=failed", first["id"].as_str().unwrap()),
+  )
+  .await;
+  let test = failed[0]["testId"].as_str().unwrap().to_owned();
+  let mute = |body: Value| {
+    let place = &place;
+    let test = test.clone();
+    async move {
+      place
+        .app
+        .post(
+          &format!("/api/v1/orgs/{}/projects/web/tests/{test}/mute", place.slug),
+          &place.cookie,
+          body,
+        )
+        .await
+    }
+  };
+  let unexplained = mute(json!({ "reason": " " })).await;
+  assert_eq!(unexplained.status, StatusCode::UNPROCESSABLE_ENTITY);
+  assert_eq!(unexplained.body["error"]["field"], "reason");
+  let muted = mute(json!({ "reason": "The payments sandbox flaps" })).await;
+  assert_eq!(muted.status, StatusCode::OK, "{}", muted.body);
+  assert_eq!(muted.body["by"], "Salama");
+
+  let second = ci_run(&place, &manifest, &listed, "main", "2/e2e", json!({ "maxFailures": 1 })).await;
+  play(&place, |title| {
+    if title == "sandbox" {
+      FAILS.to_vec()
+    } else {
+      PASSES.to_vec()
+    }
+  })
+  .await;
+  let settled = run(&place, second["id"].as_str().unwrap()).await;
+  assert_eq!(settled["status"], "passed", "{settled}");
+  assert!(settled["stoppedBy"].is_null(), "a muted failure counts toward no limit");
+  assert_eq!(settled["counts"]["muted"], 1);
+  assert_eq!(settled["counts"]["failed"], 0);
+  let tests = read(&place, &format!("suite-runs/{}/tests", second["id"].as_str().unwrap())).await;
+  let sandbox = tests
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|t| t["testId"] == test.as_str())
+    .unwrap();
+  assert_eq!(sandbox["outcome"], "muted");
+  assert_eq!(sandbox["muted"], true);
+  let suite = read(&place, &format!("suites/{}", first["suite"]["id"].as_str().unwrap())).await;
+  assert_eq!(suite["mutedTests"], 1);
+
+  let unmuted = place
+    .app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{}/projects/web/tests/{test}/mute", place.slug),
+      Some(&place.cookie),
+      None,
+    )
+    .await;
+  assert_eq!(unmuted.status, StatusCode::NO_CONTENT);
+  let third = ci_run(&place, &manifest, &listed, "main", "3/e2e", json!({})).await;
+  play(&place, |title| {
+    if title == "sandbox" {
+      FAILS.to_vec()
+    } else {
+      PASSES.to_vec()
+    }
+  })
+  .await;
+  assert_eq!(run(&place, third["id"].as_str().unwrap()).await["status"], "failed");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_suite_tells_its_channels_when_the_default_branch_fails_and_recovers(pool: PgPool) {
+  let place = place(pool).await;
+  let (manifest, listed) = ship(&place, &[("one", None)]).await;
+  let channel = place
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/channels", place.slug),
+      &place.cookie,
+      json!({ "name": "qa", "config": { "kind": "webhook", "url": "https://hooks.example.com/qa" } }),
+    )
+    .await;
+  assert_eq!(channel.status, StatusCode::CREATED, "{}", channel.body);
+  let channel = channel.body["id"].as_str().unwrap().to_owned();
+  let first = ci_run(&place, &manifest, &listed, "main", "1/e2e", json!({})).await;
+  play(&place, |_| PASSES.to_vec()).await;
+  let suite = first["suite"]["id"].as_str().unwrap().to_owned();
+  let set = place
+    .app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{}/projects/web/suites/{suite}", place.slug),
+      Some(&place.cookie),
+      Some(json!({ "notify": { "channelIds": [channel], "everyBranch": false } })),
+    )
+    .await;
+  assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+  assert_eq!(set.body["notify"]["channels"][0]["name"], "qa");
+
+  let told = || async {
+    sqlx::query_scalar::<_, String>("SELECT event FROM notifications WHERE event LIKE 'suite.%' ORDER BY id")
+      .fetch_all(&place.app.state.db)
+      .await
+      .unwrap()
+  };
+  for (build, branch, attempts) in [
+    ("2/e2e", "main", FAILS),
+    ("3/e2e", "main", FAILS),
+    ("4/e2e", "feature/x", FAILS),
+    ("5/e2e", "main", PASSES),
+    ("6/e2e", "main", PASSES),
+  ] {
+    ci_run(&place, &manifest, &listed, branch, build, json!({})).await;
+    play(&place, |_| attempts.to_vec()).await;
+  }
+  assert_eq!(
+    told().await,
+    ["suite.failed", "suite.recovered"],
+    "once each, and never about another branch"
+  );
+  let payload: Value = sqlx::query_scalar("SELECT payload FROM notifications WHERE event = 'suite.failed'")
+    .fetch_one(&place.app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(
+    payload["title"],
+    "acme/web failed on main: 1 test failed (Fix coupon rounding)"
+  );
+
+  let deleted = place
+    .app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{}/channels/{channel}", place.slug),
+      Some(&place.cookie),
+      None,
+    )
+    .await;
+  assert_eq!(deleted.status, StatusCode::CONFLICT, "{}", deleted.body);
+  assert!(
+    deleted.body["error"]["message"]
+      .as_str()
+      .unwrap()
+      .starts_with("1 suite is told through this channel"),
+    "{}",
+    deleted.body
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_rerun_from_its_page_tests_the_same_commit(pool: PgPool) {
+  let place = place(pool).await;
+  let (manifest, listed) = ship(&place, &[("a", None), ("b", None)]).await;
+  let first = ci_run(&place, &manifest, &listed, "main", "1/e2e", json!({})).await;
+  play(
+    &place,
+    |title| if title == "b" { FAILS.to_vec() } else { PASSES.to_vec() },
+  )
+  .await;
+  let rerun = place
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/projects/web/suite-runs", place.slug),
+      &place.cookie,
+      json!({ "rerunOf": first["id"], "onlyFailed": true, "ci": { "trigger": "manual" } }),
+    )
+    .await;
+  assert_eq!(rerun.status, StatusCode::CREATED, "{}", rerun.body);
+  assert_eq!(rerun.body["counts"]["total"], 1, "only b");
+  assert_eq!(
+    rerun.body["ci"]["branch"], "main",
+    "the branch the run it repeats ran on"
+  );
+  assert_eq!(rerun.body["ci"]["commit"], "4f2c1aa");
+  assert_eq!(rerun.body["ci"]["trigger"], "manual");
+  assert!(rerun.body["ci"]["buildId"].is_null(), "no CI build started it");
+  assert_eq!(rerun.body["suite"]["id"], first["suite"]["id"]);
+  let passed = place
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/projects/web/suite-runs", place.slug),
+      &place.cookie,
+      json!({ "rerunOf": rerun.body["id"], "onlyFailed": true }),
+    )
+    .await;
+  assert_eq!(
+    passed.status,
+    StatusCode::CREATED,
+    "b has no final pass yet: {}",
+    passed.body
+  );
 }

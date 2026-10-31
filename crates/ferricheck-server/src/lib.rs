@@ -1,6 +1,7 @@
 //! The ferricheck control plane.
 
 pub mod access;
+pub mod agent_policy;
 pub mod ai;
 pub mod api;
 pub mod auth;

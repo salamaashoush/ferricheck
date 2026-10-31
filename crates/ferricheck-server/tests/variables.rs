@@ -6,7 +6,7 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
-use common::TestApp;
+use common::{Started, TestApp};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -33,19 +33,11 @@ async fn join(app: &TestApp, org: &str, email: &str, role: &str) -> String {
 
 /// The env each job claimed now carries, by check id: (name, value, secret).
 async fn claim(app: &TestApp, runner: &str) -> Vec<(Value, Vec<(String, String, bool)>)> {
-  let claimed = app
-    .post(
-      "/runner/v1/claim",
-      runner,
-      json!({ "capacity": 20, "waitMs": 0, "version": "test" }),
-    )
-    .await;
-  assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
-  claimed.body["jobs"]
-    .as_array()
-    .unwrap()
-    .iter()
-    .map(|job| {
+  app
+    .start_jobs(runner, 20)
+    .await
+    .into_iter()
+    .map(|Started { job, .. }| {
       let mut env: Vec<(String, String, bool)> = job["env"]
         .as_array()
         .unwrap()
@@ -516,21 +508,14 @@ async fn what_a_location_or_trust_policy_names_is_kept(pool: PgPool) {
   assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
 }
 
-/// Claims every job waiting for the runner, returning their ids.
-async fn claim_ids(app: &TestApp, runner: &str) -> Vec<String> {
-  let claimed = app
-    .post(
-      "/runner/v1/claim",
-      runner,
-      json!({ "capacity": 20, "waitMs": 0, "version": "test" }),
-    )
-    .await;
-  assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
-  claimed.body["jobs"]
-    .as_array()
-    .unwrap()
-    .iter()
-    .map(|job| job["id"].as_str().unwrap().to_owned())
+/// Starts every job waiting for the runner, returning their ids and the
+/// tokens each is reported with.
+async fn claim_ids(app: &TestApp, runner: &str) -> Vec<(String, String)> {
+  app
+    .start_jobs(runner, 20)
+    .await
+    .into_iter()
+    .map(|started| (started.id, started.token))
     .collect()
 }
 
@@ -547,12 +532,12 @@ impl Place {
       )
       .await;
     assert_eq!(run.status, StatusCode::ACCEPTED, "{}", run.body);
-    for job in claim_ids(&self.app, &self.runner).await {
+    for (job, token) in claim_ids(&self.app, &self.runner).await {
       let reported = self
         .app
         .post(
           &format!("/runner/v1/jobs/{job}/report"),
-          &self.runner,
+          &token,
           json!({ "status": status, "startedAt": "2026-10-31T10:00:00Z", "durationMs": 80 }),
         )
         .await;
@@ -668,9 +653,31 @@ async fn a_name_nothing_defines_is_not_sent_and_not_judged(pool: PgPool) {
     )
     .await;
   assert_eq!(run.status, StatusCode::ACCEPTED, "{}", run.body);
+  // The runner is offered the job, and asking for it gets a refusal, never
+  // a value.
+  let claimed = p
+    .app
+    .post(
+      "/runner/v1/claim",
+      &p.runner,
+      json!({ "capacity": 5, "waitMs": 0, "version": "test", "protocol": common::PROTOCOL,
+              "capabilities": common::every_job(5) }),
+    )
+    .await;
+  let offer = &claimed.body["offers"][0];
+  let refused = p
+    .app
+    .post(
+      &format!("/runner/v1/jobs/{}/ack", offer["id"].as_str().unwrap()),
+      offer["token"].as_str().unwrap(),
+      json!({}),
+    )
+    .await;
+  assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
   assert!(
-    claim_ids(&p.app, &p.runner).await.is_empty(),
-    "nothing goes to a runner"
+    refused.body["env"].is_null(),
+    "nothing goes to a runner: {}",
+    refused.body
   );
   let id = p.latest_run(&check).await;
   let run = p.app.get(&format!("{}/runs/{id}", p.here), &p.cookie).await;

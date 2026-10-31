@@ -1,0 +1,256 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.manifest, r.workdir, r.config, r.max_failures, r.retries, r.workers, r.env_names, r.fingerprint,\n              t.id AS \"tunnel_id?\", t.name AS \"tunnel_name?\", t.ephemeral AS \"tunnel_ephemeral?\",\n              tp.id AS \"policy_id?\", tp.name AS \"policy_name?\",\n              b.id AS \"baseline_id?\", b.status AS \"baseline_status?\", b.branch AS baseline_branch,\n              b.commit_sha AS baseline_commit, b.message AS baseline_message,\n              b.created_at AS \"baseline_created_at?\", b.finished_at AS baseline_finished_at\n       FROM suite_runs r\n       LEFT JOIN tunnels t ON t.id = r.tunnel_id\n       LEFT JOIN trust_policies tp ON tp.id = r.trust_policy_id\n       LEFT JOIN LATERAL (\n         SELECT o.id, o.status, o.branch, o.commit_sha, o.message, o.created_at, o.finished_at\n         FROM suite_runs o JOIN suites s ON s.id = o.suite_id\n         WHERE o.suite_id = r.suite_id AND o.id < r.id AND o.branch = s.default_branch\n           AND o.status IN ('passed', 'failed')\n         ORDER BY o.id DESC LIMIT 1\n       ) b ON true\n       WHERE r.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "manifest",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "manifest"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "workdir",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "workdir"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "config",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "config"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "max_failures",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "max_failures"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "retries",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "retries"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "workers",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "workers"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "env_names",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "env_names"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "fingerprint",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "fingerprint"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "tunnel_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "tunnel_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "tunnel_ephemeral?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "ephemeral"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "policy_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "policy_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "baseline_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "baseline_status?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "baseline_branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "branch"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "baseline_commit",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "commit_sha"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "baseline_message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "message"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "baseline_created_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "baseline_finished_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "finished_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "d6457c23e0ffdedb7512e4cb41b2725c2edff0af32301ed198798e741151fe9f"
+}

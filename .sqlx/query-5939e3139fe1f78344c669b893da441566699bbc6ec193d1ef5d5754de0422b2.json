@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.muted,\n              (SELECT o.id FROM suite_runs o JOIN suites s ON s.id = o.suite_id\n               WHERE o.suite_id = r.suite_id AND o.id < r.id AND o.branch = s.default_branch\n                 AND o.status IN ('passed', 'failed')\n               ORDER BY o.id DESC LIMIT 1) AS baseline\n       FROM suite_runs r WHERE r.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "muted",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "muted"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "baseline",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "5939e3139fe1f78344c669b893da441566699bbc6ec193d1ef5d5754de0422b2"
+}

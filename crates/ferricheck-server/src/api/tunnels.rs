@@ -139,6 +139,8 @@ pub struct TunnelRecent {
 #[serde(rename_all = "camelCase")]
 pub struct TunnelSuiteRun {
   pub id: Uuid,
+  /// The suite the run belongs to, whose page holds it.
+  pub suite_id: Uuid,
   pub branch: Option<String>,
   pub commit: Option<String>,
 }
@@ -230,6 +232,7 @@ struct Row {
   hour_up: i64,
   hour_down: i64,
   suite_run_id: Option<Uuid>,
+  suite_id: Option<Uuid>,
   suite_branch: Option<String>,
   suite_commit: Option<String>,
 }
@@ -318,8 +321,9 @@ fn to_tunnel(state: &AppState, row: Row) -> Tunnel {
       .then(|| row.last_left_at.or(row.last_connected_at))
       .flatten(),
     min_agent_version: state.config.min_tunnel_version.clone(),
-    suite_run: row.suite_run_id.map(|id| TunnelSuiteRun {
+    suite_run: row.suite_run_id.zip(row.suite_id).map(|(id, suite_id)| TunnelSuiteRun {
       id,
+      suite_id,
       branch: row.suite_branch,
       commit: row.suite_commit,
     }),
@@ -344,7 +348,8 @@ async fn fetch(state: &AppState, within: &Within, id: Option<Uuid>, filter: &Tun
               win.total AS "window_connections!", win.failed AS "window_failed!",
               hour.total AS "hour_connections!", hour.failed AS "hour_failed!", hour.refused AS "hour_refused!",
               hour.no_agent AS "hour_no_agent!", hour.up AS "hour_up!", hour.down AS "hour_down!",
-              sr.id AS "suite_run_id?", sr.branch AS suite_branch, sr.commit_sha AS suite_commit
+              sr.id AS "suite_run_id?", sr.suite_id AS "suite_id?", sr.branch AS suite_branch,
+              sr.commit_sha AS suite_commit
        FROM tunnels t JOIN projects p ON p.id = t.project_id
        CROSS JOIN LATERAL (
          SELECT count(*) AS agents, coalesce(sum(a.sockets), 0)::bigint AS sockets,
@@ -370,7 +375,7 @@ async fn fetch(state: &AppState, within: &Within, id: Option<Uuid>, filter: &Tun
          FROM tunnel_streams WHERE tunnel_id = t.id AND last_at > now() - interval '1 hour'
        ) hour
        LEFT JOIN LATERAL (
-         SELECT r.id, r.branch, r.commit_sha FROM suite_runs r WHERE r.tunnel_id = t.id AND t.ephemeral
+         SELECT r.id, r.suite_id, r.branch, r.commit_sha FROM suite_runs r WHERE r.tunnel_id = t.id AND t.ephemeral
          ORDER BY r.created_at LIMIT 1
        ) sr ON true
        WHERE ($1::uuid[] IS NULL OR t.project_id = ANY($1)) AND ($2::uuid IS NULL OR t.id = $2)
@@ -1366,6 +1371,8 @@ pub struct TunnelStream {
   pub check_id: Option<Uuid>,
   pub check_name: Option<String>,
   pub suite_run_id: Option<Uuid>,
+  /// The suite of the suite run, whose page holds it.
+  pub suite_id: Option<Uuid>,
   pub session_id: Option<Uuid>,
   /// The check run the job recorded, when it was one.
   pub run_id: Option<Uuid>,
@@ -1484,7 +1491,7 @@ pub async fn traffic(state: &AppState, tunnel: Option<Uuid>, query: &TrafficQuer
   let rows = sqlx::query_as!(
     TunnelStream,
     r#"SELECT s.id, s.tunnel_id, s.job_id, s.job_kind, s.check_id, c.name AS "check_name?", s.suite_run_id,
-              s.session_id, (SELECT r.id FROM runs r WHERE r.job_id = s.job_id LIMIT 1) AS run_id, s.host, s.port,
+              (SELECT sr.suite_id FROM suite_runs sr WHERE sr.id = s.suite_run_id) AS suite_id, s.session_id, (SELECT r.id FROM runs r WHERE r.job_id = s.job_id LIMIT 1) AS run_id, s.host, s.port,
               s.outcome, s.streams, s.bytes_up, s.bytes_down, s.duration_ms, s.max_duration_ms, s.error, s.first_at,
               s.last_at
        FROM tunnel_streams s LEFT JOIN checks c ON c.id = s.check_id

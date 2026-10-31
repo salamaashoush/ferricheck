@@ -34,7 +34,7 @@ async function join(page: Page, key: string, hostname: string, labels: string[] 
       instance: instanceId(),
       hostname,
       version: "0.1.0",
-      protocol: 3,
+      protocol: 5,
       capabilities: { ...capabilities, labels },
     },
   });
@@ -242,7 +242,7 @@ test("keys are created and revoked on their own tab, their runners removed with 
 
   const refused = await page.request.post(`${apiUrl}/runner/v1/heartbeat`, {
     headers: { authorization: `Bearer ${session}` },
-    data: { version: "0.1.0", protocol: 3, running: [], waitMs: 0, capabilities },
+    data: { version: "0.1.0", protocol: 5, running: [], waitMs: 0, capabilities },
   });
   expect(refused.status()).toBe(410);
 });

@@ -112,10 +112,15 @@ impl CiProvider {
   }
 
   /// The claims a policy usually conditions on, for the web app to offer.
+  /// GitHub's numeric ids come first: they survive a repository or an
+  /// owner being renamed, and a name freed by a rename can be taken by
+  /// someone else.
   #[must_use]
   pub const fn suggested_claims(self) -> &'static [&'static str] {
     match self {
       Self::Github => &[
+        "repository_id",
+        "repository_owner_id",
         "repository",
         "repository_owner",
         "ref",
