@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 use super::runner::leased_session;
 use super::{CONNECT_TOKEN_PREFIX, OPEN, action, drivable, load, names, release, timeline};
-use crate::api::runner::Caller;
+use crate::api::runner::JobToken;
 use crate::auth::{Actor, AgentAudience, ProjectAccess};
 use crate::crypto::{Crypto, hash_token};
 use crate::error::{ApiError, ApiResult};
@@ -95,11 +95,11 @@ pub fn streams() -> Router<AppState> {
 /// session and says so on the row, so every client can find it.
 async fn runner_socket(
   State(state): State<AppState>,
-  caller: Caller,
+  token: JobToken,
   Path(job): Path<Uuid>,
   upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
-  let leased = leased_session(&state, &caller, job).await?;
+  let leased = leased_session(&state, &token, job).await?;
   let (org, project, id, kind) = (leased.org, leased.project, leased.session, leased.kind);
   Ok(
     upgrade

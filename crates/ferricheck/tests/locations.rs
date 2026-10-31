@@ -20,6 +20,7 @@ fn config(storage: &Path) -> ServerConfig {
     bind: "127.0.0.1:0".parse().unwrap(),
     public_url: ORIGIN.parse().unwrap(),
     secret_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".to_owned(),
+    secret_keys_previous: String::new(),
     storage: format!("file://{}", storage.display()),
     smtp_url: None,
     mail_from: "ferricheck <alerts@example.com>".to_owned(),
@@ -233,7 +234,7 @@ async fn locations_and_runners_are_managed_from_the_cli(_: PgPoolOptions, connec
       .post(format!("{base}/runner/v1/register"))
       .bearer_auth(&token)
       .json(
-        &json!({ "instance": uuid::Uuid::now_v7(), "hostname": pod, "version": "0.1.0", "protocol": 3,
+        &json!({ "instance": uuid::Uuid::now_v7(), "hostname": pod, "version": "0.1.0", "protocol": 5,
                      "capabilities": { "kinds": ["run"], "browsers": [], "browsersProbed": true, "os": "linux",
                                        "arch": "x86_64", "labels": ["subnet:a"], "isolation": "process",
                                        "slots": { "cpu": { "total": 4, "free": 4 },

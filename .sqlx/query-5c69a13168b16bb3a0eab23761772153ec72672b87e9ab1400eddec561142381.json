@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO trust_policy_environments (policy_id, project_id, environment_id)\n     SELECT $1, $2, unnest($3::uuid[]) ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5c69a13168b16bb3a0eab23761772153ec72672b87e9ab1400eddec561142381"
+}

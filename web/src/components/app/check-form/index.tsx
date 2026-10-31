@@ -9,11 +9,10 @@ import { ApiError, sentence } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import {
   environmentsQuery,
+  projectVariablesQuery,
   projectLocationsQuery,
-  secretsQuery,
   tunnelsQuery,
   usageQuery,
-  variablesQuery,
 } from "#/api/queries";
 import { CodeDiff } from "#/components/app/code/code-diff";
 import { typescriptIntelligence } from "#/components/app/code/ts/typescript";
@@ -78,25 +77,6 @@ function variableName(text: string) {
   return text.toUpperCase().replace(/[^A-Z0-9_]/g, "_");
 }
 
-/**
- * The names a check in `environmentId` reads, as the control plane resolves
- * them: the organization's shared values, its project's, and its
- * environment's.
- */
-function readableNames(
-  shared: readonly { name: string }[],
-  project: readonly { name: string; environmentId?: string | null }[],
-  environmentId: string,
-): string[] {
-  const names = [
-    ...shared.map((value) => value.name),
-    ...project
-      .filter((value) => !value.environmentId || value.environmentId === environmentId)
-      .map((value) => value.name),
-  ];
-  return [...new Set(names)].sort();
-}
-
 export function CheckForm({
   org,
   project,
@@ -125,10 +105,6 @@ export function CheckForm({
   recordAction?: ReactNode;
 }) {
   const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
-  const sharedSecrets = useQuery(secretsQuery(org, null)).data;
-  const projectSecrets = useQuery(secretsQuery(org, project)).data;
-  const sharedVariables = useQuery(variablesQuery(org, null)).data;
-  const projectVariables = useQuery(variablesQuery(org, project)).data;
   const environments = useQuery(environmentsQuery(org, project)).data;
   const limits = useQuery(usageQuery(org)).data?.limits;
   const minInterval = (kind: CheckKind) =>
@@ -204,20 +180,19 @@ export function CheckForm({
   const runnerLabels = useStore(form.store, (state) => labelsOf(state.values).join(","));
   const projectTunnels = useQuery(tunnelsQuery(org, project)).data?.filter((tunnel) => !tunnel.ephemeral);
   const projectEnvironments = environments ?? [];
+  const environmentName = projectEnvironments.find((e) => e.id === environmentId)?.name;
+  // What a check in this environment reads, as the server resolves it: the
+  // rows no more specific value hides.
+  const readable = useQuery(projectVariablesQuery(org, project, environmentName)).data?.filter(
+    (row) => !row.hiddenBy && (environmentName !== undefined || row.level !== "environment"),
+  );
   const secretNames = useMemo(
-    () => readableNames(sharedSecrets ?? [], projectSecrets ?? [], environmentId),
-    [sharedSecrets, projectSecrets, environmentId],
+    () => (readable ?? []).filter((row) => row.kind === "secret").map((row) => row.name),
+    [readable],
   );
   const names = useMemo(
-    () =>
-      [
-        ...new Set([
-          ...secretNames,
-          ...readableNames(sharedVariables ?? [], projectVariables ?? [], environmentId),
-          ...(ownNames ? ownNames.split("\n") : []),
-        ]),
-      ].sort(),
-    [secretNames, sharedVariables, projectVariables, environmentId, ownNames],
+    () => [...new Set([...(readable ?? []).map((row) => row.name), ...(ownNames ? ownNames.split("\n") : [])])].sort(),
+    [readable, ownNames],
   );
 
   const sections = [

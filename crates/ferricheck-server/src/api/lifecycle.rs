@@ -158,7 +158,7 @@ async fn stop(tx: &mut Transaction<'_, Postgres>, org: Uuid, project: Uuid, reas
   .fetch_all(&mut **tx)
   .await?;
   for run in runs {
-    crate::engine::suites::stop(tx, run, Some("cancelled"), reason).await?;
+    crate::engine::suites::stop(tx, run, Some("cancelled"), reason, None).await?;
     publish(
       &mut **tx,
       org,
@@ -690,13 +690,12 @@ async fn impact(State(state): State<AppState>, access: ProjectAccess) -> ApiResu
          (SELECT count(*) FROM checks WHERE project_id = $1) AS "checks!",
          (SELECT count(*) FROM runs WHERE check_id IN (SELECT id FROM checks WHERE project_id = $1)) AS "runs!",
          (SELECT count(*) FROM incidents WHERE project_id = $1) AS "incidents!",
-         (SELECT count(DISTINCT source) FROM suite_runs WHERE project_id = $1) AS "suites!",
+         (SELECT count(*) FROM suites WHERE project_id = $1) AS "suites!",
          (SELECT count(*) FROM suite_runs WHERE project_id = $1) AS "suite_runs!",
          (SELECT count(*) FROM browser_sessions WHERE project_id = $1) AS "sessions!",
          (SELECT count(*) FROM check_drafts WHERE project_id = $1) AS "drafts!",
          (SELECT count(*) FROM environments WHERE project_id = $1) AS "environments!",
-         (SELECT count(*) FROM variables WHERE project_id = $1)
-           + (SELECT count(*) FROM secrets WHERE project_id = $1) AS "values!",
+         (SELECT count(*) FROM variables WHERE project_id = $1) AS "values!",
          (SELECT count(*) FROM tunnels WHERE project_id = $1 AND closed_at IS NULL) AS "tunnels!",
          (SELECT count(*) FROM browser_files WHERE project_id = $1) AS "browser_files!",
          (SELECT count(*) FROM visual_baselines WHERE project_id = $1) AS "baselines!""#,

@@ -323,7 +323,7 @@ async fn create(args: CreateArgs, out: Output) -> anyhow::Result<Value> {
   out.line(format!(
     "Created tunnel {} in {project}. Its key is shown once:\n\n  {token}\n\nStart an agent inside the network:\n\n  FERRICHECK_URL={} FERRICHECK_TUNNEL_KEY={token} ferricheck tunnel",
     text(&created["tunnel"]["name"]),
-    args.remote.base().as_str().trim_end_matches('/'),
+    args.remote.base()?.as_str().trim_end_matches('/'),
   ));
   Ok(created)
 }

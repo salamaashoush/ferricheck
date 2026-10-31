@@ -11,6 +11,8 @@ type Payload = {
   jobId?: string;
   runId?: string;
   suiteRunId?: string;
+  /** How many results a batch of a suite run recorded. */
+  results?: number;
 };
 
 /** What each event makes stale. */
@@ -55,14 +57,16 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
       return [[...keys.org(org), "observability"]];
     case "config.updated":
       return [
-        [...keys.org(org), "secrets"],
         [...keys.org(org), "variables"],
         [...keys.org(org), "environments"],
         [...keys.org(org), "trust-policies"],
         [...keys.org(org), "browser-files"],
       ];
     case "agent.updated":
-      return [[...keys.org(org), "agents"]];
+      return [
+        [...keys.org(org), "agents"],
+        ["me", "agents"],
+      ];
     case "project.updated":
       return [
         [...keys.org(org), "detail"],
@@ -84,14 +88,19 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
       ];
     case "visual.updated":
       return [keys.visual(org), ...check];
+    // A batch of results changes the run and its lists; a verdict, a suite's
+    // settings or a mute changes what the suites read too.
     case "suite.updated":
-      return data.suiteRunId
+      return data.suiteRunId && data.results
         ? [
-            [...keys.suites(org), "list"],
-            [...keys.suites(org), "detail", data.suiteRunId],
+            [...keys.suites(org), "runs"],
+            [...keys.suites(org), "run", data.suiteRunId],
             [...keys.visual(org), "comparisons", { suiteRun: data.suiteRunId }],
           ]
-        : [[...keys.suites(org), "list"]];
+        : [
+            keys.suites(org),
+            ...(data.suiteRunId ? [[...keys.visual(org), "comparisons", { suiteRun: data.suiteRunId }]] : []),
+          ];
     default:
       return [];
   }

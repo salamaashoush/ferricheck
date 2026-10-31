@@ -92,6 +92,8 @@ pub struct UsedBy {
   pub policies: i64,
   /// Open incidents it was paged for, which it must hear the end of.
   pub open_incidents: i64,
+  /// Suites it tells when they fail and recover.
+  pub suites: i64,
 }
 
 /// The organization's channels, or the one named, with their health, use
@@ -109,6 +111,7 @@ pub(crate) async fn load(
               (SELECT count(DISTINCT t.policy_id) FROM escalation_targets t WHERE t.channel_id = c.id) AS "policies!",
               (SELECT count(DISTINCT e.incident_id) FROM escalation_recipients x
                JOIN escalation_runs e ON e.id = x.run_id WHERE x.channel_id = c.id) AS "open_incidents!",
+              (SELECT count(*) FROM suite_channels s WHERE s.channel_id = c.id) AS "suites!",
               l.attempted_at AS "last_at?", l.status AS "last_status?", l.response_status AS "last_code?",
               l.last_error AS "last_error?",
               EXISTS (SELECT 1 FROM notifications n WHERE n.channel_id = c.id AND n.status <> 'pending')
@@ -167,6 +170,7 @@ pub(crate) async fn load(
             routes: row.routes,
             policies: row.policies,
             open_incidents: row.open_incidents,
+            suites: row.suites,
           },
           created_at: row.created_at,
           deleted_at: row.deleted_at,
@@ -254,7 +258,10 @@ async fn create(
   }
   validate(&config)?;
   let events = subscriptions(&config, &input.events)?;
-  let sealed = state.crypto.seal_json(&config)?;
+  let sealed = state
+    .keys
+    .seal_json(access.org_id, crate::crypto::Purpose::Channel, &config)
+    .await?;
   let mut tx = state.db.begin().await?;
   let channel = sqlx::query_as!(
     ChannelRow,
@@ -358,6 +365,15 @@ pub struct ChannelUses {
   pub routes: Vec<UsingRoute>,
   pub policies: Vec<UsingPolicy>,
   pub open_incidents: Vec<UsingIncident>,
+  pub suites: Vec<UsingSuite>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UsingSuite {
+  pub id: Uuid,
+  pub name: String,
+  pub project_slug: String,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -409,8 +425,20 @@ async fn uses(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Chann
   )
   .fetch_all(&mut *tx)
   .await?;
+  let suites = sqlx::query_as!(
+    UsingSuite,
+    r#"SELECT s.id, s.name, p.slug AS project_slug
+       FROM suite_channels c JOIN suites s ON s.id = c.suite_id JOIN projects p ON p.id = s.project_id
+       WHERE c.channel_id = $1 AND ($2::uuid[] IS NULL OR s.project_id = ANY($2))
+       ORDER BY lower(s.name)"#,
+    id,
+    access.reachable(),
+  )
+  .fetch_all(&mut *tx)
+  .await?;
   tx.commit().await?;
   Ok(ChannelUses {
+    suites,
     routes: described
       .into_iter()
       .map(|route| UsingRoute {
@@ -455,7 +483,10 @@ async fn get_channel(
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("channel"))?;
-  let config: ChannelConfig = state.crypto.open_json(&row.config)?;
+  let config: ChannelConfig = state
+    .keys
+    .open_json(access.org_id, crate::crypto::Purpose::Channel, &row.config)
+    .await?;
   let inbound = matches!(
     config,
     ChannelConfig::Pagerduty { .. } | ChannelConfig::Jsm { .. } | ChannelConfig::IncidentIo { .. }
@@ -523,7 +554,10 @@ async fn update(
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("channel"))?;
-  let stored: ChannelConfig = state.crypto.open_json(&before.config)?;
+  let stored: ChannelConfig = state
+    .keys
+    .open_json(access.org_id, crate::crypto::Purpose::Channel, &before.config)
+    .await?;
   let config = match input.config {
     Some(change) => {
       let config = change
@@ -549,7 +583,10 @@ async fn update(
     id,
     access.org_id,
     name,
-    state.crypto.seal_json(&config)?,
+    state
+      .keys
+      .seal_json(access.org_id, crate::crypto::Purpose::Channel, &config)
+      .await?,
     config.summary(),
     config.kind().as_str(),
     input.enabled,
@@ -584,8 +621,8 @@ async fn update(
   Ok(Json(load_one(&state, &access, channel.id).await?))
 }
 
-/// Refused while a route, an escalation step, the location alerts or an
-/// open incident it was paged for uses the channel, naming them. Otherwise
+/// Refused while a route, an escalation step, a suite or an open incident
+/// it was paged for uses the channel, naming them. Otherwise
 /// the channel is deleted softly: out of every list and sending nothing,
 /// its deliveries kept, restorable for 30 days.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/channels/{id}", tag = "alerting",
@@ -616,7 +653,9 @@ async fn delete(
          coalesce((SELECT array_agg(DISTINCT p.name ORDER BY p.name) FROM escalation_targets t
                    JOIN escalation_policies p ON p.id = t.policy_id WHERE t.channel_id = $1), '{}') AS "policies!",
          (SELECT count(DISTINCT e.incident_id) FROM escalation_recipients r
-          JOIN escalation_runs e ON e.id = r.run_id WHERE r.channel_id = $1) AS "incidents!""#,
+          JOIN escalation_runs e ON e.id = r.run_id WHERE r.channel_id = $1) AS "incidents!",
+         coalesce((SELECT array_agg(s.name ORDER BY s.name) FROM suite_channels c
+                   JOIN suites s ON s.id = c.suite_id WHERE c.channel_id = $1), '{}') AS "suites!""#,
     id,
   )
   .fetch_one(&mut *tx)
@@ -625,6 +664,11 @@ async fn delete(
     [] => {},
     [one] => uses.push(format!("the escalation policy {one}")),
     many => uses.push(format!("the escalation policies {}", many.join(", "))),
+  }
+  match other.suites.as_slice() {
+    [] => {},
+    [one] => uses.push(format!("the suite {one}")),
+    many => uses.push(format!("the suites {}", many.join(", "))),
   }
   match other.incidents {
     0 => {},
@@ -730,7 +774,10 @@ async fn test(
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("channel"))?;
-  let config: ChannelConfig = state.crypto.open_json(&row.config)?;
+  let config: ChannelConfig = state
+    .keys
+    .open_json(access.org_id, crate::crypto::Purpose::Channel, &row.config)
+    .await?;
   let message = Message {
     event: "test".to_owned(),
     incident_id: Some(Uuid::nil()),
@@ -747,6 +794,7 @@ async fn test(
     url: state.config.link(&format!("/{slug}/alerts/channels")),
     location: None,
     tunnel: None,
+    suite: None,
     dedup_key: None,
     respond_url: None,
   };
@@ -813,7 +861,11 @@ async fn rotate_secret(
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("channel"))?;
-  let ChannelConfig::Webhook { url, secret, .. } = state.crypto.open_json(&stored)? else {
+  let ChannelConfig::Webhook { url, secret, .. } = state
+    .keys
+    .open_json(access.org_id, crate::crypto::Purpose::Channel, &stored)
+    .await?
+  else {
     return Err(ApiError::Unprocessable(
       "only webhooks have a signing secret".to_owned(),
     ));
@@ -829,7 +881,10 @@ async fn rotate_secret(
   sqlx::query!(
     "UPDATE alert_channels SET config = $2, summary = $3 WHERE id = $1",
     id,
-    state.crypto.seal_json(&config)?,
+    state
+      .keys
+      .seal_json(access.org_id, crate::crypto::Purpose::Channel, &config)
+      .await?,
     config.summary(),
   )
   .execute(&mut *tx)

@@ -212,7 +212,14 @@ async fn create(
     ));
   }
   let summary = summarize(input.kind, &input.content)?;
-  let sealed = state.crypto.seal(input.content.as_bytes())?;
+  let sealed = state
+    .keys
+    .seal(
+      access.org_id,
+      crate::crypto::Purpose::BrowserFile,
+      input.content.as_bytes(),
+    )
+    .await?;
   let mut tx = state.db.begin().await?;
   let id = sqlx::query_scalar!(
     "INSERT INTO browser_files (org_id, project_id, kind, name, ciphertext, size, summary, created_by)
@@ -268,7 +275,10 @@ pub(crate) struct StorageState<'a> {
 pub(crate) async fn save_storage_state(state: &AppState, file: StorageState<'_>) -> ApiResult<Uuid> {
   let content = serde_json::to_string(file.content).map_err(anyhow::Error::from)?;
   let summary = summarize(BrowserFileKind::StorageState, &content)?;
-  let sealed = state.crypto.seal(content.as_bytes())?;
+  let sealed = state
+    .keys
+    .seal(file.org, crate::crypto::Purpose::BrowserFile, content.as_bytes())
+    .await?;
   let mut tx = state.db.begin().await?;
   let id = if file.replace {
     sqlx::query_scalar!(
@@ -342,7 +352,14 @@ async fn update(
   let (_, _, id) = path;
   let (project, kind, name) = owned(&state, &access, id).await?;
   let summary = summarize(kind, &input.content)?;
-  let sealed = state.crypto.seal(input.content.as_bytes())?;
+  let sealed = state
+    .keys
+    .seal(
+      access.org_id,
+      crate::crypto::Purpose::BrowserFile,
+      input.content.as_bytes(),
+    )
+    .await?;
   let mut tx = state.db.begin().await?;
   sqlx::query!(
     "UPDATE browser_files SET ciphertext = $3, size = $4, summary = $5, updated_at = now()
@@ -472,6 +489,7 @@ pub(crate) async fn check_named(state: &AppState, project: Option<Uuid>, config:
 /// The files a job's check names, opened for it.
 pub(crate) async fn for_job(
   state: &AppState,
+  org: Uuid,
   project: Option<Uuid>,
   config: &CheckConfig,
 ) -> anyhow::Result<Vec<JobFile>> {
@@ -494,7 +512,12 @@ pub(crate) async fn for_job(
     files.push(JobFile {
       kind,
       name,
-      content: String::from_utf8(state.crypto.open(&sealed)?)?,
+      content: String::from_utf8(
+        state
+          .keys
+          .open(org, crate::crypto::Purpose::BrowserFile, &sealed)
+          .await?,
+      )?,
     });
   }
   Ok(files)

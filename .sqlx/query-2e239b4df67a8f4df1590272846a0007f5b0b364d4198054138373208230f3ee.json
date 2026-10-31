@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT v.name || CASE WHEN p.name IS NULL THEN ' (every project)' ELSE ' in ' || p.name END AS \"reader!\"\n         FROM variables v LEFT JOIN projects p ON p.id = v.project_id\n         WHERE v.store_id = $1 AND v.project_id IS DISTINCT FROM $2 ORDER BY v.name LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "reader!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "2e239b4df67a8f4df1590272846a0007f5b0b364d4198054138373208230f3ee"
+}

@@ -36,14 +36,14 @@ pub struct TestArgs {
   /// for more.
   #[arg(long = "location", value_name = "SLUG")]
   locations: Vec<String>,
-  /// A value for `{{KEY}}` in this run only, over any secret or variable of
-  /// that name, redacted like a secret. `KEY` alone takes the value from the
+  /// A value for `{{KEY}}` in this run only, over any variable of that
+  /// name, redacted like a secret. `KEY` alone takes the value from the
   /// environment variable `KEY`.
   #[arg(long = "env", value_name = "KEY=VALUE", value_parser = env_pair)]
   env: Vec<(String, String)>,
   /// Run as checks in this environment of the project would, over the
-  /// file's `environment`: with its secrets and variables, and the file's
-  /// variables for it over both.
+  /// file's `environment`: with its variables, and the file's variables
+  /// for it over them.
   #[arg(long, value_name = "NAME")]
   environment: Option<String>,
   /// How results are printed; `--output json` replaces it with the result
@@ -141,8 +141,8 @@ pub async fn run(args: TestArgs, out: Output) -> anyhow::Result<Value> {
   if out.human() {
     match args.reporter {
       Reporter::Human => {},
-      Reporter::Json => println!("{}", serde_json::to_string_pretty(&report)?),
-      Reporter::Junit => print!("{}", junit(&declaration.project, &tests, elapsed)),
+      Reporter::Json => crate::output::print(format_args!("{}\n", serde_json::to_string_pretty(&report)?)),
+      Reporter::Junit => crate::output::print(junit(&declaration.project, &tests, elapsed)),
     }
   }
   let count = |wanted: fn(&Outcome) -> bool| {

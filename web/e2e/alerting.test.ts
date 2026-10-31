@@ -303,7 +303,7 @@ test("a person chooses how they are paged and subscribes to their shifts", async
   });
   expect(made.status()).toBe(201);
 
-  await open(page, "/account");
+  await open(page, "/account/paging");
   const card = page.locator("#paging");
   await card.getByRole("combobox", { name: "Urgent: email", exact: true }).click();
   await page.getByRole("option", { name: "After 5 minutes" }).click();

@@ -27,7 +27,7 @@ Every control-plane loop is safe to run in every replica: work is claimed with
 `FOR UPDATE SKIP LOCKED`, so replicas share it rather than duplicate it, and a
 replica that dies mid-claim leaves a lease that expires and is retaken. The
 MCP endpoint keeps no session either: each tool call forwards to the API
-in-process with the caller's key, so any replica answers it.
+in-process with the caller's credential, so any replica answers it.
 
 Runners only make outbound connections to the control plane (HTTPS
 requests, and a WebSocket while a browser session runs or a job's
@@ -79,9 +79,10 @@ for the platform it is deployed on; the control plane never calls it.
 
 Users belong to organizations through memberships with a role (`owner`,
 `admin`, `member`, `viewer`, `guest`). A request is authenticated by a
-session cookie (browser), a bearer API key (CI, CLI, agents) or, at `/mcp`
-only, an OAuth access token a person granted an MCP client; each resolves
-to a principal with a role in one organization. Tokens are stored as
+session cookie (browser), a bearer API key (CI, CLI, agents) or an OAuth
+access token a person granted a client: an MCP client's, accepted only
+through `/mcp`, or the CLI's, accepted only on the API. Each resolves to a
+principal with a role in one organization. Tokens are stored as
 SHA-256 hashes, passwords as Argon2id. Cookie-authenticated writes must
 carry a matching `Origin`.
 
@@ -207,9 +208,25 @@ removes it, and either ends the person's sessions and revokes the keys they
 made in the organization. Only addresses in the organization's verified
 domains are provisioned.
 
-Secrets (values checks read, alert channel credentials) are encrypted with
-AES-256-GCM under `FERRICHECK_SECRET_KEY` and decrypted only into the job a
-runner has claimed.
+Secrets are encrypted with AES-256-GCM in two layers (`crypto.rs`). Each
+organization has a data key of its own (`org_keys`), wrapped by the
+operator key `FERRICHECK_SECRET_KEY`; it seals the organization's secret
+variables and their versions, browser files, alert channel settings, OTLP
+headers, its SSO client secret and a test's own values. What belongs to no
+organization (TOTP secrets, short-lived tokens) is sealed by the operator
+key directly. Every sealed value starts with its format and key id, and is
+authenticated with its purpose (and organization), so a value copied into
+another column or organization does not open. Rotating the operator key
+means adding it to `FERRICHECK_SECRET_KEYS_PREVIOUS` everywhere, then
+making it the active key: the rotation loop (`engine/encryption.rs`, every
+15 seconds, `FOR UPDATE SKIP LOCKED`) rewraps data keys and re-seals TOTP
+secrets under it, and `/readyz` fails on a replica that cannot unwrap a data
+key in use. Rotating an organization's key (`POST .../encryption/rotate`)
+retires its key and starts another; the loop moves values to the new one
+and deletes the retired key a day after `org_key_uses` reaches zero.
+Replicas ask which key is current every minute. Values sealed before data
+keys existed were re-sealed once by the `data_keys` data migration.
+Secrets are decrypted only into the job a runner has claimed.
 
 Automation gets two guards. The first is `Idempotency-Key` on the `POST`
 routes that start work or create something. One route layer claims the key
@@ -257,11 +274,12 @@ secrets are resolved; a unit refused there is given up with the reason.
 Deleting a policy revokes its tokens; maintenance deletes exchanged keys 30
 days after they expire. Exchanged tokens do not appear among API keys.
 
-### OAuth for MCP clients
+### OAuth for agents and the CLI
 
 ferricheck is the OAuth 2.1 authorization server for its own MCP endpoint,
-following the MCP authorization specification (`api/authorize.rs`,
-`api/agents.rs`, `oauth_client.rs`). `/mcp` answers a request without a
+following the MCP authorization specification, and for its API, which
+the CLI signs in to (`api/authorize.rs`, `api/agents.rs`,
+`oauth_client.rs`). `/mcp` answers a request without a
 live token with `401` and a `WWW-Authenticate` challenge naming its
 protected resource metadata (RFC 9728), which names the server's own
 authorization server metadata (RFC 8414); the issuer is the public URL.
@@ -275,30 +293,96 @@ authorization server metadata (RFC 8414); the issuer is the public URL.
   for 2025-06-18 register instead (RFC 7591, deprecated in 2026-07-28 but
   still what many clients send); registered clients may be public or hold
   a secret, stored hashed, and unapproved registrations are swept after a
-  day.
+  day. The CLI is a first-party public client, `ferricheck-cli`, seeded
+  by a migration with loopback redirects on any port (RFC 8252) and the
+  device grant; the consent screen names the server itself as vouching
+  for it.
+- **Resources.** Every grant is for one resource (RFC 8707): the MCP
+  endpoint (`{public}/mcp`, what a request naming none gets, as clients
+  built before RFC 8707 send) or the API (`{public}/api`). Each has its
+  protected resource metadata (RFC 9728, `/.well-known/oauth-protected-resource/mcp`
+  and `/api`). An MCP token is accepted only on requests `/mcp` forwards
+  in-process and the session endpoints its tools hand the agent; an API
+  token on the API directly, and `/mcp` answers it with a 401 challenge as
+  it would any token not issued for it. A token request naming another
+  resource than its grant's is `invalid_target`, so neither kind can be
+  renewed into the other. The two never share a grant, so a token copied
+  out of an MCP client's store cannot drive the API, and the CLI's cannot
+  be handed to an MCP client.
 - **Authorization.** The authorization endpoint validates the client, the
   exact redirect URI (any port for a loopback address), PKCE `S256` and the
-  `resource` (RFC 8707), parks the request in `oauth_requests` for ten
-  minutes and sends the browser to the web app's consent screen. An
+  `resource`, parks the request in `oauth_requests` for ten minutes with
+  the `device_name` a native client gives its machine, and sends the
+  browser to the web app's consent screen. An
   unverifiable client or redirect is explained there; everything else goes
   back to the client as an OAuth error with `iss` (RFC 9207). Approving
   holds the session to the organization's two-factor and single sign-on
   policies and the scopes to what the person's role allows, then writes
   the grant (`oauth_grants`, a connected agent), a one-minute single-use
   code, the audit entry and an `agent.updated` event in one transaction.
+- **Device authorization** (RFC 8628). `POST /api/v1/oauth/device`, for a
+  client whose metadata allows the grant, parks a request under the
+  SHA-256 of a device code and an eight-letter user code from RFC 8628's
+  base-20 alphabet (`BCDF-GHJK`), for ten minutes. The person types the
+  code at `/device` (or follows the link carrying it); a lookup is limited
+  to ten a minute per person, and the consent screen shows the code to
+  check against the terminal before anything is allowed (section 5.4).
+  Approving attaches the grant to the request; the client's next poll of
+  the token endpoint redeems it once, earlier polls answer
+  `authorization_pending`, one sooner than its interval `slow_down` (and
+  five seconds more from then on), a denial `access_denied` and an expired
+  request `expired_token`.
 - **Tokens.** Codes, access tokens (an hour) and refresh tokens (30 days)
   are stored as SHA-256 hashes, rows locked while redeemed so two replicas
   cannot both spend one. Refresh tokens rotate; a code or refresh token
   presented a second time revokes the whole grant. Revocation follows
   RFC 7009, a refresh token taking its grant with it.
-- **Access.** An access token is accepted only on requests the MCP endpoint
-  forwards in-process (marked by an extension, never a header) and only
-  for the resource it was issued for. It resolves to `Actor::Agent`: the
+- **Access.** An access token is accepted only where its resource is, as
+  above; a forwarded request is marked by an extension, never a header.
+  It resolves to `Actor::Agent`: the
   person, in the grant's organization, with the granted scopes intersected
   with what their role and project access allow at that moment, so
   demotion narrows it and leaving the organization deletes the grant with
   the membership. The audit log records the person, method `mcp`, and the
   client's registered name rather than the name it reports.
+- **Agent policy.** An organization's admins decide whether agents may
+  connect at all, the most scope one may hold, and which clients may
+  connect, by a metadata document's host or a client id
+  (`agent_policy.rs`, columns on `organizations`). It is read in the same
+  query that loads a token and applied like the role: off or a client off
+  the list refuses the token (`/mcp` answers 403 with the reason, since
+  signing in again cannot help), and the cap is intersected with the
+  granted scopes and the role. The token endpoint refuses codes and
+  refreshes under a refusing policy, consent offers no more than the cap
+  and explains a refusal, and an agent's event stream ends with it. Grants
+  are kept, so undoing a change reopens them. Every change is audited
+  (`agent.policy_updated`) and announced as `agent.updated`.
+- **Scopes offered.** The challenge `/mcp` answers with and its resource
+  metadata name every scope a tool needs (`mcp::offered_scopes`, read from
+  the route table, with a test that fails when a tool's scope is left
+  out), and a client asking for nothing is offered the same. The consent
+  screen ticks what was asked within the person's role and the policy. A
+  tool refused for a scope answers `insufficient_scope` naming it, and a
+  policy refusal is `denied`, apart from `forbidden` for a role.
+- **The CLI's login** (`crates/ferricheck/src/login.rs`). `ferricheck
+  login` discovers the API resource and its authorization server from the
+  well-known metadata, then either listens on `127.0.0.1` at a port the
+  system picks and opens the browser (PKCE, `state`, the answer's `iss`
+  checked), or, over SSH or with no display, uses the device grant. It
+  stores the tokens per server and organization in
+  `credentials.json` in the user's config directory (`$XDG_CONFIG_HOME` or
+  `~/.config/ferricheck`, `%APPDATA%` on Windows, `FERRICHECK_CONFIG_DIR`
+  above both), created 0600 in a 0700 directory and replaced through a
+  temporary file. Commands take, first found, `--api-key`,
+  `FERRICHECK_API_KEY`, a CI job's exchanged id token, then the login,
+  which also names the server and organization. An access token due within
+  a minute is renewed under a lock on `credentials.lock`, reading the file
+  again inside it, so two commands never both spend one refresh token,
+  which would revoke the grant. `ferricheck logout` revokes the refresh
+  token, ending the grant, and forgets the login.
+- **Who sees grants.** A person lists and disconnects their own, in every
+  organization, at `/api/v1/me/agents`; `/orgs/{org}/agents` is every
+  member's, for admins (`agents.manage`), who may disconnect any.
 
 ## Checks
 
@@ -508,14 +592,13 @@ the browser its run names and the labels it asks for.
 
 The protocol is versioned (3 adds registration, session tokens, pause and
 drain in answers, and goodbye; 4 carries tunnels; 5 serves every session on
-`browser serve` with its replay and drops the `explore` job, and a runner
-older than 5 has a session job settled as a platform error that says to
-upgrade it). A runner of the first protocol advertises
-nothing; the control plane leases it jobs at once as before (matching it as
-able to run anything with no labels), renews them from its claims, and
-accepts its runner token on the job routes for jobs leased without a
-token. A current runner refuses to work against a control plane that
-answers without a protocol version, so upgrade the control plane first.
+`browser serve` with its replay, drops the `explore` job, and runs plain
+scripts). The control plane serves runners of the current protocol only:
+a register, claim or heartbeat from an older one is answered `426` with a
+message naming the protocol it speaks and the one it needs, before its
+body is read, and the runner stops rather than retrying. So one verdict
+means one thing whichever runner gave it, and the job routes take only a
+job's own token.
 
 ### Metering
 
@@ -603,8 +686,18 @@ address policy. `job_runs_customer_code` in SQL and
 ## Suites
 
 A suite run is a ferridriver suite, JS/TS specs or Cucumber features, run
-across a pool's workers instead of the machine CI runs on. The design and
-its reasons are in `design/grid/README.md`; this is what is built.
+across a location's workers instead of the machine CI runs on. The design
+and its reasons are in `design/grid/README.md` and `design/suites.md`; this
+is what is built.
+
+**Suites.** A `suites` row is one ferridriver project in one repository
+directory: a project's `source` (`acme/web:e2e`), unique in the project,
+made in the transaction of its first run, which also gives it CI's default
+branch when it has none. Every run carries `suite_id`. The suite holds its
+name, its default branch (where pass rate, flakiness, the failing streak
+and every run's baseline are read) and the channels it tells
+(`suite_channels`, whose channel cannot be deleted while a suite names
+it). Its tests are the `tests` rows of its project and source.
 
 **Shipping code.** `ferricheck run` lists the suite with ferridriver on the
 CI machine (`test --list --format json` or `bdd --list`, with only the
@@ -624,21 +717,49 @@ compact JSON sorted by path whose SHA-256 is the digest, refused unless
 every blob it names is present. Blobs and manifests no client names for 30
 days are swept.
 
+**Listing on a worker.** A client with no ferridriver of its own (an agent
+that only speaks MCP, through `run_suite_files`) ships the files the same
+way and asks `POST .../suite-listings` for a listing. That queues a job of
+kind `listing` (`api/suite_listings.rs`) at a location with a worker that
+advertises it, which builds the tree from the manifest as for a unit, runs
+`ferridriver test --list` (or `bdd`) in it, sandboxed where the location
+requires it since listing loads the specs, uploads the listing as a blob
+and reports its digest, test count and problems
+(`/runner/v1/jobs/{job}/listing`). `GET .../suite-listings/{id}` waits
+for it like a job; the run then names that listing as `ferricheck run`
+names its own, and joins the suite its `source` names like any run
+(`default` when the agent gives none). Listing never runs in the control plane, which runs no
+customer code.
+
 **Runs and units.** `POST /suite-runs` names the manifest, the listing, the
 mode (`test` or `bdd`), the suite's directory inside the tree and its CI
-identity (provider, repository, branch, commit, build id and attempt). A
-build id and attempt name at most one run per project, so a CI step retried
-gets the run it started; the same build shipping other files is refused.
-Without a build, the `Idempotency-Key` guard covers a retried request. Each
+identity (provider, repository, branch, commit and its subject, pull
+request, trigger, default branch, build id and attempt). A build id,
+attempt and fingerprint name at most one run per project. The fingerprint
+is the SHA-256 of what the run does (files, listing, mode, directory,
+config, source, environment, location, browser, labels, secrets' names,
+retries, workers, `maxFailures`, tunnel), so a CI step retried gets the
+run it started while matrix legs that differ get runs of their own.
+Without a build, the `Idempotency-Key` guard covers a retried request.
+`onlyFailed` runs only the tests without a final pass in `rerunOf`, or
+without `rerunOf` in the previous attempt of the same build and
+fingerprint, counting what the attempts it reran passed; when that leaves
+nothing, the earlier attempt's run is the answer. The tests muted when
+the run starts are kept on it (`suite_runs.muted`), so a mute changes no
+verdict after the fact. Each
 listed test is upserted into `tests` under its stable identity: the project,
 a source (the repository and directory, so two repositories' `stableId`s
 never meet) and ferridriver's `stableId`. The control plane groups the tests
 into units: a serial group (`groupKey`) stays whole, the rest are packed
 longest first into the fullest unit they fit, aiming at 30 seconds a unit
 (`unitSeconds`) and never more than 256 units, sizes taken from the median
-of each test's recent passes, else its file's, else a second. Each unit is a
-`suite_units` row and a `suite` job, inserted longest first so the claim
-hands the longest out first. Workers lease units as they free up; nothing
+of each test's recent passes, else its file's, else a second. The tests
+that failed in the suite's previous settled run on the same branch (else
+its default branch) are packed into units of their own that are queued
+first, a serial group whole when any of its tests failed, and the run
+records how many and from which run. Each unit is a `suite_units` row and
+a `suite` job, inserted in that order, longest first within each part, so
+the claim hands them out so. Workers lease units as they free up; nothing
 is assigned ahead.
 
 **Running a unit.** A worker advertising kind `suite` acknowledges the job
@@ -679,10 +800,17 @@ when an attempt failed and a later one, in any delivery, passed.
 **Verdicts.** With `maxFailures`, the run stops once that many tests have
 failed for good: queued units are called off and running ones' jobs taken
 away, which the workers hear on their heartbeat and stop their ferridriver.
-When no unit is left queued or running the run settles: `failed` when a test
-failed or the suite could not run, `not_judged` when the platform gave up on
-some tests, otherwise `passed` (flaky tests pass). A cancel ends it at once
-as `cancelled`. Units nobody starts within an hour, or that no worker in the
+A muted test's failure counts toward no limit and no verdict. When no unit
+is left queued or running the run settles: `failed` when a test that is
+not muted failed or the suite could not run, `not_judged` when the
+platform gave up on some tests, otherwise `passed` (flaky tests pass, and
+`muted_failed` counts the muted ones that failed). A cancel ends it at once
+as `cancelled`, recording who (`stopped_by`: a person, an API key, `ci`
+when `ferricheck run` got SIGTERM, or `max_failures`). Settling a run on a
+branch its suite watches compares it with the branch's previous verdict
+and, on a change to or from failed, queues `suite.failed` or
+`suite.recovered` for the suite's channels in the same transaction, a
+platform alert naming the suite and its run. Units nobody starts within an hour, or that no worker in the
 pool can run, are given up on and leave the run not judged.
 
 **Reports.** The CLI prints results as they are recorded
@@ -691,8 +819,21 @@ pool can run, are given up on and leave the run not judged.
 fetches each unit's events and runs `ferridriver merge-reports` on them, which
 folds each test's attempts across units and deliveries by `stableId`. The
 report is ferridriver's own, the same one a local run writes, rather than a
-second JUnit writer in the control plane. Suite runs, units, results and
-their artifacts are deleted with the organization's run retention.
+second JUnit writer in the control plane. With `--github-status` and
+`--pr-comment` it posts the verdict to GitHub with the job's
+`GITHUB_TOKEN`, sequentially, reading `x-ratelimit-remaining` on every
+answer; the server holds no repository credential. Suite runs, units,
+results and their artifacts are deleted with the organization's run
+retention.
+
+**Reading suites.** A suite's numbers are computed per request from its
+runs over 30 days on its default branch: pass rate, median duration, runs,
+flaky tests (a failed attempt and a pass in one run), the failing streak's
+first run. Its tests' fail and flake rates, transitions (from passing to
+failing or back between consecutive runs, a flaky run counting as a pass)
+and p50 and p95 are read from `test_results` the same way. A run's
+baseline is the latest settled run of its suite on the default branch
+before it, and each of its tests says how it ended there.
 
 ## Tests of browser checks
 
@@ -816,28 +957,114 @@ sweep leaves any digest a baseline or a comparison names.
 ## Variables, secrets and environments
 
 A check reads `{{NAME}}` in its HTTP, multistep, TCP, DNS and SSL fields
-and its browser context, and `process.env.NAME` in a script, from secrets
-and variables. Both live at the organization, a project, or one of the
-project's environments (`environments`, named like `staging`); a check
-targets one environment of its project or none, and may carry variable
-values of its own. Each name is read from the most specific place that
-defines it: a test's own values, the check's variables, its environment,
-its project, the organization. A name is a secret or a variable at one
-scope, never both: creating either takes a transaction-scoped advisory lock
-on the organization and name, then refuses the name if the other kind holds
-it there, so two replicas cannot create one of each.
+and its browser context, and `process.env.NAME` in a script, from
+variables. One table holds them (`variables`, `api/variables.rs`): a
+variable is `plain`, kept and returned in clear, or `secret`, sealed and
+write-only. Each lives at the organization, a project, or one of the
+project's environments (`environments`, named like `staging`), unique per
+name at its scope; a check targets one environment of its project or
+none, and may carry plain values of its own. Each name is read from the
+most specific place that defines it: a test's own values, the check's
+variables, its environment, its project, the organization. That order is
+written once: `variable_rank(project, environment)` in the schema ranks
+the stored scopes and every query choosing between them orders by it, and
+`variables::readings` puts a test's and a check's own values above them;
+the claim, the check form (through the project list) and the CLI all read
+the result rather than recomputing it. A narrower value hides a broader
+one whatever their kinds, so a project's plain `API_TOKEN` hides the
+organization's secret; the project's list marks the hidden row
+(`hiddenBy`).
 
-Secrets are sealed and write-only; variables are kept and returned in
-clear. Saving a check resolves every name it references and refuses an
-unknown one with a field error. When a runner claims a job, the control
-plane resolves the same way with one `DISTINCT ON (name)` query over both
-tables and sends only the names the definition mentions, each flagged
-`secret` or not. The runner substitutes both and redacts only secrets from
-everything it reports, so a variable such as `BASE_URL` shows on the run
-page as it is. An older runner, which ignores the flag, redacts both. A
-performance check's page takes variables only: Chromium's trace keeps the
-URL it loaded where no redaction reaches, so saving refuses a secret or
-test value there and the claim never sends one.
+Every change of value or kind is a version (`variable_versions`): who set
+it (person or key) and when, a plain value kept, a replaced secret's
+sealed value kept 30 days and then dropped by the maintenance loop.
+
+**What a check reads.** `CheckConfig::references` in `ferricheck-core` is
+the one rule: `{{NAME}}` in non-script fields, and in a browser script
+`process.env.NAME`, `process.env["NAME"]` and `const { NAME } =
+process.env`. Saving a check stores the result in `checks.reads` (a
+location's TLS defaults in `locations.reads`), filled for older rows by the
+`reads` data migration (`data_migrations.rs`, steps that need the
+application's code and run once after the SQL migrations). Saving refuses
+a name nothing defines with a field error, checked again inside the save's
+transaction under a shared advisory lock per organization. When a runner
+claims a job the control plane sends exactly the names the definition
+reads, each flagged `secret` or not, and moves each variable's
+`last_used_at` at most once a minute. The runner substitutes both and
+redacts only secrets from everything it reports. A performance check's
+page takes plain values only: Chromium's trace keeps the URL it loaded
+where no redaction reaches, so saving refuses a secret or test value there
+and the claim never sends one.
+
+**What a run read.** When a job is claimed, the values it is sent are
+recorded on the job (`jobs.readings`) and copied to its run
+(`runs.readings`): its environment and, for each name it reads, where the
+value came from (`test`, `check`, `environment`, `project`,
+`organization`), the variable and version, when that version was set,
+and a plain value; never a secret's. A name nothing defines (left by a
+moved check, or a race the save's lock did not cover) stops the job at
+claim: the run is recorded `error` with cause `configuration`, which is
+not judged like a platform error and not retried elsewhere, since every
+location would read the same. `GET .../runs/{id}` returns `values`, the run
+context `valueChanges` against the last pass (a rotated secret shows as
+its version changing), and `GET .../checks/{id}/values` what the next run
+would read, each marked `changed` against the last run. A version can be
+restored (`POST .../variables/{id}/versions/{n}/restore`) while its value
+is kept.
+
+**External stores.** A secret variable can name one of the organization's
+stores (`secret_stores`: Vault's KV version 2, AWS Secrets Manager, GCP
+Secret Manager, Azure Key Vault or a 1Password Connect server) and a
+reference in it instead of holding a value (`variables.store_id`,
+`reference`). When a job that reads it is claimed, `stores.rs` signs in
+and reads it, keeps it in the replica's memory for the store's cache time
+and never writes it; a read the store refuses leaves the run not judged
+(cause `configuration`) and records the store's words on it. To sign in,
+ferricheck is an OpenID Connect issuer at its public URL (`issuer.rs`:
+`/.well-known/openid-configuration` and `jwks.json`, an RS256 key in
+`issuer_keys`, sealed by the operator key) and signs a five-minute token
+per sign-in with subject `org:{org}:store:{store}`, which Vault's JWT
+auth, an AWS IAM identity provider and role, a GCP workload identity pool
+(through Google's token exchange, acting as a service account when one is
+named) or an Azure application's federated credential accept, so no cloud
+credential is stored. 1Password has no such trust, so its Connect token is
+kept, as a Vault that cannot trust ferricheck may keep one, sealed by the
+organization's data key. A store a variable names cannot be deleted.
+
+A store is reached through `state.egress`, its address checked as a
+webhook's is, or, on a private network, through one of a project's tunnels
+(`secret_stores.tunnel_id`): the request is checked against the tunnel's
+allowlist, sent over a stream one of its agents opens, and spoken over
+TLS by ferricheck itself (`hyper` over the stream, `rustls` with the
+public roots and the store's own `ca_certificate`), so the tunnel carries
+bytes it cannot read. Only that project's secrets may read from a
+tunnelled store: writing a variable that names it locks the store's row
+and refuses any other scope, moving a store onto a tunnel refuses while
+another project's secrets read from it, and a claim checks again. A tunnel
+a store uses is kept from deletion, and a purged project takes its
+tunnelled stores with it.
+
+**Used by and safe delete.** `variable_users(id)` lists the checks a row
+is what they read: in its scope, reading its name, not setting it
+themselves, with no more specific value of the name; `variable_locations`
+the private locations whose TLS defaults name an organization value. The
+list's counts, a variable's detail and its deletion all read them.
+Deleting takes the organization's advisory lock exclusively, so a check
+saved at the same moment is seen, and is refused with `409` when a check
+or location would read nothing; when a broader value of the name exists,
+it is refused unless the request sets `fallback`, naming what the checks
+would read instead (`GET .../variables/{id}/impact` says so first).
+Suite runs name values per run (`suite_runs.env_names`); those of the last
+30 days are listed, never a reason to refuse.
+
+**Reading them.** The organization's own variables belong to no project:
+listed and read at organization level only by callers who reach
+organization-wide objects (`org_wide`), so a guest reads them only inside
+its projects, as what their checks read. `GET /orgs/{org}/variables` pages
+the organization's own and every reached project's, narrowed by
+`?project=`, `?kind=`, `?level=` and `?q=`; `GET
+/orgs/{org}/projects/{project}/variables` returns everything that
+project's checks read, `?environment=` narrowing it to one environment's.
 
 A project also keeps files a browser check starts from (`browser_files`,
 `api/browser_files.rs`): storage states, so a page starts signed in, and
@@ -853,15 +1080,18 @@ automatic fixture of the extension it writes beside the script, and
 redacts every cookie and local storage value of the state from what it
 reports, as `<secret>STORAGE_STATE</secret>`.
 
-Deleting an environment that checks still target is refused; deleting one
-otherwise takes its values with it. `deploy` manages the checks of one
+Deleting an environment that checks still target, or that a CI trust
+policy releases (`trust_policy_environments`, which a foreign key keeps
+from naming a deleted one), is refused; deleting one otherwise takes its
+values with it. `deploy` manages the checks of one
 project and environment: keys are unique per pair, so one declaration
 deployed with `--environment staging` and `--environment production` keeps
 a set of checks in each. A declaration's `[variables]` and
 `[environments.NAME.variables]` are set in the deploy's transaction (none
 is deleted), and changing them needs what changing them in the app needs:
-a project admin and, for a key, `secrets:write`. Export writes the same
-sections back, so its output deploys unchanged.
+a project admin and, for a key, `secrets:write`. A declaration sets plain
+values only, and refuses a name that is a secret at that scope. Export
+writes the same sections back, so its output deploys unchanged.
 
 ## Browser sessions
 
@@ -1079,9 +1309,8 @@ WebSockets to `/tunnel/v1/socket` (three by default), and every agent with
 one of the tunnel's keys shares its traffic. Checks (`checks.tunnel_id`,
 held against deletion like an environment), suite runs and sessions name a
 tunnel; `job_tunnel(jobs)` fixes a job's when a runner takes it, and the job
-tells the runner. Job requirements are untouched: any runner of protocol 4
-or later carries any tunnel, and an older one has a tunnelled job settled
-as a platform error that says to upgrade it rather than run without it.
+tells the runner. Job requirements are untouched: every runner the control
+plane serves carries any tunnel.
 `docs/design/tunnels.md` is the product design these serve.
 
 ```
@@ -1364,8 +1593,11 @@ browser they turned it on in) after its delay, for urgent (critical and
 major) or not urgent (minor) incidents, and emailed at once without
 rules; acknowledging or resolving withdraws pages still waiting on their
 delay. Someone paged again by the same run is reminded. Web push is
-encrypted per RFC 8291 and signed with a VAPID key derived from
-`FERRICHECK_SECRET_KEY`, so every replica signs alike. Someone leaving the
+encrypted per RFC 8291 and signed with a VAPID key made once
+(`web_push_keys`) and sealed under the operator keys, like each browser's
+push keys, so every replica signs alike and an operator key rotation
+re-seals the key without changing it, which would leave every
+subscription deaf. Someone leaving the
 organization leaves its rotations, overrides and steps, by a trigger that
 tells the owners and admins once per schedule (`schedule.left`). Each
 person's shifts are a calendar feed at `/api/v1/calendar/{token}`, the
@@ -1390,7 +1622,7 @@ incident's own routes run, with the audit methods `link` and `inbound`.
 
 A channel is deleted softly, kept for 30 days with its deliveries and
 restorable, then purged. Deleting one is refused while a route, a policy
-step, the location alerts or an open incident it was paged for uses it, and
+step, a suite or an open incident it was paged for uses it, and
 a policy's while a route sends to it, a schedule's while a policy pages
 it, each refusal naming what depends on
 it. Channel and policy names are unique in the organization, since deploy

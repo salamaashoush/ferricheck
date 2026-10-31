@@ -1,8 +1,8 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, unwrap } from "#/api/client";
-import { keys, locationChecksQuery, locationQuery, orgQuery, projectsQuery, secretsQuery } from "#/api/queries";
+import { keys, locationChecksQuery, locationQuery, orgQuery, orgVariablesQuery, projectsQuery } from "#/api/queries";
 import type { Location } from "#/api/queries";
 import { CopyButton } from "#/components/app/code-block";
 import { READ_ONLY, managesLocations, plural, useLocationPatch } from "#/components/app/locations";
@@ -19,7 +19,7 @@ import { Input } from "#/components/ui/input";
 import { Switch } from "#/components/ui/switch";
 
 export const Route = createFileRoute("/_app/$org/locations/$locationId/_detail/settings")({
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(secretsQuery(params.org, null)),
+  loader: ({ context, params }) => context.queryClient.ensureInfiniteQueryData(organizationSecrets(params.org)),
   head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Settings") }] }),
   pendingComponent: () => <PanelSkeleton shape="panel" />,
   component: LocationSettings,
@@ -352,6 +352,9 @@ function OfflineAlert({ org, location, readOnly }: { org: string; location: Loca
   );
 }
 
+/** The organization's own secrets: TLS defaults name them, since a location belongs to no project. */
+const organizationSecrets = (org: string) => orgVariablesQuery(org, [], { kind: "secret", level: "organization" });
+
 function tlsOf(location: Location): TlsValues {
   return {
     caBundle: location.tls.caBundle ?? "",
@@ -361,8 +364,8 @@ function tlsOf(location: Location): TlsValues {
 }
 
 function Tls({ org, location, readOnly }: { org: string; location: Location; readOnly: boolean }) {
-  const secrets = useQuery(secretsQuery(org, null));
-  const secretNames = (secrets.data ?? []).map((s) => s.name);
+  const secrets = useInfiniteQuery(organizationSecrets(org));
+  const secretNames = (secrets.data?.pages ?? []).flatMap((page) => page.items).map((s) => s.name);
   const { draft, setDraft, dirty, commit } = useDraft(tlsOf(location));
   const save = useLocationPatch(org, location, "TLS defaults saved");
   return (

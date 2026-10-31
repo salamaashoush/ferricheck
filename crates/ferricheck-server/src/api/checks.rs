@@ -63,6 +63,8 @@ pub struct Check {
   /// The check's own variable values, over every environment's, project's
   /// and organization's of the same name.
   pub variables: BTreeMap<String, String>,
+  /// The names its definition reads: exactly what its runs are sent.
+  pub reads: Vec<String>,
   pub enabled: bool,
   pub interval_seconds: i32,
   pub timeout_ms: i32,
@@ -126,6 +128,7 @@ struct CheckRow {
   kind: String,
   config: serde_json::Value,
   variables: serde_json::Value,
+  reads: Vec<String>,
   enabled: bool,
   interval_seconds: i32,
   timeout_ms: i32,
@@ -166,8 +169,8 @@ pub(crate) async fn fetch(
 ) -> ApiResult<Vec<Check>> {
   let rows = sqlx::query_as!(
     CheckRow,
-    r#"SELECT c.id, c.project_id, p.slug AS project_slug, c.environment_id, c.tunnel_id, c.name, c.kind, c.config, c.variables, c.enabled,
-              c.interval_seconds, c.timeout_ms, c.retries,
+    r#"SELECT c.id, c.project_id, p.slug AS project_slug, c.environment_id, c.tunnel_id, c.name, c.kind, c.config, c.variables, c.reads,
+              c.enabled, c.interval_seconds, c.timeout_ms, c.retries,
               c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.retry_delay_seconds, c.retry_backoff,
               c.retry_elsewhere, c.location_quorum, c.run_strategy, c.severity, c.tags, c.runner_labels, c.muted_until,
               CASE WHEN c.muted_until > now() THEN coalesce(mu.name, mk.name) END AS muted_by,
@@ -246,6 +249,7 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
     name: row.name,
     config: CheckConfig::from_parts(kind, row.config)?,
     variables: serde_json::from_value(row.variables).map_err(anyhow::Error::from)?,
+    reads: row.reads,
     enabled: row.enabled,
     interval_seconds: row.interval_seconds,
     timeout_ms: row.timeout_ms,
@@ -407,6 +411,11 @@ pub(crate) struct Validated {
 impl Validated {
   pub(crate) const fn kind(&self) -> CheckKind {
     self.config.kind()
+  }
+
+  /// The names its definition reads, as stored on the check.
+  fn reads(&self) -> Vec<String> {
+    self.config.references().into_iter().collect()
   }
 }
 
@@ -765,9 +774,9 @@ pub(crate) async fn check_references(
   };
   let list = unknown.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
   let message = if unknown.len() == 1 {
-    format!("there is no secret or variable named {list}; add it under Variables")
+    format!("there is no variable named {list}; add it under Variables")
   } else {
-    format!("there are no secrets or variables named {list}; add them under Variables")
+    format!("there are no variables named {list}; add them under Variables")
   };
   Err(ApiError::invalid(secret_field(config, first), message))
 }
@@ -953,9 +962,9 @@ async fn insert(
     r#"INSERT INTO checks (org_id, project_id, name, kind, config, enabled, interval_seconds, timeout_ms, retries,
                            degraded_ms, failure_threshold, recovery_threshold, tags, ping_token, key,
                            retry_delay_seconds, retry_backoff, location_quorum, run_strategy, severity, retry_elsewhere,
-                           environment_id, variables, tunnel_id, runner_labels)
+                           environment_id, variables, tunnel_id, runner_labels, reads)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
-               $24, $25)
+               $24, $25, $26)
        RETURNING id"#,
     org,
     valid.project,
@@ -982,6 +991,7 @@ async fn insert(
     json!(valid.variables),
     valid.tunnel,
     &valid.runner_labels,
+    &valid.reads(),
   )
   .fetch_one(&mut **tx)
   .await?;
@@ -1003,7 +1013,7 @@ async fn update_fields(
          retries = $8, degraded_ms = $9, failure_threshold = $10, recovery_threshold = $11, tags = $12,
          key = coalesce($13, key), retry_delay_seconds = $14, retry_backoff = $15, location_quorum = $16,
          run_strategy = $17, severity = $18, retry_elsewhere = $19, environment_id = $20, variables = $21,
-         tunnel_id = $22, runner_labels = $23, version = version + 1, updated_at = now()
+         tunnel_id = $22, runner_labels = $23, reads = $24, version = version + 1, updated_at = now()
        WHERE id = $1 AND project_id = $2
          AND (name, config, enabled, interval_seconds, timeout_ms, retries, degraded_ms,
               failure_threshold, recovery_threshold, tags, retry_delay_seconds, retry_backoff, location_quorum,
@@ -1034,6 +1044,7 @@ async fn update_fields(
       json!(valid.variables),
       valid.tunnel,
       &valid.runner_labels,
+      &valid.reads(),
     )
     .fetch_optional(&mut **tx)
     .await?
@@ -1056,6 +1067,25 @@ pub(crate) async fn store(
   let org = access.org_id;
   access.allow(ProjectAction::ChecksEdit)?;
   let kind = valid.config.kind();
+  // Checked again under the hold a variable's deletion waits on, so a check
+  // never ends up reading a name deleted while it was being saved.
+  crate::api::variables::hold(tx, org, false).await?;
+  let mut reads = valid.config.references();
+  reads.retain(|name| !valid.variables.contains_key(name));
+  let missing = crate::api::variables::unresolved(tx, org, valid.project, valid.environment, &reads).await?;
+  if let Some(first) = missing.first() {
+    return Err(ApiError::invalid(
+      secret_field(&valid.config, first),
+      if missing.len() == 1 {
+        format!("there is no variable named {first}; add it under Variables")
+      } else {
+        format!(
+          "there are no variables named {}; add them under Variables",
+          missing.join(", ")
+        )
+      },
+    ));
+  }
   let Some(id) = existing else {
     return Ok((insert(tx, org, key, valid, first_run).await?, true));
   };
@@ -1547,12 +1577,15 @@ pub struct Trial<'a> {
 pub const TRIAL_ENV: &str = "env";
 
 /// The overrides a trial job's payload carries, opened.
-pub fn trial_env(state: &AppState, payload: &Value) -> anyhow::Result<Vec<EnvOverride>> {
+pub async fn trial_env(state: &AppState, org: Uuid, payload: &Value) -> anyhow::Result<Vec<EnvOverride>> {
   let Some(sealed) = payload[TRIAL_ENV].as_str() else {
     return Ok(Vec::new());
   };
   let sealed = base64::engine::general_purpose::STANDARD.decode(sealed)?;
-  state.crypto.open_json(&sealed)
+  state
+    .keys
+    .open_json(org, crate::crypto::Purpose::TrialEnv, &sealed)
+    .await
 }
 
 /// Queues a one-off job carrying its own definition (`kind = trial`).
@@ -1581,7 +1614,10 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
     "tunnelId": tunnel,
   });
   if !env.is_empty() {
-    let sealed = state.crypto.seal_json(&env)?;
+    let sealed = state
+      .keys
+      .seal_json(org, crate::crypto::Purpose::TrialEnv, &env)
+      .await?;
     payload[TRIAL_ENV] = Value::String(base64::engine::general_purpose::STANDARD.encode(sealed));
   }
   let mut tx = state.db.begin().await?;

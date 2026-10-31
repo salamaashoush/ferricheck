@@ -1,0 +1,179 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, ordinal, status, cardinality(tests) AS tests, expected_ms, delivery, replaces, runner_id, runner_name,\n            exit_code, cause, error, started_at, finished_at\n     FROM suite_units WHERE suite_run_id = $1 ORDER BY ordinal",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "ordinal",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "ordinal"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "tests",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "expected_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "expected_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "delivery",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "delivery"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "replaces",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "replaces"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "runner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "runner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "runner_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "runner_name"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "exit_code",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "exit_code"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "cause",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "cause"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "error"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "finished_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "finished_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "f9ae7b20ee8028fdddc2936a2975c58b1e3acc1526fd328b63965b95dc440899"
+}

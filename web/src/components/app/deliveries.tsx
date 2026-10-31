@@ -28,17 +28,18 @@ const STATUS = ["all", "failed", "retrying", "delivered"] as const;
 const KINDS = [
   { value: "incident", label: "Incidents" },
   { value: "infrastructure", label: "Locations and tunnels" },
+  { value: "suite", label: "Suites" },
   { value: "event", label: "Webhook events" },
   { value: "test", label: "Tests" },
 ] as const;
 type Kind = (typeof KINDS)[number]["value"];
 /** What the log shows until someone asks for more: what was sent to people. */
-const ALERTS: Kind[] = ["incident", "infrastructure"];
+const ALERTS: Kind[] = ["incident", "infrastructure", "suite"];
 
 export const deliveriesSearch = z.object({
   status: z.enum(STATUS).optional().catch(undefined),
   kind: z
-    .array(z.enum(["incident", "infrastructure", "event", "test"]))
+    .array(z.enum(["incident", "infrastructure", "suite", "event", "test"]))
     .optional()
     .catch(undefined),
   channel: z.string().optional(),

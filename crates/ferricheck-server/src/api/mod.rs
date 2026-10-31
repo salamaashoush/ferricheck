@@ -22,6 +22,7 @@ pub mod deploy;
 pub mod deploy_alerts;
 pub mod drafts;
 pub mod editor;
+pub mod encryption;
 pub mod environments;
 pub mod escalation;
 pub mod events;
@@ -49,12 +50,13 @@ pub mod runner;
 pub mod runs;
 pub mod schedules;
 pub mod scim;
-pub mod secrets;
+pub mod secret_stores;
 pub mod sessions;
 pub mod signals;
 pub mod sso;
 pub mod stats;
 pub mod status_pages;
+pub mod suite_listings;
 pub mod suites;
 pub mod trace_viewer;
 pub mod trust_policies;
@@ -102,7 +104,7 @@ use crate::state::AppState;
   )),
   tags(
     (name = "auth"), (name = "organizations"), (name = "projects"), (name = "checks"), (name = "runs"),
-    (name = "incidents"), (name = "alerting"), (name = "reports"), (name = "maintenance"), (name = "secrets"), (name = "variables"),
+    (name = "incidents"), (name = "alerting"), (name = "reports"), (name = "maintenance"), (name = "variables"),
     (name = "browser-files"),
     (name = "environments"), (name = "locations"),
     (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "drafts"), (name = "sessions"), (name = "tunnels"), (name = "suites"), (name = "visual"), (name = "audit"),
@@ -162,6 +164,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(batches::router())
     .merge(blobs::router())
     .merge(suites::router())
+    .merge(suite_listings::router())
     .merge(visual::router())
     .merge(jobs::router())
     .merge(stats::router())
@@ -178,9 +181,10 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(alert_routes::router())
     .merge(escalation::router())
     .merge(maintenance::router())
-    .merge(secrets::router())
     .merge(browser_files::router())
     .merge(variables::router())
+    .merge(encryption::router())
+    .merge(secret_stores::router())
     .merge(environments::router())
     .merge(locations::router())
     .merge(signals::router())
@@ -276,6 +280,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
     .merge(schedules::calendar_router())
     .merge(trace_viewer::router())
     .merge(health::router(metrics))
+    .merge(crate::issuer::router())
     .layer(
       ServiceBuilder::new()
         // Video and archives are already compressed, and a byte range of a

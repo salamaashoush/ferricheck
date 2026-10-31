@@ -728,6 +728,52 @@
         }
       }
     },
+    "/api/v1/me/agents": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "The person's own agents, in every organization they belong to.",
+        "operationId": "agents_list_mine",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ConnectedAgent"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/agents/{id}": {
+      "delete": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Disconnects one of the person's own agents, in whichever organization\nit acts.",
+        "operationId": "agents_revoke_mine",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
     "/api/v1/me/calendar-token": {
       "post": {
         "tags": [
@@ -1105,6 +1151,36 @@
         }
       }
     },
+    "/api/v1/oauth/device/lookup": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "The device authorization a user code names, for the consent screen.",
+        "operationId": "agents_look_up_device",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceLookup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceRequest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/oauth/requests/{id}": {
       "get": {
         "tags": [
@@ -1341,12 +1417,80 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/agent-policy": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "The organization's agent policy, with the clients its list may name.",
+        "operationId": "agents_get_policy",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPolicyView"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Replaces the organization's agent policy. It applies to every grant at\nonce, at its next use.",
+        "operationId": "agents_put_policy",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPolicyView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/agents": {
       "get": {
         "tags": [
           "agents"
         ],
-        "summary": "Admins see every agent connected to the organization; anyone else sees\ntheir own.",
+        "summary": "Every agent connected to the organization, whoever authorized it: the\nadmin's view. A person's own agents, in every organization, are at\n`/me/agents`.",
         "operationId": "agents_list",
         "parameters": [
           {
@@ -1379,7 +1523,7 @@
         "tags": [
           "agents"
         ],
-        "summary": "Disconnects an agent at once: its tokens stop working on the next\nrequest. Anyone may disconnect their own; an admin, anyone's.",
+        "summary": "Disconnects any member's agent at once: its tokens stop working on the\nnext request.",
         "operationId": "agents_revoke",
         "parameters": [
           {
@@ -2216,7 +2360,7 @@
         "tags": [
           "alerting"
         ],
-        "summary": "Refused while a route, an escalation step, the location alerts or an\nopen incident it was paged for uses the channel, naming them. Otherwise\nthe channel is deleted softly: out of every list and sending nothing,\nits deliveries kept, restorable for 30 days.",
+        "summary": "Refused while a route, an escalation step, a suite or an open incident\nit was paged for uses the channel, naming them. Otherwise\nthe channel is deleted softly: out of every list and sending nothing,\nits deliveries kept, restorable for 30 days.",
         "operationId": "alerting_delete",
         "parameters": [
           {
@@ -2739,7 +2883,7 @@
           {
             "name": "kind",
             "in": "query",
-            "description": "Any of `incident`, `infrastructure`, `test`, `event`.",
+            "description": "Any of `incident`, `infrastructure`, `suite`, `test`, `event`.",
             "required": false,
             "schema": {
               "type": "array",
@@ -3088,6 +3232,69 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/encryption": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "The organization's data key, which seals its secret variables, browser\nfiles, channel settings and other credentials.",
+        "operationId": "organizations_encryption",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Encryption"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/encryption/rotate": {
+      "post": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Starts a new data key: everything sealed from now on uses it, and what\nthe old one sealed moves to it in the background. Refused while an\nearlier rotation is still moving values.",
+        "operationId": "organizations_rotate",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Encryption"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A rotation is still moving values"
           }
         }
       }
@@ -6863,6 +7070,53 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/values": {
+      "get": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "What the check's next run would read for each name its definition\nreads, where each comes from, and which differ from its last run.",
+        "operationId": "variables_check_values",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckValues"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/checks/{id}/versions": {
       "get": {
         "tags": [
@@ -7030,7 +7284,7 @@
           {
             "name": "kind",
             "in": "query",
-            "description": "Any of `incident`, `infrastructure`, `test`, `event`.",
+            "description": "Any of `incident`, `infrastructure`, `suite`, `test`, `event`.",
             "required": false,
             "schema": {
               "type": "array",
@@ -7469,7 +7723,7 @@
         "tags": [
           "environments"
         ],
-        "summary": "Deletes the environment with its variables and secrets. One that checks\nstill run in is refused: they would quietly lose its values.",
+        "summary": "Deletes the environment with its variables. One that checks still run\nin, or that a CI trust policy releases, is refused: they would quietly\nlose its values.",
         "operationId": "environments_delete",
         "parameters": [
           {
@@ -7501,7 +7755,7 @@
         "responses": {
           "204": {},
           "409": {
-            "description": "Checks still run in it"
+            "description": "Checks run in it, or a trust policy releases it"
           }
         }
       },
@@ -9233,176 +9487,6 @@
         }
       }
     },
-    "/api/v1/orgs/{org}/projects/{project}/secrets": {
-      "get": {
-        "tags": [
-          "secrets"
-        ],
-        "summary": "The project's secrets and its environments', names only.",
-        "operationId": "secrets_list_project",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Secret"
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "secrets"
-        ],
-        "operationId": "secrets_create_project",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SecretInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Secret"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/orgs/{org}/projects/{project}/secrets/{id}": {
-      "put": {
-        "tags": [
-          "secrets"
-        ],
-        "operationId": "secrets_update_project",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SecretValue"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {}
-        }
-      },
-      "delete": {
-        "tags": [
-          "secrets"
-        ],
-        "operationId": "secrets_delete_project",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "204": {}
-        }
-      }
-    },
     "/api/v1/orgs/{org}/projects/{project}/sessions": {
       "get": {
         "tags": [
@@ -10755,6 +10839,112 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/suite-listings": {
+      "post": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Asks a worker to list a suite whose files and manifest are uploaded.",
+        "operationId": "suites_start",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteListing"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/suite-listings/{id}": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "A listing at once, or with `waitSeconds` once a worker has made it.",
+        "operationId": "suites_read",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "waitSeconds",
+            "in": "query",
+            "description": "Hold the request until it has settled, for up to this many seconds\n(at most 25), instead of answering at once.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteListing"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/suite-runs": {
       "get": {
         "tags": [
@@ -10799,8 +10989,37 @@
             }
           },
           {
+            "name": "suite",
+            "in": "query",
+            "description": "One suite's runs.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "branch",
             "in": "query",
+            "description": "Branches starting with this.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commit",
+            "in": "query",
+            "description": "Commits starting with this.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "trigger",
+            "in": "query",
+            "description": "`push`, `pull_request`, `schedule`, `manual` or `local`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -10832,7 +11051,7 @@
         "tags": [
           "suites"
         ],
-        "summary": "Starts a suite run: its tests are grouped into units that the pool's\nworkers take as they free up. A CI build and attempt that already has a\nrun gets it back (`200`), so a retried step does not run the suite twice.",
+        "summary": "Starts a suite run: its tests are grouped into units that the\nlocation's workers take as they free up. A CI build and attempt that\nalready has a run doing the same work gets it back (`200`), so a\nretried step does not run the suite twice.",
         "operationId": "suites_create_suite_run",
         "parameters": [
           {
@@ -10986,6 +11205,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CancelSuiteRun"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -11308,13 +11543,72 @@
         }
       }
     },
-    "/api/v1/orgs/{org}/projects/{project}/tests/{id}": {
+    "/api/v1/orgs/{org}/projects/{project}/suites": {
       "get": {
         "tags": [
           "suites"
         ],
-        "summary": "A test's history across runs: how each ended, how long it took, and how\noften it was flaky. A browser check's tests read the same way, each of\nits retry chains one run.",
-        "operationId": "suites_get_test",
+        "summary": "The project's suites, failing ones first, each with its health on its\ndefault branch.",
+        "operationId": "suites_list_suites",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Part of the name or source.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "The default branch's latest verdict: `failed`, `passed`, `not_judged`,\n`cancelled`, `running` or `none`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Suite"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/suites/{id}": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "A suite with its health on its default branch and its settings.",
+        "operationId": "suites_get_suite",
         "parameters": [
           {
             "name": "org",
@@ -11347,11 +11641,302 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "$ref": "#/components/schemas/Suite"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Renames a suite, sets its default branch, or who it tells.",
+        "operationId": "suites_update_suite",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuiteUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suite"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/suites/{id}/tests": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "A suite's tests over its recent runs on a branch: the flaky, the\nfailing, or the slowest first.",
+        "operationId": "suites_suite_tests",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "description": "`flaky` (flaky or changing between passing and failing, most first),\n`failing` (failed at least once, most first), `slowest`, or `all` by\nfile; `flaky` by default.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "description": "The branch to read: the suite's default branch when absent, every\nbranch when empty.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "How many days back, 1 to 90; 30 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many tests, up to 500; 200 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteTests"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/tests/{id}": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "A test's history across runs: how each ended, how long it took, and how\noften it was flaky. A browser check's tests read the same way, each of\nits retry chains one run.",
+        "operationId": "suites_get_test",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "description": "The branch to read a suite test's history on: its suite's default\nbranch when absent, every branch when empty.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
                   "$ref": "#/components/schemas/TestDetail"
                 }
               }
             }
           }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/tests/{id}/mute": {
+      "post": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Mutes a suite's test: it still runs and records its attempts, and its\nfailures fail no run started while the mute lasts.",
+        "operationId": "suites_mute_test",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MuteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestMute"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Ends a test's mute before it runs out.",
+        "operationId": "suites_unmute_test",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
         }
       }
     },
@@ -12381,7 +12966,7 @@
         "tags": [
           "variables"
         ],
-        "summary": "The project's variables and its environments'.",
+        "summary": "What the project's checks read: its own variables, its environments'\nand the organization's, each marked with what hides it when a more\nspecific value of its name applies. With `environment`, only what that\nenvironment's checks read.",
         "operationId": "variables_list_project",
         "parameters": [
           {
@@ -12396,6 +12981,15 @@
             "name": "project",
             "in": "path",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "description": "One of the project's environments, by name: only what its checks\nread, each name's hidden values marked with what hides them.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -12463,10 +13057,105 @@
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/variables/{id}": {
-      "put": {
+      "get": {
         "tags": [
           "variables"
         ],
+        "summary": "One of the project's or its environments' variables, with what reads it\nand its versions.",
+        "operationId": "variables_get_project",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariableDetail"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Deletes one of the project's variables. Refused while checks read it and\nnothing broader defines its name; with a broader value, only with\n`fallback`.",
+        "operationId": "variables_delete_project",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "fallback",
+            "in": "query",
+            "description": "Accept that the checks reading it read a broader value of its name\ninstead.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "409": {
+            "description": "Checks read it"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Gives one of the project's or its environments' variables a new value,\nand kind: a new version.",
         "operationId": "variables_update_project",
         "parameters": [
           {
@@ -12499,7 +13188,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/VariableValue"
+                "$ref": "#/components/schemas/VariableChange"
               }
             }
           },
@@ -12516,12 +13205,15 @@
             }
           }
         }
-      },
-      "delete": {
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/variables/{id}/impact": {
+      "get": {
         "tags": [
           "variables"
         ],
-        "operationId": "variables_delete_project",
+        "summary": "What deleting one of the project's variables would change.",
+        "operationId": "variables_impact_project",
         "parameters": [
           {
             "name": "org",
@@ -12550,7 +13242,74 @@
           }
         ],
         "responses": {
-          "204": {}
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariableImpact"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/variables/{id}/versions/{version}/restore": {
+      "post": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Makes one of the project's variables' earlier versions current again,\nas a new version: undoing a rotation that broke a check.",
+        "operationId": "variables_restore_project",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Variable"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Its value is no longer kept"
+          }
         }
       }
     },
@@ -13397,7 +14156,7 @@
         "tags": [
           "locations"
         ],
-        "summary": "Asks the runner to stop: it is offered no more work, finishes what it\nholds and exits, and its orchestrator may start a replacement. Only a\nrunner of protocol 3 or later knows to.",
+        "summary": "Asks the runner to stop: it is offered no more work, finishes what it\nholds and exits, and its orchestrator may start a replacement.",
         "operationId": "locations_drain_runner",
         "parameters": [
           {
@@ -14065,13 +14824,13 @@
         }
       }
     },
-    "/api/v1/orgs/{org}/secrets": {
+    "/api/v1/orgs/{org}/secret-stores": {
       "get": {
         "tags": [
-          "secrets"
+          "variables"
         ],
-        "summary": "The organization's shared secrets, names only.",
-        "operationId": "secrets_list",
+        "summary": "The organization's secret stores.",
+        "operationId": "variables_list_stores",
         "parameters": [
           {
             "name": "org",
@@ -14089,7 +14848,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Secret"
+                    "$ref": "#/components/schemas/SecretStore"
                   }
                 }
               }
@@ -14099,9 +14858,10 @@
       },
       "post": {
         "tags": [
-          "secrets"
+          "variables"
         ],
-        "operationId": "secrets_create",
+        "summary": "Adds a store. A store that trusts ferricheck's tokens answers with what\nto configure there.",
+        "operationId": "variables_create_store",
         "parameters": [
           {
             "name": "org",
@@ -14116,7 +14876,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SecretInput"
+                "$ref": "#/components/schemas/SecretStoreInput"
               }
             }
           },
@@ -14127,7 +14887,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Secret"
+                  "$ref": "#/components/schemas/SecretStore"
                 }
               }
             }
@@ -14135,12 +14895,81 @@
         }
       }
     },
-    "/api/v1/orgs/{org}/secrets/{id}": {
-      "put": {
+    "/api/v1/orgs/{org}/secret-stores/{id}": {
+      "get": {
         "tags": [
-          "secrets"
+          "variables"
         ],
-        "operationId": "secrets_update",
+        "operationId": "variables_get_store",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretStore"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Deletes a store. Refused while a secret variable reads from it.",
+        "operationId": "variables_delete_store",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "409": {
+            "description": "Variables read from it"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Changes where a store is or how ferricheck signs in; values it gave are\nfetched afresh.",
+        "operationId": "variables_update_store",
         "parameters": [
           {
             "name": "org",
@@ -14164,21 +14993,32 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SecretValue"
+                "$ref": "#/components/schemas/SecretStoreChange"
               }
             }
           },
           "required": true
         },
         "responses": {
-          "204": {}
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretStore"
+                }
+              }
+            }
+          }
         }
-      },
-      "delete": {
+      }
+    },
+    "/api/v1/orgs/{org}/secret-stores/{id}/test": {
+      "post": {
         "tags": [
-          "secrets"
+          "variables"
         ],
-        "operationId": "secrets_delete",
+        "summary": "Signs in to the store and, with a reference, reads it, without keeping\nor showing the value.",
+        "operationId": "variables_test_store",
         "parameters": [
           {
             "name": "org",
@@ -14198,8 +15038,26 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreTest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
-          "204": {}
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreTestResult"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -14775,8 +15633,37 @@
             }
           },
           {
+            "name": "suite",
+            "in": "query",
+            "description": "One suite's runs.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "branch",
             "in": "query",
+            "description": "Branches starting with this.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commit",
+            "in": "query",
+            "description": "Commits starting with this.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "trigger",
+            "in": "query",
+            "description": "`push`, `pull_request`, `schedule`, `manual` or `local`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -14810,6 +15697,69 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Page_SuiteRunSummary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/suites": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "The suites of every project the caller reaches, or of those `project`\nnames, failing ones first.",
+        "operationId": "suites_list_org_suites",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Part of the name or source.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "The default branch's latest verdict: `failed`, `passed`, `not_judged`,\n`cancelled`, `running` or `none`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Suite"
+                  }
                 }
               }
             }
@@ -15020,7 +15970,7 @@
         "tags": [
           "variables"
         ],
-        "summary": "The organization's shared variables, which every project's checks read.",
+        "summary": "The organization's own variables and every reached project's and\nenvironment's, newest first. A guest, who reaches only projects, gets\nthe projects' alone, as does a list narrowed with `project`.",
         "operationId": "variables_list",
         "parameters": [
           {
@@ -15030,6 +15980,64 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only plain variables or only secrets.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/VariableKind"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Names containing this, in any case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "description": "Only the organization's own, only projects', or only environments'.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Level"
+            }
           }
         ],
         "responses": {
@@ -15037,10 +16045,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Variable"
-                  }
+                  "$ref": "#/components/schemas/Page_Variable"
                 }
               }
             }
@@ -15086,10 +16091,89 @@
       }
     },
     "/api/v1/orgs/{org}/variables/{id}": {
-      "put": {
+      "get": {
         "tags": [
           "variables"
         ],
+        "summary": "One of the organization's own variables, with what reads it and its\nversions.",
+        "operationId": "variables_get",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariableDetail"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Deletes one of the organization's own variables. Refused while a check\nor location reads it.",
+        "operationId": "variables_delete",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "fallback",
+            "in": "query",
+            "description": "Accept that the checks reading it read a broader value of its name\ninstead.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "409": {
+            "description": "Checks or locations read it"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Gives one of the organization's own variables a new value, and kind:\na new version.",
         "operationId": "variables_update",
         "parameters": [
           {
@@ -15114,7 +16198,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/VariableValue"
+                "$ref": "#/components/schemas/VariableChange"
               }
             }
           },
@@ -15131,12 +16215,15 @@
             }
           }
         }
-      },
-      "delete": {
+      }
+    },
+    "/api/v1/orgs/{org}/variables/{id}/impact": {
+      "get": {
         "tags": [
           "variables"
         ],
-        "operationId": "variables_delete",
+        "summary": "What deleting one of the organization's own variables would change.",
+        "operationId": "variables_impact",
         "parameters": [
           {
             "name": "org",
@@ -15157,7 +16244,66 @@
           }
         ],
         "responses": {
-          "204": {}
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariableImpact"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/variables/{id}/versions/{version}/restore": {
+      "post": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Makes one of the organization's own variables' earlier versions\ncurrent again, as a new version.",
+        "operationId": "variables_restore",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Variable"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Its value is no longer kept"
+          }
         }
       }
     },
@@ -15640,6 +16786,95 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AccessibilityNode"
+            }
+          }
+        }
+      },
+      "AgentClients": {
+        "type": "object",
+        "required": [
+          "hosts",
+          "ids"
+        ],
+        "properties": {
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Hosts serving Client ID Metadata Documents, such as `claude.ai`: any\nclient whose `client_id` is a document there."
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Client ids: a registered client's, or the ferricheck CLI's."
+          }
+        }
+      },
+      "AgentOrganization": {
+        "type": "object",
+        "required": [
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "AgentPolicy": {
+        "type": "object",
+        "required": [
+          "allowed"
+        ],
+        "properties": {
+          "allowed": {
+            "type": "boolean",
+            "description": "Whether agents may connect at all."
+          },
+          "scopes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            },
+            "description": "The most scope an agent may hold; `null` leaves it to each person's\nrole."
+          },
+          "clients": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentClients",
+                "description": "The only clients that may connect; `null` for any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AgentPolicyView": {
+        "type": "object",
+        "required": [
+          "policy",
+          "clients"
+        ],
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/AgentPolicy"
+          },
+          "clients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnownClient"
             }
           }
         }
@@ -16222,9 +17457,8 @@
         "required": [
           "id",
           "client",
-          "redirectUri",
-          "redirectHost",
           "local",
+          "resource",
           "scopes",
           "expiresAt",
           "organizations"
@@ -16238,15 +17472,39 @@
             "$ref": "#/components/schemas/ConsentClient"
           },
           "redirectUri": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` for a device authorization, which returns nowhere."
           },
           "redirectHost": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "Where the browser goes back to."
           },
           "local": {
             "type": "boolean",
             "description": "The redirect stays on this computer (a loopback address or an app's\nown scheme), which any program there could be listening on."
+          },
+          "userCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a device authorization: the code the client shows, for the person\nto check against it (RFC 8628 section 5.4)."
+          },
+          "deviceName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name the client gives the machine it runs on; its own claim."
+          },
+          "resource": {
+            "$ref": "#/components/schemas/GrantResource"
           },
           "scopes": {
             "type": "array",
@@ -17314,6 +18572,15 @@
           }
         }
       },
+      "CancelSuiteRun": {
+        "type": "object",
+        "properties": {
+          "ci": {
+            "type": "boolean",
+            "description": "The CI job running `ferricheck run` was cancelled."
+          }
+        }
+      },
       "Capabilities": {
         "type": "object",
         "description": "What a runner can do and has room for, sent with every claim and\nheartbeat; the control plane keeps the latest.",
@@ -17369,10 +18636,6 @@
           },
           "isolation": {
             "$ref": "#/components/schemas/Isolation"
-          },
-          "plainScripts": {
-            "type": "boolean",
-            "description": "Whether it runs a browser check written as a plain script and asks\nthe recorder for one. A runner from before plain scripts runs every\nscript as a test file."
           }
         }
       },
@@ -18456,7 +19719,8 @@
         "required": [
           "routes",
           "policies",
-          "openIncidents"
+          "openIncidents",
+          "suites"
         ],
         "properties": {
           "routes": {
@@ -18475,6 +19739,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/UsingIncident"
+            }
+          },
+          "suites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsingSuite"
             }
           }
         }
@@ -18495,6 +19765,7 @@
               "projectSlug",
               "name",
               "variables",
+              "reads",
               "enabled",
               "intervalSeconds",
               "timeoutMs",
@@ -18551,6 +19822,13 @@
                 "propertyNames": {
                   "type": "string"
                 }
+              },
+              "reads": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The names its definition reads: exactly what its runs are sent."
               },
               "enabled": {
                 "type": "boolean"
@@ -19397,6 +20675,54 @@
           }
         }
       },
+      "CheckValue": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RunValue"
+          },
+          {
+            "type": "object",
+            "required": [
+              "changed"
+            ],
+            "properties": {
+              "changed": {
+                "type": "boolean",
+                "description": "Its last run read something else for this name."
+              }
+            }
+          }
+        ]
+      },
+      "CheckValues": {
+        "type": "object",
+        "description": "What a check reads now, name by name, and whether its last run read\nthe same.",
+        "required": [
+          "values"
+        ],
+        "properties": {
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckValue"
+            }
+          },
+          "lastRunAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the run compared with ran; absent before the first."
+          }
+        }
+      },
       "CheckVersion": {
         "type": "object",
         "required": [
@@ -19625,8 +20951,9 @@
           "id",
           "clientId",
           "clientName",
-          "redirectHost",
+          "resource",
           "scopes",
+          "organization",
           "user",
           "mine",
           "createdAt"
@@ -19650,7 +20977,21 @@
             "description": "As for [`ConsentClient::host`]."
           },
           "redirectHost": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` for a device authorization."
+          },
+          "deviceName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name the client gave the machine it runs on, such as the CLI's\nhost name; its own claim."
+          },
+          "resource": {
+            "$ref": "#/components/schemas/GrantResource"
           },
           "scopes": {
             "type": "array",
@@ -19658,12 +20999,23 @@
               "$ref": "#/components/schemas/Scope"
             }
           },
+          "organization": {
+            "$ref": "#/components/schemas/AgentOrganization",
+            "description": "The organization it acts in."
+          },
           "user": {
             "$ref": "#/components/schemas/AgentUser",
             "description": "Who authorized it."
           },
           "mine": {
             "type": "boolean"
+          },
+          "blocked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the organization's agent policy stops it now, if it does."
           },
           "createdAt": {
             "type": "string",
@@ -19721,13 +21073,13 @@
       },
       "ConsentAnswer": {
         "type": "object",
-        "description": "Where the browser goes next: back to the client.",
-        "required": [
-          "redirectTo"
-        ],
+        "description": "Where the browser goes next: back to the client, or for a device\nauthorization nowhere, since the client is polling.",
         "properties": {
           "redirectTo": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -19782,7 +21134,14 @@
             "items": {
               "$ref": "#/components/schemas/Scope"
             },
-            "description": "The scopes the person may grant here: no more than their role holds."
+            "description": "The scopes the person may grant here: no more than their role holds\nand the organization's agent policy allows."
+          },
+          "blocked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the organization's agent policy keeps this client out, if it does."
           }
         }
       },
@@ -20109,6 +21468,15 @@
               "type": "string"
             }
           },
+          "secrets": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SecretReference"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "environments": {
             "type": "object",
             "additionalProperties": {
@@ -20224,7 +21592,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`incident`, `infrastructure`, `test` or `event`."
+            "description": "`incident`, `infrastructure`, `suite`, `test` or `event`."
           },
           "event": {
             "type": "string",
@@ -20492,9 +21860,19 @@
               "type": "string"
             }
           },
+          "secrets": {
+            "type": "object",
+            "description": "The project's secrets read from a store. Each one listed is set;\nothers are left as they are.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SecretReference"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "environments": {
             "type": "object",
-            "description": "Environments by name, each with its variables over the project's.\nMissing ones are created; none is deleted.",
+            "description": "Environments by name, each with its variables and secrets over the\nproject's. Missing ones are created; none is deleted.",
             "additionalProperties": {
               "$ref": "#/components/schemas/EnvironmentOverlay"
             },
@@ -20586,7 +21964,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Variables it created or changed: `NAME` for the project's,\n`environment/NAME` for an environment's."
+            "description": "Variables and secrets it created or changed: `NAME` for the\nproject's, `environment/NAME` for an environment's."
           },
           "routes": {
             "$ref": "#/components/schemas/Changes",
@@ -20735,6 +22113,31 @@
           "defaultBrowserType": {
             "type": "string",
             "description": "The engine the real device uses: `chromium`, `firefox` or `webkit`."
+          }
+        }
+      },
+      "DeviceLookup": {
+        "type": "object",
+        "required": [
+          "userCode"
+        ],
+        "properties": {
+          "userCode": {
+            "type": "string",
+            "description": "As the device shows it; case, spaces and the dash do not matter."
+          }
+        }
+      },
+      "DeviceRequest": {
+        "type": "object",
+        "required": [
+          "request"
+        ],
+        "properties": {
+          "request": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The authorization request to answer on the consent screen."
           }
         }
       },
@@ -21103,6 +22506,30 @@
           }
         }
       },
+      "Encryption": {
+        "type": "object",
+        "properties": {
+          "keyCreatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the current data key was made; absent until something was sealed."
+          },
+          "rotation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KeyRotation",
+                "description": "A rotation still moving values off the retired key."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "EndInput": {
         "type": "object",
         "properties": {
@@ -21231,6 +22658,15 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "secrets": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SecretReference"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },
@@ -21273,11 +22709,12 @@
       },
       "ErrorCause": {
         "type": "string",
-        "description": "Why a run ended in `error`. The check's own definition (a script with\nno tests, one that does not compile) counts against it like a failure;\nthe platform (a runner lost, a job that could not be prepared,\nferridriver unable to start) says nothing about the target, so it is\nretried elsewhere and kept out of incidents and uptime. A tunnel\nwith no agent for a connection the run tried (`tunnel_offline`) is\nnot judged either, and not retried elsewhere, since every location\ngoes through the same tunnel.",
+        "description": "Why a run ended in `error`. The check's own definition (a script with\nno tests, one that does not compile) counts against it like a failure;\nthe platform (a runner lost, a job that could not be prepared,\nferridriver unable to start) says nothing about the target, so it is\nretried elsewhere and kept out of incidents and uptime. A tunnel\nwith no agent for a connection the run tried (`tunnel_offline`) is\nnot judged either, and not retried elsewhere, since every location\ngoes through the same tunnel. Nor is a run never sent because a name\nits definition reads has no value (`configuration`): every location\nwould read the same nothing.",
         "enum": [
           "check",
           "platform",
-          "tunnel_offline"
+          "tunnel_offline",
+          "configuration"
         ]
       },
       "ErrorDetail": {
@@ -21306,6 +22743,17 @@
               {
                 "$ref": "#/components/schemas/Confirmation",
                 "description": "`confirmation_required`: what the change would do, and the token that\nlets the same request go ahead."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Scope",
+                "description": "`insufficient_scope`: the scope the credentials lack."
               },
               {
                 "type": "null"
@@ -21621,6 +23069,39 @@
           "runner"
         ]
       },
+      "Fallback": {
+        "type": "object",
+        "description": "What a check falling back from a deleted variable reads instead.",
+        "required": [
+          "id",
+          "level",
+          "kind",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "level": {
+            "$ref": "#/components/schemas/Level"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VariableKind"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A plain fallback's value."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "Figures": {
         "type": "object",
         "description": "Availability over a range, from the runs outside maintenance windows.",
@@ -21820,6 +23301,14 @@
             "description": "Metres."
           }
         }
+      },
+      "GrantResource": {
+        "type": "string",
+        "description": "What the tokens of a grant are for (RFC 8707).",
+        "enum": [
+          "mcp",
+          "api"
+        ]
       },
       "GrantedProject": {
         "type": "object",
@@ -22025,6 +23514,25 @@
           "overdueSince": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "Hidden": {
+        "type": "object",
+        "description": "The more specific variable of the same name that a check reads instead.",
+        "required": [
+          "level"
+        ],
+        "properties": {
+          "level": {
+            "$ref": "#/components/schemas/Level"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With `level` `environment`, its name."
           }
         }
       },
@@ -22938,9 +24446,9 @@
         "enum": [
           "run",
           "trial",
-          "recording",
           "suite",
-          "session"
+          "session",
+          "listing"
         ]
       },
       "JobView": {
@@ -23132,6 +24640,24 @@
         },
         "additionalProperties": false
       },
+      "KeyRotation": {
+        "type": "object",
+        "required": [
+          "startedAt",
+          "valuesLeft"
+        ],
+        "properties": {
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "valuesLeft": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Values still sealed with the retired key."
+          }
+        }
+      },
       "KindUsage": {
         "type": "object",
         "required": [
@@ -23167,6 +24693,34 @@
             "description": "Deliveries the platform lost or could not run; never billed."
           }
         }
+      },
+      "KnownClient": {
+        "type": "object",
+        "description": "A client the policy's list may name: one that connected here, one the\nlist names already, or ferricheck's own.",
+        "required": [
+          "kind",
+          "value",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/KnownClientKind"
+          },
+          "value": {
+            "type": "string",
+            "description": "The host, or the client id."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "KnownClientKind": {
+        "type": "string",
+        "enum": [
+          "host",
+          "client"
+        ]
       },
       "LastDelivery": {
         "type": "object",
@@ -23300,6 +24854,15 @@
             }
           }
         }
+      },
+      "Level": {
+        "type": "string",
+        "description": "Where a variable is defined.",
+        "enum": [
+          "organization",
+          "project",
+          "environment"
+        ]
       },
       "Limits": {
         "type": "object",
@@ -23504,6 +25067,58 @@
             "minimum": 0
           }
         }
+      },
+      "ListingRequest": {
+        "type": "object",
+        "required": [
+          "manifest"
+        ],
+        "properties": {
+          "manifest": {
+            "type": "string",
+            "description": "The manifest's digest, uploaded first."
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SuiteMode",
+                "description": "`test` for specs (the default), `bdd` for Cucumber features."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workdir": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The config's directory inside the tree; empty for its root."
+          },
+          "config": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The config file in `workdir`, when ferridriver is not to find it."
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A location's slug; the first the project may use with a worker\nonline that runs suites when left out."
+          }
+        }
+      },
+      "ListingStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "listed",
+          "failed"
+        ]
       },
       "LiveStatus": {
         "type": "string",
@@ -24844,6 +26459,27 @@
           }
         }
       },
+      "MuteInput": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Why, shown wherever the mute is."
+          },
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long, 1 to 90 days; 14 by default.",
+            "minimum": 0
+          }
+        }
+      },
       "MyPaging": {
         "type": "object",
         "required": [
@@ -24897,6 +26533,40 @@
             "format": "date-time"
           },
           "endsAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "NamingSuiteRun": {
+        "type": "object",
+        "description": "A suite run that asked for a variable by name.",
+        "required": [
+          "id",
+          "suiteId",
+          "projectSlug",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "suiteId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The suite the run belongs to, whose page holds it."
+          },
+          "projectSlug": {
+            "type": "string"
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
             "type": "string",
             "format": "date-time"
           }
@@ -25152,6 +26822,22 @@
           }
         }
       },
+      "NotifyInput": {
+        "type": "object",
+        "properties": {
+          "channelIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The organization's alert channels, by id."
+          },
+          "everyBranch": {
+            "type": "boolean"
+          }
+        }
+      },
       "ObjectKind": {
         "type": "string",
         "description": "The kinds of object [`resolve`] finds.",
@@ -25159,6 +26845,7 @@
           "check",
           "run",
           "incident",
+          "suite",
           "suite_run",
           "test",
           "session",
@@ -25297,6 +26984,7 @@
           "members.manage",
           "owners.manage",
           "keys.manage",
+          "agents.manage",
           "sso.manage",
           "billing.manage",
           "locations.manage",
@@ -26066,7 +27754,7 @@
                 },
                 "kind": {
                   "type": "string",
-                  "description": "`incident`, `infrastructure`, `test` or `event`."
+                  "description": "`incident`, `infrastructure`, `suite`, `test` or `event`."
                 },
                 "event": {
                   "type": "string",
@@ -26578,14 +28266,20 @@
                 "id",
                 "projectId",
                 "projectSlug",
+                "suite",
                 "location",
                 "mode",
                 "source",
                 "ci",
                 "status",
+                "failing",
                 "counts",
+                "onlyFailed",
+                "browser",
+                "labels",
                 "createdAt",
-                "url"
+                "url",
+                "can"
               ],
               "properties": {
                 "id": {
@@ -26599,6 +28293,9 @@
                 "projectSlug": {
                   "type": "string"
                 },
+                "suite": {
+                  "$ref": "#/components/schemas/SuiteRef"
+                },
                 "environment": {
                   "type": [
                     "string",
@@ -26606,8 +28303,7 @@
                   ]
                 },
                 "location": {
-                  "type": "string",
-                  "description": "The pool's location slug."
+                  "$ref": "#/components/schemas/RunLocation"
                 },
                 "mode": {
                   "$ref": "#/components/schemas/SuiteMode"
@@ -26622,6 +28318,10 @@
                   "type": "string",
                   "description": "`running`, then `passed`, `failed`, `not_judged` (the platform could\nnot run some tests) or `cancelled`."
                 },
+                "failing": {
+                  "type": "boolean",
+                  "description": "Running with a test failed already."
+                },
                 "reason": {
                   "type": [
                     "string",
@@ -26629,8 +28329,49 @@
                   ],
                   "description": "Why it stopped early or was not judged."
                 },
+                "stoppedBy": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/StoppedBy"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "counts": {
                   "$ref": "#/components/schemas/SuiteCounts"
+                },
+                "rerunOf": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "The run whose files and tests this one ran again."
+                },
+                "onlyFailed": {
+                  "type": "boolean",
+                  "description": "It ran only the tests without a final pass before."
+                },
+                "prioritized": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Prioritized"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "browser": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 },
                 "createdAt": {
                   "type": "string",
@@ -26659,7 +28400,162 @@
                 },
                 "url": {
                   "type": "string",
-                  "description": "The run's page in the web app."
+                  "description": "The run's page in the web app, under its suite."
+                },
+                "role": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ProjectRole"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "can": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectAction"
+                  }
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Variable": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "kind",
+                "version",
+                "level",
+                "usedBy",
+                "createdAt",
+                "updatedAt",
+                "can"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/VariableKind"
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "A plain variable's value; a secret's is never sent."
+                },
+                "version": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "1 when created, one more on every change."
+                },
+                "level": {
+                  "$ref": "#/components/schemas/Level"
+                },
+                "projectId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "`null`: the organization's, read by every project."
+                },
+                "projectSlug": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "environmentId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "environment": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The environment's name."
+                },
+                "usedBy": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Checks that read this value, in the projects the caller reaches."
+                },
+                "lastUsedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "When a job last received it."
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "hiddenBy": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Hidden",
+                      "description": "In a project's list: the more specific value of the name its checks\nread instead, when there is one."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "store": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "A secret read from an external store: the store's name."
+                },
+                "reference": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Where in that store, such as `web/stripe#api_key`."
+                },
+                "can": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/VariableAction"
+                  }
                 }
               }
             }
@@ -27133,6 +29029,24 @@
           },
           "theme": {
             "$ref": "#/components/schemas/Theme"
+          }
+        }
+      },
+      "Prioritized": {
+        "type": "object",
+        "description": "The tests put into the first units because they failed in an earlier\nrun of the suite.",
+        "required": [
+          "tests",
+          "from"
+        ],
+        "properties": {
+          "tests": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "from": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -28004,7 +29918,7 @@
           },
           "satisfiable": {
             "type": "boolean",
-            "description": "Whether any runner here has said it can run this work, or one of the\nfirst protocol, which takes anything, is online. Work no runner can\nrun is settled as unrunnable shortly after it falls due."
+            "description": "Whether any runner here has said it can run this work. Work no runner\ncan run is settled as unrunnable shortly after it falls due."
           },
           "capped": {
             "type": "boolean",
@@ -28823,7 +30737,8 @@
         "type": "object",
         "required": [
           "projectId",
-          "projectSlug"
+          "projectSlug",
+          "path"
         ],
         "properties": {
           "projectId": {
@@ -28832,6 +30747,10 @@
           },
           "projectSlug": {
             "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "The object's page below its project's, such as\n`suites/{suite}/runs/{run}`."
           }
         }
       },
@@ -29466,10 +31385,75 @@
                     "type": "null"
                   }
                 ]
+              },
+              "values": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RunValues",
+                    "description": "The environment and the values it read, each with where it came from\nand which version; never a secret's value. Absent on runs from before\nthis was recorded."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }
         ]
+      },
+      "RunBrief": {
+        "type": "object",
+        "description": "A run as a suite's summary names it.",
+        "required": [
+          "id",
+          "status",
+          "failing",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "description": "As a run's `status`."
+          },
+          "failing": {
+            "type": "boolean",
+            "description": "Running with a test failed already."
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit's subject."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
       },
       "RunContext": {
         "type": "object",
@@ -29477,6 +31461,7 @@
         "required": [
           "consecutiveFailures",
           "checkVersion",
+          "valueChanges",
           "siblings",
           "attempts",
           "recent"
@@ -29534,6 +31519,13 @@
                 "type": "null"
               }
             ]
+          },
+          "valueChanges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValueChange"
+            },
+            "description": "The names whose value this run read differently from the last pass."
           },
           "siblings": {
             "type": "array",
@@ -29815,6 +31807,27 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "RunLocation": {
+        "type": "object",
+        "description": "A location as a run names it.",
+        "required": [
+          "id",
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -30179,6 +32192,98 @@
           }
         }
       },
+      "RunValue": {
+        "type": "object",
+        "description": "What a run read for one name.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ValueSource",
+                "description": "Where its value came from; absent when nothing defined it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VariableKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "variableId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "setAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When that version was set."
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A plain value; never a secret's."
+          },
+          "store": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The external store a secret was read from."
+          }
+        }
+      },
+      "RunValues": {
+        "type": "object",
+        "description": "The values a run read, kept with it.",
+        "required": [
+          "values"
+        ],
+        "properties": {
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The environment it read values for."
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunValue"
+            },
+            "description": "One per name its definition reads, by name."
+          }
+        }
+      },
       "Runner": {
         "type": "object",
         "required": [
@@ -30328,7 +32433,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Capabilities",
-                "description": "What it last said it can do: job kinds, browsers, slots per resource,\nlabels, isolation, platform. Absent for a runner of the first\nprotocol, which takes any job."
+                "description": "What it last said it can do: job kinds, browsers, slots per resource,\nlabels, isolation, platform. Absent until it first calls in."
               },
               {
                 "type": "null"
@@ -30772,13 +32877,36 @@
           "script"
         ]
       },
-      "Secret": {
+      "SecretReference": {
+        "type": "object",
+        "description": "A secret a declaration names: where in which of the organization's\nstores its value is. A file never carries a secret's value.",
+        "required": [
+          "store",
+          "reference"
+        ],
+        "properties": {
+          "store": {
+            "type": "string",
+            "description": "The store, by name."
+          },
+          "reference": {
+            "type": "string",
+            "description": "Where in it, such as `web/stripe#api_key`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SecretStore": {
         "type": "object",
         "required": [
           "id",
           "name",
+          "config",
+          "cacheSeconds",
+          "hasToken",
+          "usedBy",
           "createdAt",
-          "updatedAt"
+          "can"
         ],
         "properties": {
           "id": {
@@ -30786,66 +32914,173 @@
             "format": "uuid"
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "Lowercase, as a variable or a declaration names it."
           },
-          "projectId": {
+          "config": {
+            "$ref": "#/components/schemas/StoreConfig"
+          },
+          "cacheSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long a value it gave is reused, in seconds."
+          },
+          "hasToken": {
+            "type": "boolean",
+            "description": "A Vault or 1Password Connect token is kept, sealed."
+          },
+          "tunnel": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StoreTunnel",
+                "description": "The project tunnel it is reached through; only that project's\nsecrets read from it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "caCertificate": {
             "type": [
               "string",
               "null"
             ],
-            "format": "uuid",
-            "description": "`null`: shared by every project."
+            "description": "The certificate authority its TLS certificate chains to, beside the\npublic ones."
           },
-          "environmentId": {
+          "usedBy": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Secret variables that read from it."
+          },
+          "lastFetchAt": {
             "type": [
               "string",
               "null"
             ],
-            "format": "uuid",
-            "description": "Set: only checks running in this environment of the project read it,\nover the project's own value."
+            "format": "date-time"
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The store's words when the last fetch failed, until one succeeds."
+          },
+          "lastErrorAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "trust": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StoreTrust",
+                "description": "What the store's trust setup accepts; absent for 1Password, which\ntakes a Connect token instead."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "createdAt": {
             "type": "string",
             "format": "date-time"
           },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
+          "can": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VariableAction"
+            }
           }
         }
       },
-      "SecretInput": {
+      "SecretStoreChange": {
+        "type": "object",
+        "properties": {
+          "config": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StoreConfig",
+                "description": "Where the store is. Given, it replaces `tunnelId` and\n`caCertificate` too, which are part of where it is: absent, they are\nnone."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tunnelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "caCertificate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new token; an empty one keeps none."
+          },
+          "cacheSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "SecretStoreInput": {
         "type": "object",
         "required": [
           "name",
-          "value"
+          "config"
         ],
         "properties": {
           "name": {
             "type": "string",
-            "description": "`UPPER_SNAKE_CASE`."
+            "description": "Lowercase letters, digits, dashes and underscores."
           },
-          "value": {
-            "type": "string"
+          "config": {
+            "$ref": "#/components/schemas/StoreConfig"
           },
-          "environmentId": {
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A Vault token to keep, sealed, for a Vault that does not trust\nferricheck's tokens; or the Connect token a 1Password store needs."
+          },
+          "cacheSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "tunnelId": {
             "type": [
               "string",
               "null"
             ],
             "format": "uuid",
-            "description": "In a project: one of its environments, whose checks read it over the\nproject's value."
-          }
-        }
-      },
-      "SecretValue": {
-        "type": "object",
-        "required": [
-          "value"
-        ],
-        "properties": {
-          "value": {
-            "type": "string"
+            "description": "A tunnel of one of the organization's projects, for a store on a\nprivate network; only that project's secrets then read from it."
+          },
+          "caCertificate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "PEM certificates of the authority the store's certificate chains to,\nwhen it is not a public one."
           }
         }
       },
@@ -31820,6 +34055,436 @@
           "interrupted"
         ]
       },
+      "StoppedBy": {
+        "type": "object",
+        "description": "Who or what stopped a run before its tests ran out.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`person`, `api_key`, `ci` (the CI job running it was cancelled) or\n`max_failures`."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "StoreConfig": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Vault's KV secrets engine, version 2. A reference is\n`path/to/secret#key` under `mount`.",
+            "required": [
+              "address",
+              "provider"
+            ],
+            "properties": {
+              "address": {
+                "type": "string",
+                "description": "`https://vault.example.com:8200`."
+              },
+              "mount": {
+                "type": "string",
+                "description": "The KV engine's mount, `secret` by default."
+              },
+              "role": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The JWT auth method's role that trusts ferricheck's tokens; absent\nwhen a token is kept instead."
+              },
+              "authPath": {
+                "type": "string",
+                "description": "Where the JWT auth method is mounted, `jwt` by default."
+              },
+              "namespace": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "A Vault Enterprise namespace."
+              },
+              "provider": {
+                "type": "string",
+                "enum": [
+                  "vault"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "AWS Secrets Manager. A reference is a secret's name or ARN, and\n`#key` for one field of a JSON secret.",
+            "required": [
+              "region",
+              "roleArn",
+              "provider"
+            ],
+            "properties": {
+              "region": {
+                "type": "string"
+              },
+              "roleArn": {
+                "type": "string",
+                "description": "The role ferricheck's tokens assume, through an IAM OIDC\nidentity provider for ferricheck's public URL."
+              },
+              "endpoint": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Another Secrets Manager endpoint, such as a VPC endpoint."
+              },
+              "stsEndpoint": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Another STS endpoint."
+              },
+              "provider": {
+                "type": "string",
+                "enum": [
+                  "aws"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "GCP Secret Manager. A reference is a secret's name in `project`, or\nits full resource name, with `/versions/N` for a version other than\nthe latest and `#key` for one field of a JSON secret.",
+            "required": [
+              "workloadProvider",
+              "project",
+              "provider"
+            ],
+            "properties": {
+              "workloadProvider": {
+                "type": "string",
+                "description": "The workload identity pool provider that trusts ferricheck's\ntokens: `projects/123/locations/global/workloadIdentityPools/{pool}/providers/{provider}`."
+              },
+              "project": {
+                "type": "string",
+                "description": "The project a bare secret name is in."
+              },
+              "serviceAccount": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "A service account the federated identity acts as; absent when the\nidentity itself is granted access to the secrets."
+              },
+              "endpoint": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Another Secret Manager endpoint, such as a regional one."
+              },
+              "stsEndpoint": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Another Security Token Service endpoint."
+              },
+              "iamEndpoint": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Another IAM Credentials endpoint."
+              },
+              "provider": {
+                "type": "string",
+                "enum": [
+                  "gcp"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Azure Key Vault. A reference is a secret's name, with `/version` for\na version other than the current one and `#key` for one field of a\nJSON secret.",
+            "required": [
+              "vaultUrl",
+              "tenantId",
+              "clientId",
+              "provider"
+            ],
+            "properties": {
+              "vaultUrl": {
+                "type": "string",
+                "description": "`https://acme.vault.azure.net`."
+              },
+              "tenantId": {
+                "type": "string",
+                "description": "The Microsoft Entra tenant."
+              },
+              "clientId": {
+                "type": "string",
+                "description": "The application whose federated credential trusts ferricheck's\ntokens."
+              },
+              "authorityHost": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Another sign-in authority, such as a national cloud's."
+              },
+              "provider": {
+                "type": "string",
+                "enum": [
+                  "azure"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A 1Password Connect server, signed in to with a Connect token kept\nsealed. A reference is `vault/item#field`, by name or id, `password`\nwhen no field is named.",
+            "required": [
+              "address",
+              "provider"
+            ],
+            "properties": {
+              "address": {
+                "type": "string",
+                "description": "`https://connect.example.com`."
+              },
+              "provider": {
+                "type": "string",
+                "enum": [
+                  "onepassword"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Where a store is and how ferricheck signs in to it. Nothing secret."
+      },
+      "StoreTest": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A reference to read as well as signing in, such as `web/stripe#api_key`."
+          }
+        }
+      },
+      "StoreTestResult": {
+        "type": "object",
+        "required": [
+          "ok",
+          "message"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string",
+            "description": "What happened, in the store's words when it refused."
+          }
+        }
+      },
+      "StoreTrust": {
+        "type": "object",
+        "description": "What a store trusts: ferricheck's issuer URL, the subject its tokens\nfor this store carry, and their audience.",
+        "required": [
+          "issuer",
+          "subject",
+          "audience"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "audience": {
+            "type": "string"
+          }
+        }
+      },
+      "StoreTunnel": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "projectSlug",
+          "projectName"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "projectSlug": {
+            "type": "string"
+          },
+          "projectName": {
+            "type": "string"
+          }
+        }
+      },
+      "Suite": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "projectSlug",
+          "projectName",
+          "source",
+          "name",
+          "status",
+          "runs",
+          "flakyTests",
+          "mutedTests",
+          "running",
+          "notify",
+          "createdAt",
+          "can",
+          "url"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectSlug": {
+            "type": "string"
+          },
+          "projectName": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "defaultBranch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where its health, flakiness and baselines are read; every branch\nuntil a run reports one or someone sets it."
+          },
+          "status": {
+            "type": "string",
+            "description": "The latest run's verdict on the default branch, or `none` before any."
+          },
+          "latestRun": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunBrief"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failingSince": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunBrief",
+                "description": "The first failed run since the default branch last passed, while it\nis failing."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "passRate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Over the last 30 days on the default branch: passed runs over passed\nand failed ones."
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs on the default branch in the last 30 days."
+          },
+          "flakyTests": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tests that were flaky in a default-branch run in the last 30 days."
+          },
+          "mutedTests": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tests muted now."
+          },
+          "medianMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The median default-branch run in the last 30 days, start to finish."
+          },
+          "running": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs of any branch running now."
+          },
+          "notify": {
+            "$ref": "#/components/schemas/SuiteNotify"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastRunAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "can": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectAction"
+            }
+          },
+          "url": {
+            "type": "string",
+            "description": "The suite's page in the web app."
+          }
+        }
+      },
       "SuiteAttempt": {
         "type": "object",
         "description": "One attempt of a test, in a suite run or in a monitor's retry chain.",
@@ -31896,9 +34561,30 @@
           }
         }
       },
+      "SuiteChannel": {
+        "type": "object",
+        "description": "A channel a suite tells.",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          }
+        }
+      },
       "SuiteCi": {
         "type": "object",
-        "description": "Where a run came from in CI. `buildId` and `attempt` together name at\nmost one run per project: starting it again returns that run.",
+        "description": "Where a run came from in CI. `buildId`, `attempt` and what the run does\ntogether name at most one run per project: starting it again returns\nthat run, while legs of one build that differ (a browser, labels,\nfiles) are runs of their own.",
         "properties": {
           "provider": {
             "type": [
@@ -31924,6 +34610,27 @@
               "string",
               "null"
             ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit's subject."
+          },
+          "pullRequest": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "trigger": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`push`, `pull_request`, `schedule`, `manual` or `local`."
           },
           "buildId": {
             "type": [
@@ -31956,6 +34663,7 @@
           "failed",
           "flaky",
           "skipped",
+          "muted",
           "pending"
         ],
         "properties": {
@@ -31980,10 +34688,58 @@
             "type": "integer",
             "format": "int64"
           },
+          "muted": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Failed while muted, which cannot fail the run."
+          },
           "pending": {
             "type": "integer",
             "format": "int64",
             "description": "No final result yet."
+          }
+        }
+      },
+      "SuiteListing": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "tests",
+          "problems"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ListingStatus"
+          },
+          "listing": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The listing's digest, for `listing` when starting the suite run."
+          },
+          "tests": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What keeps the suite from running as listed, one line each."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -31994,6 +34750,47 @@
           "test",
           "bdd"
         ]
+      },
+      "SuiteNotify": {
+        "type": "object",
+        "description": "Who a suite tells when a run fails after not failing, or passes after\nfailing.",
+        "required": [
+          "channels",
+          "everyBranch"
+        ],
+        "properties": {
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuiteChannel"
+            }
+          },
+          "everyBranch": {
+            "type": "boolean",
+            "description": "Every branch, each against its own last verdict; otherwise the default\nbranch only."
+          }
+        }
+      },
+      "SuiteRef": {
+        "type": "object",
+        "description": "A suite as a run names it.",
+        "required": [
+          "id",
+          "name",
+          "source"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
       },
       "SuiteResult": {
         "type": "object",
@@ -32162,8 +34959,7 @@
             "required": [
               "manifest",
               "workdir",
-              "labels",
-              "browser",
+              "fingerprint",
               "workers",
               "env",
               "units",
@@ -32182,14 +34978,30 @@
                   "null"
                 ]
               },
-              "labels": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
+              "fingerprint": {
+                "type": "string",
+                "description": "What the run does, hashed: one CI build's runs differ in it."
               },
-              "browser": {
-                "type": "string"
+              "trustPolicy": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SuiteRunPolicy"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "baseline": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RunBrief",
+                    "description": "The latest settled run of the suite on its default branch before this\none, which its tests are compared with."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "maxFailures": {
                 "type": [
@@ -32269,6 +35081,23 @@
           }
         }
       },
+      "SuiteRunPolicy": {
+        "type": "object",
+        "description": "The CI trust policy whose exchanged token started a run.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "SuiteRunRequest": {
         "type": "object",
         "properties": {
@@ -32323,7 +35152,7 @@
               "string",
               "null"
             ],
-            "description": "What tests' identities are scoped to inside the project: a repository\nand directory, such as `acme/web:e2e`. Defaults to the repository and\nworkdir, or `default`."
+            "description": "The suite: a repository and directory, such as `acme/web:e2e`, which\ntests' identities are scoped to inside the project. Defaults to the\nrepository and workdir, or `default`. Its first run makes the suite."
           },
           "ci": {
             "$ref": "#/components/schemas/SuiteCi"
@@ -32333,7 +35162,7 @@
               "string",
               "null"
             ],
-            "description": "The pool to run on, by location slug. Defaults to a location with a\nworker online that runs suites, the organization's own first."
+            "description": "The location to run on, by slug. Defaults to one with a worker online\nthat runs suites, the organization's own first."
           },
           "labels": {
             "type": "array",
@@ -32403,7 +35232,7 @@
           },
           "onlyFailed": {
             "type": "boolean",
-            "description": "With `rerunOf`, only the tests that did not pass there."
+            "description": "Only the tests without a final pass: in `rerunOf`, or without it in\nthe previous attempt of this CI build (the same `ci.buildId` and the\nsame work), counting the attempts before that one reran."
           },
           "tunnel": {
             "type": [
@@ -32424,14 +35253,20 @@
           "id",
           "projectId",
           "projectSlug",
+          "suite",
           "location",
           "mode",
           "source",
           "ci",
           "status",
+          "failing",
           "counts",
+          "onlyFailed",
+          "browser",
+          "labels",
           "createdAt",
-          "url"
+          "url",
+          "can"
         ],
         "properties": {
           "id": {
@@ -32445,6 +35280,9 @@
           "projectSlug": {
             "type": "string"
           },
+          "suite": {
+            "$ref": "#/components/schemas/SuiteRef"
+          },
           "environment": {
             "type": [
               "string",
@@ -32452,8 +35290,7 @@
             ]
           },
           "location": {
-            "type": "string",
-            "description": "The pool's location slug."
+            "$ref": "#/components/schemas/RunLocation"
           },
           "mode": {
             "$ref": "#/components/schemas/SuiteMode"
@@ -32468,6 +35305,10 @@
             "type": "string",
             "description": "`running`, then `passed`, `failed`, `not_judged` (the platform could\nnot run some tests) or `cancelled`."
           },
+          "failing": {
+            "type": "boolean",
+            "description": "Running with a test failed already."
+          },
           "reason": {
             "type": [
               "string",
@@ -32475,8 +35316,49 @@
             ],
             "description": "Why it stopped early or was not judged."
           },
+          "stoppedBy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StoppedBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "counts": {
             "$ref": "#/components/schemas/SuiteCounts"
+          },
+          "rerunOf": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run whose files and tests this one ran again."
+          },
+          "onlyFailed": {
+            "type": "boolean",
+            "description": "It ran only the tests without a final pass before."
+          },
+          "prioritized": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Prioritized"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "browser": {
+            "type": "string"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "createdAt": {
             "type": "string",
@@ -32505,7 +35387,23 @@
           },
           "url": {
             "type": "string",
-            "description": "The run's page in the web app."
+            "description": "The run's page in the web app, under its suite."
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "can": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectAction"
+            }
           }
         }
       },
@@ -32519,7 +35417,8 @@
           "tags",
           "configProject",
           "outcome",
-          "attempts"
+          "attempts",
+          "muted"
         ],
         "properties": {
           "testId": {
@@ -32557,7 +35456,7 @@
           },
           "outcome": {
             "type": "string",
-            "description": "`passed`, `failed`, `flaky` (failed, then passed on a retry),\n`skipped`, or `pending` while it has no final result."
+            "description": "`passed`, `failed`, `flaky` (failed, then passed on a retry),\n`skipped`, `muted` (failed while muted, which fails nothing), or\n`pending` while it has no final result."
           },
           "durationMs": {
             "type": [
@@ -32578,6 +35477,142 @@
             "items": {
               "$ref": "#/components/schemas/SuiteAttempt"
             }
+          },
+          "muted": {
+            "type": "boolean",
+            "description": "Muted when the run started."
+          },
+          "onBaseline": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How it ended in the run's baseline: `passed`, `failed` or `absent`;\nnone without a baseline."
+          }
+        }
+      },
+      "SuiteTestStat": {
+        "type": "object",
+        "description": "A test of a suite over a window of its runs.",
+        "required": [
+          "testId",
+          "stableId",
+          "titlePath",
+          "file",
+          "runs",
+          "failed",
+          "flaky",
+          "failRate",
+          "flakeRate",
+          "transitions"
+        ],
+        "properties": {
+          "testId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "stableId": {
+            "type": "string"
+          },
+          "titlePath": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs with a verdict for the test."
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "flaky": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failRate": {
+            "type": "number",
+            "format": "double"
+          },
+          "flakeRate": {
+            "type": "number",
+            "format": "double"
+          },
+          "transitions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Times it went from passing to failing or back between consecutive\nruns."
+          },
+          "p50Ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "p95Ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "lastFailedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "mute": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TestMute"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SuiteTests": {
+        "type": "object",
+        "required": [
+          "days",
+          "items"
+        ],
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch read; none for every branch."
+          },
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuiteTestStat"
+            }
           }
         }
       },
@@ -32588,7 +35623,7 @@
           "ordinal",
           "status",
           "tests",
-          "expectedMs",
+          "plannedMs",
           "delivery"
         ],
         "properties": {
@@ -32608,9 +35643,10 @@
             "type": "integer",
             "minimum": 0
           },
-          "expectedMs": {
+          "plannedMs": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "How long it was planned to take, from its tests' recent passes."
           },
           "delivery": {
             "type": "integer",
@@ -32624,6 +35660,13 @@
             ],
             "format": "uuid",
             "description": "The lost unit whose tests this one runs again."
+          },
+          "runnerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           },
           "runner": {
             "type": [
@@ -32664,6 +35707,34 @@
               "null"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "SuiteUpdate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "defaultBranch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch its health is read on; an empty string reads every branch."
+          },
+          "notify": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotifyInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -32913,6 +35984,37 @@
               "null"
             ]
           },
+          "suiteId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The suite whose test it is; absent for a browser check's."
+          },
+          "suiteName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch the history and stats are read on, when one was asked\nfor or the suite has a default."
+          },
+          "mute": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TestMute"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "stats": {
             "$ref": "#/components/schemas/TestStats"
           },
@@ -32922,6 +36024,35 @@
               "$ref": "#/components/schemas/TestRun"
             },
             "description": "The test's recent runs, newest first."
+          }
+        }
+      },
+      "TestMute": {
+        "type": "object",
+        "description": "Why a test cannot fail a run for now, and who said so.",
+        "required": [
+          "reason",
+          "until",
+          "createdAt"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person or API key that muted it."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -33102,7 +36233,9 @@
           "passed",
           "failed",
           "flaky",
-          "flakeRate"
+          "flakeRate",
+          "failRate",
+          "transitions"
         ],
         "properties": {
           "runs": {
@@ -33127,6 +36260,16 @@
             "format": "double",
             "description": "Flaky runs over runs with a verdict for the test."
           },
+          "failRate": {
+            "type": "number",
+            "format": "double",
+            "description": "Failed runs over runs with a verdict for the test."
+          },
+          "transitions": {
+            "type": "integer",
+            "description": "Times it went from passing to failing or back between consecutive\nruns.",
+            "minimum": 0
+          },
           "medianMs": {
             "type": [
               "integer",
@@ -33134,6 +36277,20 @@
             ],
             "format": "int32",
             "description": "Median of the passing attempts."
+          },
+          "p95Ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "lastFailedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -34178,6 +37335,14 @@
             ],
             "format": "uuid"
           },
+          "suiteId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The suite of the suite run, whose page holds it."
+          },
           "sessionId": {
             "type": [
               "string",
@@ -34246,12 +37411,18 @@
         "type": "object",
         "description": "The suite run an ephemeral tunnel was opened for.",
         "required": [
-          "id"
+          "id",
+          "suiteId"
         ],
         "properties": {
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "suiteId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The suite the run belongs to, whose page holds it."
           },
           "branch": {
             "type": [
@@ -34538,7 +37709,8 @@
         "required": [
           "routes",
           "policies",
-          "openIncidents"
+          "openIncidents",
+          "suites"
         ],
         "properties": {
           "routes": {
@@ -34553,6 +37725,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Open incidents it was paged for, which it must hear the end of."
+          },
+          "suites": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Suites it tells when they fail and recover."
           }
         }
       },
@@ -34601,6 +37778,33 @@
           }
         }
       },
+      "UsingCheck": {
+        "type": "object",
+        "description": "A check that reads a variable.",
+        "required": [
+          "id",
+          "name",
+          "projectSlug"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "projectSlug": {
+            "type": "string"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "UsingIncident": {
         "type": "object",
         "required": [
@@ -34617,6 +37821,23 @@
             "type": "string"
           },
           "projectSlug": {
+            "type": "string"
+          }
+        }
+      },
+      "UsingLocation": {
+        "type": "object",
+        "description": "A private location whose TLS defaults name a variable.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
             "type": "string"
           }
         }
@@ -34670,14 +37891,12 @@
           }
         }
       },
-      "Variable": {
+      "UsingSuite": {
         "type": "object",
         "required": [
           "id",
           "name",
-          "value",
-          "createdAt",
-          "updatedAt"
+          "projectSlug"
         ],
         "properties": {
           "id": {
@@ -34687,8 +37906,94 @@
           "name": {
             "type": "string"
           },
-          "value": {
+          "projectSlug": {
             "type": "string"
+          }
+        }
+      },
+      "ValueChange": {
+        "type": "object",
+        "description": "A name a run read differently from the last pass: a rotated secret, a\nvalue an environment now overrides, one that went missing.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "before": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunValue",
+                "description": "What the last pass read; absent when it did not read the name."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "after": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunValue",
+                "description": "What this run read; absent when it no longer reads the name."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ValueSource": {
+        "type": "string",
+        "description": "Where a run's value of a name came from, most specific first.",
+        "enum": [
+          "test",
+          "check",
+          "environment",
+          "project",
+          "organization"
+        ]
+      },
+      "Variable": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "version",
+          "level",
+          "usedBy",
+          "createdAt",
+          "updatedAt",
+          "can"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VariableKind"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A plain variable's value; a secret's is never sent."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 when created, one more on every change."
+          },
+          "level": {
+            "$ref": "#/components/schemas/Level"
           },
           "projectId": {
             "type": [
@@ -34696,15 +38001,40 @@
               "null"
             ],
             "format": "uuid",
-            "description": "`null`: shared by every project."
+            "description": "`null`: the organization's, read by every project."
+          },
+          "projectSlug": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "environmentId": {
             "type": [
               "string",
               "null"
             ],
-            "format": "uuid",
-            "description": "Set: only checks running in this environment of the project read it,\nover the project's own value."
+            "format": "uuid"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The environment's name."
+          },
+          "usedBy": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Checks that read this value, in the projects the caller reaches."
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a job last received it."
           },
           "createdAt": {
             "type": "string",
@@ -34713,6 +38043,176 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "hiddenBy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Hidden",
+                "description": "In a project's list: the more specific value of the name its checks\nread instead, when there is one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "store": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A secret read from an external store: the store's name."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where in that store, such as `web/stripe#api_key`."
+          },
+          "can": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VariableAction"
+            }
+          }
+        }
+      },
+      "VariableAction": {
+        "type": "string",
+        "enum": [
+          "edit"
+        ]
+      },
+      "VariableChange": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "The new value. A secret's is never shown, so changing a secret to\nplain takes its value typed again. Absent for a secret read from a\nstore."
+          },
+          "store": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a secret: read its value from this store instead."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VariableKind",
+                "description": "Plain or secret; unchanged when absent."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "VariableDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Variable"
+          },
+          {
+            "type": "object",
+            "required": [
+              "checks",
+              "locations",
+              "suiteRuns",
+              "versions"
+            ],
+            "properties": {
+              "checks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UsingCheck"
+                },
+                "description": "The checks that read it, in the projects the caller reaches."
+              },
+              "locations": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UsingLocation"
+                }
+              },
+              "suiteRuns": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/NamingSuiteRun"
+                },
+                "description": "Suite runs of the last 30 days that asked for its name, newest first."
+              },
+              "versions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/VariableVersion"
+                },
+                "description": "Newest first."
+              }
+            }
+          }
+        ]
+      },
+      "VariableImpact": {
+        "type": "object",
+        "description": "What deleting a variable would change.",
+        "required": [
+          "checks",
+          "unreachedChecks",
+          "locations",
+          "suiteRuns"
+        ],
+        "properties": {
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsingCheck"
+            },
+            "description": "Checks that read it now, in the projects the caller reaches."
+          },
+          "unreachedChecks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Checks that read it in projects the caller does not reach."
+          },
+          "locations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsingLocation"
+            }
+          },
+          "suiteRuns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NamingSuiteRun"
+            },
+            "description": "Suite runs of the last 30 days that asked for its name; later runs\nthat do read `fallback`, or are refused without one."
+          },
+          "fallback": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Fallback",
+                "description": "The broader value its checks would read instead."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refused": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when it cannot be deleted at all, saying why."
           }
         }
       },
@@ -34720,15 +38220,33 @@
         "type": "object",
         "required": [
           "name",
-          "value"
+          "kind"
         ],
         "properties": {
           "name": {
             "type": "string",
             "description": "`UPPER_SNAKE_CASE`."
           },
+          "kind": {
+            "$ref": "#/components/schemas/VariableKind"
+          },
           "value": {
-            "type": "string"
+            "type": "string",
+            "description": "The value; absent for a secret read from a store."
+          },
+          "store": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a secret: the external store holding its value, by name."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where in `store` the value is, such as `web/stripe#api_key`."
           },
           "environmentId": {
             "type": [
@@ -34740,14 +38258,58 @@
           }
         }
       },
-      "VariableValue": {
+      "VariableKind": {
+        "type": "string",
+        "enum": [
+          "plain",
+          "secret"
+        ]
+      },
+      "VariableVersion": {
         "type": "object",
         "required": [
-          "value"
+          "version",
+          "kind",
+          "setAt",
+          "restorable"
         ],
         "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VariableKind"
+          },
           "value": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A plain version's value."
+          },
+          "setAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "setBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who set it: a person's name or an API key's."
+          },
+          "supersededAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the next version replaced it."
+          },
+          "restorable": {
+            "type": "boolean",
+            "description": "Whether it can be made current again: a replaced secret's value is\nkept 30 days."
           }
         }
       },
@@ -35431,7 +38993,25 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "`user`, `api_key`, or `agent` for an MCP client's OAuth token."
+            "description": "`user`, `api_key`, or `agent` for an OAuth token (an MCP client's, or\nthe CLI's)."
+          },
+          "user": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WhoAmIUser",
+                "description": "For a person or an agent: who."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "client": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For an agent: its client's registered name."
           },
           "org": {
             "type": [
@@ -35465,6 +39045,21 @@
               "$ref": "#/components/schemas/ProjectGrant"
             },
             "description": "For an API key or agent: the projects it reaches and its role in\neach; `null` when it reaches every one as an admin."
+          }
+        }
+      },
+      "WhoAmIUser": {
+        "type": "object",
+        "required": [
+          "name",
+          "email"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
           }
         }
       },
@@ -35635,9 +39230,6 @@
     },
     {
       "name": "maintenance"
-    },
-    {
-      "name": "secrets"
     },
     {
       "name": "variables"

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET payload = payload - 'env' WHERE payload ? 'env' AND status NOT IN ('queued', 'leased')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "00ccc09e135f1b27a3642446684df18c59f68e4187fb9bfb3cbf4086e7dd143a"
+}

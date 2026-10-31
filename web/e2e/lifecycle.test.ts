@@ -109,7 +109,11 @@ test("moving a check previews a warning, then moves it with its history", async 
   const org = await signUp(page, "Move");
   const base = `/api/v1/orgs/${org}`;
   await api(page, "post", `${base}/projects`, { name: "Payments", slug: "payments" });
-  await api(page, "post", `${base}/projects/${FIRST_PROJECT.slug}/variables`, { name: "HEALTH_PATH", value: "up" });
+  await api(page, "post", `${base}/projects/${FIRST_PROJECT.slug}/variables`, {
+    kind: "plain",
+    name: "HEALTH_PATH",
+    value: "up",
+  });
   const location = ((await (await page.request.get(`${base}/locations`)).json()) as { id: string }[])[0]!.id;
   const check = await api(page, "post", `${base}/projects/${FIRST_PROJECT.slug}/checks`, {
     name: "Health",

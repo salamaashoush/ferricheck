@@ -191,8 +191,8 @@ for its recorder. One runner path serves all of them, so the replay, the
 storage state and the live view are the same everywhere. Each process
 started outside a sandbox is tied to the runner by a watchman reading a
 pipe the runner holds, so a runner killed outright takes its browsers with
-it. The runner protocol is 5; a runner older than that is refused session
-work with a message saying to upgrade.
+it. The runner protocol is 5; the control plane refuses any older runner
+every job, with a message naming the protocol it needs.
 
 ## Decisions
 

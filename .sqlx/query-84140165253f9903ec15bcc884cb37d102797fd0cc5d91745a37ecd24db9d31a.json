@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE variable_versions SET superseded_at = now() WHERE variable_id = $1 AND superseded_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "84140165253f9903ec15bcc884cb37d102797fd0cc5d91745a37ecd24db9d31a"
+}

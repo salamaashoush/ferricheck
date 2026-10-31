@@ -504,8 +504,13 @@ pub struct Deploy {
   /// The project's variables to set, by name.
   #[serde(default)]
   pub variables: std::collections::BTreeMap<String, String>,
-  /// Environments by name, each with the variables it sets over the
-  /// project's: `{ "staging": { "variables": { "BASE_URL": "..." } } }`.
+  /// The project's secrets read from a store, by name: where in which
+  /// store, `{ "STRIPE_KEY": { "store": "vault-prod", "reference": "web/stripe#api_key" } }`.
+  /// Never a secret's value.
+  #[serde(default)]
+  pub secrets: Map<String, Value>,
+  /// Environments by name, each with the variables and secrets it sets
+  /// over the project's: `{ "staging": { "variables": { "BASE_URL": "..." } } }`.
   #[serde(default)]
   pub environments: Map<String, Value>,
   /// Declared checks, each with a stable `key`.
@@ -598,9 +603,13 @@ pub struct ListLocations {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListVariables {
-  /// The project, by slug, from `list_projects`: its values and its
-  /// environments'. Without it, the values every project shares.
+  /// The project, by slug, from `list_projects`: what its checks read, its
+  /// own, its environments' and the organization's. Without it, the
+  /// organization's own and every project's.
   pub project: Option<String>,
+  /// With `project`: one of its environments by name, from
+  /// `list_environments`, to list only what checks in it read.
+  pub environment: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -609,11 +618,27 @@ pub struct SetVariable {
   pub name: String,
   pub value: String,
   /// The project, by slug, from `list_projects`; leave out for a variable
-  /// every project shares.
+  /// every project reads.
   pub project: Option<String>,
   /// With `project`: one of its environments from `list_environments`,
   /// whose checks read this value over the project's.
   pub environment_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeleteVariable {
+  pub name: String,
+  /// The project, by slug, from `list_projects`; leave out for one of the
+  /// organization's own.
+  pub project: Option<String>,
+  /// With `project`: the environment it belongs to, from
+  /// `list_environments`.
+  pub environment_id: Option<String>,
+  /// Accept that the checks reading it read a broader value of the name
+  /// instead. Without it, a variable checks read is refused, with what they
+  /// would read.
+  #[serde(default)]
+  pub fallback: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -685,7 +710,7 @@ pub struct StartSuiteRun {
   /// Runs the files and tests of this earlier suite run again. Without it,
   /// `manifest` and `listing` name what `ferricheck run` uploaded.
   pub rerun_of: Option<String>,
-  /// With `rerun_of`: only the tests that did not pass there.
+  /// With `rerun_of`: only the tests without a final pass there.
   #[serde(default)]
   pub only_failed: bool,
   /// The digest of an uploaded manifest of the suite's files.
@@ -698,7 +723,7 @@ pub struct StartSuiteRun {
   pub workdir: Option<String>,
   /// One of the project's environments, by name.
   pub environment: Option<String>,
-  /// The pool, by location slug.
+  /// The location, by slug.
   pub location: Option<String>,
   #[serde(default)]
   pub labels: Vec<String>,
@@ -717,12 +742,100 @@ pub struct StartSuiteRun {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct SuiteFile {
+  /// Relative to the suite's root, `/`-separated: `tests/checkout.spec.ts`,
+  /// `ferridriver.config.ts`, `features/steps.ts`.
+  pub path: String,
+  /// The file's text.
+  pub content: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RunSuiteFiles {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// Every file the suite needs: its specs or features, its ferridriver
+  /// config, and the fixtures and helpers they import, at most 200 files of
+  /// 512 KiB and 4 MiB in all. Packages from `node_modules` are not
+  /// shipped; import only what ferridriver serves (`@ferridriver/test`,
+  /// `@playwright/test`, `@cucumber/cucumber`) and Node's own modules.
+  pub files: Vec<SuiteFile>,
+  /// `test` for JS/TS specs (the default), `bdd` for Cucumber features.
+  pub mode: Option<String>,
+  /// The config file among `files`, when it is not named as ferridriver
+  /// looks for one.
+  pub config: Option<String>,
+  /// The suite the run belongs to, by its source, such as `acme/web:e2e`:
+  /// a run of the same suite shares its history and mutes. `default` when
+  /// absent.
+  pub source: Option<String>,
+  /// One of the project's environments, by name, whose values the suite
+  /// reads.
+  pub environment: Option<String>,
+  /// The location, by slug.
+  pub location: Option<String>,
+  #[serde(default)]
+  pub labels: Vec<String>,
+  /// Retries per test.
+  pub retries: Option<u32>,
+  /// Secrets and variables the suite reads, by name.
+  #[serde(default)]
+  pub env: Vec<String>,
+  /// Any unique string; send the same one when retrying a call that timed
+  /// out, and the run is not started twice.
+  pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListSuiteRuns {
   /// The project, by slug, from `list_projects`.
   pub project: String,
+  /// One suite's runs, by its id from `list_suites`.
+  pub suite: Option<String>,
+  /// Branches starting with this.
   pub branch: Option<String>,
   /// `running`, `passed`, `failed`, `not_judged` or `cancelled`.
   pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListSuites {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListSuiteTests {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The suite's id, from `list_suites`.
+  pub suite: String,
+  /// `flaky` (the default), `failing`, `slowest` or `all`.
+  pub view: Option<String>,
+  /// The branch to read; the suite's default branch when absent.
+  pub branch: Option<String>,
+  /// How many days back, 1 to 90; 30 by default.
+  pub days: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MuteTest {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The test's id, from `list_suite_tests` or `list_failing_tests`.
+  pub test: String,
+  /// Why, shown wherever the mute is.
+  pub reason: String,
+  /// How long, 1 to 90 days; 14 by default.
+  pub days: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UnmuteTest {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The test's id.
+  pub test: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -793,6 +906,67 @@ const MAX_TOOL_WAIT_SECONDS: u32 = 120;
 const DEFAULT_HUMAN_WAIT_SECONDS: u32 = 300;
 const MAX_HUMAN_WAIT_SECONDS: u32 = 900;
 
+/// The manifest of files given inline, and their bytes by digest.
+fn inline_tree(
+  files: &[SuiteFile],
+) -> Result<
+  (
+    ferricheck_core::suite::Manifest,
+    std::collections::BTreeMap<String, &[u8]>,
+  ),
+  Failure,
+> {
+  let invalid = |message: String| Failure {
+    field: Some("files".to_owned()),
+    ..Failure::new("invalid", message)
+  };
+  if files.is_empty() {
+    return Err(invalid("give at least one file".to_owned()));
+  }
+  if files.len() > MAX_INLINE_FILES {
+    return Err(invalid(format!(
+      "at most {MAX_INLINE_FILES} files; ship a larger suite with `ferricheck run`"
+    )));
+  }
+  let mut blobs = std::collections::BTreeMap::new();
+  let mut listed = Vec::with_capacity(files.len());
+  let mut total = 0;
+  for file in files {
+    let bytes = file.content.as_bytes();
+    if bytes.len() > MAX_INLINE_FILE {
+      return Err(invalid(format!(
+        "{} is over {} KiB; ship it with `ferricheck run`",
+        file.path,
+        MAX_INLINE_FILE / 1024
+      )));
+    }
+    total += bytes.len();
+    let digest = ferricheck_core::suite::sha256_hex(bytes);
+    listed.push(ferricheck_core::suite::ManifestFile {
+      path: file.path.trim_start_matches("./").to_owned(),
+      digest: digest.clone(),
+      size: bytes.len() as u64,
+      executable: false,
+    });
+    blobs.insert(digest, bytes);
+  }
+  if total > MAX_INLINE_TOTAL {
+    return Err(invalid(format!(
+      "the files add up to over {} MiB; ship the suite with `ferricheck run`",
+      MAX_INLINE_TOTAL / (1024 * 1024)
+    )));
+  }
+  let manifest = ferricheck_core::suite::Manifest::new(listed);
+  manifest.validate().map_err(invalid)?;
+  Ok((manifest, blobs))
+}
+
+/// What `run_suite_files` takes inline; a larger suite ships with
+/// `ferricheck run`.
+const MAX_INLINE_FILES: usize = 200;
+const MAX_INLINE_FILE: usize = 512 * 1024;
+const MAX_INLINE_TOTAL: usize = 4 * 1024 * 1024;
+
 /// Long text a run carries inline (a page snapshot, executor output) is cut
 /// to this many characters; the run's own URL has the rest.
 const MAX_INLINE_CHARS: usize = 4000;
@@ -803,7 +977,9 @@ struct Failure {
   code: String,
   message: String,
   field: Option<String>,
-  confirmation: Option<Value>,
+  confirmation: Option<Box<Value>>,
+  /// The scope an `insufficient_scope` refusal names.
+  scope: Option<String>,
 }
 
 impl Failure {
@@ -813,6 +989,7 @@ impl Failure {
       message: message.into(),
       field: None,
       confirmation: None,
+      scope: None,
     }
   }
 
@@ -835,7 +1012,12 @@ impl Failure {
         .as_str()
         .map_or_else(|| status.to_string(), str::to_owned),
       field: error["field"].as_str().map(str::to_owned),
-      confirmation: error.get("confirmation").filter(|c| c.is_object()).cloned(),
+      confirmation: error
+        .get("confirmation")
+        .filter(|c| c.is_object())
+        .cloned()
+        .map(Box::new),
+      scope: error["scope"].as_str().map(str::to_owned),
     }
   }
 
@@ -849,13 +1031,24 @@ impl Failure {
       "forbidden" => {
         format!("{message}. These credentials' role does not allow it; a person with a higher role can do it.")
       },
+      "denied" => format!(
+        "{message}. A policy refuses it, not the credentials' role; tell the user, who can ask an administrator."
+      ),
+      "insufficient_scope" => {
+        let scope = self.scope.as_deref().unwrap_or("a further");
+        format!(
+          "The API key or agent token lacks the {scope} scope. An agent signed in over OAuth gets it by \
+           connecting again and leaving {scope} ticked on the consent screen, if the person's role and the \
+           organization's agent policy allow it; an API key needs a new key that holds it."
+        )
+      },
       "not_found" => format!("{message}. Check the id: the list_ tools return the ones that exist."),
       "invalid" => match &self.field {
         Some(field) => format!("{field}: {message}. Correct it and call again."),
         None => format!("{message}. Correct the arguments and call again."),
       },
       "confirmation_required" => {
-        let confirmation = self.confirmation.as_ref();
+        let confirmation = self.confirmation.as_deref();
         let plan = confirmation.map(|c| c["plan"].to_string()).unwrap_or_default();
         let token = confirmation.and_then(|c| c["token"].as_str()).unwrap_or_default();
         format!(
@@ -878,7 +1071,10 @@ impl From<Failure> for CallToolResult {
       error["field"] = Value::from(field.clone());
     }
     if let Some(confirmation) = &failure.confirmation {
-      error["confirmation"] = confirmation.clone();
+      error["confirmation"] = (**confirmation).clone();
+    }
+    if let Some(scope) = &failure.scope {
+      error["scope"] = Value::from(scope.clone());
     }
     let mut result = Self::error(vec![ContentBlock::text(failure.advice())]);
     result.structured_content = Some(json!({ "error": error }));
@@ -931,6 +1127,11 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "get_run",
     Method::GET,
     "/api/v1/orgs/{org}/projects/{project}/runs/{id}",
+  ),
+  (
+    "get_check_values",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/values",
   ),
   (
     "diagnose_run",
@@ -1027,9 +1228,15 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
   ),
   ("list_variables", Method::GET, "/api/v1/orgs/{org}/variables"),
   ("set_variable", Method::POST, "/api/v1/orgs/{org}/variables"),
+  ("delete_variable", Method::DELETE, "/api/v1/orgs/{org}/variables/{id}"),
   ("deploy", Method::POST, "/api/v1/orgs/{org}/projects/{project}/deploy"),
   (
     "start_suite_run",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs",
+  ),
+  (
+    "run_suite_files",
     Method::POST,
     "/api/v1/orgs/{org}/projects/{project}/suite-runs",
   ),
@@ -1052,6 +1259,26 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "list_failing_tests",
     Method::GET,
     "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests",
+  ),
+  (
+    "list_suites",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/suites",
+  ),
+  (
+    "list_suite_tests",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/suites/{id}/tests",
+  ),
+  (
+    "mute_test",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/tests/{id}/mute",
+  ),
+  (
+    "unmute_test",
+    Method::DELETE,
+    "/api/v1/orgs/{org}/projects/{project}/tests/{id}/mute",
   ),
   (
     "create_session",
@@ -1179,6 +1406,22 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
   ),
 ];
 
+/// Every scope a tool needs, in [`Scope::ALL`] order: what the endpoint's
+/// challenge and protected resource metadata name, and what an OAuth
+/// client asking for nothing in particular is offered. Read from the route
+/// table, so a new tool brings its scope with it.
+#[must_use]
+pub fn offered_scopes() -> Vec<Scope> {
+  let needed: Vec<Scope> = TOOL_ROUTES
+    .iter()
+    .filter_map(|(_, method, path)| match crate::scopes::for_route(method, path) {
+      Some(Need::Scope(scope)) => Some(scope),
+      _ => None,
+    })
+    .collect();
+  Scope::ALL.into_iter().filter(|scope| needed.contains(scope)).collect()
+}
+
 tokio::task_local! {
   /// What the API warned about while a tool ran (`ferricheck-warning`, such
   /// as a project named by a slug it had before), for the tool's answer.
@@ -1204,6 +1447,18 @@ impl Mcp {
     method: Method,
     path: &str,
     body: Option<Value>,
+    idempotency_key: Option<&str>,
+  ) -> Result<Value, Failure> {
+    let body = body.map(|body| (Body::from(body.to_string()), "application/json"));
+    self.send_body(parts, method, path, body, idempotency_key).await
+  }
+
+  async fn send_body(
+    &self,
+    parts: &http::request::Parts,
+    method: Method,
+    path: &str,
+    body: Option<(Body, &'static str)>,
     idempotency_key: Option<&str>,
   ) -> Result<Value, Failure> {
     let auth = parts
@@ -1241,9 +1496,9 @@ impl Mcp {
       request = request.extension(*peer);
     }
     let body = match body {
-      Some(body) => {
-        request = request.header(header::CONTENT_TYPE, "application/json");
-        Body::from(body.to_string())
+      Some((body, content_type)) => {
+        request = request.header(header::CONTENT_TYPE, content_type);
+        body
       },
       None => Body::empty(),
     };
@@ -1289,6 +1544,142 @@ impl Mcp {
     body: Option<Value>,
   ) -> Result<Value, Failure> {
     self.send(parts, method, path, body, None).await
+  }
+
+  /// Ships inline files as content-addressed blobs and a manifest, has a
+  /// worker list them, and starts the suite run from that listing.
+  async fn suite_from_files(&self, parts: &http::request::Parts, p: RunSuiteFiles) -> Result<Value, Failure> {
+    let base = self.in_project(parts, &p.project).await?;
+    let org = format!("/api/v1/orgs/{}", self.org(parts).await?);
+    let (manifest, blobs) = inline_tree(&p.files)?;
+    let manifest = self.ship(parts, &org, &manifest, &blobs).await?;
+    let listing = self
+      .list_on_worker(
+        parts,
+        &base,
+        json!({ "manifest": manifest, "mode": p.mode, "config": p.config, "location": p.location }),
+      )
+      .await?;
+    let body = json!({ "manifest": manifest, "listing": listing, "mode": p.mode, "source": p.source,
+                       "config": p.config, "environment": p.environment, "location": p.location,
+                       "labels": p.labels, "retries": p.retries, "env": p.env });
+    self
+      .send(
+        parts,
+        Method::POST,
+        &format!("{base}/suite-runs"),
+        Some(body),
+        p.idempotency_key.as_deref(),
+      )
+      .await
+  }
+
+  /// Uploads the blobs the organization lacks and the manifest naming the
+  /// tree, answering the manifest's digest.
+  async fn ship(
+    &self,
+    parts: &http::request::Parts,
+    org: &str,
+    manifest: &ferricheck_core::suite::Manifest,
+    blobs: &std::collections::BTreeMap<String, &[u8]>,
+  ) -> Result<String, Failure> {
+    let digests: Vec<&String> = blobs.keys().collect();
+    let missing = self
+      .call(
+        parts,
+        Method::POST,
+        &format!("{org}/blobs/missing"),
+        Some(json!({ "digests": digests })),
+      )
+      .await?;
+    let mut pack = Vec::new();
+    for digest in missing["missing"]
+      .as_array()
+      .into_iter()
+      .flatten()
+      .filter_map(Value::as_str)
+    {
+      if let Some(bytes) = blobs.get(digest) {
+        pack.extend_from_slice(ferricheck_core::suite::pack_header(digest, bytes.len() as u64).as_bytes());
+        pack.extend_from_slice(bytes);
+      }
+    }
+    if !pack.is_empty() {
+      self
+        .send_body(
+          parts,
+          Method::POST,
+          &format!("{org}/blobs"),
+          Some((Body::from(pack), "application/octet-stream")),
+          None,
+        )
+        .await?;
+    }
+    let bytes = manifest.to_bytes();
+    let digest = ferricheck_core::suite::sha256_hex(&bytes);
+    self
+      .send_body(
+        parts,
+        Method::PUT,
+        &format!("{org}/manifests/{digest}"),
+        Some((Body::from(bytes), "application/json")),
+        None,
+      )
+      .await?;
+    Ok(digest)
+  }
+
+  /// Has a worker list the shipped suite, waiting for it, and answers the
+  /// listing's digest, or the problems that keep the suite from running.
+  async fn list_on_worker(&self, parts: &http::request::Parts, base: &str, request: Value) -> Result<String, Failure> {
+    let started = self
+      .call(parts, Method::POST, &format!("{base}/suite-listings"), Some(request))
+      .await?;
+    let path = format!("{base}/suite-listings/{}", started["id"].as_str().unwrap_or_default());
+    let deadline = Instant::now() + Duration::from_secs(u64::from(MAX_TOOL_WAIT_SECONDS));
+    let listing = loop {
+      let listing = self
+        .call(
+          parts,
+          Method::GET,
+          &format!("{path}?waitSeconds={MAX_WAIT_SECONDS}"),
+          None,
+        )
+        .await?;
+      if listing["status"] != "pending" || Instant::now() >= deadline {
+        break listing;
+      }
+    };
+    let invalid = |message: String| Failure {
+      field: Some("files".to_owned()),
+      ..Failure::new("invalid", message)
+    };
+    let problems: Vec<&str> = listing["problems"]
+      .as_array()
+      .into_iter()
+      .flatten()
+      .filter_map(Value::as_str)
+      .collect();
+    match (listing["status"].as_str(), listing["listing"].as_str()) {
+      (Some("listed"), Some(_)) if !problems.is_empty() => Err(invalid(format!(
+        "the suite does not run as listed:\n{}",
+        problems.join("\n")
+      ))),
+      (Some("listed"), Some(_)) if listing["tests"].as_u64().unwrap_or(0) == 0 => {
+        Err(invalid("the files hold no tests ferridriver lists".to_owned()))
+      },
+      (Some("listed"), Some(digest)) => Ok(digest.to_owned()),
+      (Some("failed"), _) => Err(invalid(
+        listing["error"]
+          .as_str()
+          .unwrap_or("the suite could not be listed")
+          .to_owned(),
+      )),
+      _ => Err(Failure::new(
+        "unavailable",
+        "no worker listed the suite in time; a location with a worker that runs suites must be online",
+      )),
+    }
   }
 
   /// The scopes of the API key or agent token the request carries.
@@ -1562,7 +1953,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "A run's full result: error, assertions or test outcomes, timings and any AI diagnosis. Its artifacts (trace, video, screenshots, network log) come as links to fetch with the same API key.",
+    description = "A run's full result: error, assertions or test outcomes, timings and any AI diagnosis. values says what it read: its environment and, for each name, where the value came from (source test, check, environment, project or organization; none when nothing defined it, which leaves the run not judged with cause configuration), which version, and a plain value, never a secret's. Its artifacts (trace, video, screenshots, network log) come as links to fetch with the same API key.",
     output_schema = output("Run"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -1578,6 +1969,27 @@ impl Mcp {
         let mut run = self.call(&parts, Method::GET, &owner, None).await?;
         let links = self.links(&mut run, &owner);
         Ok((run, links))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "What a check's next run would read for each name its definition reads: where each value comes from (source test, check, environment, project or organization; none when nothing defines it), its kind and version, a plain value, and changed when its last run read something else. Look here when a check broke after a value changed.",
+    output_schema = output("CheckValues"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn get_check_values(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(&parts, Method::GET, &format!("{base}/checks/{}/values", p.id), None)
+          .await
       }
       .await,
     )
@@ -2001,7 +2413,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Start a suite run: a ferridriver suite (JS/TS specs or Cucumber features) run across a pool's workers. Rerun an earlier run with rerun_of (only_failed for just the tests that did not pass), or name the manifest and listing `ferricheck run` uploaded. wait_for_suite_run returns the verdict.",
+    description = "Start a suite run: a ferridriver suite (JS/TS specs or Cucumber features) run across a location's workers. The run joins the suite its source names. Rerun an earlier run with rerun_of (only_failed for just the tests without a final pass), or name the manifest and listing `ferricheck run` uploaded. wait_for_suite_run returns the verdict.",
     output_schema = output("SuiteRun"),
     annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
   )]
@@ -2032,7 +2444,20 @@ impl Mcp {
   }
 
   #[tool(
-    description = "A project's recent suite runs, newest first, with their verdicts and counts; filter by branch or status.",
+    description = "Run a suite from files given here: specs (or Cucumber features), their ferridriver config and the fixtures they import, sent as text. It ships them as `ferricheck run` does, has a worker list the tests, and starts the suite run, answering with it; wait_for_suite_run returns the verdict and list_failing_tests what failed. Use it to run tests you just wrote when you have no shell. With a shell, run `ferricheck run` in the suite's directory instead: it ships node_modules and files of any size, and prints results as they arrive. Fails with the listing's problems (a file that does not load, an undefined step) before anything runs.",
+    output_schema = output("SuiteRun"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+  )]
+  async fn run_suite_files(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<RunSuiteFiles>,
+  ) -> CallToolResult {
+    plain(self.suite_from_files(&parts, p).await)
+  }
+
+  #[tool(
+    description = "A project's recent suite runs, newest first, with their verdicts and counts; filter by suite, branch (a prefix) or status.",
     output_schema = output_items("SuiteRunSummary"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -2046,10 +2471,114 @@ impl Mcp {
         let base = self.in_project(&parts, &p.project).await?;
         let path = format!(
           "{base}/suite-runs{}",
-          query(&[("branch", p.branch.as_deref()), ("status", p.status.as_deref())])
+          query(&[
+            ("suite", p.suite.as_deref()),
+            ("branch", p.branch.as_deref()),
+            ("status", p.status.as_deref())
+          ])
         );
         let page = self.call(&parts, Method::GET, &path, None).await?;
         Ok(items(page["items"].clone()))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "A project's suites (each a ferridriver project in one repository directory, named by its source such as acme/web:e2e), failing first, each with its default branch's latest verdict, pass rate, flaky and muted tests over 30 days.",
+    output_schema = output_items("Suite"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_suites(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ListSuites>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let suites = self.call(&parts, Method::GET, &format!("{base}/suites"), None).await?;
+        Ok(items(suites))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "A suite's tests over its recent runs on its default branch: the flaky ones (failed then passed, or changing between passing and failing), the failing ones, or the slowest, with fail and flake rates, durations and mutes.",
+    output_schema = output("SuiteTests"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_suite_tests(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ListSuiteTests>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let days = p.days.map(|days| days.to_string());
+        let path = format!(
+          "{base}/suites/{}/tests{}",
+          p.suite,
+          query(&[
+            ("view", p.view.as_deref()),
+            ("branch", p.branch.as_deref()),
+            ("days", days.as_deref())
+          ])
+        );
+        self.call(&parts, Method::GET, &path, None).await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Mute a suite's test with a reason, for days (14 by default, at most 90): it still runs and records its attempts, and its failures fail no run started while the mute lasts. Ask the user before muting.",
+    output_schema = output("TestMute"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn mute_test(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<MuteTest>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let body = json!({ "reason": p.reason, "days": p.days });
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/tests/{}/mute", p.test),
+            Some(body),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "End a suite test's mute, so its failures fail runs again; answers with the test as it now stands.",
+    output_schema = output("TestDetail"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn unmute_test(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<UnmuteTest>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(&parts, Method::DELETE, &format!("{base}/tests/{}/mute", p.test), None)
+          .await?;
+        self
+          .call(&parts, Method::GET, &format!("{base}/tests/{}", p.test), None)
+          .await
       }
       .await,
     )
@@ -2321,7 +2850,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Variables checks read as {{NAME}} or process.env.NAME, with their values: a project's and its environments' (environmentId set), or without a project the ones every project shares. A check reads each name from its environment first, then its project, then the organization.",
+    description = "Variables checks read as {{NAME}} or process.env.NAME. kind is plain (value shown) or secret (value never shown). With project: what its checks read, its own (level project), its environments' (level environment) and the organization's (level organization); a value a more specific one hides carries hiddenBy, and with environment only what checks in it read. Without project: the organization's own and every project's. usedBy counts the checks that read each; lastUsedAt is when a run last received it.",
     output_schema = output_items("Variable"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -2333,17 +2862,53 @@ impl Mcp {
     plain(
       async {
         let base = self.values_of(&parts, p.project.as_deref()).await?;
-        let variables = self
-          .call(&parts, Method::GET, &format!("{base}/variables"), None)
-          .await?;
-        Ok(items(variables))
+        let path = match (&p.project, &p.environment) {
+          (Some(_), Some(environment)) => format!(
+            "{base}/variables?environment={}",
+            url::form_urlencoded::byte_serialize(environment.as_bytes()).collect::<String>()
+          ),
+          _ => format!("{base}/variables"),
+        };
+        let listed = self.call(&parts, Method::GET, &path, None).await?;
+        Ok(match listed {
+          Value::Object(mut page) => items(page.remove("items").unwrap_or(Value::Null)),
+          other => items(other),
+        })
       }
       .await,
     )
   }
 
+  /// The variable of `name` defined exactly at the scope a tool names, from
+  /// the list that scope's checks read.
+  async fn variable_at(
+    &self,
+    parts: &http::request::Parts,
+    base: &str,
+    project: Option<&str>,
+    environment: Option<&str>,
+    name: &str,
+  ) -> Result<Option<Value>, Failure> {
+    let query = url::form_urlencoded::byte_serialize(name.as_bytes()).collect::<String>();
+    let path = match project {
+      Some(_) => format!("{base}/variables"),
+      None => format!("{base}/variables?q={query}&limit=200"),
+    };
+    let listed = self.call(parts, Method::GET, &path, None).await?;
+    let rows = listed.get("items").cloned().unwrap_or(listed);
+    let level = match (project, environment) {
+      (Some(_), Some(_)) => "environment",
+      (Some(_), None) => "project",
+      (None, _) => "organization",
+    };
+    Ok(rows.as_array().into_iter().flatten().find_map(|row| {
+      (row["name"] == name && row["level"] == level && row["environmentId"].as_str() == environment)
+        .then(|| row.clone())
+    }))
+  }
+
   #[tool(
-    description = "Set a variable, creating it when the scope has none of that name. Not for credentials: a variable is shown in clear everywhere; ask the user to add a secret in the web app instead.",
+    description = "Set a plain variable, creating it when the scope has none of that name. Not for credentials: a plain variable is shown in clear everywhere, and a secret's value is never set here; ask the user to add or change a secret in the web app instead.",
     output_schema = output("Variable"),
     annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
   )]
@@ -2354,19 +2919,76 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let base = format!("{}/variables", self.values_of(&parts, p.project.as_deref()).await?);
-        let variables = self.call(&parts, Method::GET, &base, None).await?;
-        let existing = variables.as_array().into_iter().flatten().find(|variable| {
-          variable["name"] == p.name.as_str() && variable["environmentId"].as_str() == p.environment_id.as_deref()
-        });
-        if let Some(id) = existing.and_then(|variable| variable["id"].as_str()) {
-          let body = json!({ "value": p.value });
-          return self
-            .call(&parts, Method::PUT, &format!("{base}/{id}"), Some(body))
-            .await;
+        let base = self.values_of(&parts, p.project.as_deref()).await?;
+        let existing = self
+          .variable_at(
+            &parts,
+            &base,
+            p.project.as_deref(),
+            p.environment_id.as_deref(),
+            &p.name,
+          )
+          .await?;
+        match existing {
+          Some(row) if row["kind"] == "secret" => Err(Failure::new(
+            "conflict",
+            format!(
+              "{} is a secret at that scope; ask the user to change it in the web app",
+              p.name
+            ),
+          )),
+          Some(row) => {
+            let id = row["id"].as_str().unwrap_or_default();
+            let body = json!({ "value": p.value });
+            self
+              .call(&parts, Method::PATCH, &format!("{base}/variables/{id}"), Some(body))
+              .await
+          },
+          None => {
+            let body = json!({ "name": p.name, "kind": "plain", "value": p.value, "environmentId": p.environment_id });
+            self
+              .call(&parts, Method::POST, &format!("{base}/variables"), Some(body))
+              .await
+          },
         }
-        let body = json!({ "name": p.name, "value": p.value, "environmentId": p.environment_id });
-        self.call(&parts, Method::POST, &base, Some(body)).await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Delete a variable, plain or secret, and answer with what was deleted. Refused while a check or location reads it and nothing broader defines its name; when a broader value exists, refused unless fallback is true, and the refusal names the checks and what they would read. Say what it changes before deleting.",
+    output_schema = output("Variable"),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn delete_variable(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<DeleteVariable>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.values_of(&parts, p.project.as_deref()).await?;
+        let row = self
+          .variable_at(
+            &parts,
+            &base,
+            p.project.as_deref(),
+            p.environment_id.as_deref(),
+            &p.name,
+          )
+          .await?
+          .ok_or_else(|| Failure::new("not_found", format!("there is no variable {} at that scope", p.name)))?;
+        let id = row["id"].as_str().unwrap_or_default();
+        self
+          .call(
+            &parts,
+            Method::DELETE,
+            &format!("{base}/variables/{id}?fallback={}", p.fallback),
+            None,
+          )
+          .await?;
+        Ok(row)
       }
       .await,
     )
@@ -2490,7 +3112,7 @@ impl Mcp {
         let base = self.in_project(&parts, &p.project).await?;
         let checks: Vec<Value> = p.checks.into_iter().map(|check| check.0).collect();
         let body = json!({ "environment": p.environment, "variables": p.variables,
-                           "environments": p.environments, "checks": checks, "dryRun": p.dry_run,
+                           "secrets": p.secrets, "environments": p.environments, "checks": checks, "dryRun": p.dry_run,
                            "confirmation": p.confirmation });
         self
           .send(
@@ -3252,19 +3874,26 @@ impl ServerHandler for Mcp {
   }
 }
 
-pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against websites and APIs. list_checks shows what \
+pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against websites and APIs, and test suites on \
+  its workers. First five minutes: list_projects for the project's slug; write a check, try it with test_check and \
+  wait_for_job, then create_check; run specs you wrote with run_suite_files (the files inline) and \
+  wait_for_suite_run; read what failed with list_failing_tests, or get_run and diagnose_run for a check; fix and \
+  run again; ship with deploy, dry_run first. With a shell, `ferricheck login` then `ferricheck run` runs a \
+  suite from its directory, node_modules included. list_checks shows what \
   is failing; get_check and get_run give detail, and diagnose_run explains a failed run. Everything a project \
   holds is reached through it: every such tool takes `project`, a slug from list_projects. Acknowledge or resolve \
   incidents with acknowledge_incident and resolve_incident; list_org_incidents reads every project's. A \
   project's alert routes (list_alert_routes) and maintenance windows (list_maintenance_windows) come with the \
   organization's, which cover every project and change only at organization level. To write a check, take location \
   ids from list_locations with its project, try the definition with test_check and wait_for_job, then \
-  create_check; change one with update_check. Checks read {{NAME}} and process.env.NAME from secrets and variables (list_variables, \
-  set_variable), each name from the check's environment (list_environments) first, then its project, then the \
-  organization. trigger_checks runs many checks at once and wait_for_batch returns when they settle. \
-  start_suite_run reruns a ferridriver suite `ferricheck run` shipped (or just its failed tests) across a pool's \
-  workers; wait_for_suite_run returns its verdict and list_failing_tests what failed. create_session opens a \
-  browser on a runner and answers with a CDP or MCP URL to drive it directly; end_session releases it. \
+  create_check; change one with update_check. Checks read {{NAME}} and process.env.NAME from variables, plain or secret (list_variables, \
+  set_variable, delete_variable), each name from the check's own values, then its environment (list_environments), its \
+  project and the organization. trigger_checks runs many checks at once and wait_for_batch returns when they settle. \
+  start_suite_run reruns a ferridriver suite `ferricheck run` or run_suite_files shipped (or just its failed \
+  tests) across a location's workers; wait_for_suite_run returns its verdict and list_failing_tests what failed. \
+  list_suites shows each suite's health on its default branch and list_suite_tests its flaky tests, which \
+  mute_test mutes with a reason. create_session opens a browser on a runner and answers with a CDP or MCP URL to \
+  drive it directly; end_session releases it. \
   list_visual_changes lists a suite run's or a check's screenshots that changed or are new; review_visual_changes \
   approves or rejects them, and merge_visual_baselines moves a merged branch's baselines onto the default branch, \
   both only after the user approves the plan they answer with first. Tools that \
@@ -3272,7 +3901,8 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   is not done twice. A deploy that would delete checks answers with a plan and a confirmation token instead of \
   deleting them: show the plan to the user and pass the token back only once they approve. Artifacts are links to \
   fetch with the same credentials. Authenticate with an organization API key as a bearer token, or sign in over \
-  OAuth and pick an organization and scopes; only the tools those scopes allow are listed.";
+  OAuth and pick an organization and scopes; only the tools those scopes allow are listed, and a tool refused for \
+  a scope names it.";
 
 /// Every tool as an agent lists it.
 #[must_use]
@@ -3345,6 +3975,35 @@ mod tests {
       assert_eq!(output["type"], "object", "{}", tool.name);
       assert!(tool.annotations.is_some(), "{} has no annotations", tool.name);
     }
+  }
+
+  /// An agent connected the usual way is offered every scope a tool needs,
+  /// so no tool is out of its reach for want of being asked for.
+  #[test]
+  fn every_tool_needs_only_a_scope_the_endpoint_offers() {
+    let offered = super::offered_scopes();
+    for tool in Mcp::tool_router().list_all() {
+      let (_, method, path) = super::TOOL_ROUTES
+        .iter()
+        .find(|(name, _, _)| *name == tool.name)
+        .unwrap_or_else(|| panic!("{} has no route", tool.name));
+      if let Some(super::Need::Scope(scope)) = crate::scopes::for_route(method, path) {
+        assert!(
+          offered.contains(&scope),
+          "{} needs {scope}, which is not offered",
+          tool.name
+        );
+      }
+    }
+    for scope in [
+      Scope::SuitesRun,
+      Scope::SessionsRun,
+      Scope::AlertingWrite,
+      Scope::SecretsWrite,
+    ] {
+      assert!(offered.contains(&scope), "{scope}");
+    }
+    assert!(!offered.contains(&Scope::Admin), "no tool needs admin");
   }
 
   /// A tool missing from the table would be hidden from every key.

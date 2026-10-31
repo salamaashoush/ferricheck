@@ -131,6 +131,7 @@ async fn error_at(setup: &Setup, location: Uuid, cause: ErrorCause, retry_of: Op
           ErrorCause::Platform => "The runner stopped responding while running this check".to_owned(),
           ErrorCause::Check => "the script defines no tests".to_owned(),
           ErrorCause::TunnelOffline => "the tunnel office had no agent connected".to_owned(),
+          ErrorCause::Configuration => "API_TOKEN is not defined for this check; add it under Variables".to_owned(),
         }),
         cause: Some(cause),
         detail: RunDetail::default(),
@@ -205,6 +206,32 @@ async fn a_platform_error_is_retried_elsewhere_and_never_judged(pool: PgPool) {
     "a second platform error in a row is not retried again"
   );
   assert_eq!(failing_streak(&setup, office).await, None);
+}
+
+/// A run never sent because a name it reads has no value says nothing
+/// about the target, and every location would read the same nothing.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_run_missing_a_value_is_never_judged_nor_retried_elsewhere(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  let [office, _] = setup.locations;
+  runners_online(&setup).await;
+  let unsent = error_at(&setup, office, ErrorCause::Configuration, None).await;
+  assert_eq!(unsent.opened_incident, None, "no incident against the site");
+  assert_eq!(failing_streak(&setup, office).await, None, "nor a streak");
+  assert_eq!(
+    count(&setup, "SELECT count(*) FROM check_stats_hourly WHERE check_id = $1").await,
+    0,
+    "nor uptime"
+  );
+  assert_eq!(
+    count(
+      &setup,
+      "SELECT count(*) FROM jobs WHERE check_id = $1 AND trigger = 'retry'"
+    )
+    .await,
+    0,
+    "nor retried elsewhere"
+  );
 }
 
 /// A tunnel with no agent says nothing about the target either, and every

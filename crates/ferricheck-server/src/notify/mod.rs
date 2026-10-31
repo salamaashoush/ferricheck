@@ -369,7 +369,11 @@ async fn deliver_row(state: &AppState, row: &Claimed, request: &mut Option<Value
       if !channel.enabled {
         return Ok(Receipt::skipped("the channel is off"));
       }
-      state.crypto.open_json(&channel.config).map_err(|e| failed(&e))?
+      state
+        .keys
+        .open_json(row.org_id, crate::crypto::Purpose::Channel, &channel.config)
+        .await
+        .map_err(|e| failed(&e))?
     },
     None => match row.user_id {
       Some(user) => {
@@ -396,7 +400,9 @@ async fn deliver_row(state: &AppState, row: &Claimed, request: &mut Option<Value
       | platform::TUNNEL_OFFLINE
       | platform::TUNNEL_RECOVERED
       | platform::CHANNEL_FAILING
-      | platform::SCHEDULE_LEFT,
+      | platform::SCHEDULE_LEFT
+      | crate::engine::suites::FAILED
+      | crate::engine::suites::RECOVERED,
     ) => Payload::Incident(Box::new(
       platform::message(state, row.org_id, &row.event, row.created_at, row.payload.clone())
         .await
@@ -531,7 +537,11 @@ async fn export(state: &AppState, org: Uuid, body: &Value) -> Result<Receipt, Fa
     return Ok(Receipt::skipped("no collector is configured"));
   };
   let headers: std::collections::BTreeMap<String, String> = match row.and_then(|row| row.otlp_headers) {
-    Some(sealed) => state.crypto.open_json(&sealed).map_err(|e| failed(&e))?,
+    Some(sealed) => state
+      .keys
+      .open_json(org, crate::crypto::Purpose::OtlpHeaders, &sealed)
+      .await
+      .map_err(|e| failed(&e))?,
     None => std::collections::BTreeMap::new(),
   };
   let url = otlp::traces_url(&endpoint);
@@ -598,6 +608,7 @@ pub async fn build_message(state: &AppState, incident_id: Uuid, event: &str) -> 
       .link(&format!("/{}/{}/incidents/{}", row.slug, row.project_slug, row.id)),
     location: None,
     tunnel: None,
+    suite: None,
     dedup_key: None,
     respond_url: None,
   })
@@ -627,14 +638,17 @@ async fn push_person(state: &AppState, user: Uuid, message: &Message) -> Result<
   }))
   .map_err(|e| failed(&e))?;
   let contact = state.config.public_url.to_string();
+  let signer = state.push.key(state).await.map_err(|e| failed(&e))?;
   let mut last = Err(failed(&"no push was sent"));
   for subscription in subscriptions {
     let attempt = async {
       crate::egress::check_url(&subscription.endpoint, state.config.allow_private_egress).map_err(|m| failed(&m))?;
-      let keys: push::Keys = state.crypto.open_json(&subscription.keys).map_err(|e| failed(&e))?;
+      let keys: push::Keys = state
+        .crypto
+        .open_json(crate::crypto::Purpose::PushSubscription, &subscription.keys)
+        .map_err(|e| failed(&e))?;
       let encrypted = push::encrypt(&keys, &body).map_err(|e| failed(&e))?;
-      let authorization =
-        push::authorization(&state.crypto, &subscription.endpoint, &contact).map_err(|e| failed(&e))?;
+      let authorization = push::authorization(signer, &subscription.endpoint, &contact).map_err(|e| failed(&e))?;
       deliver::send(
         state
           .egress

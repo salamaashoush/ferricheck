@@ -6,7 +6,7 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
-use common::TestApp;
+use common::{Started, TestApp};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -36,19 +36,11 @@ async fn created(app: &TestApp, path: &str, cookie: &str, body: Value) -> String
 
 /// The values each claimed job carries, by check id: name to (value, secret).
 async fn claim(app: &TestApp, runner: &str) -> Vec<(Value, Vec<(String, String, bool)>)> {
-  let claimed = app
-    .post(
-      "/runner/v1/claim",
-      runner,
-      json!({ "capacity": 20, "waitMs": 0, "version": "test" }),
-    )
-    .await;
-  assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
-  claimed.body["jobs"]
-    .as_array()
-    .unwrap()
-    .iter()
-    .map(|job| {
+  app
+    .start_jobs(runner, 20)
+    .await
+    .into_iter()
+    .map(|Started { job, .. }| {
       let mut env: Vec<(String, String, bool)> = job["env"]
         .as_array()
         .unwrap()
@@ -95,27 +87,33 @@ async fn checks_read_each_name_from_the_most_specific_scope(pool: PgPool) {
   assert_eq!(environments.body[0]["name"], "staging", "names are lowercase");
 
   for (at, body) in [
-    (&base, json!({ "name": "BASE_URL", "value": "https://org.example.com" })),
-    (&base, json!({ "name": "TEAM", "value": "web" })),
+    (
+      &base,
+      json!({ "kind": "plain", "name": "BASE_URL", "value": "https://org.example.com" }),
+    ),
+    (&base, json!({ "kind": "plain", "name": "TEAM", "value": "web" })),
     (
       &here,
-      json!({ "name": "BASE_URL", "value": "https://project.example.com" }),
+      json!({ "kind": "plain", "name": "BASE_URL", "value": "https://project.example.com" }),
     ),
     (
       &here,
-      json!({ "name": "BASE_URL", "value": "https://staging.example.com", "environmentId": staging }),
+      json!({ "kind": "plain", "name": "BASE_URL", "value": "https://staging.example.com", "environmentId": staging }),
     ),
   ] {
     created(&app, &format!("{at}/variables"), &cookie, body).await;
   }
   for (at, body) in [
-    (&base, json!({ "name": "API_TOKEN", "value": "org-token-value" })),
+    (
+      &base,
+      json!({ "kind": "secret", "name": "API_TOKEN", "value": "org-token-value" }),
+    ),
     (
       &here,
-      json!({ "name": "API_TOKEN", "value": "staging-token-value", "environmentId": staging }),
+      json!({ "kind": "secret", "name": "API_TOKEN", "value": "staging-token-value", "environmentId": staging }),
     ),
   ] {
-    created(&app, &format!("{at}/secrets"), &cookie, body).await;
+    created(&app, &format!("{at}/variables"), &cookie, body).await;
   }
 
   let check = |name: &str, environment: Option<&str>, variables: Value| {
@@ -227,16 +225,16 @@ async fn a_name_is_a_secret_or_a_variable_at_each_scope(pool: PgPool) {
   let here = format!("{base}/projects/{project}");
   created(
     &app,
-    &format!("{base}/secrets"),
+    &format!("{base}/variables"),
     &cookie,
-    json!({ "name": "TOKEN", "value": "s3cr3t-value" }),
+    json!({ "kind": "secret", "name": "TOKEN", "value": "s3cr3t-value" }),
   )
   .await;
   let clash = app
     .post(
       &format!("{base}/variables"),
       &cookie,
-      json!({ "name": "TOKEN", "value": "plain" }),
+      json!({ "kind": "plain", "name": "TOKEN", "value": "plain" }),
     )
     .await;
   assert_eq!(clash.status, StatusCode::CONFLICT, "{}", clash.body);
@@ -244,7 +242,7 @@ async fn a_name_is_a_secret_or_a_variable_at_each_scope(pool: PgPool) {
     clash.body["error"]["message"]
       .as_str()
       .unwrap()
-      .contains("already a secret")
+      .contains("already has a variable named that")
   );
 
   // At another scope the same name may be either.
@@ -252,14 +250,14 @@ async fn a_name_is_a_secret_or_a_variable_at_each_scope(pool: PgPool) {
     &app,
     &format!("{here}/variables"),
     &cookie,
-    json!({ "name": "TOKEN", "value": "plain" }),
+    json!({ "kind": "plain", "name": "TOKEN", "value": "plain" }),
   )
   .await;
   let clash = app
     .post(
-      &format!("{here}/secrets"),
+      &format!("{here}/variables"),
       &cookie,
-      json!({ "name": "TOKEN", "value": "x" }),
+      json!({ "kind": "secret", "name": "TOKEN", "value": "x" }),
     )
     .await;
   assert_eq!(clash.status, StatusCode::CONFLICT, "{}", clash.body);
@@ -267,7 +265,7 @@ async fn a_name_is_a_secret_or_a_variable_at_each_scope(pool: PgPool) {
     .post(
       &format!("{here}/variables"),
       &cookie,
-      json!({ "name": "TOKEN", "value": "again" }),
+      json!({ "kind": "plain", "name": "TOKEN", "value": "again" }),
     )
     .await;
   assert_eq!(twice.status, StatusCode::CONFLICT, "{}", twice.body);
@@ -276,7 +274,7 @@ async fn a_name_is_a_secret_or_a_variable_at_each_scope(pool: PgPool) {
     .post(
       &format!("{base}/variables"),
       &cookie,
-      json!({ "name": "base_url", "value": "x" }),
+      json!({ "kind": "plain", "name": "base_url", "value": "x" }),
     )
     .await;
   assert_eq!(lowercase.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -285,30 +283,30 @@ async fn a_name_is_a_secret_or_a_variable_at_each_scope(pool: PgPool) {
   // Variables read back in clear; secrets never do.
   let listed = app.get(&format!("{here}/variables"), &cookie).await;
   assert_eq!(listed.body[0]["value"], "plain");
-  let secrets = app.get(&format!("{base}/secrets"), &cookie).await;
-  assert!(secrets.body[0].get("value").is_none());
+  let secrets = app.get(&format!("{base}/variables?kind=secret"), &cookie).await;
+  assert_eq!(secrets.body["items"][0]["kind"], "secret");
+  assert!(secrets.body["items"][0]["value"].is_null());
   assert!(!secrets.body.to_string().contains("s3cr3t-value"));
 
   let path = format!("{here}/variables/{variable}");
   let changed = app
-    .request(Method::PUT, &path, Some(&cookie), Some(json!({ "value": "changed" })))
+    .request(Method::PATCH, &path, Some(&cookie), Some(json!({ "value": "changed" })))
     .await;
   assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
   assert_eq!(changed.body["value"], "changed");
   let removed = app.request(Method::DELETE, &path, Some(&cookie), None).await;
   assert_eq!(removed.status, StatusCode::NO_CONTENT);
 
-  let audit: Vec<(String, Value)> = sqlx::query_as(
-    "SELECT action, data FROM audit_log WHERE action LIKE 'variable.%' OR action LIKE 'secret.%' ORDER BY id",
-  )
-  .fetch_all(&app.state.db)
-  .await
-  .unwrap();
+  let audit: Vec<(String, Value)> =
+    sqlx::query_as("SELECT action, data FROM audit_log WHERE action LIKE 'variable.%' ORDER BY id")
+      .fetch_all(&app.state.db)
+      .await
+      .unwrap();
   let actions: Vec<&str> = audit.iter().map(|(action, _)| action.as_str()).collect();
   assert_eq!(
     actions,
     [
-      "secret.created",
+      "variable.created",
       "variable.created",
       "variable.updated",
       "variable.deleted"
@@ -342,14 +340,14 @@ async fn unknown_names_and_secret_pages_are_field_errors(pool: PgPool) {
     &app,
     &format!("{here}/variables"),
     &cookie,
-    json!({ "name": "BASE_URL", "value": "https://staging.example.com", "environmentId": staging }),
+    json!({ "kind": "plain", "name": "BASE_URL", "value": "https://staging.example.com", "environmentId": staging }),
   )
   .await;
   created(
     &app,
-    &format!("{base}/secrets"),
+    &format!("{base}/variables"),
     &cookie,
-    json!({ "name": "API_TOKEN", "value": "s3cr3t-value" }),
+    json!({ "kind": "secret", "name": "API_TOKEN", "value": "s3cr3t-value" }),
   )
   .await;
   let post = |body: Value| app.post(&checks, &cookie, body);
@@ -474,7 +472,7 @@ async fn environments_in_use_are_kept_and_other_projects_do_not_see_them(pool: P
     &app,
     &format!("{here}/variables"),
     &cookie,
-    json!({ "name": "BASE_URL", "value": "https://staging.example.com", "environmentId": staging }),
+    json!({ "kind": "plain", "name": "BASE_URL", "value": "https://staging.example.com", "environmentId": staging }),
   )
   .await;
   let check = created(
@@ -567,7 +565,7 @@ async fn guests_reach_only_their_projects_values(pool: PgPool) {
       &app,
       &format!("{at}/variables"),
       &owner,
-      json!({ "name": "BASE_URL", "value": format!("https://{project}.example.com"), "environmentId": environment }),
+      json!({ "kind": "plain", "name": "BASE_URL", "value": format!("https://{project}.example.com"), "environmentId": environment }),
     )
     .await;
     environments.push(environment);
@@ -576,7 +574,7 @@ async fn guests_reach_only_their_projects_values(pool: PgPool) {
     &app,
     &format!("{base}/variables"),
     &owner,
-    json!({ "name": "SHARED", "value": "everyone" }),
+    json!({ "kind": "plain", "name": "SHARED", "value": "everyone" }),
   )
   .await;
 
@@ -592,18 +590,39 @@ async fn guests_reach_only_their_projects_values(pool: PgPool) {
   };
   assert_eq!(restrict("member").await.status, StatusCode::NO_CONTENT);
 
-  let projects_of = |body: &Value| -> Vec<Value> {
+  let projects_of = |body: &Value| -> std::collections::BTreeSet<String> {
     body
       .as_array()
       .unwrap()
       .iter()
-      .map(|v| v["projectId"].clone())
+      .map(|v| v["projectId"].as_str().unwrap_or("organization").to_owned())
       .collect()
   };
+  let expected = std::collections::BTreeSet::from([alpha.clone(), "organization".to_owned()]);
+  // Inside its project, what the project's checks read: its own values
+  // and the organization's. Across the organization, only its projects':
+  // the organization's own belong to no project, which a guest does not
+  // reach, so they are read only as what its checks read.
   let variables = app.get(&format!("{alpha_at}/variables"), &pat).await;
-  assert_eq!(projects_of(&variables.body), [json!(alpha)], "{}", variables.body);
-  let shared = app.get(&format!("{base}/variables"), &pat).await;
-  assert_eq!(projects_of(&shared.body), [Value::Null], "{}", shared.body);
+  assert_eq!(projects_of(&variables.body), expected, "{}", variables.body);
+  let across = app.get(&format!("{base}/variables"), &pat).await;
+  assert_eq!(
+    projects_of(&across.body["items"]),
+    std::collections::BTreeSet::from([alpha.clone()]),
+    "{}",
+    across.body
+  );
+  let shared = variables
+    .body
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|v| v["name"] == "SHARED")
+    .unwrap();
+  let one = app
+    .get(&format!("{base}/variables/{}", shared["id"].as_str().unwrap()), &pat)
+    .await;
+  assert_eq!(one.status, StatusCode::NOT_FOUND, "{}", one.body);
   let listed = app.get(&format!("{alpha_at}/environments"), &pat).await;
   assert_eq!(listed.body.as_array().unwrap().len(), 1);
   assert_eq!(listed.body[0]["projectId"], json!(alpha));
@@ -617,20 +636,20 @@ async fn guests_reach_only_their_projects_values(pool: PgPool) {
     let (app, pat, path) = (&app, &pat, format!("{at}/variables"));
     async move { app.post(&path, pat, body).await }
   };
-  let refused = write(&alpha_at, json!({ "name": "X", "value": "1" })).await;
+  let refused = write(&alpha_at, json!({ "kind": "plain", "name": "X", "value": "1" })).await;
   assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
   assert_eq!(restrict("admin").await.status, StatusCode::NO_CONTENT);
-  let mine = write(&alpha_at, json!({ "name": "X", "value": "1" })).await;
+  let mine = write(&alpha_at, json!({ "kind": "plain", "name": "X", "value": "1" })).await;
   assert_eq!(mine.status, StatusCode::CREATED, "{}", mine.body);
-  let theirs = write(&beta_at, json!({ "name": "X", "value": "1" })).await;
+  let theirs = write(&beta_at, json!({ "kind": "plain", "name": "X", "value": "1" })).await;
   assert_eq!(theirs.status, StatusCode::NOT_FOUND, "{}", theirs.body);
   let their_environment = write(
     &alpha_at,
-    json!({ "name": "X", "value": "1", "environmentId": environments[1] }),
+    json!({ "kind": "plain", "name": "X", "value": "1", "environmentId": environments[1] }),
   )
   .await;
   assert_eq!(their_environment.status, StatusCode::UNPROCESSABLE_ENTITY);
-  let shared = write(&base, json!({ "name": "X", "value": "1" })).await;
+  let shared = write(&base, json!({ "kind": "plain", "name": "X", "value": "1" })).await;
   assert_eq!(shared.status, StatusCode::FORBIDDEN, "{}", shared.body);
   let gone = app
     .request(
@@ -767,9 +786,9 @@ async fn one_declaration_deploys_to_each_environment_and_exports_back(pool: PgPo
 
   created(
     &app,
-    &format!("{here}/secrets"),
+    &format!("{here}/variables"),
     &cookie,
-    json!({ "name": "HEALTH_TOKEN", "value": "s3cr3t-value" }),
+    json!({ "kind": "secret", "name": "HEALTH_TOKEN", "value": "s3cr3t-value" }),
   )
   .await;
   let mut clash = declaration("staging");
@@ -815,22 +834,18 @@ async fn names_the_runner_reads_are_refused(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let base = format!("/api/v1/orgs/{org}");
-  for (path, name) in [
-    ("secrets", "LD_PRELOAD"),
-    ("variables", "PATH"),
-    ("variables", "NODE_OPTIONS"),
-  ] {
+  for (kind, name) in [("secret", "LD_PRELOAD"), ("plain", "PATH"), ("plain", "NODE_OPTIONS")] {
     let refused = app
       .post(
-        &format!("{base}/{path}"),
+        &format!("{base}/variables"),
         &cookie,
-        json!({ "name": name, "value": "/tmp/x" }),
+        json!({ "kind": kind, "name": name, "value": "/tmp/x" }),
       )
       .await;
     assert_eq!(
       refused.status,
       StatusCode::UNPROCESSABLE_ENTITY,
-      "{path} {name}: {}",
+      "{kind} {name}: {}",
       refused.body
     );
     assert!(

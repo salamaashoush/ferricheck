@@ -826,24 +826,6 @@ export const observabilityQuery = (org: string) =>
       ),
   });
 
-/** The organization's shared secrets, or with `project` that project's own and its environments'. */
-export const secretsQuery = (org: string, project: string | null) =>
-  queryOptions({
-    queryKey: [...keys.org(org), "secrets", project ?? "org"],
-    queryFn: () =>
-      project
-        ? load(
-            api.GET("/api/v1/orgs/{org}/projects/{project}/secrets", {
-              params: { path: { org, project } },
-            }),
-          )
-        : load(
-            api.GET("/api/v1/orgs/{org}/secrets", {
-              params: { path: { org } },
-            }),
-          ),
-  });
-
 /** A project's storage states and HAR archives. */
 export const browserFilesQuery = (org: string, project: string) =>
   queryOptions({
@@ -856,22 +838,75 @@ export const browserFilesQuery = (org: string, project: string) =>
       ),
   });
 
-/** The organization's shared variables, or with `project` that project's own and its environments'. */
-export const variablesQuery = (org: string, project: string | null) =>
+/**
+ * What a project's checks read: its own variables, its environments' and the
+ * organization's, each with what hides it. With `environment` (a name), only
+ * what that environment's checks read.
+ */
+export const projectVariablesQuery = (org: string, project: string, environment?: string) =>
   queryOptions({
-    queryKey: [...keys.org(org), "variables", project ?? "org"],
+    queryKey: [...keys.org(org), "variables", project, environment ?? ""],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/variables", {
+          params: { path: { org, project }, query: { environment } },
+        }),
+      ),
+  });
+
+export type VariableFilter = { kind?: Schemas["VariableKind"]; q?: string; level?: Schemas["Level"] };
+
+/** The organization's own variables and every reached project's, or of `projects`, newest first. */
+export const orgVariablesQuery = (org: string, projects: readonly string[] = [], filter: VariableFilter = {}) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.org(org), "variables", "all", projects, filter],
+    queryFn: ({ pageParam }) =>
+      load(
+        api.GET("/api/v1/orgs/{org}/variables", {
+          params: {
+            path: { org },
+            query: {
+              before: pageParam,
+              limit: 50,
+              project: [...projects],
+              kind: filter.kind,
+              q: filter.q || undefined,
+              level: filter.level,
+            },
+          },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+
+/** One variable with what reads it and its versions: the organization's (`project` null) or a project's. */
+export const variableQuery = (org: string, project: string | null, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "variables", "one", id],
     queryFn: () =>
       project
         ? load(
-            api.GET("/api/v1/orgs/{org}/projects/{project}/variables", {
-              params: { path: { org, project } },
+            api.GET("/api/v1/orgs/{org}/projects/{project}/variables/{id}", {
+              params: { path: { org, project, id } },
             }),
           )
-        : load(
-            api.GET("/api/v1/orgs/{org}/variables", {
-              params: { path: { org } },
+        : load(api.GET("/api/v1/orgs/{org}/variables/{id}", { params: { path: { org, id } } })),
+  });
+
+/** What deleting a variable would change. */
+export const variableImpactQuery = (org: string, project: string | null, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "variables", "impact", id],
+    queryFn: () =>
+      project
+        ? load(
+            api.GET("/api/v1/orgs/{org}/projects/{project}/variables/{id}/impact", {
+              params: { path: { org, project, id } },
             }),
-          ),
+          )
+        : load(api.GET("/api/v1/orgs/{org}/variables/{id}/impact", { params: { path: { org, id } } })),
+    staleTime: 0,
   });
 
 /** The environments of every project the caller reaches, or of `projects`, newest first. */
@@ -923,6 +958,18 @@ export const agentsQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "agents"],
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/agents", { params: { path: { org } } })),
+  });
+
+/** The agents the person connected, in every organization. */
+export const myAgentsQuery = queryOptions({
+  queryKey: ["me", "agents"],
+  queryFn: () => load(api.GET("/api/v1/me/agents")),
+});
+
+export const agentPolicyQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "agents", "policy"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/agent-policy", { params: { path: { org } } })),
   });
 
 export const authorizationRequestQuery = (id: string) =>
@@ -1218,7 +1265,63 @@ export const sessionTimelineQuery = (org: string, project: string, id: string) =
       ),
   });
 
-export type SuiteRunFilter = { branch?: string; status?: string };
+export type SuiteFilter = { q?: string; status?: string };
+
+/** Suites: a project's, or with `project` null every reached project's, failing first. */
+export const suitesQuery = (
+  org: string,
+  project: string | null,
+  filter: SuiteFilter,
+  projects: readonly string[] = [],
+) =>
+  queryOptions({
+    queryKey: [...keys.suites(org), "suites", project ?? "all", filter, projects],
+    queryFn: () =>
+      project
+        ? load(
+            api.GET("/api/v1/orgs/{org}/projects/{project}/suites", {
+              params: { path: { org, project }, query: filter },
+            }),
+          )
+        : load(
+            api.GET("/api/v1/orgs/{org}/suites", {
+              params: { path: { org }, query: { ...filter, project: [...projects] } },
+            }),
+          ),
+  });
+
+export const suiteQuery = (org: string, project: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.suites(org), "suite", id],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/suites/{id}", {
+          params: { path: { org, project, id } },
+        }),
+      ),
+  });
+
+export type SuiteTestsView = "flaky" | "failing" | "slowest" | "all";
+
+/** A suite's tests over its recent runs on a branch. */
+export const suiteTestStatsQuery = (
+  org: string,
+  project: string,
+  id: string,
+  view: SuiteTestsView,
+  branch: string | undefined,
+) =>
+  queryOptions({
+    queryKey: [...keys.suites(org), "suite", id, "tests", view, branch ?? null],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/suites/{id}/tests", {
+          params: { path: { org, project, id }, query: { view, branch } },
+        }),
+      ),
+  });
+
+export type SuiteRunFilter = { suite?: string; branch?: string; status?: string };
 
 export const suiteRunsQuery = (
   org: string,
@@ -1227,7 +1330,7 @@ export const suiteRunsQuery = (
   projects: readonly string[] = [],
 ) =>
   infiniteQueryOptions({
-    queryKey: [...keys.suites(org), "list", project ?? "all", filter, projects],
+    queryKey: [...keys.suites(org), "runs", project ?? "all", filter, projects],
     queryFn: ({ pageParam }) => {
       const query = { before: pageParam, limit: 50, ...filter };
       return project
@@ -1248,7 +1351,7 @@ export const suiteRunsQuery = (
 
 export const suiteRunQuery = (org: string, project: string, id: string) =>
   queryOptions({
-    queryKey: [...keys.suites(org), "detail", id],
+    queryKey: [...keys.suites(org), "run", id],
     queryFn: () =>
       load(
         api.GET("/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}", {
@@ -1259,7 +1362,7 @@ export const suiteRunQuery = (org: string, project: string, id: string) =>
 
 export const suiteTestsQuery = (org: string, project: string, id: string) =>
   queryOptions({
-    queryKey: [...keys.suites(org), "detail", id, "tests"],
+    queryKey: [...keys.suites(org), "run", id, "tests"],
     queryFn: () =>
       load(
         api.GET("/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests", {
@@ -1280,13 +1383,13 @@ export const checkTestsQuery = (org: string, project: string, id: string) =>
       ),
   });
 
-export const testQuery = (org: string, project: string, id: string) =>
+export const testQuery = (org: string, project: string, id: string, branch?: string) =>
   queryOptions({
-    queryKey: [...keys.suites(org), "tests", id],
+    queryKey: [...keys.suites(org), "test", id, branch ?? null],
     queryFn: () =>
       load(
         api.GET("/api/v1/orgs/{org}/projects/{project}/tests/{id}", {
-          params: { path: { org, project, id } },
+          params: { path: { org, project, id }, query: { branch } },
         }),
       ),
   });
@@ -1404,4 +1507,27 @@ export type SuiteRun = Schemas["SuiteRun"];
 export type SuiteTest = Schemas["SuiteTest"];
 export type SuiteAttempt = Schemas["SuiteAttempt"];
 export type TestDetail = Schemas["TestDetail"];
+export type Suite = Schemas["Suite"];
+export type SuiteTestStat = Schemas["SuiteTestStat"];
 export type CheckTest = Schemas["CheckTest"];
+
+/** What a check's next run would read for each name, and which differ from its last run. */
+export const checkValuesQuery = (org: string, project: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "variables", "check", id],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/checks/{id}/values", {
+          params: { path: { org, project, id } },
+        }),
+      ),
+  });
+
+/** The organization's data key, and a rotation still moving values. */
+export const encryptionQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "encryption"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/encryption", { params: { path: { org } } })),
+    // A rotation in progress is followed until it finishes.
+    refetchInterval: (query) => (query.state.data?.rotation ? 5000 : false),
+  });

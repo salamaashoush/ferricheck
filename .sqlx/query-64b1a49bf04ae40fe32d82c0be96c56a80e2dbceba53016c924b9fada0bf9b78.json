@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET progress = $3 WHERE id = $1 AND status = 'leased' AND kind = 'trial' AND token_hash = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "64b1a49bf04ae40fe32d82c0be96c56a80e2dbceba53016c924b9fada0bf9b78"
+}

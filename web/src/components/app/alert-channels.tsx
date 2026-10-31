@@ -745,6 +745,7 @@ export function usedByText(used: Channel["usedBy"]): string {
   const parts = [
     used.routes && `${used.routes} ${used.routes === 1 ? "route" : "routes"}`,
     used.policies && `${used.policies} ${used.policies === 1 ? "policy" : "policies"}`,
+    used.suites && `${used.suites} ${used.suites === 1 ? "suite" : "suites"}`,
   ].filter(Boolean);
   return parts.join(", ");
 }
@@ -808,7 +809,7 @@ export function useChannelActions(org: string) {
 
 /** Deleting: what is kept, and what stops the delete. */
 export const DELETE_CHANNEL =
-  "It stops sending at once. Its deliveries are kept and it can be restored for 30 days. A channel a route, an escalation policy or an open incident uses cannot be deleted.";
+  "It stops sending at once. Its deliveries are kept and it can be restored for 30 days. A channel a route, an escalation policy, a suite or an open incident uses cannot be deleted.";
 
 function ChannelMenu({ org, channel, onEdit }: { org: string; channel: Channel; onEdit: (channel: Channel) => void }) {
   const { test, toggle, remove } = useChannelActions(org);

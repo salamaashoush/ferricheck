@@ -38,7 +38,7 @@ async fn advertise(app: &TestApp, runner: &str, free: u32) {
     .post(
       "/runner/v1/heartbeat",
       runner,
-      json!({ "running": [], "waitMs": 0, "version": "test", "capabilities": {
+      json!({ "protocol": 5, "running": [], "waitMs": 0, "version": "test", "capabilities": {
         "kinds": ["session"], "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
         "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process",
         "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": free.max(1), "free": free } } } }),
@@ -428,16 +428,16 @@ fn may(session: &Value, action: &str) -> bool {
   session["can"].as_array().unwrap().iter().any(|can| can == action)
 }
 
-/// A runner of `protocol` that runs sessions claims the location's next
-/// job and acknowledges it; returns the job, its token and the task.
-async fn host(app: &TestApp, runner: &str, protocol: u32) -> (String, String, Value) {
+/// A runner that runs sessions claims the location's next job and
+/// acknowledges it; returns the job, its token and the task.
+async fn host(app: &TestApp, runner: &str) -> (String, String, Value) {
   let claimed = app
     .post(
       "/runner/v1/claim",
       runner,
-      json!({ "capacity": 1, "waitMs": 0, "version": "test", "protocol": protocol, "capabilities": {
+      json!({ "capacity": 1, "waitMs": 0, "version": "test", "protocol": 5, "capabilities": {
         "kinds": ["session"], "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
-        "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process", "plainScripts": true,
+        "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process",
         "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 4, "free": 4 } } } }),
     )
     .await;
@@ -538,7 +538,7 @@ async fn one_person_drives_at_a_time(pool: PgPool) {
 
   // A runner holds it.
   let address = serve(&app).await;
-  let (job, token, _) = host(&app, &acme.runner, 5).await;
+  let (job, token, _) = host(&app, &acme.runner).await;
   let mut runner = socket(format!("http://{address}/runner/v1/sessions/{job}/socket"), |request| {
     request.bearer_auth(&token)
   })
@@ -914,7 +914,7 @@ async fn recordings_are_sessions(pool: PgPool) {
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
   assert_eq!(created.body["recording"]["style"], "script", "{}", created.body);
   let id = created.body["id"].as_str().unwrap().to_owned();
-  let (_, _, task) = host(&app, &acme.runner, 5).await;
+  let (_, _, task) = host(&app, &acme.runner).await;
   assert_eq!(task["type"], "session");
   assert_eq!(task["recorder"], true);
   assert_eq!(task["style"], "script");
@@ -929,48 +929,6 @@ async fn recordings_are_sessions(pool: PgPool) {
     discarded.body["recording"]["spec"].is_null(),
     "a discarded recording keeps nothing"
   );
-}
-
-#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn an_older_runner_is_refused_a_session(pool: PgPool) {
-  let app = TestApp::new(pool.clone());
-  let acme = org(&app, "salama@example.com", "Acme").await;
-  advertise(&app, &acme.runner, 4).await;
-  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
-  let created = app.post(&base, &acme.cookie, input(&acme, "cdp")).await;
-  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
-  let id = created.body["id"].as_str().unwrap();
-  let claimed = app
-    .post(
-      "/runner/v1/claim",
-      &acme.runner,
-      json!({ "capacity": 1, "waitMs": 0, "version": "test", "protocol": 4, "capabilities": {
-        "kinds": ["run", "trial", "explore", "suite", "session"],
-        "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
-        "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process", "plainScripts": true,
-        "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 4, "free": 4 } } } }),
-    )
-    .await;
-  assert_eq!(
-    claimed.status,
-    StatusCode::OK,
-    "an older runner's kinds still read: {}",
-    claimed.body
-  );
-  let offer = &claimed.body["offers"][0];
-  let started = app
-    .post(
-      &format!("/runner/v1/jobs/{}/ack", offer["id"].as_str().unwrap()),
-      offer["token"].as_str().unwrap(),
-      json!({}),
-    )
-    .await;
-  assert_ne!(started.status, StatusCode::OK, "it is not handed the session");
-  let ended = app.get(&format!("{base}/{id}"), &acme.cookie).await;
-  assert_eq!(ended.body["status"], "failed", "{}", ended.body);
-  let error = ended.body["error"].as_str().unwrap();
-  assert!(error.contains("runner protocol 4"), "{error}");
-  assert!(error.contains("Upgrade it"), "{error}");
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -1075,7 +1033,7 @@ async fn webhooks_hear_a_session_end_and_nothing_is_kept_unasked(pool: PgPool) {
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
   assert_eq!(created.body["record"], false);
   let id = created.body["id"].as_str().unwrap();
-  let (_, _, task) = host(&app, &acme.runner, 5).await;
+  let (_, _, task) = host(&app, &acme.runner).await;
   assert!(task.get("replay").is_none(), "nothing is kept: {task}");
   app.post(&format!("{base}/{id}/end"), &acme.cookie, json!({})).await;
   sqlx::query("UPDATE browser_sessions SET status = 'finished' WHERE id = $1::uuid")

@@ -37,7 +37,7 @@ pub struct Delivery {
   pub channel_id: Option<Uuid>,
   /// The channel's name, or "Owners and admins".
   pub destination: String,
-  /// `incident`, `infrastructure`, `test` or `event`.
+  /// `incident`, `infrastructure`, `suite`, `test` or `event`.
   pub kind: String,
   /// An incident event (`opened`, `escalated`, ...), `test`, an
   /// infrastructure alert (`location.offline`, ...) or a webhook event type.
@@ -68,7 +68,7 @@ pub struct DeliveryFilter {
   /// Any of `queued`, `retrying`, `delivered`, `failed`, `not_sent`.
   #[serde(default)]
   pub status: Vec<String>,
-  /// Any of `incident`, `infrastructure`, `test`, `event`.
+  /// Any of `incident`, `infrastructure`, `suite`, `test`, `event`.
   #[serde(default)]
   pub kind: Vec<String>,
   /// Only this channel's.
@@ -83,7 +83,7 @@ pub struct DeliveryFilter {
 }
 
 const STATUSES: &[&str] = &["queued", "retrying", "delivered", "failed", "not_sent"];
-const KINDS: &[&str] = &["incident", "infrastructure", "test", "event"];
+const KINDS: &[&str] = &["incident", "infrastructure", "suite", "test", "event"];
 
 fn check(filter: &DeliveryFilter) -> ApiResult<()> {
   if let Some(bad) = filter.status.iter().find(|s| !STATUSES.contains(&s.as_str())) {
@@ -138,7 +138,7 @@ pub(crate) async fn page(
            LEFT JOIN incidents i ON i.id = n.incident_id
            LEFT JOIN projects p ON p.id = coalesce(i.project_id,
              (SELECT pr.id FROM projects pr WHERE pr.org_id = n.org_id
-                AND pr.slug = n.payload->'subject'->>'project' AND n.payload->'subject'->>'kind' = 'tunnel'))
+                AND pr.slug = n.payload->'subject'->>'project' AND n.payload->'subject'->>'kind' IN ('tunnel', 'suite')))
            WHERE n.org_id = $1 AND n.kind <> 'span' AND n.id < $2 AND ($11::uuid IS NULL OR n.id = $11)
          ) d
          WHERE ($4::text[] IS NULL OR d.status = ANY($4))

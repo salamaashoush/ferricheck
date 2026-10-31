@@ -1,0 +1,233 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.id AS \"id!\", d.channel_id AS \"channel_id?\", d.destination AS \"destination!\", d.kind AS \"kind!\",\n                d.event AS \"event!\", d.status AS \"status!\", d.attempts AS \"attempts!\", d.last_error AS \"last_error?\",\n                d.response_status AS \"response_status?\", d.latency_ms AS \"latency_ms?\",\n                d.response_excerpt AS \"response_excerpt?\", d.attempted_at AS \"attempted_at?\",\n                d.incident_id AS \"incident_id?\", d.incident_title AS \"incident_title?\",\n                d.project_slug AS \"project_slug?\", d.replay_of AS \"replay_of?\", d.created_at AS \"created_at!\",\n                d.sent_at AS \"sent_at?\"\n         FROM (\n           SELECT n.id, n.channel_id,\n                  coalesce(c.name, u.name || ' by ' || n.method, 'Owners and admins') AS destination, n.kind, n.event,\n                  CASE WHEN n.status = 'pending' AND n.attempts = 0 THEN 'queued'\n                       WHEN n.status = 'pending' THEN 'retrying'\n                       WHEN n.status = 'sent' THEN 'delivered' ELSE n.status END AS status,\n                  n.attempts, n.last_error, n.response_status, n.latency_ms, n.response_excerpt, n.attempted_at,\n                  n.incident_id, i.title AS incident_title, p.slug AS project_slug, n.replay_of, n.created_at,\n                  n.sent_at, p.id AS project_id\n           FROM notifications n\n           LEFT JOIN alert_channels c ON c.id = n.channel_id\n           LEFT JOIN users u ON u.id = n.user_id\n           LEFT JOIN incidents i ON i.id = n.incident_id\n           LEFT JOIN projects p ON p.id = coalesce(i.project_id,\n             (SELECT pr.id FROM projects pr WHERE pr.org_id = n.org_id\n                AND pr.slug = n.payload->'subject'->>'project' AND n.payload->'subject'->>'kind' IN ('tunnel', 'suite')))\n           WHERE n.org_id = $1 AND n.kind <> 'span' AND n.id < $2 AND ($11::uuid IS NULL OR n.id = $11)\n         ) d\n         WHERE ($4::text[] IS NULL OR d.status = ANY($4))\n           AND ($5::text[] IS NULL OR d.kind = ANY($5))\n           AND ($6::uuid IS NULL OR d.channel_id = $6)\n           AND ($7::uuid IS NULL OR d.incident_id = $7)\n           AND ($8::uuid[] IS NULL OR d.project_id = ANY($8) OR (d.project_id IS NULL AND $9))\n           AND ($10::timestamptz IS NULL OR d.created_at >= $10)\n           AND ($12::timestamptz IS NULL OR d.created_at < $12)\n         ORDER BY d.id DESC LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "channel_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "destination!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "kind!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "event!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "event"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "status!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "attempts!",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "last_error?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "last_error"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "response_status?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "response_status"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "latency_ms?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "latency_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "response_excerpt?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "response_excerpt"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "attempted_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "attempted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "incident_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "incident_id"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "incident_title?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "project_slug?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "replay_of?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "replay_of"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "created_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "sent_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "sent_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "TextArray",
+        "TextArray",
+        "Uuid",
+        "Uuid",
+        "UuidArray",
+        "Bool",
+        "Timestamptz",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      null,
+      true,
+      false,
+      null,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "f3390184760fac80e3b4c61158de0aa0158a06ef9bd890d84964f1cb9099b6cf"
+}

@@ -115,9 +115,9 @@ test("switching project keeps the section, and from a detail page lands on the l
   await expect(page).toHaveURL(new RegExp(`/${org}/${storefront.slug}/checks(\\?|$)`));
   await expect(page.getByRole("heading", { level: 1, name: "Checks" })).toBeVisible();
 
-  await open(page, `/${org}/web/variables/secrets`);
+  await open(page, `/${org}/web/variables/environments`);
   await switchTo("Web", "Storefront");
-  await expect(page).toHaveURL(new RegExp(`/${org}/${storefront.slug}/variables/secrets(\\?|$)`));
+  await expect(page).toHaveURL(new RegExp(`/${org}/${storefront.slug}/variables/environments(\\?|$)`));
 });
 
 test("Recent shows the last projects visited, across a sign-out and sign-in", async ({ page }) => {

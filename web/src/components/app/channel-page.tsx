@@ -175,7 +175,11 @@ export function ChannelPage({ org, channelId }: { org: string; channelId: string
   const params = { org, channelId };
   const stats = channel.stats;
   const finished = stats.delivered + stats.failed;
-  const uses = channel.uses.routes.length + channel.uses.policies.length + channel.uses.openIncidents.length;
+  const uses =
+    channel.uses.routes.length +
+    channel.uses.policies.length +
+    channel.uses.suites.length +
+    channel.uses.openIncidents.length;
   return (
     <Page>
       <PageHeader
@@ -278,7 +282,7 @@ export function ChannelPage({ org, channelId }: { org: string; channelId: string
   );
 }
 
-type Row = { id: string; kind: "route" | "policy" | "incident"; detail: string; to: () => ReactNode };
+type Row = { id: string; kind: "route" | "policy" | "suite" | "incident"; detail: string; to: () => ReactNode };
 
 /** Everything that sends to the channel: what deleting it would leave with nowhere to go. */
 export function ChannelUses({ org, channel }: { org: string; channel: Detail }) {
@@ -308,6 +312,20 @@ export function ChannelUses({ org, channel }: { org: string; channel: Detail }) 
         </Link>
       ),
     })),
+    ...channel.uses.suites.map((suite) => ({
+      id: suite.id,
+      kind: "suite" as const,
+      detail: "Suite it tells when it fails and recovers",
+      to: () => (
+        <Link
+          to="/$org/$project/suites/$suiteId"
+          params={{ org, project: suite.projectSlug, suiteId: suite.id }}
+          className={`block ${rowLink}`}
+        >
+          <Truncate className="font-medium">{suite.name}</Truncate>
+        </Link>
+      ),
+    })),
     ...channel.uses.openIncidents.map((incident) => ({
       id: incident.id,
       kind: "incident" as const,
@@ -325,7 +343,7 @@ export function ChannelUses({ org, channel }: { org: string; channel: Detail }) 
   ];
   return (
     <>
-      <PanelToolbar description="Everything that sends here. While anything does, the channel cannot be deleted." />
+      <PanelToolbar description="Everything that sends here: routes, escalation policies, suites and the open incidents it was paged for. While anything does, the channel cannot be deleted." />
       <DataTable
         label="Used by"
         rows={rows}
@@ -342,7 +360,7 @@ export function ChannelUses({ org, channel }: { org: string; channel: Detail }) 
         empty={
           <EmptyState
             title="Nothing sends here"
-            description="No route, escalation policy or open incident uses this channel."
+            description="No route, escalation policy, suite or open incident uses this channel."
           />
         }
       />

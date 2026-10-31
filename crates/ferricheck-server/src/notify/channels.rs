@@ -787,8 +787,9 @@ impl WebhookEvent {
 pub struct Message {
   /// `opened`, `escalated`, `reminder`, `acknowledged`, `resolved`, `test`,
   /// or, about a private location, `location.offline`,
-  /// `location.recovered` and `runner.outdated`, or about a tunnel,
-  /// `tunnel.offline` and `tunnel.recovered`.
+  /// `location.recovered` and `runner.outdated`, about a tunnel,
+  /// `tunnel.offline` and `tunnel.recovered`, or about a suite,
+  /// `suite.failed` and `suite.recovered`.
   pub event: String,
   /// Absent on alerts about a location, which belong to no incident.
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -812,6 +813,9 @@ pub struct Message {
   /// The tunnel an alert about one names.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub tunnel: Option<String>,
+  /// The suite an alert about one of its runs names.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub suite: Option<String>,
   /// What an incident tool deduplicates on when there is no incident: an
   /// offline alert and the recovery that resolves it share one.
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -829,6 +833,7 @@ impl Message {
       .as_deref()
       .or(self.location.as_deref())
       .or(self.tunnel.as_deref())
+      .or(self.suite.as_deref())
       .unwrap_or(&self.title)
   }
 
@@ -850,6 +855,8 @@ impl Message {
       "runner.outdated" => format!("Runner outdated: {subject}"),
       "tunnel.offline" => format!("Tunnel offline: {subject}"),
       "tunnel.recovered" => format!("Tunnel back online: {subject}"),
+      "suite.failed" => format!("Suite failing: {subject}"),
+      "suite.recovered" => format!("Suite passing again: {subject}"),
       "resolved" => format!("Resolved: {subject}"),
       "acknowledged" => format!("Acknowledged: {subject}"),
       "escalated" => format!("Escalated: {subject}"),

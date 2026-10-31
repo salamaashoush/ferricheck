@@ -47,6 +47,14 @@ pub enum Subject {
     id: Uuid,
     name: String,
   },
+  /// A suite, about the run that changed its verdict on a branch.
+  Suite {
+    id: Uuid,
+    run: Uuid,
+    name: String,
+    project: String,
+    project_name: String,
+  },
 }
 
 /// What an outbox row for a platform alert carries.
@@ -76,7 +84,7 @@ pub async fn enqueue(
 ) -> anyhow::Result<()> {
   let payload = serde_json::to_value(alert)?;
   let project = match &alert.subject {
-    Subject::Tunnel { project, .. } => Some(project.as_str()),
+    Subject::Tunnel { project, .. } | Subject::Suite { project, .. } => Some(project.as_str()),
     Subject::Location { .. } | Subject::Channel { .. } | Subject::Schedule { .. } => None,
   };
   let announced = if matches!(event, RECOVERED | TUNNEL_RECOVERED) {
@@ -183,10 +191,11 @@ pub async fn message(
     .fetch_one(&state.db)
     .await?;
   let url = page(&organization.slug, &alert.subject);
-  let (project, location, tunnel) = match alert.subject {
-    Subject::Location { name, .. } => (None, Some(name), None),
-    Subject::Tunnel { name, project_name, .. } => (Some(project_name), None, Some(name)),
-    Subject::Channel { .. } | Subject::Schedule { .. } => (None, None, None),
+  let (project, location, tunnel, suite) = match alert.subject {
+    Subject::Location { name, .. } => (None, Some(name), None, None),
+    Subject::Tunnel { name, project_name, .. } => (Some(project_name), None, Some(name), None),
+    Subject::Suite { name, project_name, .. } => (Some(project_name), None, None, Some(name)),
+    Subject::Channel { .. } | Subject::Schedule { .. } => (None, None, None, None),
   };
   Ok(Message {
     event: event.to_owned(),
@@ -200,23 +209,26 @@ pub async fn message(
     error: None,
     cause: None,
     opened_at: created_at,
-    resolved_at: matches!(event, RECOVERED | TUNNEL_RECOVERED).then(Utc::now),
+    resolved_at: matches!(event, RECOVERED | TUNNEL_RECOVERED | crate::engine::suites::RECOVERED).then(Utc::now),
     url: state.config.link(&url),
     location,
     tunnel,
+    suite,
     dedup_key: Some(alert.dedup_key),
     respond_url: None,
   })
 }
 
 /// The web page of what an alert is about: a location under the
-/// organization's Locations, a tunnel under its project's Tunnels.
+/// organization's Locations, a tunnel under its project's Tunnels, a
+/// suite's run under the suite.
 fn page(org: &str, subject: &Subject) -> String {
   match subject {
     Subject::Location { id, .. } => format!("/{org}/locations/{id}"),
     Subject::Tunnel { id, project, .. } => format!("/{org}/{project}/tunnels/{id}"),
     Subject::Channel { id, .. } => format!("/{org}/alerts/channels/{id}"),
     Subject::Schedule { id, .. } => format!("/{org}/alerts/on-call/{id}"),
+    Subject::Suite { id, run, project, .. } => format!("/{org}/{project}/suites/{id}/runs/{run}"),
   }
 }
 

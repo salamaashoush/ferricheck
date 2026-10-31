@@ -590,7 +590,7 @@ async fn lease(place: &Place, runner: &str) -> Vec<(StatusCode, Value)> {
     .post(
       "/runner/v1/claim",
       runner,
-      json!({ "capacity": 8, "waitMs": 0, "version": "test", "protocol": 2, "capabilities": {
+      json!({ "capacity": 8, "waitMs": 0, "version": "test", "protocol": 5, "capabilities": {
         "kinds": ["suite"], "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
         "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process",
         "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 8, "free": 8 } } } }),
@@ -621,18 +621,18 @@ async fn an_environments_secrets_are_released_only_to_the_branches_its_policy_na
   let secret = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/web/secrets", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/variables", place.slug),
       &place.cookie,
-      json!({ "name": "DEPLOY_TOKEN", "value": "production-only", "environmentId": production }),
+      json!({ "kind": "secret", "name": "DEPLOY_TOKEN", "value": "production-only", "environmentId": production }),
     )
     .await;
   assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
   let staging_secret = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/web/secrets", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/variables", place.slug),
       &place.cookie,
-      json!({ "name": "DEPLOY_TOKEN", "value": "staging-value", "environmentId": staging }),
+      json!({ "kind": "secret", "name": "DEPLOY_TOKEN", "value": "staging-value", "environmentId": staging }),
     )
     .await;
   assert_eq!(staging_secret.status, StatusCode::CREATED, "{}", staging_secret.body);

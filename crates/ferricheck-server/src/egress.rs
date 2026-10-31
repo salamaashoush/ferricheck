@@ -50,18 +50,29 @@ pub fn check_url(url: &str, allow_private: bool) -> Result<(), String> {
 }
 
 pub fn client(allow_private: bool) -> reqwest::Result<reqwest::Client> {
+  builder(allow_private).build()
+}
+
+/// The same client, trusting the certificate authorities in `pem` beside
+/// the public ones: a secret store on a network with its own.
+pub fn client_trusting(allow_private: bool, pem: &[u8]) -> reqwest::Result<reqwest::Client> {
+  builder(allow_private)
+    .tls_certs_merge(reqwest::Certificate::from_pem_bundle(pem)?)
+    .build()
+}
+
+fn builder(allow_private: bool) -> reqwest::ClientBuilder {
   let builder = reqwest::Client::builder()
     .user_agent(concat!("ferricheck/", env!("CARGO_PKG_VERSION")))
     .timeout(std::time::Duration::from_secs(15))
     // A redirect would be followed without the address check on its target
     // being visible here; webhooks have no business redirecting.
     .redirect(reqwest::redirect::Policy::none());
-  let builder = if allow_private {
+  if allow_private {
     builder
   } else {
     builder.dns_resolver(Arc::new(PublicOnly))
-  };
-  builder.build()
+  }
 }
 
 #[cfg(test)]

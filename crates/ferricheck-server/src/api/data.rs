@@ -214,15 +214,10 @@ async fn export(State(state): State<AppState>, access: OrgAccess) -> ApiResult<R
            SELECT (jsonb_build_object('type', 'check_version') || to_jsonb(v))::text
            FROM check_versions v JOIN checks c ON c.id = v.check_id WHERE c.org_id = $1
            UNION ALL
-           SELECT jsonb_build_object('type', 'secret', 'id', s.id, 'name', s.name, 'project_id', s.project_id,
-                                     'environment_id', s.environment_id,
-                                     'created_at', s.created_at, 'updated_at', s.updated_at)::text
-           FROM secrets s WHERE s.org_id = $1
-           UNION ALL
            SELECT (jsonb_build_object('type', 'environment') || (to_jsonb(e) - 'org_id'))::text
            FROM environments e WHERE e.org_id = $1
            UNION ALL
-           SELECT (jsonb_build_object('type', 'variable') || (to_jsonb(v) - 'org_id'))::text
+           SELECT (jsonb_build_object('type', 'variable') || (to_jsonb(v) - 'org_id' - 'ciphertext'))::text
            FROM variables v WHERE v.org_id = $1
            UNION ALL
            SELECT (jsonb_build_object('type', 'channel') || (to_jsonb(ch) - 'org_id' - 'config'))::text

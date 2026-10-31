@@ -48,8 +48,13 @@ pub fn router() -> OpenApiRouter<AppState> {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WhoAmI {
-  /// `user`, `api_key`, or `agent` for an MCP client's OAuth token.
+  /// `user`, `api_key`, or `agent` for an OAuth token (an MCP client's, or
+  /// the CLI's).
   pub kind: &'static str,
+  /// For a person or an agent: who.
+  pub user: Option<WhoAmIUser>,
+  /// For an agent: its client's registered name.
+  pub client: Option<String>,
   /// For an API key or agent: the organization it acts in.
   pub org: Option<String>,
   pub role: Option<String>,
@@ -58,6 +63,13 @@ pub struct WhoAmI {
   /// For an API key or agent: the projects it reaches and its role in
   /// each; `null` when it reaches every one as an admin.
   pub projects: Option<Vec<crate::api::projects::ProjectGrant>>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WhoAmIUser {
+  pub name: String,
+  pub email: String,
 }
 
 /// Who the credentials belong to; lets a tool holding only an API key or an
@@ -72,9 +84,23 @@ async fn whoami(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Who
         .await
     }
   };
+  let person = |user_id: Uuid| {
+    let db = state.db.clone();
+    async move {
+      sqlx::query_as!(
+        WhoAmIUser,
+        r#"SELECT name, email::text AS "email!" FROM users WHERE id = $1"#,
+        user_id
+      )
+      .fetch_one(&db)
+      .await
+    }
+  };
   Ok(Json(match auth.0 {
-    crate::auth::Actor::User { .. } => WhoAmI {
+    crate::auth::Actor::User { user_id, .. } => WhoAmI {
       kind: "user",
+      user: Some(person(user_id).await?),
+      client: None,
       org: None,
       role: None,
       scopes: None,
@@ -88,6 +114,8 @@ async fn whoami(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Who
       ..
     } => WhoAmI {
       kind: "api_key",
+      user: None,
+      client: None,
       org: Some(slug(org_id).await?),
       role: Some(role.as_str().to_owned()),
       scopes: Some(scopes.list()),
@@ -95,12 +123,16 @@ async fn whoami(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Who
     },
     crate::auth::Actor::Agent {
       org_id,
+      user_id,
       role,
       scopes,
       reach,
+      client,
       ..
     } => WhoAmI {
       kind: "agent",
+      user: Some(person(user_id).await?),
+      client: Some(client),
       org: Some(slug(org_id).await?),
       role: Some(role.as_str().to_owned()),
       scopes: Some(scopes.list()),

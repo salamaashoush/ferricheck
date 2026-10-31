@@ -8,6 +8,7 @@ import {
   runQuery,
   runTestsQuery,
 } from "#/api/queries";
+import { valueDifferences } from "#/components/app/run-values";
 import { artifactKind } from "#/components/app/run/common";
 import { differences } from "#/components/app/run/story";
 import type { Frame, Run } from "#/components/app/run/types";
@@ -46,9 +47,13 @@ export function useRunPage(org: string, project: string, runId: string) {
     check && check.config && "script" in check.config && check.version === run.checkVersion
       ? (check.config as { script: string }).script
       : undefined;
+  // A value read differently is often the reason, so it comes first.
   const changes =
     failed && context.diff && context.lastPass
-      ? differences(context.diff, { now: run.checkVersion, before: context.lastPassVersion })
+      ? [
+          ...valueDifferences(context.valueChanges),
+          ...differences(context.diff, { now: run.checkVersion, before: context.lastPassVersion }),
+        ]
       : [];
   const consoleLines = [...(network?.console ?? run.detail.console ?? [])];
   return {

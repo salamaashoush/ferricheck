@@ -1,8 +1,11 @@
 //! Web push to a person's browsers: the message encrypted for the browser
 //! as RFC 8291 says (`aes128gcm`), and the request signed with the
-//! server's VAPID key (RFC 8292), which it derives from its secret so every
-//! replica signs alike. A push service answering 404 or 410 has forgotten
-//! the subscription, which is then deleted.
+//! server's VAPID key (RFC 8292). The key is made once and kept sealed
+//! under the operator keys, so every replica signs alike and rotating the
+//! operator key re-seals it without changing it: a browser subscribes to
+//! the public half, and a new one would leave every subscription deaf. A
+//! push service answering 404 or 410 has forgotten the subscription, which
+//! is then deleted.
 
 use aes_gcm::aead::Aead;
 use aes_gcm::{Aes128Gcm, KeyInit, Nonce};
@@ -16,8 +19,10 @@ use p256::{PublicKey, SecretKey};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
+use tokio::sync::OnceCell;
 
-use crate::crypto::Crypto;
+use crate::crypto::Purpose;
+use crate::state::AppState;
 
 /// What a browser gave when it subscribed: where to post and the keys to
 /// encrypt for it.
@@ -43,16 +48,58 @@ fn hkdf(salt: &[u8], ikm: &[u8], info: &[u8], len: usize) -> Vec<u8> {
   hmac(&prk, &[info, &[1]])[..len].to_vec()
 }
 
-/// The server's VAPID key.
-fn signing_key(crypto: &Crypto) -> anyhow::Result<SecretKey> {
-  SecretKey::from_slice(&crypto.vapid_secret())
-    .map_err(|_| anyhow::anyhow!("the derived web push key is not a P-256 key"))
+fn random_key() -> SecretKey {
+  loop {
+    let bytes: [u8; 32] = rand::rng().random();
+    if let Ok(key) = SecretKey::from_slice(&bytes) {
+      break key;
+    }
+  }
+}
+
+/// The server's VAPID key, loaded or made once per process.
+#[derive(Default)]
+pub struct WebPush {
+  key: OnceCell<SecretKey>,
+}
+
+impl WebPush {
+  pub async fn key(&self, state: &AppState) -> anyhow::Result<&SecretKey> {
+    self
+      .key
+      .get_or_try_init(|| async {
+        let mut tx = state.db.begin().await?;
+        sqlx::query_scalar!(
+          r#"SELECT true AS "locked!" FROM pg_advisory_xact_lock(hashtextextended('web_push_keys', 0))"#
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if let Some(sealed) = sqlx::query_scalar!("SELECT private_key FROM web_push_keys ORDER BY id DESC LIMIT 1")
+          .fetch_optional(&mut *tx)
+          .await?
+        {
+          let bytes = state.crypto.open(Purpose::PushKey, &sealed)?;
+          return SecretKey::from_slice(&bytes)
+            .map_err(|_| anyhow::anyhow!("the stored web push key is not a P-256 key"));
+        }
+        let key = random_key();
+        sqlx::query!(
+          "INSERT INTO web_push_keys (private_key) VALUES ($1)",
+          state.crypto.seal(Purpose::PushKey, &key.to_bytes())?,
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(key)
+      })
+      .await
+  }
 }
 
 /// The public half, as browsers take it in `applicationServerKey`.
-pub fn public_key(crypto: &Crypto) -> anyhow::Result<String> {
-  let key = signing_key(crypto)?;
-  Ok(URL_SAFE_NO_PAD.encode(key.public_key().to_encoded_point(false).as_bytes()))
+#[must_use]
+pub fn public_key(key: &SecretKey) -> String {
+  URL_SAFE_NO_PAD.encode(key.public_key().to_encoded_point(false).as_bytes())
 }
 
 /// The body RFC 8291 describes: a salt, the record size, the server's
@@ -62,12 +109,7 @@ pub fn encrypt(keys: &Keys, message: &[u8]) -> anyhow::Result<Vec<u8>> {
   let auth = URL_SAFE_NO_PAD.decode(&keys.auth)?;
   let receiver_key =
     PublicKey::from_sec1_bytes(&receiver).map_err(|_| anyhow::anyhow!("the browser's key is not a P-256 key"))?;
-  let ephemeral = loop {
-    let bytes: [u8; 32] = rand::rng().random();
-    if let Ok(key) = SecretKey::from_slice(&bytes) {
-      break key;
-    }
-  };
+  let ephemeral = random_key();
   let sender = ephemeral.public_key().to_encoded_point(false);
   let shared = p256::ecdh::diffie_hellman(ephemeral.to_nonzero_scalar(), receiver_key.as_affine());
   let mut key_info = b"WebPush: info\0".to_vec();
@@ -95,7 +137,7 @@ pub fn encrypt(keys: &Keys, message: &[u8]) -> anyhow::Result<Vec<u8>> {
 
 /// The `Authorization` header for a push to `endpoint`: a JWT for the push
 /// service's origin, signed with the server's key, beside the public key.
-pub fn authorization(crypto: &Crypto, endpoint: &str, contact: &str) -> anyhow::Result<String> {
+pub fn authorization(key: &SecretKey, endpoint: &str, contact: &str) -> anyhow::Result<String> {
   let origin = url::Url::parse(endpoint)?.origin().ascii_serialization();
   let header = URL_SAFE_NO_PAD.encode(br#"{"typ":"JWT","alg":"ES256"}"#);
   let expires = chrono::Utc::now().timestamp() + 12 * 3600;
@@ -103,9 +145,9 @@ pub fn authorization(crypto: &Crypto, endpoint: &str, contact: &str) -> anyhow::
     "aud": origin, "exp": expires, "sub": contact,
   }))?);
   let unsigned = format!("{header}.{claims}");
-  let signature: Signature = SigningKey::from(signing_key(crypto)?).sign(unsigned.as_bytes());
+  let signature: Signature = SigningKey::from(key).sign(unsigned.as_bytes());
   let token = format!("{unsigned}.{}", URL_SAFE_NO_PAD.encode(signature.to_bytes()));
-  Ok(format!("vapid t={token}, k={}", public_key(crypto)?))
+  Ok(format!("vapid t={token}, k={}", public_key(key)))
 }
 
 #[cfg(test)]
@@ -128,7 +170,7 @@ mod tests {
 
   #[test]
   fn a_push_is_one_record_for_the_browser_and_signed_for_its_service() {
-    let crypto = Crypto::from_base64(&base64::engine::general_purpose::STANDARD.encode([7_u8; 32])).unwrap();
+    let server = SecretKey::from_slice(&[7_u8; 32]).unwrap();
     let browser = SecretKey::from_slice(&[9_u8; 32]).unwrap();
     let keys = Keys {
       p256dh: URL_SAFE_NO_PAD.encode(browser.public_key().to_encoded_point(false).as_bytes()),
@@ -138,12 +180,12 @@ mod tests {
     assert_eq!(body[16..20], 4096_u32.to_be_bytes());
     assert_eq!(body[20], 65, "the server's one-time key follows");
     let header = authorization(
-      &crypto,
+      &server,
       "https://push.example.com/send/abc",
       "https://ferricheck.example.com",
     )
     .unwrap();
     assert!(header.starts_with("vapid t="));
-    assert!(header.ends_with(&public_key(&crypto).unwrap()));
+    assert!(header.ends_with(&public_key(&server)));
   }
 }

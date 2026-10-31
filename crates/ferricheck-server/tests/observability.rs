@@ -76,9 +76,9 @@ async fn setup(pool: PgPool, kind: &str, config: Value, secrets: &[(&str, &str)]
   for (name, value) in secrets {
     let created = app
       .post(
-        &format!("/api/v1/orgs/{org}/secrets"),
+        &format!("/api/v1/orgs/{org}/variables"),
         &cookie,
-        json!({ "name": name, "value": value }),
+        json!({ "kind": "secret", "name": name, "value": value }),
       )
       .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -104,8 +104,9 @@ async fn setup(pool: PgPool, kind: &str, config: Value, secrets: &[(&str, &str)]
 }
 
 impl Setup {
-  /// Queues a run and claims it as the runner, reporting the builds given.
-  async fn claim(&self, claim: Value) -> Value {
+  /// Queues a run, claims it as the runner, reporting the builds given,
+  /// and starts it.
+  async fn claim(&self, claim: Value) -> Claimed {
     let batch = self
       .app
       .post(
@@ -117,8 +118,20 @@ impl Setup {
     assert_eq!(batch.status, StatusCode::ACCEPTED, "{}", batch.body);
     let claimed = self.app.post("/runner/v1/claim", &self.runner, claim).await;
     assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
-    assert_eq!(claimed.body["jobs"].as_array().unwrap().len(), 1, "{}", claimed.body);
-    claimed.body
+    let offers = claimed.body["offers"].as_array().unwrap();
+    assert_eq!(offers.len(), 1, "{}", claimed.body);
+    let token = offers[0]["token"].as_str().unwrap().to_owned();
+    let id = offers[0]["id"].as_str().unwrap();
+    let job = self
+      .app
+      .post(&format!("/runner/v1/jobs/{id}/ack"), &token, json!({}))
+      .await;
+    assert_eq!(job.status, StatusCode::OK, "{}", job.body);
+    Claimed {
+      job: job.body,
+      token,
+      queued: claimed.body["queued"].clone(),
+    }
   }
 
   async fn observability(&self, settings: Value) -> Value {
@@ -135,10 +148,11 @@ impl Setup {
     response.body
   }
 
-  async fn report(&self, job: &str, report: Value) -> Value {
+  async fn report(&self, claimed: &Claimed, report: Value) -> Value {
+    let job = claimed.job["id"].as_str().unwrap();
     let reported = self
       .app
-      .post(&format!("/runner/v1/jobs/{job}/report"), &self.runner, report)
+      .post(&format!("/runner/v1/jobs/{job}/report"), &claimed.token, report)
       .await;
     assert_eq!(reported.status, StatusCode::NO_CONTENT, "{}", reported.body);
     let run: (uuid::Uuid,) = sqlx::query_as("SELECT id FROM runs WHERE job_id = $1::uuid")
@@ -158,11 +172,23 @@ impl Setup {
   }
 }
 
+/// A job the runner started, with the token it acts on it with.
+struct Claimed {
+  job: Value,
+  token: String,
+  queued: Value,
+}
+
 fn claim_as(version: &str) -> Value {
   json!({
-    "capacity": 4, "waitMs": 0, "version": version, "slots": 16,
-    "ferridriver": "0.5.0 (5235a169a, stable, x86_64-unknown-linux-gnu)",
-    "browsers": [{ "name": "chromium", "version": "155.0.8059.85" }],
+    "capacity": 4, "waitMs": 0, "version": version, "protocol": common::PROTOCOL,
+    "capabilities": {
+      "kinds": ["run", "trial"],
+      "ferridriver": "0.5.0 (5235a169a, stable, x86_64-unknown-linux-gnu)",
+      "browsers": [{ "name": "chromium", "version": "155.0.8059.85" }],
+      "browsersProbed": true, "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process",
+      "slots": { "cpu": { "total": 16, "free": 4 }, "browser": { "total": 4, "free": 4 } },
+    },
   })
 }
 
@@ -177,18 +203,17 @@ async fn runs_keep_what_ran_them_and_link_their_trace(pool: PgPool) {
   .await;
 
   let claimed = s.claim(claim_as("0.0.9")).await;
-  let job = &claimed["jobs"][0];
+  let job = &claimed.job;
   let trace = &job["trace"];
   let trace_id = trace["traceId"].as_str().unwrap().to_owned();
   assert_eq!(trace_id.len(), 32, "{trace}");
   assert_eq!(trace["spanId"].as_str().unwrap().len(), 16);
   assert_eq!(trace["state"], "acme=synthetic");
-  assert_eq!(claimed["queued"], 0, "the one queued job was taken");
+  assert_eq!(claimed.queued, 0, "the one queued job was taken");
 
-  let job_id = job["id"].as_str().unwrap();
   let run = s
     .report(
-      job_id,
+      &claimed,
       json!({ "status": "passed", "startedAt": "2026-10-22T10:00:00Z", "durationMs": 80, "trace": trace,
               "browser": { "name": "chromium", "version": "155.0.8059.85" } }),
     )
@@ -250,10 +275,10 @@ async fn runs_keep_what_ran_them_and_link_their_trace(pool: PgPool) {
 async fn trace_propagation_can_be_turned_off(pool: PgPool) {
   let s = setup(pool, "http", json!({ "url": "https://example.com/health" }), &[]).await;
   let first = s.claim(claim_as("0.1.0")).await;
-  assert!(first["jobs"][0]["trace"].is_object(), "on by default");
+  assert!(first.job["trace"].is_object(), "on by default");
   s.observability(json!({ "tracePropagation": false })).await;
   let second = s.claim(claim_as("0.1.0")).await;
-  assert!(second["jobs"][0].get("trace").is_none(), "{second}");
+  assert!(second.job.get("trace").is_none(), "{}", second.job);
 
   let bad = s
     .app
@@ -304,9 +329,9 @@ async fn a_private_locations_tls_defaults_travel_with_its_jobs(pool: PgPool) {
   let created = s
     .app
     .post(
-      &format!("/api/v1/orgs/{}/secrets", s.org),
+      &format!("/api/v1/orgs/{}/variables", s.org),
       &s.cookie,
-      json!({ "name": "CORP_CA", "value": "-----BEGIN CERTIFICATE-----\nca\n-----END CERTIFICATE-----" }),
+      json!({ "kind": "secret", "name": "CORP_CA", "value": "-----BEGIN CERTIFICATE-----\nca\n-----END CERTIFICATE-----" }),
     )
     .await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -324,7 +349,7 @@ async fn a_private_locations_tls_defaults_travel_with_its_jobs(pool: PgPool) {
   assert_eq!(updated.body["offlineAlertMinutes"], 5);
 
   let claimed = s.claim(claim_as("0.1.0")).await;
-  let job = &claimed["jobs"][0];
+  let job = &claimed.job;
   let tls = &job["task"]["config"]["tls"];
   assert_eq!(tls["caBundle"], "{{CORP_CA}}", "{job}");
   assert_eq!(tls["clientCert"], "{{CHECK_CERT}}", "the check's own certificate wins");
@@ -365,9 +390,9 @@ async fn runs_are_exported_as_spans_through_the_outbox(pool: PgPool) {
   assert!(!settings.to_string().contains("k-123"), "header values are write-only");
 
   let claimed = s.claim(claim_as("0.1.0")).await;
-  let job = &claimed["jobs"][0];
+  let job = &claimed.job;
   s.report(
-    job["id"].as_str().unwrap(),
+    &claimed,
     json!({ "status": "failed", "startedAt": "2026-10-22T10:00:00Z", "durationMs": 120,
             "error": "Expected status code equals 200, got 503", "trace": job["trace"],
             "detail": { "timings": { "dnsMs": 2, "connectMs": 5, "tlsMs": 9, "firstByteMs": 90, "totalMs": 120 } } }),
@@ -408,7 +433,7 @@ async fn runs_are_exported_as_spans_through_the_outbox(pool: PgPool) {
   .await;
   let claimed = s.claim(claim_as("0.1.0")).await;
   s.report(
-    claimed["jobs"][0]["id"].as_str().unwrap(),
+    &claimed,
     json!({ "status": "passed", "startedAt": "2026-10-22T10:05:00Z", "durationMs": 80 }),
   )
   .await;

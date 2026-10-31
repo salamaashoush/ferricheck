@@ -205,6 +205,10 @@ pub struct Run {
   pub trace: Option<RunTrace>,
   /// The tunnel its connections went through, by the name it had then.
   pub tunnel: Option<RunTunnel>,
+  /// The environment and the values it read, each with where it came from
+  /// and which version; never a secret's value. Absent on runs from before
+  /// this was recorded.
+  pub values: Option<crate::api::variables::RunValues>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -260,7 +264,7 @@ async fn fetch_run(state: &AppState, org: Uuid, project: Option<Uuid>, id: Uuid)
               r.check_version, r.retry_of, r.flaky, r.runner_id, r.runner_name, r.runner_version,
               r.ferridriver_version, r.browser_name, r.browser_version, r.trace_id, r.span_id,
               (SELECT trace_url_template FROM org_observability WHERE org_id = r.org_id) AS trace_url_template,
-              r.tunnel_name, t.id AS "tunnel_id?", coalesce(t.ephemeral, false) AS "tunnel_ephemeral!"
+              r.tunnel_name, t.id AS "tunnel_id?", coalesce(t.ephemeral, false) AS "tunnel_ephemeral!", r.readings
        FROM runs r JOIN checks c ON c.id = r.check_id JOIN projects p ON p.id = c.project_id
        LEFT JOIN tunnels t ON t.id = r.tunnel_id
        WHERE r.id = $1 AND r.org_id = $2 AND ($3::uuid IS NULL OR c.project_id = $3)"#,
@@ -309,6 +313,7 @@ async fn fetch_run(state: &AppState, org: Uuid, project: Option<Uuid>, id: Uuid)
       name,
       ephemeral: row.tunnel_ephemeral,
     }),
+    values: row.readings.and_then(|readings| serde_json::from_value(readings).ok()),
     trace: row.trace_id.zip(row.span_id).map(|(trace_id, span_id)| RunTrace {
       url: row
         .trace_url_template
@@ -566,6 +571,8 @@ pub struct RunContext {
   /// The check's version now, to say whether it was edited since.
   pub check_version: i32,
   pub diff: Option<RunDiff>,
+  /// The names whose value this run read differently from the last pass.
+  pub value_changes: Vec<ValueChange>,
   /// The same check at other locations around the same time.
   pub siblings: Vec<RunRef>,
   /// The retry chain this run belongs to, first attempt first.
@@ -574,6 +581,49 @@ pub struct RunContext {
   pub next: Option<Uuid>,
   /// The last runs at this location, oldest first, ending with this one.
   pub recent: Vec<RunRef>,
+}
+
+/// A name a run read differently from the last pass: a rotated secret, a
+/// value an environment now overrides, one that went missing.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ValueChange {
+  pub name: String,
+  /// What the last pass read; absent when it did not read the name.
+  pub before: Option<crate::api::variables::RunValue>,
+  /// What this run read; absent when it no longer reads the name.
+  pub after: Option<crate::api::variables::RunValue>,
+}
+
+fn value_changes(
+  now: Option<&crate::api::variables::RunValues>,
+  then: Option<&crate::api::variables::RunValues>,
+) -> Vec<ValueChange> {
+  let (Some(now), Some(then)) = (now, then) else {
+    return Vec::new();
+  };
+  let names: std::collections::BTreeSet<&str> = now
+    .values
+    .iter()
+    .chain(&then.values)
+    .map(|value| value.name.as_str())
+    .collect();
+  names
+    .into_iter()
+    .filter_map(|name| {
+      let (after, before) = (now.get(name), then.get(name));
+      let same = match (after, before) {
+        (Some(after), Some(before)) => after.same_as(before),
+        (None, None) => true,
+        _ => false,
+      };
+      (!same).then(|| ValueChange {
+        name: name.to_owned(),
+        before: before.cloned(),
+        after: after.cloned(),
+      })
+    })
+    .collect()
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}/context", tag = "runs",
@@ -597,9 +647,10 @@ async fn run_context(
     run: id,
   };
   let history = history(&state, place).await?;
-  let (last_pass_version, diff) = match &history.last_pass {
+  let (last_pass_version, diff, value_changes) = match &history.last_pass {
     Some(pass) => {
       let before = load_run(&state, &access, pass.id).await?;
+      let value_changes = value_changes(run.values.as_ref(), before.values.as_ref());
       let network_now = read_network(&state, &access, id).await.ok();
       let network_before = read_network(&state, &access, pass.id).await.ok();
       let network = network_now
@@ -609,9 +660,10 @@ async fn run_context(
       (
         before.check_version,
         Some(ferricheck_core::compare::diff(&run.detail, &before.detail, network)),
+        value_changes,
       )
     },
-    None => (None, None),
+    None => (None, None, Vec::new()),
   };
   let half = f64::from(check.interval_seconds.max(60)) / 2.0;
   let siblings = sqlx::query_as!(
@@ -646,6 +698,7 @@ async fn run_context(
     last_pass_version,
     check_version: check.version,
     diff,
+    value_changes,
     siblings,
     attempts: attempts(&state, place, run.retry_of).await?,
     previous: history.recent.iter().rev().nth(1).map(|r| r.id),
@@ -689,7 +742,12 @@ async fn history(state: &AppState, place: Place) -> ApiResult<History> {
   // streak nor adds to one.
   let streak: Vec<&RunRef> = earlier
     .iter()
-    .filter(|r| !matches!(r.error_cause.as_deref(), Some("platform" | "tunnel_offline")))
+    .filter(|r| {
+      !matches!(
+        r.error_cause.as_deref(),
+        Some("platform" | "tunnel_offline" | "configuration")
+      )
+    })
     .take_while(|r| failed(&r.status))
     .collect();
   let consecutive_failures = u32::try_from(streak.len()).unwrap_or(u32::MAX);

@@ -206,7 +206,10 @@ async fn receive(
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("channel"))?;
-  let config: ChannelConfig = state.crypto.open_json(&row.config)?;
+  let config: ChannelConfig = state
+    .keys
+    .open_json(row.org_id, crate::crypto::Purpose::Channel, &row.config)
+    .await?;
   let secret = config.inbound_secret().ok_or(ApiError::NotFound("channel"))?;
   let (said, tool) = match &config {
     ChannelConfig::Pagerduty { .. } => (pagerduty(secret, &headers, &body), "PagerDuty"),

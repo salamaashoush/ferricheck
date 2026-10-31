@@ -1,7 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { BellRing, CalendarDays, FolderPlus, MapPin, Megaphone, Search } from "lucide-react";
+import { BellRing, Bot, CalendarDays, FolderPlus, MapPin, Megaphone, Search } from "lucide-react";
 import type { Schemas } from "#/api/client";
 import {
   channelsQuery,
@@ -12,6 +12,7 @@ import {
   schedulesQuery,
   statusPagesQuery,
 } from "#/api/queries";
+import { useConnectAgent } from "#/components/app/connect-agent";
 import { recentProjects, sectionIcon } from "#/components/app/nav";
 import { settingsIcon, useSettingsGroups } from "#/components/app/settings-nav";
 import { KindIcon, StatusDot, projectTone } from "#/components/app/status";
@@ -37,16 +38,18 @@ function useShortcut() {
 
 /**
  * Find (⌘K or Ctrl K): the checks of the level the page is at, the
- * projects (an archived one only when searched for), the locations,
- * status pages, alert channels and on-call schedules, every section and each of its tabs, and the settings the
- * caller may read, from the same declaration as the sidebar and the
- * settings menus. The objects load only once Find opens.
+ * projects (an archived one only when searched for), Connect an agent,
+ * the locations, status pages, alert channels and on-call schedules, every
+ * section and each of its tabs, and the settings the caller may read, from
+ * the same declaration as the sidebar and the settings menus. The objects
+ * load only once Find opens.
  */
 export function CommandMenu({ org, project }: { org: string; project?: Schemas["Project"] }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const navigate = useNavigate();
   const shortcut = useShortcut();
+  const connectAgent = useConnectAgent();
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const slug = project?.slug;
@@ -130,6 +133,18 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
                 New project…
               </CommandItem>
             )}
+          </CommandGroup>
+          <CommandGroup heading="Agents">
+            <CommandItem
+              value="Connect an agent MCP Claude Code Cursor VS Code CLI"
+              onSelect={() => {
+                setOpen(false);
+                connectAgent();
+              }}
+            >
+              <Bot />
+              Connect an agent…
+            </CommandItem>
           </CommandGroup>
           <CommandGroup heading={scope}>
             {pages.flatMap((entry) => {

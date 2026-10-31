@@ -1,0 +1,119 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH held AS (\n         SELECT org_id, count(*) AS n FROM jobs\n         WHERE location_id = $1 AND status IN ('offered', 'leased')\n         GROUP BY org_id\n       ),\n       due AS (\n         SELECT j.id, j.resource, j.priority, coalesce(j.deadline, j.scheduled_at) AS due_by,\n                coalesce(h.n, 0) + row_number() OVER (\n                  PARTITION BY j.org_id, j.priority ORDER BY coalesce(j.deadline, j.scheduled_at), j.id) AS turn\n         FROM jobs j LEFT JOIN held h ON h.org_id = j.org_id\n         WHERE j.location_id = $1 AND j.status = 'queued' AND j.scheduled_at <= now()\n           AND (j.deadline IS NULL OR j.deadline > now())\n           AND ($2::uuid IS NULL OR j.org_id = $2)\n           -- A location limited to chosen projects is never offered another\n           -- project's work, whatever queued it there.\n           AND location_grants($1, j.project_id)\n           AND job_matches(j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, $4, $9, $10, $11, $12)\n           AND pool_admits((SELECT l.isolation FROM locations l WHERE l.id = $1), j.kind, j.browser, $11)\n           -- A paused location or runner, or a draining one, is offered nothing;\n           -- the runner stays parked on the location's wakeups until resumed.\n           AND NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = $1\n                           AND (l.paused_at IS NOT NULL OR l.deleted_at IS NOT NULL))\n           AND NOT EXISTS (SELECT 1 FROM runners r WHERE r.id = $3 AND coalesce(r.paused_at, r.drain_at) IS NOT NULL)\n       ),\n       ranked AS (\n         SELECT id, resource,\n                row_number() OVER (ORDER BY priority DESC, turn, due_by, id) AS place,\n                row_number() OVER (PARTITION BY resource ORDER BY priority DESC, turn, due_by, id) AS nth\n         FROM due\n       ),\n       browser_jobs AS (\n         SELECT j.id, r.place FROM ranked r JOIN jobs j ON j.id = r.id\n         WHERE r.resource = 'browser' AND r.nth <= $13 AND j.status = 'queued'\n         ORDER BY r.place LIMIT least($6, location_room($1, $5))\n         FOR UPDATE OF j SKIP LOCKED\n       ),\n       cpu_jobs AS (\n         SELECT j.id, r.place FROM ranked r JOIN jobs j ON j.id = r.id\n         WHERE r.resource = 'cpu' AND r.nth <= $13 AND j.status = 'queued'\n         ORDER BY r.place LIMIT location_room($1, $5)\n         FOR UPDATE OF j SKIP LOCKED\n       ),\n       picked AS (\n         SELECT id, row_number() OVER (ORDER BY place) AS n\n         FROM (SELECT * FROM browser_jobs UNION ALL SELECT * FROM cpu_jobs) c\n         ORDER BY place LIMIT location_room($1, $5)\n       )\n       UPDATE jobs j SET status = 'offered', runner_id = $3, lease_until = now() + make_interval(secs => $7),\n                         leased_at = NULL, token_hash = t.hash, tunnel_id = NULL\n       FROM picked p JOIN unnest($8::bytea[]) WITH ORDINALITY AS t(hash, n) ON t.n = p.n\n       WHERE j.id = p.id\n       RETURNING j.id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, t.hash AS \"hash!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "resource",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "resource"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "browser",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "browser"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "browsers",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "browsers"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "labels",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "labels"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "isolation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "isolation"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "hash!",
+        "type_info": "Bytea",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "Int8",
+        "Int8",
+        "Float8",
+        "ByteaArray",
+        "TextArray",
+        "TextArray",
+        "Text",
+        "Bool",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "fb0365da251ec70299e788cd45b2d9023d024b7a66c7c0701019a544380916d4"
+}

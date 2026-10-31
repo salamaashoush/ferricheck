@@ -1,12 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { Download } from "lucide-react";
+import { Download, KeyRound } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { dataControlsQuery, keys, orgQuery } from "#/api/queries";
+import { dataControlsQuery, encryptionQuery, keys, orgQuery } from "#/api/queries";
 import { PageHeader } from "#/components/app/page";
 import { SettingsCard, useDraft } from "#/components/app/settings";
+import { ConfirmDialog } from "#/components/app/dialog";
+import { plural } from "#/components/app/locations";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
@@ -19,7 +22,10 @@ export const Route = createFileRoute("/_app/$org/settings/data")({
     Promise.all([
       context.queryClient.ensureQueryData(dataControlsQuery(params.org)),
       context.queryClient.ensureQueryData(orgQuery(params.org)),
-    ]),
+    ]).then(async ([, organization]) => {
+      if (organization.can.includes("organization.edit"))
+        await context.queryClient.ensureQueryData(encryptionQuery(params.org));
+    }),
   staticData: { crumb: "Data" },
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Data,
@@ -229,6 +235,49 @@ function SessionReplays({ org, settings, admin }: { org: string; settings: Setti
   );
 }
 
+/** The organization's own data key, which seals its secrets, and rotating it. */
+function Encryption({ org }: { org: string }) {
+  const { data } = useSuspenseQuery(encryptionQuery(org));
+  const rotate = useAction(
+    () => unwrap(api.POST("/api/v1/orgs/{org}/encryption/rotate", { params: { path: { org } } })),
+    { success: "A new key seals from now on", invalidates: [[...keys.org(org), "encryption"]], inline: true },
+  );
+  return (
+    <SettingsCard
+      title="Encryption"
+      description="Secret variables, browser files, channel settings and other credentials are encrypted with a key of this organization's own. Rotate it if you think it may have leaked."
+      hint={
+        data.rotation
+          ? `Moving ${plural(data.rotation.valuesLeft, "value")} to the new key.`
+          : "Everything moves to the new key in the background; checks keep running."
+      }
+      actions={
+        <ConfirmDialog
+          title="Rotate the encryption key?"
+          description="A new key encrypts everything from now on, and what the current key encrypted moves to it within minutes. Nothing stops running, and no value changes."
+          action="Rotate key"
+          destructive={false}
+          onConfirm={() => rotate.mutateAsync(undefined)}
+        >
+          <Button size="sm" variant="outline" disabled={Boolean(data.rotation)}>
+            <KeyRound /> Rotate key
+          </Button>
+        </ConfirmDialog>
+      }
+    >
+      <p className="text-muted-foreground">
+        {data.keyCreatedAt ? (
+          <>
+            The current key was made <Timestamp iso={data.keyCreatedAt} />.
+          </>
+        ) : (
+          "No key yet: one is made with the first secret."
+        )}
+      </p>
+    </SettingsCard>
+  );
+}
+
 function Data() {
   const { org } = Route.useParams();
   const { data: settings } = useSuspenseQuery(dataControlsQuery(org));
@@ -243,6 +292,7 @@ function Data() {
       <Retention org={org} settings={settings} admin={admin} />
       <CaptureLimits org={org} settings={settings} admin={admin} />
       <SessionReplays org={org} settings={settings} admin={admin} />
+      {admin && <Encryption org={org} />}
       <SettingsCard
         title="Export"
         description="Everything the organization holds, as JSON Lines: checks and their history, alerting, incidents, status pages, members, keys, runs and the audit log. Secret values, tokens and channel credentials stay out."

@@ -1,0 +1,177 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH per AS (\n         SELECT tr.test_id, r.id AS run_id, r.created_at,\n                bool_or(tr.status IN ('failed', 'timed_out')) AS failed_once,\n                (array_agg(tr.status ORDER BY tr.delivery DESC, tr.attempt DESC))[1] AS latest,\n                bool_or(tr.final) AS settled,\n                max(tr.duration_ms) FILTER (WHERE tr.status = 'passed') AS pass_ms\n         FROM test_results tr JOIN suite_runs r ON r.id = tr.suite_run_id\n         WHERE r.suite_id = $1 AND r.created_at > now() - make_interval(days => $2)\n           AND ($3::text IS NULL OR r.branch = $3)\n         GROUP BY tr.test_id, r.id, r.created_at\n       ),\n       judged AS (\n         SELECT test_id, run_id, created_at, pass_ms,\n                CASE WHEN latest = 'passed' AND failed_once THEN 'flaky' WHEN latest = 'passed' THEN 'passed'\n                     ELSE 'failed' END AS outcome\n         FROM per WHERE latest = 'passed' OR (settled AND latest IN ('failed', 'timed_out', 'interrupted'))\n       ),\n       ordered AS (\n         SELECT *, lag(outcome) OVER (PARTITION BY test_id ORDER BY run_id) AS before FROM judged\n       )\n       SELECT t.id, t.stable_id, t.title_path, t.file, t.line,\n              count(*) AS \"runs!\", count(*) FILTER (WHERE o.outcome = 'failed') AS \"failed!\",\n              count(*) FILTER (WHERE o.outcome = 'flaky') AS \"flaky!\",\n              count(*) FILTER (WHERE o.before IS NOT NULL AND (o.before = 'failed') <> (o.outcome = 'failed'))\n                AS \"transitions!\",\n              (percentile_cont(0.5) WITHIN GROUP (ORDER BY o.pass_ms))::bigint AS p50_ms,\n              (percentile_cont(0.95) WITHIN GROUP (ORDER BY o.pass_ms))::bigint AS p95_ms,\n              max(o.created_at) FILTER (WHERE o.outcome = 'failed') AS last_failed_at,\n              m.reason AS \"mute_reason?\", m.until AS \"mute_until?\", m.by_name, m.created_at AS \"muted_at?\"\n       FROM ordered o JOIN tests t ON t.id = o.test_id\n       LEFT JOIN test_mutes m ON m.test_id = t.id AND m.until > now()\n       GROUP BY t.id, m.test_id\n       HAVING $4 IN ('slowest', 'all')\n           OR ($4 = 'flaky' AND (count(*) FILTER (WHERE o.outcome = 'flaky') > 0\n                                 OR count(*) FILTER (WHERE o.before IS NOT NULL\n                                                       AND (o.before = 'failed') <> (o.outcome = 'failed')) > 0))\n           OR ($4 = 'failing' AND count(*) FILTER (WHERE o.outcome = 'failed') > 0)\n       ORDER BY\n         CASE WHEN $4 = 'flaky' THEN count(*) FILTER (WHERE o.outcome = 'flaky')\n                                     + count(*) FILTER (WHERE o.before IS NOT NULL\n                                                          AND (o.before = 'failed') <> (o.outcome = 'failed'))\n              WHEN $4 = 'failing' THEN count(*) FILTER (WHERE o.outcome = 'failed')\n              WHEN $4 = 'slowest' THEN (percentile_cont(0.5) WITHIN GROUP (ORDER BY o.pass_ms))::bigint\n         END DESC NULLS LAST,\n         t.file, t.line NULLS LAST, t.title_path\n       LIMIT $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "stable_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "stable_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title_path",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "title_path"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "file",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "file"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "line",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "line"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "runs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "failed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "flaky!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "transitions!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "p50_ms",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "p95_ms",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "last_failed_at",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "mute_reason?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "test_mutes",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "mute_until?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "test_mutes",
+            "name": "until"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "by_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "test_mutes",
+            "name": "by_name"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "muted_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "test_mutes",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "80a70e9388345d7f5a54108057010592b9bb89959ebb31c7e99f8a57e8b758c4"
+}

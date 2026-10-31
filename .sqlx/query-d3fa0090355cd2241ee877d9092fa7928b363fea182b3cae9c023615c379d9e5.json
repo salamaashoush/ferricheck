@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE suite_runs SET status = $2, reason = $3, passed = $4, failed = $5, flaky = $6, skipped = $7,\n                           muted_failed = $8, finished_at = now()\n     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d3fa0090355cd2241ee877d9092fa7928b363fea182b3cae9c023615c379d9e5"
+}

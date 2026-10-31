@@ -37,10 +37,16 @@ p256.workspace = true
 rand.workspace = true
 reqwest.workspace = true
 rmcp.workspace = true
+# The key ferricheck signs secret stores' tokens with, as an OpenID Connect issuer.
+rsa = { workspace = true, features = ["getrandom", "sha2"] }
 schemars.workspace = true
 http.workspace = true
 http-body-util.workspace = true
+# A secret store on a private network is reached over a tunnel stream, not a socket reqwest can dial.
+hyper.workspace = true
+hyper-util.workspace = true
 rustc-hash.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha1.workspace = true
@@ -49,6 +55,7 @@ sqlx.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
 tokio-stream.workspace = true
 tokio-util.workspace = true
 tokio-tungstenite.workspace = true
@@ -60,6 +67,7 @@ utoipa.workspace = true
 utoipa-axum.workspace = true
 utoipa-scalar.workspace = true
 uuid.workspace = true
+webpki-roots.workspace = true
 
 [dev-dependencies]
 zip.workspace = true
@@ -69,12 +77,8 @@ sha2.workspace = true
 ferricheck-runner.workspace = true
 http-body-util.workspace = true
 jsonschema.workspace = true
-# The stand-in identity provider's signing keys, made fresh for each run.
-rsa = { workspace = true, features = ["getrandom"] }
 # A self-signed HTTPS site, for the browser option that ignores certificate errors.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
-rustls.workspace = true
-tokio-rustls.workspace = true
 # The MCP client a Rust agent would use, OAuth flow included, against a live server.
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest", "auth", "reqwest"] }
 

@@ -14,6 +14,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::auth::Auth;
+use crate::crypto::Purpose;
 use crate::error::{ApiError, ApiResult};
 use crate::notify::push;
 use crate::state::AppState;
@@ -106,7 +107,7 @@ async fn load(state: &AppState, user: Uuid) -> ApiResult<MyPaging> {
       not_urgent: of("not_urgent"),
     },
     browsers,
-    push_key: push::public_key(&state.crypto)?,
+    push_key: push::public_key(state.push.key(state).await?),
     email,
   })
 }
@@ -222,7 +223,7 @@ async fn add_browser(
      ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, keys = EXCLUDED.keys, label = EXCLUDED.label",
     user,
     endpoint,
-    state.crypto.seal_json(&keys)?,
+    state.crypto.seal_json(Purpose::PushSubscription, &keys)?,
     label,
   )
   .execute(&state.db)
@@ -272,19 +273,20 @@ async fn test_push(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<
   let body = serde_json::to_vec(&json!({
     "title": "This is a test page. If you can read it, push reaches you.",
     "body": "ferricheck",
-    "url": state.config.link("/account"),
+    "url": state.config.link("/account/paging"),
     "tag": "test",
   }))
   .map_err(anyhow::Error::from)?;
   let contact = state.config.public_url.to_string();
+  let signer = state.push.key(&state).await?;
   let mut result = PushTest {
     delivered: 0,
     failed: Vec::new(),
   };
   for subscription in subscriptions {
-    let keys: push::Keys = state.crypto.open_json(&subscription.keys)?;
+    let keys: push::Keys = state.crypto.open_json(Purpose::PushSubscription, &subscription.keys)?;
     let encrypted = push::encrypt(&keys, &body)?;
-    let authorization = push::authorization(&state.crypto, &subscription.endpoint, &contact)?;
+    let authorization = push::authorization(signer, &subscription.endpoint, &contact)?;
     let sent = crate::notify::deliver::send(
       state
         .egress

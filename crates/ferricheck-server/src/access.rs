@@ -470,9 +470,11 @@ pub enum OrgAction {
   /// Make someone an owner, or change or remove an owner.
   #[serde(rename = "owners.manage")]
   OwnersManage,
-  /// API keys, and every member's connected agents.
   #[serde(rename = "keys.manage")]
   KeysManage,
+  /// Every member's connected agents, and the policy they are held to.
+  #[serde(rename = "agents.manage")]
+  AgentsManage,
   /// Single sign-on, domains, group roles and SCIM.
   #[serde(rename = "sso.manage")]
   SsoManage,
@@ -513,6 +515,7 @@ impl OrgAction {
     Self::MembersManage,
     Self::OwnersManage,
     Self::KeysManage,
+    Self::AgentsManage,
     Self::SsoManage,
     Self::BillingManage,
     Self::LocationsManage,
@@ -534,6 +537,7 @@ impl OrgAction {
       Self::MembersManage => "members.manage",
       Self::OwnersManage => "owners.manage",
       Self::KeysManage => "keys.manage",
+      Self::AgentsManage => "agents.manage",
       Self::SsoManage => "sso.manage",
       Self::BillingManage => "billing.manage",
       Self::LocationsManage => "locations.manage",
@@ -562,6 +566,7 @@ impl OrgAction {
       | Self::OrganizationEdit
       | Self::MembersManage
       | Self::KeysManage
+      | Self::AgentsManage
       | Self::SsoManage
       | Self::LocationsManage
       | Self::ValuesEdit
@@ -585,6 +590,7 @@ impl OrgAction {
       | Self::MembersManage
       | Self::OwnersManage
       | Self::KeysManage
+      | Self::AgentsManage
       | Self::SsoManage
       | Self::BillingManage
       | Self::LocationsManage

@@ -94,8 +94,13 @@ function columns(org: string, ephemeral: boolean): Column<Tunnel>[] {
           cell: (tunnel) =>
             tunnel.suiteRun ? (
               <Link
-                to="/$org/$project/suites/$runId"
-                params={{ org, project: tunnel.projectSlug, runId: tunnel.suiteRun.id }}
+                to="/$org/$project/suites/$suiteId/runs/$runId"
+                params={{
+                  org,
+                  project: tunnel.projectSlug,
+                  suiteId: tunnel.suiteRun.suiteId,
+                  runId: tunnel.suiteRun.id,
+                }}
                 className={cn("truncate text-link hover:underline", aboveRowLink)}
               >
                 Suite run{" "}

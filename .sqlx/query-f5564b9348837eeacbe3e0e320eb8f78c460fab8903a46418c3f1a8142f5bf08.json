@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (SELECT count(*) FROM web_push_keys WHERE substring(private_key FROM 2 FOR 8) <> $1)\n            + (SELECT count(*) FROM push_subscriptions WHERE substring(keys FROM 2 FOR 8) <> $1) AS \"n!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f5564b9348837eeacbe3e0e320eb8f78c460fab8903a46418c3f1a8142f5bf08"
+}

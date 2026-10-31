@@ -11,7 +11,37 @@ const DURATIONS = [
   { value: "168", label: "1 week" },
 ] as const;
 
-type Hours = (typeof DURATIONS)[number]["value"];
+/** A suite's test is muted for days, 14 unless said otherwise. */
+const TEST_DURATIONS = [
+  { value: "168", label: "7 days" },
+  { value: "336", label: "14 days" },
+  { value: "720", label: "30 days" },
+] as const;
+
+type Hours = (typeof DURATIONS)[number]["value"] | (typeof TEST_DURATIONS)[number]["value"];
+
+/** What is muted: a check's alerts, or a suite's test, whose failures then fail no run. */
+type Kind = "alerts" | "test";
+
+const COPY: Record<
+  Kind,
+  { title: (subject: string) => string; description: string; submit: string; error: string; hint: string }
+> = {
+  alerts: {
+    title: (subject) => `Mute alerts for ${subject}`,
+    description: "It keeps running and recording; nobody is notified until the mute ends.",
+    submit: "Mute alerts",
+    error: "Alerts not muted",
+    hint: "Shown on the check while it is muted, with your name.",
+  },
+  test: {
+    title: (subject) => `Mute ${subject}`,
+    description: "It keeps running and recording its attempts; its failures fail no run until the mute ends.",
+    submit: "Mute test",
+    error: "Test not muted",
+    hint: "Required. Shown wherever the test is muted, with your name.",
+  },
+};
 
 export type Mute = { until: string; reason: string | null };
 
@@ -24,14 +54,19 @@ export function MuteDialog({
   onOpenChange,
   subject,
   onMute,
+  kind = "alerts",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   subject: string;
+  kind?: Kind;
   /** Saves the mute; a rejection stays in the dialog. */
   onMute: (mute: Mute) => Promise<unknown>;
 }) {
-  const [hours, setHours] = useState<Hours>("4");
+  const initial: Hours = kind === "test" ? "336" : "4";
+  const durations = kind === "test" ? TEST_DURATIONS : DURATIONS;
+  const copy = COPY[kind];
+  const [hours, setHours] = useState<Hours>(initial);
   const [reason, setReason] = useState("");
   return (
     <FormDialog
@@ -39,14 +74,14 @@ export function MuteDialog({
       onOpenChange={(next) => {
         onOpenChange(next);
         if (!next) {
-          setHours("4");
+          setHours(initial);
           setReason("");
         }
       }}
-      title={`Mute alerts for ${subject}`}
-      description="It keeps running and recording; nobody is notified until the mute ends."
-      submitLabel="Mute alerts"
-      errorTitle="Alerts not muted"
+      title={copy.title(subject)}
+      description={copy.description}
+      submitLabel={copy.submit}
+      errorTitle={copy.error}
       onSubmit={() =>
         onMute({
           until: new Date(Date.now() + Number(hours) * 3_600_000).toISOString(),
@@ -56,11 +91,11 @@ export function MuteDialog({
     >
       <Field>
         <FieldLabel>For</FieldLabel>
-        <SegmentedControl label="Mute for" size="sm" value={hours} onChange={setHours} items={[...DURATIONS]} />
+        <SegmentedControl label="Mute for" size="sm" value={hours} onChange={setHours} items={[...durations]} />
       </Field>
       <Field>
         <FieldLabel htmlFor="mute-reason">Reason</FieldLabel>
-        <DialogField name="reason" description="Shown on the check while it is muted, with your name.">
+        <DialogField name="reason" description={copy.hint}>
           {(error) => (
             <Textarea
               id="mute-reason"

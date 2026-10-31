@@ -190,16 +190,6 @@ globals are ferridriver's `@ferridriver/test/script.d.ts` and the check
 API; a test file's are the check API alone, since its fixtures arrive as
 the test function's argument.
 
-## Runners from before plain scripts
-
-A runner says it runs plain scripts in its capabilities
-(`plainScripts`). One that does not would run a plain script as a test
-file and fail the check for declaring no tests, so it is never given one:
-a plain-script job it took is settled as a platform error, which says to
-upgrade it and is retried from another location, without touching the
-check's streak. A recording it hosts records a test file, as such runners
-always did, and the recording says so, so the check made from it runs.
-
 ## Not yet
 
 - Metric history has an API and no chart: the check page that would show

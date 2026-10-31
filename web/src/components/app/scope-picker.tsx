@@ -3,16 +3,21 @@ import type { Scope } from "#/lib/scopes";
 import { Checkbox } from "#/components/ui/checkbox";
 
 /** Scope checkboxes by group. Scopes outside `allowed` show but cannot be
- * picked, so a person sees what their role keeps from them. */
+ * picked, so a person sees what their role keeps from them; `blocked`
+ * says why. `forAgent` describes each scope by what it lets an agent do. */
 export function ScopePicker({
   value,
   onChange,
   allowed,
+  blocked = "Your role here does not include this.",
+  forAgent = false,
   idPrefix = "scope",
 }: {
   value: Scope[];
   onChange: (scopes: Scope[]) => void;
   allowed?: Scope[];
+  blocked?: string;
+  forAgent?: boolean;
   idPrefix?: string;
 }) {
   return (
@@ -44,7 +49,7 @@ export function ScopePicker({
                       {scope.value}
                     </label>
                     <span id={`${id}-description`} className="text-muted-foreground">
-                      {disabled ? "Your role here does not include this." : scope.description}
+                      {disabled ? blocked : forAgent ? (scope.agent ?? scope.description) : scope.description}
                     </span>
                   </div>
                 </div>
