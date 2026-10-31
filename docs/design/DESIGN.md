@@ -493,6 +493,11 @@ projects the person reaches and take `?project=` repeated.
   its next run reads, marking what changed since its last run; a run's
   Values tab is what that run read. Their names open the variable's sheet,
   and the sheet's Used by opens the checks, so the three link both ways.
+  At organization level a fourth tab, Stores, lists the external secret
+  stores (Name, Provider, Where, Status, Secrets), each opening a sheet
+  with what its trust setup must accept, a CopyButton beside each value;
+  Add store and Test are dialogs. A secret read from a store shows "From
+  vault-prod, web/stripe#api_key" where a value would be.
 - **Usage** is what was used this month: at organization level the
   metered work, runs by day and each project's share; inside a project,
   that project's. The plan and its limits are Billing, in settings.

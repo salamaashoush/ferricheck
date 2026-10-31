@@ -98,5 +98,10 @@ documentation, October 2026).
    list and rotation loop, `/readyz` refusing a replica missing a key,
    `ferricheck keys status`, an organization's own rotation on Settings,
    Data, and the one-off re-seal of older values.
-4. **External stores.** Workload identity, HashiCorp Vault and AWS Secrets
-   Manager first.
+4. **External stores.** Landed: ferricheck as an OIDC issuer, Vault KV v2
+   (JWT role or a kept token) and AWS Secrets Manager (web identity role),
+   the Stores tab, secrets that name a store and reference, the per-replica
+   cache, a refused read as not judged, `ferricheck variables set --store`.
+   Not yet built: GCP Secret Manager, Azure Key Vault and 1Password,
+   reaching a private store through a project's tunnel, and naming store
+   references in deploy files.

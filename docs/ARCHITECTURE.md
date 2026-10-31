@@ -887,6 +887,22 @@ would read, each marked `changed` against the last run. A version can be
 restored (`POST .../variables/{id}/versions/{n}/restore`) while its value
 is kept.
 
+**External stores.** A secret variable can name one of the organization's
+stores (`secret_stores`: Vault's KV version 2, or AWS Secrets Manager) and
+a reference in it instead of holding a value (`variables.store_id`,
+`reference`). When a job that reads it is claimed, `stores.rs` signs in
+and reads it through `state.egress`, keeps it in the replica's memory for
+the store's cache time and never writes it; a read the store refuses
+leaves the run not judged (cause `configuration`) and records the store's
+words on it. To sign in, ferricheck is an OpenID Connect issuer at its
+public URL (`issuer.rs`: `/.well-known/openid-configuration` and
+`jwks.json`, an RS256 key in `issuer_keys`, sealed by the operator key)
+and signs a five-minute token per sign-in with subject
+`org:{org}:store:{store}`, which Vault's JWT auth or an AWS IAM identity
+provider and role accept, so no cloud credential is stored. A Vault that
+cannot trust it may be given a token, sealed by the organization's data
+key. A store a variable names cannot be deleted.
+
 **Used by and safe delete.** `variable_users(id)` lists the checks a row
 is what they read: in its scope, reading its name, not setting it
 themselves, with no more specific value of the name; `variable_locations`

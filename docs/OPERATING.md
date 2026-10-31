@@ -810,6 +810,19 @@ production as two checks, each targeting its environment. A performance
 check's page may use plain values but not secrets, because the browser's
 trace keeps the URL it loaded.
 
+A secret can also stay in your own store. Under Variables, Stores (at
+organization level), add Vault or AWS Secrets Manager; its panel then
+gives the issuer (your `FERRICHECK_PUBLIC_URL`, which must be reachable
+from the store), the subject and the audience to trust: Vault's JWT auth
+role with `bound_audiences` and `bound_subject`, or an IAM OpenID Connect
+identity provider and a role whose trust policy names the subject. A
+secret then names the store and a reference (`web/stripe#api_key`, or a
+Secrets Manager name or ARN with `#field`), read when a run needs it and
+kept in memory for the store's cache time (five minutes by default). If
+the store refuses, the run is not judged and the store shows the error;
+Test on the store tries a reference without showing it. A store must be
+reachable from the control plane over the public internet.
+
 From a terminal, `ferricheck variables list|set|unset|usage` (secret values
 from standard input or `--from-env`, never the command line); over MCP,
 `list_variables`, `set_variable` (plain only), `delete_variable`, `get_check_values` and
