@@ -892,8 +892,8 @@ failed    checkout (local) 2403 ms: Step 1, checkout confirms the order: getByRo
 Error: 2 of 5 tests failed
 ```
 
-A failed test names its job; `GET /api/v1/orgs/{org}/jobs/{id}` returns its
-full report. Each test is `POST /api/v1/orgs/{org}/checks/test`, which an
+A failed test names its job; `GET /api/v1/orgs/{org}/projects/{project}/jobs/{id}` returns its
+full report. Each test is `POST /api/v1/orgs/{org}/projects/{project}/checks/test`, which an
 agent reaches as the MCP tool `test_check`. A pull request job that runs
 `ferricheck test --reporter junit > ferricheck.xml` before the deploy job
 keeps a failing check from going live.
@@ -936,13 +936,13 @@ mint a connect URL and end it. The audit log records `session.created`,
 
 ### Connecting
 
-The endpoints are `/api/v1/orgs/{org}/sessions/{id}/cdp` (a WebSocket) and
+The endpoints are `/api/v1/orgs/{org}/projects/{project}/sessions/{id}/cdp` (a WebSocket) and
 `.../mcp`. Each takes an API key or an MCP client's OAuth access token with
 `sessions:run` as `Authorization: Bearer`, or the token of a connect URL. A
 connect URL is minted when a `cdp` or `mcp` session is created and on
 `POST .../sessions/{id}/connect`: it names the endpoint through the web app
 (`wss://{public URL}/sockets/sessions/{org}/{id}/cdp?token=fcb_...`, or
-`https://{public URL}/api/v1/orgs/{org}/sessions/{id}/mcp?token=fcb_...`),
+`https://{public URL}/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp?token=fcb_...`),
 for tools that cannot send a header, such as `connectOverCDP` or a
 ferridriver `connectUrl`.
 
@@ -997,7 +997,7 @@ over.
 
 A recording is a `ferridriver` session with ferridriver's recorder on: a
 person drives the page in the web app and every click, entry and assertion
-becomes a step of a browser check. `/api/v1/orgs/{org}/recordings` keeps its
+becomes a step of a browser check. `/api/v1/orgs/{org}/projects/{project}/recordings` keeps its
 shape (status `recording` for an active session) and adds the spec.
 
 - A device sets the viewport and user agent while recording; its touch
@@ -1045,7 +1045,7 @@ sessions and recordings (`tunnelId`, `ferricheck session open --tunnel
 office`, or `create_session`'s `tunnel_id` for an agent).
 
 1. Create the tunnel under Settings, Tunnels, for its project (or
-   `POST /api/v1/orgs/{org}/tunnels`) with an allowlist, and copy its
+   `POST /api/v1/orgs/{org}/projects/{project}/tunnels`) with an allowlist, and copy its
    token; it is shown once.
 2. Start an agent where the hosts are reachable:
 
@@ -1103,7 +1103,7 @@ connections) and its recent streams: each job's connections per target and
 outcome (`ok`, `refused`, `unreachable`, `no_agent`, `timeout`) with how
 many, the bytes each way, how long they lasted and the last error, linked
 to the check, suite run or session. The same is
-`GET /api/v1/orgs/{org}/tunnels/{id}/streams`. Streams are kept 7 days. A
+`GET /api/v1/orgs/{org}/projects/{project}/tunnels/{id}/streams`. Streams are kept 7 days. A
 tunnel with an agent connected counts against the plan (2 on Free, 10 on
 Team, 200 on Enterprise, ephemeral ones included); an agent past it is
 refused with `429` and tries again later.
@@ -1144,9 +1144,13 @@ The key needs `suites:run`, which opens and closes a run's own tunnel.
 
 ## Running checks from CI
 
-`ferricheck trigger` runs checks now. `--tag` picks the checks carrying a tag
-(repeat it to require several), `--check` adds one by id, and `--project` and
-`--location` narrow the set. With `--wait` it prints each run as it finishes
+`ferricheck trigger` runs a project's checks now. `--tag` picks the checks
+carrying a tag (repeat it to require several), `--check` adds one by id,
+`--all` takes every check of the project, and `--location` narrows the set.
+The project comes from `--project`, then `FERRICHECK_PROJECT`, then the
+`project` of `./ferricheck.toml`; with none of them the command fails and
+names the projects the key reaches. Every project command finds its
+project the same way, and `ferricheck projects list` shows them. With `--wait` it prints each run as it finishes
 and exits non-zero if any failed, or if they are still running after
 `--timeout` seconds (600 by default). These runs are not retried and show as
 triggered by the API, not by hand.
@@ -1191,8 +1195,8 @@ failed    Checkout (eu-west) 2310 ms: Expected status code is less than 400, got
 Error: 1 of 2 runs failed
 ```
 
-The same batch is `POST /api/v1/orgs/{org}/batches` with `tags`, `checks`,
-`project` and `locations`, and `GET /api/v1/orgs/{org}/batches/{id}` reports
+The same batch is `POST /api/v1/orgs/{org}/projects/{project}/batches` with `tags`, `checks`
+and `locations`, or `all` for every check of the project, and `GET /api/v1/orgs/{org}/projects/{project}/batches/{id}` reports
 `pending`, `passed` or `failed` with every run's status and error. Add
 `?waitSeconds=25` to hold the request until the batch settles (at most 25
 seconds a request) instead of polling; `GET .../jobs/{id}` takes it too.
@@ -1322,7 +1326,7 @@ The key needs `suites:run`, which also reads results. Runners take suite
 units when they have `ferridriver` and the browser the run needs; each unit
 holds one browser slot, and one more for each further worker it was given.
 A unit whose runner stops calling in is handed out again with only the
-tests it left unfinished; `GET /api/v1/orgs/{org}/suite-runs/{id}` shows
+tests it left unfinished; `GET /api/v1/orgs/{org}/projects/{project}/suite-runs/{id}` shows
 each unit, its delivery and its runner. The web app's Suites page lists
 runs by project, branch and status, a run's page follows it live with every
 test's attempts, errors, traces and screenshots, and a test's page shows its
@@ -1422,7 +1426,7 @@ ferricheck visual merge --project web --branch feature/checkout
 ```
 
 `--dry-run` prints what would move. It is `POST
-/api/v1/orgs/{org}/visual/baselines/merge` with `{ "project", "branch" }`;
+/api/v1/orgs/{org}/projects/{project}/visual/merge` with `{ "branch" }`;
 an API key needs `visual:approve`, and a CI trust policy can grant it. A
 GitHub Actions job merging a pull request's baselines when it merges:
 

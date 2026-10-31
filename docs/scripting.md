@@ -102,7 +102,7 @@ The run page shows what a script recorded under "Recorded by the script",
 and the form's test results show it too. Metrics are also rolled up per
 hour, check, location and name (`check_metrics_hourly`, written in the
 run's own transaction like the latency rollup), and
-`GET /api/v1/orgs/{org}/checks/{id}/metrics?window=7d` answers each name's
+`GET /api/v1/orgs/{org}/projects/{project}/checks/{id}/metrics?window=7d` answers each name's
 mean, minimum and maximum over the window with a point per hour, or per
 day past a week.
 

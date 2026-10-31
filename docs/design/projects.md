@@ -4,8 +4,8 @@ How ferricheck models projects, who reaches each one and with what role,
 and what each screen shows of it. `DESIGN.md` holds the components;
 `ARCHITECTURE.md` (Tenancy and auth) holds how a request is checked. This
 document is the product design the two serve. It is built in five phases;
-the first, the access model, is built, and the rest are described as they
-are meant to be.
+the first two, the access model and the project in the path, are built,
+and the rest are described as they are meant to be.
 
 ## What a project is
 
@@ -99,8 +99,9 @@ MCP agent acts as the person who authorized it, within the scopes granted.
 
 ### Rights come from the API
 
-Handlers ask for an action, never a role: `allow(project, ProjectAction)`
-inside a project, `require(OrgAction)` across the organization. Each
+Handlers ask for an action, never a role: `allow(ProjectAction)` on the
+`ProjectAccess` of a project route, `require(OrgAction)` across the
+organization. Each
 action names the role and the scope it needs, and the `can` lists come
 from the same table, so the web offers exactly what the handlers allow.
 `identity.rs` `can_matches_what_every_project_route_allows` proves it for
@@ -116,9 +117,11 @@ every project role over every project route the API documents.
 | `visual.review` | member | `visual:approve` |
 | `values.edit` | admin | `secrets:write` |
 | `tunnels.edit` | admin | `tunnels:write` |
+| `alerts.edit` (the project's maintenance windows) | admin | `alerting:write` |
 | `project.edit` | admin | `admin` |
 | `access.edit` | admin | `admin` |
 | `project.delete` | admin | `admin` |
+| `audit.read` (the project's audit log) | admin | `admin` |
 
 | Organization action | Role | Scope |
 | --- | --- | --- |
@@ -128,12 +131,13 @@ every project role over every project route the API documents.
 | `members.manage`, `keys.manage`, `sso.manage`, `locations.manage`, `audit.read` | admin | `admin` |
 | `values.edit` (organization values) | admin | `secrets:write` |
 | `channels.edit`, `status_pages.edit` | admin | `alerting:write`, `status_pages:write` |
-| `alerts.edit` (routes, escalation, maintenance) | member | `alerting:write` |
+| `alerts.edit` (routes, escalation, organization-wide maintenance) | member | `alerting:write` |
 | `notices.post` | member | `status_pages:write` |
-| `incidents.open` (an incident no check raised) | member | `incidents:write` |
 
-What belongs to the organization and no project (an incident no check
-raised, a status page) reaches everyone but guests. Guests still read the
+An incident no check raised is opened in a project, with
+`incidents.respond` there, like every other incident. What belongs to the
+organization and no project (a status page, an organization-wide
+maintenance window) reaches everyone but guests. Guests still read the
 organization-wide settings project work refers to (locations, members,
 channel names) and change none of them.
 
@@ -197,6 +201,31 @@ Create an API key takes an organization role (admin, member, viewer,
 guest), optional project memberships, and either every scope those hold or
 only some.
 
+### The project in the URL
+
+Every project page is under `/$org/$project/...` by the project's slug:
+overview, checks, runs, incidents, maintenance, suites, sessions,
+recordings and AI drafts, each with today's list and detail pages. The
+organization's own pages stay at `/$org/...`: the incident inbox across
+projects (`/$org/incidents`, each row linking into its project), reports,
+status pages, organization-wide maintenance windows, settings and the
+account. A slug the caller's projects do not include is not found, as is
+an object id named under a project it is not in.
+
+The sidebar's header is the project switcher: the project's name over the
+organization's, and a menu listing the projects the caller reaches, then
+switching organization, organization settings and a new organization.
+Switching keeps the section (`/acme/storefront/checks` to
+`/acme/payments/checks`) and lands a detail page on its section's list.
+Below it, the project's pages, then the organization's (All incidents,
+Reports, Status pages, Org-wide maintenance). On an organization page the
+sidebar is about the project last opened, which a cookie remembers per
+organization; `/$org` opens that project, or the first. No page filters
+by project or asks for one: the path is the scope. Project settings stay
+at `/$org/settings/projects/$projectId` in this phase, and the tunnels
+and browser files settings pages pick their project with a `project`
+search parameter until the settings split.
+
 ### Rights in the web
 
 Every button, menu item and card reads `can`: Run now and Edit on a check
@@ -205,30 +234,74 @@ what the caller may make and shows not at all when that is nothing; the
 project page's values need `values.edit`, its visual settings and CI
 trust `project.edit`; tunnels `tunnels.edit`; screenshot review
 `visual.review`; a suite run's Cancel `suites.run`; organization settings
-their organization action. Create forms list only the projects the caller
-may create in. Live `access.updated` events refresh every query of the
+their organization action. A create form makes its object in the page's
+project. Live `access.updated` events refresh every query of the
 organization, since any list may hold more or less.
 
 ## API
 
-- `GET|POST /orgs/{org}/projects`, `GET|PATCH|DELETE
-  /orgs/{org}/projects/{id}`. A project carries `defaultAccess`, the
-  caller's `role` and `can`. `POST` takes `defaultAccess`; `PATCH` takes
-  any of `name`, `slug`, `defaultAccess`.
-- `GET /orgs/{org}/projects/{id}/members` answers people, groups and keys
-  with their standing; `PUT` with one of `userId`, `groupName` or `keyId`
-  and a `role` sets a membership; `DELETE .../members/{member}` removes one.
-- `POST /orgs/{org}/projects/{id}/api-keys` makes a guest key for the
-  project alone.
+Everything a project holds is under `/api/v1/orgs/{org}/projects/{project}`,
+where `{project}` is the slug or the id: checks (with run, mute, versions,
+test, bulk, duplicate, stats, vitals, metrics, tests), runs and their
+artifacts, incidents, batches, jobs, deploy and export, environments,
+variables, secrets, browser files, tunnels and their tokens, trust
+policies, suite runs and tests, sessions, recordings, drafts, visual
+comparisons, review, baselines, merge and settings, maintenance windows,
+members, project API keys and the project's audit log. There are no
+other paths to them and no `projectId` in a body or query string.
+
+- A `ProjectAccess` extractor resolves `{org}` and `{project}`, works out
+  the caller's role by the rule above and refuses scopes as `OrgAccess`
+  does. A project the caller does not reach is 404. Handlers query
+  `WHERE project_id = $1` with the path's project, so another project's
+  object id is 404 as well, read or written; `identity.rs`
+  `another_projects_object_is_not_found_under_this_one` walks every kind.
+- Organization paths hold what is organization-level: members,
+  invitations, keys, groups, SSO, SCIM, locations and runners (with a
+  runner's recent runs across the projects the caller reaches), channels,
+  alert routes, escalation, status pages, organization values,
+  organization-wide maintenance windows, usage, billing, data, audit.
+  `GET /overview` and `GET /incidents` (the inbox) take `?project=` to
+  narrow to one project; `GET /reports/sla` takes it too.
+- `GET /orgs/{org}/resolve?kind=&id=` answers an object's `projectId` and
+  `projectSlug` (kinds: check, run, incident, suite_run, test, session,
+  recording, draft, tunnel), 404 for one the caller does not reach. The
+  web's tunnel pages use it now; phase 3's moved-object links will too.
+- Objects in a project carry `projectId` and `projectSlug`. A project
+  carries `id`, `slug`, `name`, `description`, `defaultAccess`, the
+  caller's `role` and `can`, `counts` (checks, failing checks, open
+  incidents, environments, tunnels), its web `url`, `createdBy`,
+  `createdAt` and `updatedAt`. `PATCH /projects/{project}` takes any of
+  `name`, `slug`, `description`, `defaultAccess`.
+- `GET /orgs/{org}/projects/{project}/members` answers people, groups and
+  keys with their standing; `PUT` with one of `userId`, `groupName` or
+  `keyId` and a `role` sets a membership; `DELETE .../members/{member}`
+  removes one. `POST .../api-keys` makes a guest key for the project alone.
+- A project's maintenance list holds its own windows and then the
+  organization's, which cover it too; it changes only its own.
 - `GET /orgs/{org}` carries the caller's `role`, `can` and the
-  organization's `membersCreateProjects`.
-- Members, invitations and keys carry `projects`, each a `projectId` and a
-  `role`. `whoami` answers a key's or agent's `projects`, or none for one
-  reaching every project.
-- Testing an unsaved definition (`POST /checks/test`) names its project,
-  like the check it would be.
-- Events: `project.updated` on every project write, `access.updated` on a
-  membership, default access or member role change.
+  organization's `membersCreateProjects`. Members, invitations and keys
+  carry `projects`, each a `projectId` and a `role`.
+- Events: every event carries `projectId`, or none for an organization
+  event, and the stream shows a subscriber only those of projects it
+  reaches. `project.updated` on every project write (visual settings
+  included), `access.updated` on a membership, default access or member
+  role change.
+- Unchanged: the runner protocol (`/runner/v1/*`), the tunnel socket,
+  heartbeat pings, public status pages and the CI token exchange.
+
+### CLI, deploy file, MCP
+
+- Every project command finds its project from `--project`, then
+  `FERRICHECK_PROJECT`, then `project` in `ferricheck.toml`; with none, it
+  fails naming the projects the credentials reach. Commands that read a
+  deploy file take the file's `project`, which is required, and refuse a
+  `--project` or `FERRICHECK_PROJECT` that names another.
+- `ferricheck projects list|show|create|rename`; output names the project
+  and prints project URLs (`/acme/storefront/checks/...`).
+- Every MCP tool about a project's objects takes `project`, a slug, and
+  nothing else to name it. `list_projects` answers each project's role and
+  counts; `get_project` answers one.
 
 ## Schema
 
@@ -247,6 +320,19 @@ organization, since any list may hold more or less.
   `group_roles.project_id` are gone. `identity.rs`
   `restrictions_migrate_into_memberships` proves the access before and
   after is the same.
+- Migration 0039 put the project in the path: `projects.description`,
+  `created_by` and `updated_at`; slugs that are the organization's page
+  names (`settings`, `incidents`, `reports`, `status-pages`, `maintenance`,
+  `projects`, `new`, `account`, `admin`, `go`) or read as a UUID are
+  refused, and existing ones moved to `<slug>-project`;
+  `incidents.project_id` is required, from the check, or the
+  organization's first project for one opened by hand;
+  `maintenance_windows.project_id` (none for the organization's) and
+  `every_check`, with named checks in `maintenance_window_checks` whose
+  foreign keys drop a deleted check from its windows; `audit_log.project_id`
+  without a foreign key, so a deleted project's entries stay attributable.
+  `alerting.rs` `windows_and_incidents_migrate_into_projects` proves the
+  windows and incidents move as described.
 
 ## Decisions
 
@@ -282,18 +368,44 @@ Left open by the proposal, and decided here:
   admin) and is answered on each session as `drivable`, since `can` is per
   project.
 
+Left open for the project in the path, and decided in phase 2:
+
+- **The web moved with the API.** Without organization-wide lists of
+  checks, runs, suites or sessions, the old pages could not work, so phase
+  2 moved them and added the plain switcher; phase 3 keeps the real
+  navigation work.
+- **A window's checks are rows, and "every check" is a column.** With the
+  ids in a join table, a window whose checks were all deleted would read
+  as covering everything; `every_check` keeps it covering nothing.
+- **Project windows are a project admin's**, through `alerts.edit` in the
+  project, matching what organization-wide windows need of the
+  organization.
+- **Manual incidents before this phase** went to the organization's first
+  project, the one every organization started with.
+- **Batches name their checks or say `all`.** An empty selection used to
+  mean every check; it is refused now, so a filter that matched nothing
+  never runs the whole project.
+- **Moving a check between projects is gone until phase 4**: its
+  `projectId` left the check body with every other one, and phase 4's move
+  is its own request.
+- **The audit log names the project** of every entry it can, and a
+  project's admins read its entries at `/projects/{project}/audit`.
+
 ## Phases
 
 1. **The access model** (built): the rule, `project_members`, guests,
    default access, `role` and `can`, the Access cards, invitations and keys
    with memberships.
-2. **The project as an API resource**: project paths (`/projects/{project}`
-   by slug) for everything project-scoped, events carrying `projectId`,
-   incidents and maintenance windows with a project, the CLI's project
-   resolution and `ferricheck projects`, MCP tools taking `project`.
-3. **The web on the project path**: `/$org/$project/...`, the sidebar's
-   project switcher, organization and project overviews, All projects, the
-   two settings menus and onboarding's first project.
+2. **The project in the path** (built): project paths (`/projects/{project}`
+   by slug or id) for everything project-scoped, events carrying
+   `projectId`, incidents and maintenance windows with a project, the
+   CLI's project resolution and `ferricheck projects`, MCP tools taking
+   `project`, and the web's project pages under `/$org/$project/...` with
+   a plain project switcher.
+3. **Navigation**: the real switcher (recent projects, status dots,
+   search), organization and project overviews, All projects, the two
+   settings menus, onboarding's first project, the command menu, and
+   moved-object resolution through `/resolve` and `/$org/go/$kind/$id`.
 4. **Lifecycle**: archive, soft delete with restore, slug aliases, moving
    checks between projects.
 5. **Inheritance and aggregates**: project routes and maintenance with

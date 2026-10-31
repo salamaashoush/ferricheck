@@ -9,11 +9,14 @@ it saw, the run keeps what it should, or the site saw the request.
 
 Each surface takes the same shape, so one name works everywhere:
 
-- **API field**: the path in `CheckInput` (`POST /api/v1/orgs/{org}/checks`).
+- **API field**: the path in `CheckInput`
+  (`POST /api/v1/orgs/{org}/projects/{project}/checks`).
 - **Deploy key**: the same path under `[[check]]` in `ferricheck.toml`, such
-  as `[check.config.context] locale = "de-DE"`.
+  as `[check.config.context] locale = "de-DE"`; the file's top-level
+  `project` names the project its checks go to.
 - **MCP**: the same path in the `check` argument of `create_check` and
-  `update_check`, whose schema is the API's `CheckInput`.
+  `update_check`, whose schema is the API's `CheckInput`, beside the
+  `project` every project tool takes.
 - **Suite**: a suite run is ferridriver's own suite, so it takes the key in
   its `ferridriver.toml` as written, usually in `[test.use]`.
 
@@ -97,8 +100,8 @@ user agent and the proxy may name secrets as `{{NAME}}`.
 | Record a run's traffic as a HAR archive | Evidence, Keep a HAR archive | `config.capture.har` | `routeFromHAR(path, { update: true })` | all | same test |
 
 Storage states and HAR archives are project files: Settings, Browser files
-in the app, or `POST /api/v1/orgs/{org}/browser-files` with the file's
-content. They are sealed under `FERRICHECK_SECRET_KEY` like secrets, shown
+in the app, or `POST /api/v1/orgs/{org}/projects/{project}/browser-files`
+with the file's content. They are sealed under `FERRICHECK_SECRET_KEY` like secrets, shown
 only by what they hold (cookies, origins, hosts, responses), and opened into
 the job of a check that names them and nothing else; every cookie and local
 storage value of a storage state is redacted from the run as

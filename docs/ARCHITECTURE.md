@@ -87,7 +87,16 @@ carry a matching `Origin`.
 
 Access is decided in one place, the `OrgAccess` extractor (`auth.rs`),
 which every organization route takes, by one rule (`access.rs`,
-`standing`). It resolves:
+`standing`). A project's routes live under
+`/api/v1/orgs/{org}/projects/{project}/...` (`{project}` the slug or the
+id) and take `ProjectAccess`, which is `OrgAccess` plus the project the
+path names and the caller's role in it; a project the caller does not
+reach is 404 there, before any handler runs, and handlers query
+`WHERE project_id = $1` with that project, so an id from another project
+is 404 too. The organization paths keep only what is organization-level,
+and the aggregates (`/overview`, the `/incidents` inbox, `/reports/sla`)
+narrow with `?project=`. `GET /orgs/{org}/resolve?kind=&id=` answers the
+project an object is in. It resolves:
 
 - **The role**, from the membership (a suspended one counts as none) or,
   for a key, from the key; capped, for a key or agent, at what its scopes
@@ -104,23 +113,26 @@ which every organization route takes, by one rule (`access.rs`,
   extractor computes this once per request (one query; none for owners and
   admins) into a `Reach`.
 - **What the caller may do**. Handlers never compare roles: they ask
-  `allow(project, ProjectAction, missing)` inside a project, or
-  `require(OrgAction)` across the organization. Each action names the role
+  `allow(ProjectAction)` of their `ProjectAccess`, or `require(OrgAction)`
+  across the organization. Each action names the role
   and the scope it needs, so a key's scopes and a person's role are held
   to the same table, and `can` on the organization and on each project
   (`GET /orgs/{org}`, `GET /projects`) lists exactly the actions the
   handlers would allow; the web reads it and never decides rights from
   roles. A project the caller does not reach answers 404, so its contents
-  stay unknown; lists and aggregates (overview, incidents, reports,
-  status pages, the event stream) filter by the reach. What belongs to the
-  organization and no project (an incident no check raised, a status
-  page) reaches everyone but guests, who reach only the projects they
-  were given; a status page shows only its components in projects the
+  stay unknown; aggregates (overview, the incident inbox, reports, status
+  pages, the event stream) filter by the reach. What belongs to the
+  organization and no project (a status page, an organization-wide
+  maintenance window) reaches everyone but guests, who reach only the
+  projects they were given; a status page shows only its components in projects the
   caller reaches. A guest still reads organization-wide settings that
   project work refers to (locations, members, alert channels) and changes
-  none: every organization action needs member at least. The event stream drops events about other projects,
-  resolves its reach again on `access.updated` and `project.updated`, and
-  ends when the session, key or membership behind it goes.
+  none: every organization action needs member at least. Every event
+  carries the `projectId` it is about, or none for an organization event,
+  so the stream drops events of projects the subscriber does not reach
+  without a lookup per event; it resolves its reach again on
+  `access.updated` and `project.updated`, and ends when the session, key
+  or membership behind it goes.
 - **Scopes**, for keys and agents. `scopes.rs` maps every route (method
   and path template) to the scope it needs, and the extractor refuses a key
   or agent without it; a route missing from the table needs `admin`, and a test fails the
@@ -718,9 +730,9 @@ the tests and their results in the run's own transaction, so the run, its
 verdict and its tests never disagree. A test names only artifacts the
 store holds for the run, with the run's expiry. The run page lists the
 chain's tests with every attempt and its files
-(`GET /runs/{id}/tests`), the check page each test's flake rate over the
-check's latest 50 runs (`GET /checks/{id}/tests`), and the test page
-(`GET /tests/{id}`) a test's retry chains as its runs. Runs recorded before
+(`GET .../projects/{project}/runs/{id}/tests`), the check page each test's
+flake rate over the check's latest 50 runs (`.../checks/{id}/tests`), and
+the test page (`.../tests/{id}`) a test's retry chains as its runs. Runs recorded before
 this keep rendering from their own detail. Results go with their runs:
 the organization's run retention deletes them, and a dropped partition
 takes its month's results with it.
@@ -890,7 +902,7 @@ rather than over the socket, which may be the thing that broke.
 **Streams.** The runner's socket carries, beside frames and recorder
 messages, one byte stream per client of the session's endpoint, through
 the multiplexer tunnels use too (`ferricheck_core::mux`). A CDP client's WebSocket at
-`/api/v1/orgs/{org}/sessions/{id}/cdp` becomes a stream whose messages,
+`/api/v1/orgs/{org}/projects/{project}/sessions/{id}/cdp` becomes a stream whose messages,
 text or binary, the runner relays one for one to its own WebSocket to
 `browser serve`; an MCP request at `.../mcp` becomes a stream carrying the
 request's head and body up and the answer's head and body down as the
@@ -972,10 +984,10 @@ them, are deleted after 30 days; a recording's spec lives on in the check
 made from it.
 
 The web app lists sessions on its Sessions page and shows any session's live
-view, through its server's relay at `/sockets/sessions/{org}/{id}` (and a
-recording's at `/sockets/recordings/...`), since the `/api` proxy is
+view, through its server's relay at `/sockets/sessions/{org}/{project}/{id}`
+(and a recording's at `/sockets/recordings/...`), since the `/api` proxy is
 fetch-based and cannot carry a WebSocket; a CDP connect URL names
-`/sockets/sessions/{org}/{id}/cdp` for the same reason. `ferricheck session
+`/sockets/sessions/{org}/{project}/{id}/cdp` for the same reason. `ferricheck session
 open` opens one for CI and keeps it alive, and the MCP tools
 `create_session`, `list_sessions` and `end_session` do the same for agents.
 
@@ -1180,6 +1192,13 @@ and queues their notifications in the same outbox the notifier delivers.
 Acknowledging clears the due times, so nobody further is paged; resolution
 goes to every channel already paged, then the rows are deleted.
 
+A maintenance window is a project's, covering that project's checks, or
+the organization's, covering every project's; it covers every check in
+its reach, or the checks it names (rows of `maintenance_window_checks`,
+so a deleted check leaves its windows) and those carrying any of its
+tags. `maintenance_covers` is the one test the notifier and the run
+recorder ask.
+
 SLA reports read the hourly rollup, which counts runs inside maintenance
 windows apart so availability can leave them out. Availability is the
 share of judged runs that passed or were degraded; a tag's figure is the
@@ -1219,7 +1238,9 @@ the row also queues it for each webhook subscribed to `audit.recorded`
 (the audit stream) and, for check and deploy changes, to those events. The
 log is filtered by actor, action prefix, resource and time, paged by its
 UUIDv7 ids, exported as JSON Lines, and kept for the organization's
-retention.
+retention. An entry about something in a project carries its
+`project_id`, and the project's admins read those at
+`/projects/{project}/audit`.
 
 ## Rate limits
 
