@@ -907,6 +907,17 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Patch<T> {
   }
 }
 
+impl<T> Patch<T> {
+  /// Whether it was given, and its value if so (none when cleared).
+  pub(crate) fn split(self) -> (bool, Option<T>) {
+    match self {
+      Self::Keep => (false, None),
+      Self::Clear => (true, None),
+      Self::Set(value) => (true, Some(value)),
+    }
+  }
+}
+
 impl<T: Copy> Patch<T> {
   pub(crate) fn value(self) -> Option<T> {
     match self {

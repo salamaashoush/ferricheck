@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::access::{OrgAction, ProjectAction};
 use crate::api::audit;
+use crate::api::locations::Patch;
 use crate::api::types::{Cursor, Page, required};
 use crate::auth::{OrgAccess, ProjectAccess, reached_projects};
 use crate::error::{ApiError, ApiResult};
@@ -453,19 +454,19 @@ async fn publish_postmortem(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
-pub struct KeyInput {
+pub struct KeyEventInput {
   pub key: bool,
 }
 
 /// Marks a timeline event as key, or not: the postmortem lists key events.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/events/{event}/key", tag = "incidents",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("event" = Uuid, Path)),
-  request_body = KeyInput, responses((status = 204)))]
+  request_body = KeyEventInput, responses((status = 204)))]
 async fn mark_key(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid, Uuid)>,
-  Json(input): Json<KeyInput>,
+  Json(input): Json<KeyEventInput>,
 ) -> ApiResult<StatusCode> {
   let (_, _, id, event) = path;
   access.allow(ProjectAction::IncidentsRespond)?;
@@ -616,30 +617,6 @@ async fn add_follow_up(
     StatusCode::CREATED,
     Json(follow_ups(&state, org, Some(id), None, &FollowUpFilter::default(), &cursor).await?),
   ))
-}
-
-/// A field in a patch: absent keeps it, `null` clears it.
-#[derive(Debug, Default, Clone)]
-pub enum Patch<T> {
-  #[default]
-  Keep,
-  Set(Option<T>),
-}
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Patch<T> {
-  fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-    Ok(Self::Set(Option::<T>::deserialize(deserializer)?))
-  }
-}
-
-impl<T> Patch<T> {
-  /// Whether it was given, and its value if so.
-  fn split(self) -> (bool, Option<T>) {
-    match self {
-      Self::Keep => (false, None),
-      Self::Set(value) => (true, value),
-    }
-  }
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]

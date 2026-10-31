@@ -7588,7 +7588,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/KeyInput"
+                "$ref": "#/components/schemas/KeyEventInput"
               }
             }
           },
@@ -23515,7 +23515,7 @@
           }
         }
       },
-      "KeyInput": {
+      "KeyEventInput": {
         "type": "object",
         "required": [
           "key"
@@ -23525,6 +23525,51 @@
             "type": "boolean"
           }
         }
+      },
+      "KeyInput": {
+        "type": "object",
+        "description": "A key has an organization role and, like a person, any number of\nproject memberships; a guest key reaches only those. Explicit scopes\nlimit what it may do further; without them it holds every scope its\nrole and memberships imply, and without a role it takes the one its\nscopes amount to.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Role"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scopes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            }
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectGrant"
+            }
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
       },
       "KindUsage": {
         "type": "object",

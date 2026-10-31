@@ -7396,8 +7396,23 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
-        KeyInput: {
+        KeyEventInput: {
             key: boolean;
+        };
+        /**
+         * @description A key has an organization role and, like a person, any number of
+         *     project memberships; a guest key reaches only those. Explicit scopes
+         *     limit what it may do further; without them it holds every scope its
+         *     role and memberships imply, and without a role it takes the one its
+         *     scopes amount to.
+         */
+        KeyInput: {
+            name: string;
+            role?: components["schemas"]["Role"] | null;
+            scopes?: components["schemas"]["Scope"][] | null;
+            projects?: components["schemas"]["ProjectGrant"][];
+            /** Format: date-time */
+            expiresAt?: string | null;
         };
         KindUsage: {
             kind: string;
@@ -16641,7 +16656,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["KeyInput"];
+                "application/json": components["schemas"]["KeyEventInput"];
             };
         };
         responses: {
