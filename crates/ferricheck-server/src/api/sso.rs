@@ -190,7 +190,7 @@ async fn put_connection(
     access.org_id,
     issuer,
     client_id,
-    state.crypto.seal(secret.as_bytes())?,
+    state.keys.seal(access.org_id, crate::crypto::Purpose::SsoClientSecret, secret.as_bytes()).await?,
     input.enabled,
     input.require_sso,
     input.jit,
@@ -238,7 +238,15 @@ async fn client_secret(state: &AppState, org: Uuid, given: Option<&str>) -> ApiR
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| ApiError::invalid("clientSecret", "the client secret is required"))?;
-  Ok(String::from_utf8(state.crypto.open(&stored)?).map_err(anyhow::Error::from)?)
+  Ok(
+    String::from_utf8(
+      state
+        .keys
+        .open(org, crate::crypto::Purpose::SsoClientSecret, &stored)
+        .await?,
+    )
+    .map_err(anyhow::Error::from)?,
+  )
 }
 
 /// Requiring SSO needs it on and a domain it can be required for.
@@ -647,7 +655,17 @@ async fn begin(state: &AppState, org: &str, query: &StartQuery) -> ApiResult<(Co
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("single sign-on for this organization"))?;
-  let secret = String::from_utf8(state.crypto.open(&connection.client_secret)?).map_err(anyhow::Error::from)?;
+  let secret = String::from_utf8(
+    state
+      .keys
+      .open(
+        connection.org_id,
+        crate::crypto::Purpose::SsoClientSecret,
+        &connection.client_secret,
+      )
+      .await?,
+  )
+  .map_err(anyhow::Error::from)?;
   let provider = Provider::discover(
     &state.egress,
     &connection.issuer,
@@ -778,7 +796,17 @@ async fn finish(
   .fetch_optional(&state.db)
   .await?
   .ok_or_else(|| ApiError::BadRequest("single sign-on is off for this organization".to_owned()))?;
-  let secret = String::from_utf8(state.crypto.open(&connection.client_secret)?).map_err(anyhow::Error::from)?;
+  let secret = String::from_utf8(
+    state
+      .keys
+      .open(
+        login.org_id,
+        crate::crypto::Purpose::SsoClientSecret,
+        &connection.client_secret,
+      )
+      .await?,
+  )
+  .map_err(anyhow::Error::from)?;
   let provider = Provider::discover(
     &state.egress,
     &connection.issuer,

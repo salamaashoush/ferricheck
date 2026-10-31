@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT public_jwk FROM issuer_keys ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "public_jwk",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "issuer_keys",
+            "name": "public_jwk"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "cc22f9430bf6370e9e7ad7427b8be2de2031e6ef5dd0c88fa6103ebdd3e424d5"
+}

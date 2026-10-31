@@ -406,6 +406,7 @@ pub fn job_limit(task: &Task) -> Duration {
       }
     },
     Task::Suite(task) => Duration::from_millis(task.timeout_ms.max(60_000)),
+    Task::Listing(_) => crate::exec::suite::LISTING_LIMIT,
     // A session may be extended while it runs, up to the plan's longest.
     Task::Session(task) => Duration::from_secs(u64::from(task.max_seconds.max(task.extendable_to))),
   }

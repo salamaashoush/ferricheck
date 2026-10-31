@@ -1,0 +1,151 @@
+//! Who an incident is paging and what reached them: its escalation runs and
+//! its deliveries, for the incident page's Paging section.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use crate::api::deliveries::{self, Delivery, DeliveryFilter};
+use crate::api::types::Cursor;
+use crate::auth::ProjectAccess;
+use crate::error::{ApiError, ApiResult};
+use crate::notify::alerts::{Plan, PlanTarget};
+use crate::state::AppState;
+
+pub fn router() -> OpenApiRouter<AppState> {
+  OpenApiRouter::new().routes(routes!(paging))
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Paging {
+  /// One per route that covered the incident when it opened.
+  pub runs: Vec<PagingRun>,
+  /// Newest first; announcements, pages and webhook subscriptions alike.
+  pub deliveries: Vec<Delivery>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PagingRun {
+  pub id: Uuid,
+  /// The escalation policy it pages by, as it was when the incident
+  /// opened; null for a route straight to a channel.
+  pub policy_name: Option<String>,
+  pub steps: i32,
+  /// The step it pages next, counted from 0; `steps` once it has paged them
+  /// all.
+  pub next_step: i16,
+  /// Counted from 0; the policy starts again up to `repeat` times.
+  pub round: i16,
+  pub repeat: i16,
+  /// When it pages next; null once it has nothing more to page or while
+  /// acknowledged.
+  pub due_at: Option<DateTime<Utc>>,
+  /// Waiting for a mute or maintenance window to end.
+  pub held: bool,
+  /// Whom the next step pages, by name.
+  pub next: Vec<String>,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/paging", tag = "alerting",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  responses((status = 200, body = Paging)))]
+async fn paging(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+) -> ApiResult<Json<Paging>> {
+  let (_, _, incident) = path;
+  let exists = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM incidents WHERE id = $1 AND project_id = $2) AS "x!""#,
+    incident,
+    access.project_id,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if !exists {
+    return Err(ApiError::NotFound("incident"));
+  }
+  let rows = sqlx::query!(
+    "SELECT id, plan, round, next_step, due_at, held FROM escalation_runs
+     WHERE incident_id = $1 ORDER BY created_at, id",
+    incident
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let mut runs = Vec::with_capacity(rows.len());
+  for row in rows {
+    let plan: Plan = serde_json::from_value(row.plan).map_err(anyhow::Error::from)?;
+    let targets = usize::try_from(row.next_step)
+      .ok()
+      .and_then(|step| plan.steps.get(step))
+      .map(|step| step.targets.clone())
+      .unwrap_or_default();
+    let mut next = Vec::new();
+    let mut conn = state.db.acquire().await?;
+    for target in targets {
+      let name = match target {
+        PlanTarget::Channel(id) => {
+          sqlx::query_scalar!("SELECT name FROM alert_channels WHERE id = $1", id)
+            .fetch_optional(&mut *conn)
+            .await?
+        },
+        PlanTarget::Member(id) => {
+          sqlx::query_scalar!("SELECT name FROM users WHERE id = $1", id)
+            .fetch_optional(&mut *conn)
+            .await?
+        },
+        PlanTarget::Schedule(id) => {
+          let schedule = sqlx::query_scalar!("SELECT name FROM on_call_schedules WHERE id = $1", id)
+            .fetch_optional(&mut *conn)
+            .await?
+            .unwrap_or_default();
+          let at = row.due_at.unwrap_or_else(chrono::Utc::now);
+          match crate::oncall::on_call_at(&mut conn, id, at).await? {
+            Some(user) => sqlx::query_scalar!("SELECT name FROM users WHERE id = $1", user)
+              .fetch_optional(&mut *conn)
+              .await?
+              .map(|person| format!("{person} ({schedule})")),
+            None => Some(format!("nobody on call in {schedule}")),
+          }
+        },
+        PlanTarget::Admins => Some("Owners and admins".to_owned()),
+      };
+      next.extend(name);
+    }
+    runs.push(PagingRun {
+      id: row.id,
+      policy_name: plan.policy_name.clone(),
+      steps: i32::try_from(plan.steps.len()).unwrap_or(i32::MAX),
+      next_step: row.next_step,
+      round: row.round,
+      repeat: plan.repeat,
+      due_at: row.due_at,
+      held: row.held,
+      next,
+    });
+  }
+  let filter = DeliveryFilter {
+    incident: Some(incident),
+    ..DeliveryFilter::default()
+  };
+  let deliveries = deliveries::page(
+    &state,
+    access.org_id,
+    &Cursor {
+      before: None,
+      limit: Some(100),
+    },
+    &filter,
+    Some(&[access.project_id]),
+    false,
+    None,
+  )
+  .await?;
+  Ok(Json(Paging { runs, deliveries }))
+}

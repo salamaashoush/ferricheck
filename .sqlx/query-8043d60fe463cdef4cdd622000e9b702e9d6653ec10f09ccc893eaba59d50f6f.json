@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE notifications SET status = $2, sent_at = now(), last_error = NULL, attempted_at = now(),\n                response_status = $3, latency_ms = $4, response_excerpt = $5, request = coalesce(request, $6)\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int2",
+        "Int4",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8043d60fe463cdef4cdd622000e9b702e9d6653ec10f09ccc893eaba59d50f6f"
+}

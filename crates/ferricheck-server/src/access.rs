@@ -470,9 +470,11 @@ pub enum OrgAction {
   /// Make someone an owner, or change or remove an owner.
   #[serde(rename = "owners.manage")]
   OwnersManage,
-  /// API keys, and every member's connected agents.
   #[serde(rename = "keys.manage")]
   KeysManage,
+  /// Every member's connected agents, and the policy they are held to.
+  #[serde(rename = "agents.manage")]
+  AgentsManage,
   /// Single sign-on, domains, group roles and SCIM.
   #[serde(rename = "sso.manage")]
   SsoManage,
@@ -484,6 +486,10 @@ pub enum OrgAction {
   /// Variables and secrets every project reads.
   #[serde(rename = "values.edit")]
   ValuesEdit,
+  /// Read the organization's channels, escalation policies and
+  /// deliveries: everyone but a guest.
+  #[serde(rename = "alerts.read")]
+  AlertsRead,
   /// Alert channels, and replaying what they sent.
   #[serde(rename = "channels.edit")]
   ChannelsEdit,
@@ -509,10 +515,12 @@ impl OrgAction {
     Self::MembersManage,
     Self::OwnersManage,
     Self::KeysManage,
+    Self::AgentsManage,
     Self::SsoManage,
     Self::BillingManage,
     Self::LocationsManage,
     Self::ValuesEdit,
+    Self::AlertsRead,
     Self::ChannelsEdit,
     Self::AlertsEdit,
     Self::StatusPagesEdit,
@@ -529,10 +537,12 @@ impl OrgAction {
       Self::MembersManage => "members.manage",
       Self::OwnersManage => "owners.manage",
       Self::KeysManage => "keys.manage",
+      Self::AgentsManage => "agents.manage",
       Self::SsoManage => "sso.manage",
       Self::BillingManage => "billing.manage",
       Self::LocationsManage => "locations.manage",
       Self::ValuesEdit => "values.edit",
+      Self::AlertsRead => "alerts.read",
       Self::ChannelsEdit => "channels.edit",
       Self::AlertsEdit => "alerts.edit",
       Self::StatusPagesEdit => "status_pages.edit",
@@ -550,11 +560,13 @@ impl OrgAction {
     match self {
       Self::ProjectsCreate if members_create_projects => Role::Member,
       Self::StatusReportsPost => Role::Member,
+      Self::AlertsRead => Role::Viewer,
       Self::OrganizationDelete | Self::OwnersManage | Self::BillingManage => Role::Owner,
       Self::ProjectsCreate
       | Self::OrganizationEdit
       | Self::MembersManage
       | Self::KeysManage
+      | Self::AgentsManage
       | Self::SsoManage
       | Self::LocationsManage
       | Self::ValuesEdit
@@ -569,6 +581,7 @@ impl OrgAction {
   pub const fn scope(self) -> Scope {
     match self {
       Self::ValuesEdit => Scope::SecretsWrite,
+      Self::AlertsRead => Scope::AlertingRead,
       Self::ChannelsEdit | Self::AlertsEdit => Scope::AlertingWrite,
       Self::StatusPagesEdit | Self::StatusReportsPost => Scope::StatusPagesWrite,
       Self::ProjectsCreate
@@ -577,6 +590,7 @@ impl OrgAction {
       | Self::MembersManage
       | Self::OwnersManage
       | Self::KeysManage
+      | Self::AgentsManage
       | Self::SsoManage
       | Self::BillingManage
       | Self::LocationsManage

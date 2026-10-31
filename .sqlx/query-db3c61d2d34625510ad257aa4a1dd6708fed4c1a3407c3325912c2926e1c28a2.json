@@ -1,0 +1,103 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, p.name, p.created_at, p.repeat_count, p.repeat_after_minutes, p.ack_timeout_minutes,\n              (SELECT count(*) FROM alert_routes r WHERE r.policy_id = p.id) AS \"routes!\",\n              coalesce((SELECT jsonb_agg(jsonb_build_object(\n                          'delayMinutes', s.delay_minutes,\n                          'targets', (SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(\n                                        'channel', t.channel_id, 'schedule', t.schedule_id, 'member', t.user_id))\n                                      ORDER BY t.ordinal), '[]')\n                                      FROM escalation_targets t WHERE t.policy_id = s.policy_id AND t.position = s.position))\n                          ORDER BY s.position)\n                        FROM escalation_steps s WHERE s.policy_id = p.id), '[]') AS \"steps!\"\n       FROM escalation_policies p\n       WHERE p.org_id = $1 AND ($2::uuid IS NULL OR p.id = $2)\n       ORDER BY lower(p.name), p.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "escalation_policies",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "escalation_policies",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "escalation_policies",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "repeat_count",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "escalation_policies",
+            "name": "repeat_count"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "repeat_after_minutes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "escalation_policies",
+            "name": "repeat_after_minutes"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "ack_timeout_minutes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "escalation_policies",
+            "name": "ack_timeout_minutes"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "routes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "steps!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "db3c61d2d34625510ad257aa4a1dd6708fed4c1a3407c3325912c2926e1c28a2"
+}

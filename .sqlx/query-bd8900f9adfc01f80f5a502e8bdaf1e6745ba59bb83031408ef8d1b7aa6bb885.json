@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO web_push_keys (private_key) VALUES ($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bd8900f9adfc01f80f5a502e8bdaf1e6745ba59bb83031408ef8d1b7aa6bb885"
+}

@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE variables SET kind = $2, value = $3, ciphertext = $4, store_id = $5, reference = $6, version = $7,\n       updated_at = now()\n     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Bytea",
+        "Uuid",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8e7bd7e3be502630746d55f3fa696c737ef0300a75e17646d1fa73b642217f61"
+}

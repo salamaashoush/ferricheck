@@ -28,6 +28,7 @@ fn config(storage: &Path) -> ServerConfig {
     bind: "127.0.0.1:0".parse().unwrap(),
     public_url: ORIGIN.parse().unwrap(),
     secret_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".to_owned(),
+    secret_keys_previous: String::new(),
     storage: format!("file://{}", storage.display()),
     smtp_url: None,
     mail_from: "ferricheck <alerts@example.com>".to_owned(),

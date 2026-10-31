@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { Pencil, Plus, Route as RouteIcon, Trash2 } from "lucide-react";
+import { BellRing, MoreHorizontal, Pencil, Plus, Route as RouteIcon, Siren, Trash2 } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
@@ -13,11 +13,10 @@ import {
   keys,
   orgQuery,
   projectsQuery,
-  reachableChecksQuery,
   routesQuery,
 } from "#/api/queries";
 import { Errors } from "#/components/app/check-form/shared";
-import { DataTable, Truncate } from "#/components/app/data-table";
+import { DataTable, TableNote, Truncate } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { PanelToolbar } from "#/components/app/detail-tabs";
 import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
@@ -40,22 +39,34 @@ import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "#/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
 type Route = Schemas["Route"];
 
-type RouteValues = { owner: string; target: string; scope: string; tags: string; events: string[]; remind: string };
+type RouteValues = {
+  owner: string;
+  target: string;
+  scope: string;
+  tags: string;
+  severities: string[];
+  events: string[];
+};
 
-/** A route made at organization level covers every project (the organization's) or one project's checks. */
-const EVERY_PROJECT = "";
+const SEVERITIES = ["critical", "major", "minor"] as const;
 
-const REMINDERS = [
-  { value: "off", label: "Never" },
-  { value: "15", label: "Every 15 minutes" },
-  { value: "30", label: "Every 30 minutes" },
-  { value: "60", label: "Every hour" },
-  { value: "120", label: "Every 2 hours" },
-];
+/**
+ * A route made at organization level covers every project (the
+ * organization's) or one project's checks. Not a slug a project can take,
+ * and not the empty string, which a select reads as no value.
+ */
+const EVERY_PROJECT = "~organization";
 
 function tagList(value: string): string[] {
   return value
@@ -68,10 +79,12 @@ function tagList(value: string): string[] {
 const routeField = (field: string) => (field === "tags" ? "tags" : undefined);
 
 /**
- * Adds or edits a route. A project's covers its checks: every one, those
- * with some tags, or one of them. The organization's covers every
- * project's checks or those with some tags. Editing keeps the route's
- * owner; adding one at organization level (`owners`) asks whose it is.
+ * Adds or edits a route. A project's covers its checks (every one, those
+ * with some tags, or one of them) or its tunnels; the organization's
+ * covers every project's checks or those with some tags, or its locations,
+ * runners and tunnels; either narrows by severity. Editing keeps the
+ * route's owner; adding one at organization level (`owners`) asks whose it
+ * is. The fallback route changes only where it sends and when.
  */
 export function RouteDialog({
   org,
@@ -107,21 +120,32 @@ export function RouteDialog({
         ? `policy:${route.policyId}`
         : route?.channelId
           ? `channel:${route.channelId}`
-          : firstTarget,
-      scope: route?.checkId ? `check:${route.checkId}` : route?.tags.length ? "tags" : "all",
+          : route?.fallback
+            ? "admins"
+            : firstTarget,
+      scope:
+        route?.subject === "infrastructure"
+          ? "infrastructure"
+          : route?.checkId
+            ? `check:${route.checkId}`
+            : route?.tags.length
+              ? "tags"
+              : "all",
       tags: route?.tags.join(", ") ?? "",
+      severities: route?.severities ?? [...SEVERITIES],
       events: route?.events ?? ["opened", "resolved"],
-      remind: route?.remindMinutes ? String(route.remindMinutes) : "off",
     } satisfies RouteValues as RouteValues,
     listeners: { onChange: retireServerError },
     onSubmit: async ({ value }) => {
+      const infrastructure = value.scope === "infrastructure";
       const body = {
+        subject: infrastructure ? "infrastructure" : "incidents",
         channelId: value.target.startsWith("channel:") ? value.target.slice(8) : null,
         policyId: value.target.startsWith("policy:") ? value.target.slice(7) : null,
         checkId: value.scope.startsWith("check:") ? value.scope.slice(6) : null,
         tags: value.scope === "tags" ? tagList(value.tags) : [],
-        events: value.events,
-        remindMinutes: value.remind === "off" ? null : Number(value.remind),
+        severities: value.severities,
+        events: infrastructure ? value.events.filter((event) => event !== "acknowledged") : value.events,
       };
       if (chosen) {
         const path = { org, project: chosen.slug };
@@ -150,8 +174,12 @@ export function RouteDialog({
         onOpenChange(next);
         if (!next) setOwner(project?.slug ?? firstOwner);
       }}
-      title={route ? "Edit route" : "Add an alert route"}
-      description="Which checks' incidents go to a channel or an escalation policy, and when."
+      title={route?.fallback ? "Change the fallback route" : route ? "Edit route" : "Add an alert route"}
+      description={
+        route?.fallback
+          ? "Where incidents go when no other route covers them."
+          : "Which incidents go to a channel or an escalation policy, and when."
+      }
       submitLabel={route ? "Save route" : "Add route"}
       errorTitle={route ? "Route not saved" : "Route not added"}
       form={form}
@@ -195,51 +223,72 @@ export function RouteDialog({
           {(field) => (
             <Field>
               <FieldLabel>Send to</FieldLabel>
-              <Select value={field.state.value} onValueChange={field.handleChange}>
-                <SelectTrigger aria-label="Send to">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {channels.map((c) => (
-                    <SelectItem key={c.id} value={`channel:${c.id}`}>
-                      {c.name}
-                    </SelectItem>
-                  ))}
-                  {policies.map((p) => (
-                    <SelectItem key={p.id} value={`policy:${p.id}`}>
-                      Escalation: {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <form.Subscribe selector={(state) => state.values.scope}>
+                {(scope) => (
+                  <Select value={field.state.value} onValueChange={field.handleChange}>
+                    <SelectTrigger aria-label="Send to">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {route?.fallback && <SelectItem value="admins">Owners and admins, by email</SelectItem>}
+                      {channels.map((c) => (
+                        <SelectItem key={c.id} value={`channel:${c.id}`}>
+                          {c.name}
+                        </SelectItem>
+                      ))}
+                      {scope !== "infrastructure" &&
+                        policies.map((p) => (
+                          <SelectItem key={p.id} value={`policy:${p.id}`}>
+                            Escalation: {p.name}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </form.Subscribe>
+              {route?.fallback && (
+                <FieldDescription>Every incident no other route covers is announced here.</FieldDescription>
+              )}
             </Field>
           )}
         </form.Field>
-        <form.Field name="scope">
-          {(field) => (
-            <Field>
-              <FieldLabel>For</FieldLabel>
-              <Select value={field.state.value} onValueChange={field.handleChange}>
-                <SelectTrigger aria-label="For">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">
-                    {chosen ? `Every check in ${chosen.name}` : "Every project's checks"}
-                  </SelectItem>
-                  <SelectItem value="tags">
-                    {chosen ? "Its checks with a tag" : "Checks with a tag, in any project"}
-                  </SelectItem>
-                  {checks.data?.map((c) => (
-                    <SelectItem key={c.id} value={`check:${c.id}`}>
-                      Check: {c.name}
+        {!route?.fallback && (
+          <form.Field name="scope">
+            {(field) => (
+              <Field>
+                <FieldLabel>For</FieldLabel>
+                <Select
+                  value={field.state.value}
+                  onValueChange={(value) => {
+                    field.handleChange(value);
+                    if (value === "infrastructure" && form.getFieldValue("target").startsWith("policy:"))
+                      form.setFieldValue("target", firstTarget.startsWith("channel:") ? firstTarget : "");
+                  }}
+                >
+                  <SelectTrigger aria-label="For">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">
+                      {chosen ? `Every check in ${chosen.name}` : "Every project's checks"}
                     </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-          )}
-        </form.Field>
+                    <SelectItem value="tags">
+                      {chosen ? "Its checks with a tag" : "Checks with a tag, in any project"}
+                    </SelectItem>
+                    {checks.data?.map((c) => (
+                      <SelectItem key={c.id} value={`check:${c.id}`}>
+                        Check: {c.name}
+                      </SelectItem>
+                    ))}
+                    <SelectItem value="infrastructure">
+                      {chosen ? "Its tunnels' alerts" : "Locations, runners and tunnels"}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
+          </form.Field>
+        )}
         <form.Subscribe selector={(state) => state.values.scope}>
           {(scope) =>
             scope === "tags" && (
@@ -258,6 +307,36 @@ export function RouteDialog({
             )
           }
         </form.Subscribe>
+        {!route?.fallback && (
+          <form.Field
+            name="severities"
+            validators={{ onSubmit: ({ value }) => (value.length === 0 ? "Pick at least one severity." : undefined) }}
+          >
+            {(field) => (
+              <FieldSet>
+                <FieldLegend variant="label">Severities</FieldLegend>
+                <div className="flex flex-wrap gap-4">
+                  {SEVERITIES.map((severity) => (
+                    <label key={severity} className="flex items-center gap-2">
+                      <Checkbox
+                        checked={field.state.value.includes(severity)}
+                        onCheckedChange={(checked) =>
+                          field.handleChange(
+                            checked
+                              ? SEVERITIES.filter((s) => s === severity || field.state.value.includes(s))
+                              : field.state.value.filter((s) => s !== severity),
+                          )
+                        }
+                      />
+                      {statusLabel(severity)}
+                    </label>
+                  ))}
+                </div>
+                <Errors meta={field.state.meta} />
+              </FieldSet>
+            )}
+          </form.Field>
+        )}
         <form.Field
           name="events"
           validators={{ onSubmit: ({ value }) => (value.length === 0 ? "Pick at least one event." : undefined) }}
@@ -284,28 +363,6 @@ export function RouteDialog({
             </FieldSet>
           )}
         </form.Field>
-        <form.Field name="remind">
-          {(field) => (
-            <Field>
-              <FieldLabel>Remind</FieldLabel>
-              <Select value={field.state.value} onValueChange={field.handleChange}>
-                <SelectTrigger aria-label="Remind">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {REMINDERS.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>
-                      {r.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <FieldDescription>
-                Repeats the alert while the incident is open and nobody has acknowledged it.
-              </FieldDescription>
-            </Field>
-          )}
-        </form.Field>
       </FieldGroup>
     </FormDialog>
   );
@@ -315,58 +372,16 @@ export const routesSearch = z.object({ create: z.boolean().optional(), project: 
 export type RoutesSearch = z.infer<typeof routesSearch>;
 
 /** Where a route sends, by name. */
-function useTargets(org: string) {
-  const { data: channels } = useSuspenseQuery(channelsQuery(org));
-  const { data: policies } = useSuspenseQuery(escalationPoliciesQuery(org));
-  const channelName = new Map(channels.map((c) => [c.id, c.name]));
-  const policyName = new Map(policies.map((p) => [p.id, p.name]));
-  return {
-    channels,
-    policies,
-    targetOf: (route: Route) =>
-      route.policyId
-        ? `Escalation: ${policyName.get(route.policyId) ?? "deleted policy"}`
-        : ((route.channelId && channelName.get(route.channelId)) ?? "Deleted channel"),
-  };
-}
+const targetOf = (route: Route) => (route.policyId ? `Escalation: ${route.targetName}` : route.targetName);
 
-const whenOf = (route: Route) =>
-  route.events.map(statusLabel).join(", ") + (route.remindMinutes ? `; reminds every ${route.remindMinutes} min` : "");
+const whenOf = (route: Route) => route.events.map(statusLabel).join(", ");
 
-/**
- * A table of routes: where each sends, for which checks and when. With
- * `projectColumn` each names its project ("Every project" for the
- * organization's); `editable` says which rows may be edited and deleted.
- */
-function RoutesTable({
-  org,
-  label,
-  routes,
-  loading,
-  error,
-  onRetry,
-  empty,
-  checkNames,
-  withProject,
-  editable,
-  onEdit,
-}: {
-  org: string;
-  label: string;
-  routes: Route[] | undefined;
-  loading?: boolean;
-  error?: { message: string } | null;
-  onRetry?: () => void;
-  empty: ReactNode;
-  checkNames: Map<string, string>;
-  withProject: boolean;
-  editable: (route: Route) => boolean;
-  onEdit: (route: Route) => void;
-}) {
-  const { targetOf } = useTargets(org);
-  const names = useProjectNames(org);
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+function RouteMenu({ org, route, onEdit }: { org: string; route: Route; onEdit: (route: Route) => void }) {
+  const [removing, setRemoving] = useState(false);
   const remove = useAction(
-    (route: Route) =>
+    () =>
       unwrap(
         route.projectSlug
           ? api.DELETE("/api/v1/orgs/{org}/projects/{project}/alert-routes/{id}", {
@@ -376,28 +391,84 @@ function RoutesTable({
       ),
     { success: "Route deleted", invalidates: [[...keys.org(org), "alert-routes"]], inline: true },
   );
-  const scopeOf = (route: Route) =>
-    route.checkId
-      ? `Check: ${checkNames.get(route.checkId) ?? "a check"}`
-      : route.tags.length
-        ? `Tagged ${route.tags.join(", ")}${route.projectId ? "" : ", in any project"}`
-        : route.projectId
-          ? "Every check"
-          : "Every project's checks";
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label={`Actions for the route to ${targetOf(route)}`}>
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={() => onEdit(route)}>
+            <Pencil /> Edit…
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
+            <Trash2 /> Delete…
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <ConfirmDialog
+        open={removing}
+        onOpenChange={setRemoving}
+        title="Delete this route?"
+        description={
+          route.key
+            ? `${targetOf(route)} stops hearing about ${route.covers} until the next deploy, which declares it as ${route.key} and adds it back. Open incidents it paged still hear them end.`
+            : `${targetOf(route)} stops hearing about ${route.covers}. Open incidents it paged still hear them end.`
+        }
+        action="Delete route"
+        onConfirm={() => remove.mutateAsync(undefined)}
+      />
+    </>
+  );
+}
+
+/**
+ * A table of routes: what each covers, for which project, where it sends
+ * and when. With `withProject` each names its project ("Every project" for
+ * the organization's); `editable` says which rows may be edited.
+ */
+function RoutesTable({
+  org,
+  label,
+  routes,
+  loading,
+  error,
+  onRetry,
+  empty,
+  withProject,
+  editable,
+  onEdit,
+  note,
+}: {
+  org: string;
+  label: string;
+  routes: Route[] | undefined;
+  loading?: boolean;
+  error?: { message: string } | null;
+  onRetry?: () => void;
+  empty: ReactNode;
+  withProject: boolean;
+  editable: (route: Route) => boolean;
+  onEdit: (route: Route) => void;
+  note?: ReactNode;
+}) {
+  const names = useProjectNames(org);
   const anyEditable = (routes ?? []).some(editable);
   const columns: Column<Route>[] = [
     {
-      id: "target",
-      header: "Sends to",
-      width: "w-64 max-w-64",
+      id: "covers",
+      header: "For",
+      grow: true,
       cell: (route) => (
         <span className="flex min-w-0 items-center gap-2">
-          <Truncate className="font-medium">{targetOf(route)}</Truncate>
+          <Truncate className="font-medium">{sentence(route.covers)}</Truncate>
           {route.key && <DeployBadge deployKey={route.key} />}
         </span>
       ),
     },
-    { id: "for", header: "For", grow: true, cell: (route) => <Truncate>{scopeOf(route)}</Truncate> },
     ...(withProject
       ? [
           projectColumn<Route>(org, names, (route) => route.projectSlug, {
@@ -406,8 +477,20 @@ function RoutesTable({
         ]
       : []),
     {
+      id: "target",
+      header: "Sends to",
+      width: "w-64 max-w-64",
+      cell: (route) => (
+        <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+          {route.policyId ? <Siren className="size-3.5 shrink-0" /> : <BellRing className="size-3.5 shrink-0" />}
+          <Truncate>{route.targetName}</Truncate>
+        </span>
+      ),
+    },
+    {
       id: "when",
       header: "When",
+      width: "w-56",
       hideBelow: "lg",
       cell: (route) => <Truncate className="text-muted-foreground">{whenOf(route)}</Truncate>,
     },
@@ -416,34 +499,8 @@ function RoutesTable({
           {
             id: "actions",
             header: <span className="sr-only">Actions</span>,
-            width: "w-20",
-            cell: (route: Route) =>
-              editable(route) && (
-                <div className="flex justify-end gap-1">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Edit the route to ${targetOf(route)}`}
-                    onClick={() => onEdit(route)}
-                  >
-                    <Pencil />
-                  </Button>
-                  <ConfirmDialog
-                    title="Delete this route?"
-                    description={
-                      route.key
-                        ? `${targetOf(route)} stops hearing about ${scopeOf(route).toLowerCase()} until the next deploy, which declares it as ${route.key} and adds it back.`
-                        : `${targetOf(route)} stops hearing about ${scopeOf(route).toLowerCase()}.`
-                    }
-                    action="Delete route"
-                    onConfirm={() => remove.mutateAsync(route)}
-                  >
-                    <Button variant="ghost" size="icon-sm" aria-label={`Delete the route to ${targetOf(route)}`}>
-                      <Trash2 />
-                    </Button>
-                  </ConfirmDialog>
-                </div>
-              ),
+            width: "w-10",
+            cell: (route: Route) => editable(route) && <RouteMenu org={org} route={route} onEdit={onEdit} />,
           },
         ]
       : []),
@@ -458,15 +515,35 @@ function RoutesTable({
       rowKey={(r) => r.id}
       empty={empty}
       columns={columns}
+      footer={note}
     />
+  );
+}
+
+/** Where incidents no route covers go, under the routes, with its Change. */
+function FallbackNote({ route, onChange }: { route: Route | undefined; onChange?: () => void }) {
+  if (!route) return null;
+  return (
+    <TableNote>
+      <span className="flex flex-wrap items-center gap-x-2">
+        <span>
+          Incidents no route covers go to <span className="text-foreground">{route.targetName}</span>, the fallback.
+        </span>
+        {onChange && (
+          <button type="button" className="text-link hover:underline" onClick={onChange}>
+            Change
+          </button>
+        )}
+      </span>
+    </TableNote>
   );
 }
 
 /**
  * The Routes tab of Alerts. At organization level, the organization's own
- * routes and every reached project's, with a Project column and facet.
- * Inside a project, its own routes, then the organization's it inherits,
- * read-only, in a table of their own.
+ * routes and every reached project's, with a Project column and facet, the
+ * fallback in a note under them. Inside a project, its own routes, then
+ * the organization's it inherits, read-only, in a table of their own.
  */
 export function RoutesPanel({
   org,
@@ -482,13 +559,9 @@ export function RoutesPanel({
   const can = useRights(org);
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const { channels, policies } = useTargets(org);
   const project = slug ? projects.find((p) => p.slug === slug) : undefined;
   const facet = facetOf(slug, search.project);
   const routes = useQuery(routesQuery(org, slug, facet));
-  const projectChecks = useQuery({ ...checksQuery(org, slug ?? ""), enabled: Boolean(slug) });
-  const orgChecks = useQuery({ ...reachableChecksQuery(org), enabled: !slug });
-  const checkNames = new Map((slug ? projectChecks.data : orgChecks.data)?.map((c) => [c.id, c.name]) ?? []);
   const [creating, setCreating] = useCreateDialog();
   const [editing, setEditing] = useState<{ open: boolean; item?: Route }>({ open: false });
   const editable = (route: Route) =>
@@ -499,9 +572,15 @@ export function RoutesPanel({
     projects: slug ? managed.filter((p) => p.slug === slug) : managed,
   };
   const mayAdd = owners.organization || owners.projects.length > 0;
-  const noTarget = channels.length === 0 && policies.length === 0;
-  const own = slug ? routes.data?.filter((route) => route.projectId) : routes.data;
-  const inherited = slug ? routes.data?.filter((route) => !route.projectId) : undefined;
+  const channelList = useQuery({ ...channelsQuery(org), enabled: mayAdd });
+  const policyList = useQuery({ ...escalationPoliciesQuery(org), enabled: mayAdd });
+  const channels = channelList.data ?? [];
+  const policies = policyList.data ?? [];
+  const noTarget = channelList.isSuccess && policyList.isSuccess && channels.length === 0 && policies.length === 0;
+  const fallback = routes.data?.find((route) => route.fallback);
+  const listed = routes.data?.filter((route) => !route.fallback);
+  const own = slug ? listed?.filter((route) => route.projectId) : listed;
+  const inherited = slug ? listed?.filter((route) => !route.projectId) : undefined;
   const add = mayAdd && !noTarget && (
     <Button size="sm" onClick={() => setCreating(true)}>
       <Plus /> Add route
@@ -522,13 +601,15 @@ export function RoutesPanel({
   const editingOwner = editing.item?.projectSlug
     ? projects.find((p) => p.slug === editing.item?.projectSlug)
     : undefined;
+  const changeFallback =
+    fallback && slug === null && can.org("alerts.edit") ? () => setEditing({ open: true, item: fallback }) : undefined;
   return (
     <>
       <PanelToolbar
         description={
           slug
-            ? `Which of ${project?.name ?? "the project"}'s incidents go to a channel or an escalation policy, and when.`
-            : "Which incidents go to a channel or an escalation policy, and when: the organization's routes cover every project, a project's only its checks."
+            ? `Where ${project?.name ?? "the project"}'s incidents and tunnel alerts go. Every route that covers one sends.`
+            : "Where incidents and alerts about locations, runners and tunnels go. Every route that covers one sends."
         }
       >
         {!slug && <ProjectFilter org={org} value={facet} onChange={(value) => onSearch({ project: value })} />}
@@ -541,10 +622,10 @@ export function RoutesPanel({
         loading={routes.isPending}
         error={routes.error}
         onRetry={() => void routes.refetch()}
-        checkNames={checkNames}
         withProject={!slug}
         editable={editable}
         onEdit={(route) => setEditing({ open: true, item: route })}
+        note={!slug && <FallbackNote route={fallback} onChange={changeFallback} />}
         empty={
           facet.length > 0 ? (
             <EmptyState
@@ -561,10 +642,10 @@ export function RoutesPanel({
               title={slug ? "No routes of its own" : "No alert routes yet"}
               description={
                 noTarget
-                  ? "A route sends a check's incidents to a channel. Add a channel first, then route incidents to it."
+                  ? "A route sends incidents to a channel. Add a channel first, then route incidents to it."
                   : slug
-                    ? "A route sends some of the project's incidents to a channel or an escalation policy; until it has one, its incidents go only where the organization's routes send them."
-                    : "A route sends incidents to a channel or an escalation policy. Until one exists, incidents open and nobody is told."
+                    ? "A route sends some of the project's incidents to a channel or an escalation policy; until it has one, its incidents go where the organization's routes send them."
+                    : "A route sends incidents to a channel or an escalation policy. Until one exists, every incident goes to the fallback."
               }
               action={noTarget ? addChannel : add}
             />
@@ -587,10 +668,10 @@ export function RoutesPanel({
             label={`From ${organization.name}`}
             routes={inherited}
             loading={routes.isPending}
-            checkNames={checkNames}
             withProject={false}
             editable={() => false}
             onEdit={() => undefined}
+            note={<FallbackNote route={fallback} />}
             empty={<EmptyState variant="inline" title="None." description="No route covers every project." />}
           />
         </Section>

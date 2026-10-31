@@ -138,7 +138,7 @@ impl Place {
       .post(
         "/runner/v1/claim",
         &self.runner,
-        json!({ "capacity": 8, "waitMs": 0, "version": "0.1.0", "protocol": 2, "capabilities": capabilities() }),
+        json!({ "capacity": 8, "waitMs": 0, "version": "0.1.0", "protocol": 5, "capabilities": capabilities() }),
       )
       .await;
     assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);

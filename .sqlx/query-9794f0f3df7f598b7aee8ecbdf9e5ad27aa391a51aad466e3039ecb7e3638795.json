@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT r.channel_id AS \"channel!\" FROM alert_routes r\n       JOIN alert_channels ch ON ch.id = r.channel_id AND ch.enabled AND ch.deleted_at IS NULL\n       LEFT JOIN projects p ON p.id = r.project_id\n       WHERE r.org_id = $1 AND r.subject = 'infrastructure' AND $2 = ANY(r.events) AND $3 = ANY(r.severities)\n         AND (r.project_id IS NULL OR p.slug = $4)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "channel!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "channel_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "9794f0f3df7f598b7aee8ecbdf9e5ad27aa391a51aad466e3039ecb7e3638795"
+}

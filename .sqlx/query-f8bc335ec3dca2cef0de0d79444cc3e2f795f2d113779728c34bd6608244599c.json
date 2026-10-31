@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, config, inbound_at FROM alert_channels WHERE id = $1 AND org_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_channels",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "config",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "alert_channels",
+            "name": "config"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "inbound_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "alert_channels",
+            "name": "inbound_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "f8bc335ec3dca2cef0de0d79444cc3e2f795f2d113779728c34bd6608244599c"
+}

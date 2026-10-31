@@ -169,7 +169,7 @@ async fn run_on(place: &Place, suite: &(String, String), branch: &str) -> (Strin
     .post(
       "/runner/v1/claim",
       &place.runner,
-      json!({ "capacity": 8, "waitMs": 0, "version": "test", "protocol": 2, "capabilities": capabilities() }),
+      json!({ "capacity": 8, "waitMs": 0, "version": "test", "protocol": 5, "capabilities": capabilities() }),
     )
     .await;
   assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
@@ -378,7 +378,7 @@ async fn managed_baselines_are_approved_per_branch_and_merged(pool: PgPool) {
     listed["url"]
       .as_str()
       .unwrap()
-      .ends_with(&format!("/suites/{first_run}/visual"))
+      .ends_with(&format!("/runs/{first_run}/visual"))
   );
   let run = place
     .app

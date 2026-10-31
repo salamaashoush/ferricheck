@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE incidents SET status = 'open', acknowledged_at = NULL, acknowledged_by = NULL\n     WHERE id = $1 AND status = 'acknowledged'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "04cf6a0910f034f2c5c4d76a5f697362b78db8072203b68f2b8c940fd28384dc"
+}

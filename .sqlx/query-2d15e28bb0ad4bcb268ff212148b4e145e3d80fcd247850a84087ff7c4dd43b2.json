@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE alert_channels SET failing_since = now() WHERE id = $1 AND failing_since IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2d15e28bb0ad4bcb268ff212148b4e145e3d80fcd247850a84087ff7c4dd43b2"
+}

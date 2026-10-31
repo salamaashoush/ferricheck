@@ -20,7 +20,7 @@ use crate::access::OrgAction;
 use crate::api::audit;
 use crate::api::types::{Cursor, Page};
 use crate::auth::OrgAccess;
-use crate::crypto::{hash_token, new_token};
+use crate::crypto::{Purpose, hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -212,12 +212,26 @@ async fn store(
   }
   let token = new_token("fcsub");
   let secret = new.webhook.as_ref().map(|_| crate::notify::deliver::new_secret());
-  let sealed_url = new
-    .webhook
-    .as_ref()
-    .map(|(url, _)| state.crypto.seal(url.as_bytes()))
-    .transpose()?;
-  let sealed_secret = secret.as_ref().map(|s| state.crypto.seal(s.as_bytes())).transpose()?;
+  let org = sqlx::query_scalar!("SELECT org_id FROM status_pages WHERE id = $1", page)
+    .fetch_one(&mut **tx)
+    .await?;
+  let sealed_url = match &new.webhook {
+    Some((url, _)) => Some(state.keys.seal(org, Purpose::StatusWebhookUrl, url.as_bytes()).await?),
+    None => None,
+  };
+  let sealed_secret = match &secret {
+    Some(secret) => Some(
+      state
+        .keys
+        .seal(org, Purpose::StatusWebhookSecret, secret.as_bytes())
+        .await?,
+    ),
+    None => None,
+  };
+  let sealed_token = state
+    .keys
+    .seal(org, Purpose::StatusSubscriberToken, token.as_bytes())
+    .await?;
   let id = sqlx::query_scalar!(
     r#"INSERT INTO status_subscribers (page_id, kind, email, webhook_url, webhook_label, webhook_secret,
                                        token_hash, token_sealed)
@@ -232,7 +246,7 @@ async fn store(
     new.webhook.as_ref().map(|(_, label)| label.clone()),
     sealed_secret,
     hash_token(&token),
-    state.crypto.seal(token.as_bytes())?,
+    sealed_token,
   )
   .fetch_one(&mut **tx)
   .await?;

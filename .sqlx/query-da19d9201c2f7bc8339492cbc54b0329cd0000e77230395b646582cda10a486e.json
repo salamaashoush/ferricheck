@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE chain AS (\n         SELECT id, rerun_of, only_failed FROM suite_runs WHERE id = $1\n         UNION ALL\n         SELECT r.id, r.rerun_of, r.only_failed FROM suite_runs r JOIN chain c ON r.id = c.rerun_of\n         WHERE c.only_failed\n       )\n       SELECT DISTINCT t.stable_id AS \"stable_id!\" FROM tests t\n       WHERE EXISTS (SELECT 1 FROM test_results r WHERE r.test_id = t.id AND r.suite_run_id IN (SELECT id FROM chain)\n                     AND r.status IN ('passed', 'skipped'))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "stable_id!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "stable_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "da19d9201c2f7bc8339492cbc54b0329cd0000e77230395b646582cda10a486e"
+}

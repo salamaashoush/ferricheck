@@ -423,14 +423,20 @@ the person may make anything. It makes things in the scope the page is in:
   project's form inside a project, the organization-wide one at
   organization level), New alert route… (inside a project the project's;
   at organization level its dialog asks whether it covers every project or
-  one), New channel…, New escalation policy… (the organization's at both
-  levels).
+  one), New channel…, New escalation policy and New on-call schedule, each
+  policy and schedule a page (the organization's at both levels).
 - Testing: New session…, New recording…, New AI draft…, New tunnel….
-- Configuration: New variable…, New secret… (the project's inside a
-  project, the organization's shared one at organization level), New
-  environment…, Upload file….
+- Configuration: New variable…, New secret… (one dialog, the second with
+  Secret chosen; inside a project the project's, at organization level the
+  dialog asks whether every project or one reads it), New environment…,
+  Upload file…, New secret store (its page, organization-wide).
 - Organization: New project… (the dialog, in place), New status page…, New
   location…, Invite member…, New API key….
+- Connect an agent… (with Testing) opens the Connect an agent dialog in
+  place: a `lg` Modal with line tabs per client (Claude Code, Cursor, VS
+  Code, ferricheck CLI, Other clients), each a copyable CodeBlock. Anyone who sees Create
+  sees it; Find offers it to everyone, and both Connected agents lists
+  offer it from their empty state.
 - At organization level an item that belongs to a project asks which, in a
   submenu of the projects where the person may (`NewInProject` does the
   same for a page's own "New" button). An item that opens a page goes
@@ -440,7 +446,8 @@ the person may make anything. It makes things in the scope the page is in:
 project's, or every reached project's with the project's name beside
 each. Then the projects, recent first, an archived one only when searched
 for. Then every section of the level and each of its tabs ("Alerts /
-Channels"), the locations and the status pages. Last come the settings the
+Channels"), the locations, the status pages, the alert channels and the
+on-call schedules, and Connect an agent…. Last come the settings the
 person may read: a viewer is offered no Members, API keys or Single
 sign-on. The objects load only once Find opens; sections, tabs and
 settings come from `navigation.ts`, never a second list.
@@ -469,20 +476,110 @@ projects the person reaches and take `?project=` repeated.
   Locations, the locations it may use; Status pages, the pages that show
   its checks; Reports, its checks; Usage, its share of the organization's.
 - **Alerts** is how people get told. Routes (the default tab), Channels,
-  Escalation policies and, at organization level, Deliveries. At
-  organization level Routes lists the organization's own (Project "Every
-  project", in muted text) and every reached project's; inside a project,
-  its own, then "From Acme" read-only. Channels and policies are the
-  organization's: editable at organization level, read-only inside a
-  project with a sentence linking to them.
+  Escalation policies, On call and Deliveries, the last four for anyone
+  above a guest (`alerts.read`). At organization level Routes lists the
+  organization's own (Project "Every project", in muted text) and every
+  reached project's; inside a project, its own, then "From Acme"
+  read-only. Channels, policies and schedules are the organization's: editable at
+  organization level, read-only inside a project, which lists only the
+  ones its routes reach, with a sentence linking to them. Deliveries is
+  the log at both levels: every reached project's and the alerts about
+  none, or the project's own. The tabs sit under a pathless `_tabs`
+  layout so a channel's own page (`/$org/alerts/channels/$channelId`)
+  has a header of its own under the same section.
+- **Routes** lead with what each covers as a phrase ("Critical or major
+  incidents tagged payments in every project"), then the project, where it
+  sends (a bell for a channel, a siren for a policy) and when, with one
+  actions menu. The fallback route is a TableNote under the routes ("Incidents
+  no route covers go to …, the fallback", with Change at organization
+  level), never a row, since it is never deleted. The route dialog's For
+  holds every check, a tag, one check, or infrastructure ("Locations,
+  runners and tunnels"; "Its tunnels' alerts" inside a project), then
+  Severities and When.
+- **An escalation policy** is a full-page form (`/$org/alerts/escalation/new`
+  and its own page), since its steps are repeating rows: Details, Steps
+  (each a delay after the step before and a picker of whom it pages, as
+  chips with a searchable list), Repeat and Acknowledgement. Its page's
+  header says how many steps, whether it repeats and how many routes use
+  it, with Delete in the overflow. The list's rows open it.
+- **An on-call schedule** is a page of its own
+  (`/$org/alerts/on-call/$scheduleId`): who is on call now and next, its
+  time zone and use in the meta row; Take cover (for someone in its
+  rotations) or Add override (for an admin), Edit rotations and an
+  overflow with Delete… as actions; then the tabs Shifts and Used by.
+  Shifts is two weeks as a timeline, a row per rotation, one for
+  overrides and the result last, each person a chart colour as a tinted
+  bar with a left rule (readable in both themes), a gap a dashed bad
+  block, with Earlier, Today and Later; under it the handoffs as a table,
+  which is the accessible reading of the timeline, and the overrides.
+  Rotations are edited on a full-page form (`.../rotations`, and
+  `/$org/alerts/on-call/new`), one FormSection per rotation: name, shift
+  length, first handoff in the schedule's zone, a turn order of members
+  with up, down and remove, and optional weekly hours. The list's rows
+  open the page; its segments are All, Has gaps and Recently deleted.
+- **A policy step's picker** groups Schedules (a red dot when nobody is
+  on call), Members and Channels. A step naming a schedule reads
+  "whoever is on call in Payments primary" in the policy's sentence.
+- **Account** holds how the person is paged: How you are paged (email and
+  push, each Off, At once or after a delay, for Urgent and Not urgent),
+  Push (the browsers it reaches, Turn on in this browser, Send test page)
+  and Your on-call shifts (the next 30 days in every organization, and a
+  calendar link shown once).
+- **The respond page** (`/respond/$token`) sits in the sign-in frame: the
+  incident's title and project, its status, severity and when it opened,
+  then whom it acts as and Acknowledge and Resolve as large buttons with
+  an optional What fixed it, or for a link posted to a room, Sign in to
+  respond. A resolved incident says so instead. An expired link is an
+  EmptyState.
+- **A channel to an incident tool** shows, under its condition, a Panel
+  "Acknowledgements and resolutions from PagerDuty" with Not set up,
+  Nothing heard yet or Last heard, a sentence, and the address with Copy;
+  its Edit dialog has Signing secret (optional).
+- **A check's Alerts tab** (last, after History) lists the routes covering
+  it at its severity, or the fallback when none does, and whom each pages
+  first.
+- **A channel's page** is a detail page: its health as the lead, kind,
+  summary and use in the meta row, Send test, Edit and an overflow (Turn
+  off, Delete…) as actions; the one condition (Failing since, Switched
+  off, Deleted, Nothing sent yet); a StatStrip of the last 7 days
+  (Delivered, Failed, Success rate, p95 latency); then the tabs Deliveries
+  (that channel's log) and Used by (routes, policy steps and open
+  incidents, which are what refuses its delete).
 - **Variables** is what checks and suites read. Variables (the default
-  tab), Secrets, Environments and Files. At organization level Variables
-  and Secrets are the organization's shared values, Environments and Files
-  every reached project's; inside a project, its own values (each for
-  every environment or one, with an Environment facet), then the
-  organization's read-only, a name the project sets marked "Overridden
-  here". An environment's row links to its values, the Variables tab
-  narrowed to it.
+  tab), Environments and Files. Plain and secret variables are one table,
+  a secret's value cell reading "Secret, version 3"; a Kind facet narrows
+  it. At organization level the table holds the organization's own (Project
+  "Every project", muted) and every reached project's, with Project and
+  Environment columns; a guest, who reaches only projects, sees its
+  projects' alone. Inside a project it holds everything its checks read:
+  its own, its environments' and the organization's in one table, with a
+  Scope column ("production", "Every environment", "Acme, every project")
+  instead of a "From Acme" section, because which value a check reads is
+  a question across scopes: a row a more specific one hides is muted and
+  struck through with "Hidden by production". With the Environment facet
+  set, the table is exactly what checks in that environment read. The
+  organization's rows have no actions inside a project; their sheet links
+  to the organization's Variables. Each row opens the variable's
+  DetailSheet (`?value=`): its value or version, what reads it (checks,
+  private locations, recent suite runs), when a run last received it, and
+  its history. Deleting one opens a confirmation built from the server's
+  impact: what its checks read instead, or, when they would read nothing,
+  a dialog that names them and offers no delete. An environment's row
+  links to its values, the Variables tab narrowed to it. A check's Values
+  tab (after Definition, shown when its definition reads a name) is what
+  its next run reads, marking what changed since its last run; a run's
+  Values tab is what that run read. Their names open the variable's sheet,
+  and the sheet's Used by opens the checks, so the three link both ways.
+  At organization level a fourth tab, Stores, lists the external secret
+  stores (Name, Provider, Where, Status, Secrets), each opening a sheet
+  with how it is reached (over the internet, or a tunnel linking to its
+  page) and what its trust setup must accept, a CopyButton beside each
+  value, and Test and Edit in its footer. Adding and editing a store is a
+  page (`/$org/variables/stores/new`, `.../$storeId/edit`), not a dialog:
+  its sections (Store, Where, Signing in, Network, Reading) run past six
+  fields for most providers, and a certificate authority and a tunnel
+  are long pickers. Test stays a dialog. A secret read from a store shows
+  "From vault-prod, web/stripe#api_key" where a value would be.
 - **Usage** is what was used this month: at organization level the
   metered work, runs by day and each project's share; inside a project,
   that project's. The plan and its limits are Billing, in settings.
@@ -495,7 +592,10 @@ projects the person reaches and take `?project=` repeated.
   and the person's role; beside them the health of the projects and the
   open incidents across them.
 - The account is the person's, at `/account`, in the frame of the
-  organization they had open last.
+  organization they had open last. It is a settings page with its own
+  menu, "Account settings": Profile (name, theme, email, leaving the
+  organization), Security (password, two-factor, sessions) and Connected
+  agents (the person's own, in every organization).
 
 ### Content widths
 
@@ -548,7 +648,8 @@ page title as a table title).
 
 ### Section page
 
-A sidebar section that holds several kinds of thing (Alerts, Variables):
+A sidebar section that holds several kinds of thing (Alerts, Variables,
+Suites):
 `SectionPage` renders the section's PageHeader (its title and one
 sentence, no actions), then DetailTabs over the tabs `navigation.ts`
 declares for the level and the person's rights, then the active tab's
@@ -562,7 +663,9 @@ project keeps the tab where the other level has it.
 - Each panel opens with PanelToolbar: its sentence, then its filters (a
   Project or Environment facet) and its create action as the panel's one
   `sm` primary. A list is a DataTable straight in the panel; what is
-  inherited follows in a Section of its own ("From Acme").
+  inherited follows in a Section of its own ("From Acme"). Variables is the
+  exception: there the inherited rows are what a check reads unless
+  something hides them, so they sit in the one table with a Scope column.
 - With one tab left (a guest without Deliveries, say) there is no bar.
 
 ### Dashboard
@@ -732,6 +835,20 @@ ended with its reason. The rail holds Details and the session's Timeline.
 A draft's page embeds its session's live view or replay in a Browser
 section with an Open session link rather than a second detail page.
 
+**A suite** (`design/suites.md`) is a detail page whose object CI makes:
+the Suites section's Suites tab lists them and its Runs tab every run, each
+filtered in a FilterBar under the panel's toolbar. A suite's header leads
+with its default branch's latest verdict (No runs, `neutral`, before any),
+its source in mono in the meta row; the one condition is the failing streak
+(`bad`, with Open run), else flaky tests (`warn`), else muted ones
+(`neutral`); a StatStrip of four over 30 days on the default branch; then
+Runs (the default), Tests and Settings. A run sits under its suite
+(`/suites/$suiteId/runs/$runId`), named by its commit's subject, with
+Rerun failed as its primary while it has failures and Rerun every test in
+the overflow. A test in a run reads Muted (`neutral`) when it failed while
+muted, and a run reads Failing (`bad`) while it runs with a failure. Set up
+CI is a page of instructions and live state, like Add a runner.
+
 Incident, run and suite run keep their 300px rail at `lg` beside the main
 column; their tab bar and panel sit in the main column. The incident rail
 opens with Ownership, the severity and assignee as InlineSelects, which save
@@ -759,7 +876,7 @@ a Missed badge, and a budget past zero reads "120% over" in `bad`
 ### Review
 
 A suite run's or a browser check's screenshots: breadcrumb
-(Suites › run › Visual review, or Checks › check › Visual review);
+(Suites › suite › run › Visual review, or Checks › check › Visual review);
 PageHeader with the review state as its lead (a `warn` dot while anything
 is unreviewed), the run or check name in the meta row, and at most two
 page actions (Approve all, and an outline Merge baselines where a branch
@@ -783,9 +900,11 @@ locations at the same tick), with the attempts and any diagnosis. The
 default tab is the evidence, already open: Steps for a browser run (the
 FramePlayer over the StepList with the failing step expanded), Result for
 the rest. Recording, Tests, Network, Console, Changes (what differs from
-the last pass), Trace and Output follow, each only when the run has it.
-The rail holds recent runs at the location, the certificate, artifacts with
-their expiry, and the run's details. Step and time live in the URL
+the last pass, a value read differently first), Values (each name the run
+read, where its value came from and which version, never a secret's
+value), Trace and Output follow, each only when the run has it. The rail
+holds recent runs at the location, the certificate, artifacts with their
+expiry, and the run's details, its environment among them. Step and time live in the URL
 (`?step=`, `?t=`) and carry across tabs, so a link lands on the failing
 moment.
 
@@ -831,7 +950,14 @@ what people work with day to day (that is a sidebar section):
 - Organization settings: Organization (General, Members, Billing,
   Observability, Data) and Security (API keys, Connected agents, Single
   sign-on, Audit log). Billing is the plan and the limits it sets; what
-  was used is Usage.
+  was used is Usage. Data ends with Encryption for admins: when the
+  organization's key was made and Rotate key (a ConfirmDialog with
+  `destructive={false}`, since nothing is lost), its hint following a
+  rotation until the values have moved. Connected agents is the admins'
+  view of every member's agents and the agent policy; anyone else opening
+  it reads who manages it and a link to their own, on their account.
+- Account settings (`/account`, `ACCOUNT_SETTINGS`): Profile, Security,
+  Connected agents, under the same `SettingsLayout`.
 - Project settings: General, Access, Audit log, CI.
 
 ```
@@ -1021,6 +1147,19 @@ replaces `primary` there, and only there; the API refuses one white text
 does not read on at 4.5:1. The same routes answer at a verified custom
 domain's root. Its title uses `type-stat`.
 
+An agent's consent screen names the client and where the browser goes
+back to, lets the person pick an organization, and lists the scopes as
+what each lets the agent do with its tools ("Run test suites, including
+specs it just wrote"), the ones asked for ticked within what the
+person's role and the organization's agent policy allow. An organization
+whose policy keeps the client out says so in a `warn` InlineAlert, and
+Allow access is disabled there. A device sign-in (the CLI's `--device`)
+starts at `/device`, one Code field (prefilled from the link the CLI
+prints) and Continue to sign in; its consent screen adds the Machine and
+Code rows and a `warn` InlineAlert asking the person to check the code
+against their terminal, and ends on "Return to your terminal" rather than
+a redirect.
+
 **Auth** (sign in, sign up, password reset, email confirmation, invitation,
 and onboarding and an agent's consent screen without the showcase): the split screen, with the form column
 top-aligned at 14vh so short forms do not float. Titles use `type-stat`,
@@ -1041,15 +1180,16 @@ Decide by the size of the input and what it changes:
    few fields (up to about six, no repeating rows), the person stays where
    they were, and the result appears in the list behind it:
    - create an API key (the key is then revealed in the same modal);
-   - add a variable or a secret (one dialog, the environment chosen in it
-     inside a project), a domain, a group role, a SCIM token;
+   - add a variable (one dialog for plain and secret, a SegmentedControl
+     choosing the kind, the environment chosen in it inside a project and
+     the reading scope at organization level), a domain, a group role, a
+     SCIM token;
    - invite a member, set a member's project access;
    - add an environment, rename one; add a private location, rename a
      runner, create a location key (revealed in the same modal), add a
      warm-floor window;
-   - upload a browser file or replace its content, replace a secret's
-     value;
-   - add or edit an alert channel, a route, an escalation policy;
+Channels"), the locations, the status pages, the alert channels and the
+on-call schedules, and Connect an agent…. Last come the settings the
    - create a project, a tunnel, a status page (which then opens its editor);
    - open an incident, start an AI draft or a recording (which then open
      their own pages).
@@ -1057,7 +1197,8 @@ Decide by the size of the input and what it changes:
    fields, sections, or repeating rows such as conditions), needs a preview
    or a test run, or is worth linking to:
    - a check (new and edit), a status page's editor, a maintenance window,
-     the identity provider, a CI trust policy;
+Channels"), the locations, the status pages, the alert channels and the
+on-call schedules, and Connect an agent…. Last come the settings the
    - adding a runner to a location. It is an exception to "a few fields":
      the form is one key name, but the page around it is instructions, a
      key shown once, install commands per platform, and a connection state
@@ -1437,6 +1578,9 @@ is in the URL (`?entry=`), so a link lands on it.
     (`bad`), No agent (`warn`), Timed out (`bad`).
   - A run through a tunnel with no agent (`errorCause: tunnel_offline`) is
     Not judged, like a platform error, and its verdict names the tunnel.
+  - So is a run never sent because a name it reads has no value
+    (`errorCause: configuration`); its verdict names the variable, and its
+    Values tab marks it "Not defined".
   The rule "Online means an agent holds a socket now; Traffic shows whether
   hosts answer" is written in the footer of the agents list.
 - **Browser sessions** are computed on the server too
@@ -1653,10 +1797,17 @@ current specifications.
 - Errors say what happened and what to do, in that order, without "Oops",
   exclamation marks or blame, and never "Something went wrong" when the
   server said more. Include the request ID in mono when there is one.
+- Deliveries are Queued (`info`), Retrying (`warn`: failed, more attempts
+  to come), Delivered (`ok`), Failed (`bad`: gave up) and Not sent
+  (`neutral`: on purpose, such as a channel switched off). Channels are
+  Healthy (`ok`), Failing (`bad`, from the delivery that gave up until one
+  arrives), Untested (`info`) and Off (`neutral`).
 - Status words: locations and runners are Online, Never connected,
   Paused; locations also Offline, runners Draining, Disconnected, Lost and
   Removed; checks are Passing, Degraded, Failing, Paused; runs Passed,
-  Degraded, Failed; incidents Open, Acknowledged, Resolved; screenshots
+  Degraded, Failed; suite runs Running, Failing, Passed, Failed, Not judged,
+  Cancelled, and their tests Passed, Flaky, Failed, Muted, Skipped;
+  incidents Open, Acknowledged, Resolved; screenshots
   Passed, Changed, New, Missing; reviews Unreviewed, Approved, Rejected.
 - Empty states name the next action: "No checks yet. Create one to start
   monitoring a URL."

@@ -1,22 +1,8 @@
 import { Outlet, createFileRoute } from "@tanstack/react-router";
-import { SectionPage } from "#/components/app/section-page";
-import { sectionEntry } from "#/lib/navigation";
 
+// The section's tabs sit under `_tabs`, inside its header; the pages of one
+// channel, policy or schedule sit beside them with headers of their own.
 export const Route = createFileRoute("/_app/$org/$project/alerts")({
   staticData: { crumb: "Alerts", section: "alerts" },
-  component: Alerts,
+  component: Outlet,
 });
-
-function Alerts() {
-  const { org, project } = Route.useParams();
-  return (
-    <SectionPage
-      entry={sectionEntry("alerts")}
-      org={org}
-      project={project}
-      description="How people hear about incidents: routes choose which go where, channels are where they are announced, and escalation policies page a second line when nobody responds."
-    >
-      <Outlet />
-    </SectionPage>
-  );
-}

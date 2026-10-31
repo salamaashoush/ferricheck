@@ -8,7 +8,7 @@
 //! those go back to the queue as a new unit with the delivery count raised,
 //! so a dead machine never spends a test's own retries.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use ferricheck_core::suite::{
@@ -22,6 +22,7 @@ use uuid::Uuid;
 use crate::engine::results::{self, NewResult, Place, new_result};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{publish, wake_location};
+use crate::notify::platform::{PlatformAlert, Subject};
 use crate::state::AppState;
 use crate::storage::Storage;
 
@@ -84,6 +85,30 @@ pub fn plan(tests: &[(Option<&str>, u64)], target_ms: u64) -> Vec<Planned> {
     }
     target += target / 10 + 1;
   }
+}
+
+/// As [`plan`], with the tests `first` marks packed into units of their own
+/// that come out before the rest, so workers take them first. A serial
+/// group goes first when any of its tests does, and stays whole.
+#[must_use]
+pub fn plan_first(tests: &[(Option<&str>, u64)], first: &[bool], target_ms: u64) -> Vec<Planned> {
+  let failed_groups: BTreeSet<&str> = tests
+    .iter()
+    .zip(first)
+    .filter(|(_, first)| **first)
+    .filter_map(|((group, _), _)| *group)
+    .collect();
+  let goes_first = |at: usize| first[at] || tests[at].0.is_some_and(|group| failed_groups.contains(group));
+  let (ahead, rest): (Vec<usize>, Vec<usize>) = (0..tests.len()).partition(|at| goes_first(*at));
+  let mut units = Vec::new();
+  for part in [ahead, rest] {
+    let items: Vec<(Option<&str>, u64)> = part.iter().map(|at| tests[*at]).collect();
+    for mut unit in plan(&items, target_ms) {
+      unit.tests = unit.tests.iter().map(|at| part[*at]).collect();
+      units.push(unit);
+    }
+  }
+  units
 }
 
 /// Best fit, longest first: each piece goes to the fullest unit it fits.
@@ -265,8 +290,9 @@ pub struct UnitValues {
 /// deleted releases nothing, and the unit is not run.
 async fn released(conn: &mut PgConnection, run: Uuid, environment: Option<Uuid>, claims: Value) -> anyhow::Result<()> {
   let policy = sqlx::query!(
-    "SELECT p.name, p.conditions, p.environment_ids FROM suite_runs r
-     JOIN trust_policies p ON p.id = r.trust_policy_id AND p.enabled WHERE r.id = $1",
+    r#"SELECT p.name, p.conditions,
+            ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS "environment_ids!"
+     FROM suite_runs r JOIN trust_policies p ON p.id = r.trust_policy_id AND p.enabled WHERE r.id = $1"#,
     run
   )
   .fetch_optional(&mut *conn)
@@ -497,8 +523,8 @@ async fn insert_results(conn: &mut PgConnection, job: UnitJob, ran: &Ran, result
 /// Stops the run once `limit` tests have failed for good.
 async fn fail_fast(conn: &mut PgConnection, run: Uuid, limit: i32) -> sqlx::Result<bool> {
   let failures = sqlx::query_scalar!(
-    r#"SELECT count(DISTINCT test_id) AS "n!" FROM test_results
-       WHERE suite_run_id = $1 AND final AND status IN ('failed', 'timed_out')"#,
+    r#"SELECT count(DISTINCT t.test_id) AS "n!" FROM test_results t JOIN suite_runs r ON r.id = t.suite_run_id
+       WHERE t.suite_run_id = $1 AND t.final AND t.status IN ('failed', 'timed_out') AND t.test_id <> ALL(r.muted)"#,
     run,
   )
   .fetch_one(&mut *conn)
@@ -510,7 +536,7 @@ async fn fail_fast(conn: &mut PgConnection, run: Uuid, limit: i32) -> sqlx::Resu
     "Stopped after {failures} failing test{}, at its limit of {limit}.",
     if failures == 1 { "" } else { "s" }
   );
-  stop(conn, run, None, &reason).await?;
+  stop(conn, run, None, &reason, Some(Stopper::MaxFailures)).await?;
   Ok(true)
 }
 
@@ -769,11 +795,45 @@ async fn redeliver(conn: &mut PgConnection, unit: Uuid, reason: &str, exit_code:
   Ok(())
 }
 
+/// Who or what stopped a run before its tests ran out.
+#[derive(Debug, Clone, Copy)]
+pub enum Stopper<'a> {
+  Person(&'a str),
+  ApiKey(&'a str),
+  /// The CI job running `ferricheck run` was cancelled.
+  Ci,
+  MaxFailures,
+}
+
+impl Stopper<'_> {
+  const fn kind(self) -> &'static str {
+    match self {
+      Self::Person(_) => "person",
+      Self::ApiKey(_) => "api_key",
+      Self::Ci => "ci",
+      Self::MaxFailures => "max_failures",
+    }
+  }
+
+  fn who(self) -> Option<String> {
+    match self {
+      Self::Person(name) | Self::ApiKey(name) => Some(name.to_owned()),
+      Self::Ci | Self::MaxFailures => None,
+    }
+  }
+}
+
 /// Stops handing out a run's work: units waiting or running are called
 /// off, and taking their jobs away tells the workers running them, which
 /// stop their ferridriver at once. `status` ends the run there (a cancel);
 /// otherwise its verdict waits for the units to settle.
-pub async fn stop(conn: &mut PgConnection, run: Uuid, status: Option<&str>, reason: &str) -> sqlx::Result<()> {
+pub async fn stop(
+  conn: &mut PgConnection,
+  run: Uuid,
+  status: Option<&str>,
+  reason: &str,
+  by: Option<Stopper<'_>>,
+) -> sqlx::Result<()> {
   sqlx::query!(
     "UPDATE suite_units SET status = 'cancelled', finished_at = now()
      WHERE suite_run_id = $1 AND status IN ('queued', 'running')",
@@ -792,11 +852,14 @@ pub async fn stop(conn: &mut PgConnection, run: Uuid, status: Option<&str>, reas
   sqlx::query!(
     "UPDATE suite_runs SET reason = coalesce(reason, $2),
                            status = coalesce($3, status),
-                           finished_at = CASE WHEN $3::text IS NULL THEN finished_at ELSE now() END
+                           finished_at = CASE WHEN $3::text IS NULL THEN finished_at ELSE now() END,
+                           stopped_by = coalesce(stopped_by, $4), stopped_by_name = coalesce(stopped_by_name, $5)
      WHERE id = $1 AND status = 'running'",
     run,
     reason,
     status,
+    by.map(Stopper::kind),
+    by.and_then(Stopper::who),
   )
   .execute(&mut *conn)
   .await?;
@@ -805,12 +868,14 @@ pub async fn stop(conn: &mut PgConnection, run: Uuid, status: Option<&str>, reas
 
 /// The run's tests folded over their attempts and deliveries: passed,
 /// failed, flaky (a failed attempt, then a pass) and skipped, by each
-/// test's latest attempt.
+/// test's latest attempt. A test muted when the run started that failed
+/// counts as muted, never failed.
 pub struct Counts {
   pub passed: i64,
   pub failed: i64,
   pub flaky: i64,
   pub skipped: i64,
+  pub muted: i64,
 }
 
 pub async fn counts<'e, E>(executor: E, run: Uuid) -> sqlx::Result<Counts>
@@ -824,12 +889,16 @@ where
                 (array_agg(status ORDER BY delivery DESC, attempt DESC))[1] AS latest,
                 bool_or(final) AS settled
          FROM test_results WHERE suite_run_id = $1 GROUP BY test_id
-       )
+       ),
+       run AS (SELECT muted FROM suite_runs WHERE id = $1)
        SELECT count(*) FILTER (WHERE latest = 'passed' AND NOT failed_once) AS "passed!",
               count(*) FILTER (WHERE latest = 'passed' AND failed_once) AS "flaky!",
-              count(*) FILTER (WHERE settled AND latest IN ('failed', 'timed_out', 'interrupted')) AS "failed!",
+              count(*) FILTER (WHERE settled AND latest IN ('failed', 'timed_out', 'interrupted')
+                                 AND test_id <> ALL(run.muted)) AS "failed!",
+              count(*) FILTER (WHERE settled AND latest IN ('failed', 'timed_out', 'interrupted')
+                                 AND test_id = ANY(run.muted)) AS "muted!",
               count(*) FILTER (WHERE latest = 'skipped') AS "skipped!"
-       FROM tests"#,
+       FROM tests CROSS JOIN run"#,
     run,
   )
   .fetch_one(executor)
@@ -839,6 +908,7 @@ where
     failed: row.failed,
     flaky: row.flaky,
     skipped: row.skipped,
+    muted: row.muted,
   })
 }
 
@@ -882,7 +952,7 @@ async fn settle(conn: &mut PgConnection, run: Uuid) -> sqlx::Result<()> {
   let as_count = |n: i64| i32::try_from(n).unwrap_or(i32::MAX);
   sqlx::query!(
     "UPDATE suite_runs SET status = $2, reason = $3, passed = $4, failed = $5, flaky = $6, skipped = $7,
-                           finished_at = now()
+                           muted_failed = $8, finished_at = now()
      WHERE id = $1",
     run,
     status,
@@ -891,9 +961,11 @@ async fn settle(conn: &mut PgConnection, run: Uuid) -> sqlx::Result<()> {
     as_count(counts.failed),
     as_count(counts.flaky),
     as_count(counts.skipped),
+    as_count(counts.muted),
   )
   .execute(&mut *conn)
   .await?;
+  tell(conn, run, status).await?;
   publish(
     &mut *conn,
     row.org_id,
@@ -903,6 +975,87 @@ async fn settle(conn: &mut PgConnection, run: Uuid) -> sqlx::Result<()> {
   )
   .await?;
   metrics::counter!("ferricheck_suite_runs_total", "status" => status).increment(1);
+  Ok(())
+}
+
+pub const FAILED: &str = "suite.failed";
+pub const RECOVERED: &str = "suite.recovered";
+
+/// Tells the suite's channels when a run on a branch they watch (its
+/// default branch, or every branch when the suite says so) fails after not
+/// failing there, or passes after failing. Each branch is compared with
+/// its own previous verdict, so a red pull request never reads as main
+/// recovering.
+async fn tell(conn: &mut PgConnection, run: Uuid, status: &str) -> sqlx::Result<()> {
+  if !matches!(status, "passed" | "failed") {
+    return Ok(());
+  }
+  let Some(row) = sqlx::query!(
+    r#"SELECT r.org_id, r.suite_id, r.branch AS "branch!", r.commit_sha, r.message, r.failed, s.name,
+              p.slug AS project, p.name AS project_name
+       FROM suite_runs r JOIN suites s ON s.id = r.suite_id JOIN projects p ON p.id = r.project_id
+       WHERE r.id = $1 AND r.branch IS NOT NULL
+         AND (s.notify_every_branch OR r.branch = s.default_branch)
+         AND EXISTS (SELECT 1 FROM suite_channels c WHERE c.suite_id = s.id)"#,
+    run,
+  )
+  .fetch_optional(&mut *conn)
+  .await?
+  else {
+    return Ok(());
+  };
+  let previous = sqlx::query_scalar!(
+    "SELECT status FROM suite_runs WHERE suite_id = $1 AND branch = $2 AND id < $3 AND status IN ('passed', 'failed')
+     ORDER BY id DESC LIMIT 1",
+    row.suite_id,
+    row.branch,
+    run,
+  )
+  .fetch_optional(&mut *conn)
+  .await?;
+  let commit = row
+    .message
+    .clone()
+    .or_else(|| row.commit_sha.as_deref().map(|sha| sha.chars().take(7).collect()));
+  let about = commit.map(|commit| format!(" ({commit})")).unwrap_or_default();
+  let (event, title) = match (status, previous.as_deref()) {
+    ("failed", Some("failed")) | ("passed", None | Some("passed")) => return Ok(()),
+    ("failed", _) => (
+      FAILED,
+      format!(
+        "{} failed on {}: {} test{} failed{about}",
+        row.name,
+        row.branch,
+        row.failed,
+        if row.failed == 1 { "" } else { "s" }
+      ),
+    ),
+    _ => (RECOVERED, format!("{} passes again on {}{about}", row.name, row.branch)),
+  };
+  let alert = PlatformAlert {
+    subject: Subject::Suite {
+      id: row.suite_id,
+      run,
+      name: row.name,
+      project: row.project,
+      project_name: row.project_name,
+    },
+    title,
+    severity: "major".to_owned(),
+    dedup_key: format!("suite:{}:{}", row.suite_id, row.branch),
+  };
+  sqlx::query!(
+    "INSERT INTO notifications (org_id, channel_id, event, payload)
+     SELECT $1, c.channel_id, $2, $3 FROM suite_channels c
+     JOIN alert_channels ch ON ch.id = c.channel_id AND ch.enabled AND ch.deleted_at IS NULL
+     WHERE c.suite_id = $4",
+    row.org_id,
+    event,
+    sqlx::types::Json(&alert) as _,
+    row.suite_id,
+  )
+  .execute(&mut *conn)
+  .await?;
   Ok(())
 }
 

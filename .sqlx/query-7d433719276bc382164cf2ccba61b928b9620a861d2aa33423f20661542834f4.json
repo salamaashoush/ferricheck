@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE incidents SET status = 'acknowledged', acknowledged_at = now(), acknowledged_by = $2\n       WHERE id = $1 AND status = 'open'\n       RETURNING check_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "check_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "check_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "7d433719276bc382164cf2ccba61b928b9620a861d2aa33423f20661542834f4"
+}

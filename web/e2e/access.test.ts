@@ -1,11 +1,7 @@
-import type { Browser, Page } from "@ferridriver/test";
-import { mailUrl } from "./stack";
-import { expect, open, ready, signUp, test, unique } from "./support";
+import type { Page } from "@ferridriver/test";
+import { expect, invitationLink, inviteGuest, join, open, origin, signUp, test, unique } from "./support";
 
 type Project = { id: string; name: string; slug: string };
-
-/** The control plane refuses a cookie write without the web app's origin. */
-const origin = (page: Page) => ({ origin: new URL(page.url()).origin });
 
 async function project(page: Page, org: string, name: string, defaultAccess = "member"): Promise<Project> {
   const created = await page.request.post(`/api/v1/orgs/${org}/projects`, {
@@ -23,45 +19,6 @@ async function check(page: Page, org: string, project: Project, name: string): P
   });
   expect(created.status()).toBe(201);
   return ((await created.json()) as { id: string }).id;
-}
-
-/** The link an invitation's email carries, from the stack's mail sink. */
-async function invitationLink(page: Page, email: string) {
-  let link = "";
-  await expect
-    .poll(async () => {
-      const messages = (await (await page.request.get(`${mailUrl}/messages?to=${email}`)).json()) as {
-        text: string;
-      }[];
-      link = messages.at(-1)?.text.match(/\/invite\?token=(fci_[\w-]+)/)?.[1] ?? "";
-      return link;
-    })
-    .toMatch(/^fci_/);
-  return link;
-}
-
-/** A new person who signs up through an invitation, in a browser of their own. */
-async function join(browser: Browser, baseURL: string | undefined, token: string, email: string, name: string) {
-  const context = await browser.newContext({ baseURL });
-  const person = await context.newPage();
-  await open(person, `/signup?invitation=${token}`);
-  await person.getByLabel("Name", { exact: true }).fill(name);
-  await person.getByLabel("Email").fill(email);
-  await person.getByLabel("Password", { exact: true }).fill("correct horse battery");
-  await person.getByRole("button", { name: "Create account" }).click();
-  await expect.poll(() => new URL(person.url()).pathname).not.toMatch(/^\/signup/);
-  await ready(person);
-  return { context, page: person };
-}
-
-/** Invites `email` as a guest holding `role` in `project`, through the API. */
-async function inviteGuest(page: Page, org: string, email: string, projectId: string, role: string) {
-  const invited = await page.request.post(`/api/v1/orgs/${org}/invitations`, {
-    headers: origin(page),
-    data: { email, role: "guest", projects: [{ projectId, role }] },
-  });
-  expect(invited.status()).toBe(201);
-  return invitationLink(page, email);
 }
 
 test("a guest made admin of one project edits it and finds nothing of another", async ({ page, browser, baseURL }) => {

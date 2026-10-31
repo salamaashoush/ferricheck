@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE org_keys SET retired_at = now() WHERE org_id = $1 AND retired_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7569ec0be8f89bd3a5082bca3a098220f79f09a46388c7e8b3d3420486479847"
+}

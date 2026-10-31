@@ -2,9 +2,12 @@ import { useLinkProps, useLocation, useMatches, useNavigate } from "@tanstack/re
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import {
   BellRing,
+  Bot,
   Braces,
   Cable,
+  DatabaseZap,
   CalendarClock,
+  CalendarDays,
   Check,
   ChevronDown,
   ChevronsUpDown,
@@ -32,6 +35,7 @@ import type { ReactNode } from "react";
 import { cn } from "cn";
 import type { Schemas } from "#/api/client";
 import { orgQuery, projectsQuery, statusPagesQuery } from "#/api/queries";
+import { useConnectAgent } from "#/components/app/connect-agent";
 import { recentProjects } from "#/components/app/nav";
 import { NewProjectDialog } from "#/components/app/new-project";
 import { useProjectsWhere } from "#/components/app/scope";
@@ -264,6 +268,7 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
   const can = useRights(org);
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const [creating, setCreating] = useState(false);
+  const connectAgent = useConnectAgent();
   const checks = useProjectsWhere(org, "checks.edit");
   const responders = useProjectsWhere(org, "incidents.respond");
   const runners = useProjectsWhere(org, "sessions.run");
@@ -350,8 +355,8 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
       go("route", "New alert route…", <RouteIcon />, `${here}/alerts`, { create: true }),
     can.org("channels.edit") &&
       go("channel", "New channel…", <BellRing />, `/${org}/alerts/channels`, { create: true }),
-    can.org("alerts.edit") &&
-      go("policy", "New escalation policy…", <Siren />, `/${org}/alerts/escalation`, { create: true }),
+    can.org("alerts.edit") && go("policy", "New escalation policy", <Siren />, `/${org}/alerts/escalation/new`),
+    can.org("alerts.edit") && go("schedule", "New on-call schedule", <CalendarDays />, `/${org}/alerts/on-call/new`),
   ].filter(Boolean);
   const testing = [
     inProject("New session…", <MonitorPlay />, "sessions.run", runners, (p) =>
@@ -375,12 +380,18 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
     (project ? can.project(project, "values.edit") : can.org("values.edit")) &&
       go("variable", "New variable…", <Braces />, `${here}/variables`, { create: true }),
     (project ? can.project(project, "values.edit") : can.org("values.edit")) &&
-      go("secret", "New secret…", <Lock />, `${here}/variables/secrets`, { create: true }),
+      go("secret", "New secret…", <Lock />, `${here}/variables`, { create: true, kind: "secret" }),
     inProject("New environment…", <Layers />, "values.edit", values, (p) =>
       navigate({ to: "/$org/$project/variables/environments", params: { org, project: p }, search: { create: true } }),
     ),
     inProject("Upload file…", <Upload />, "values.edit", values, (p) =>
       navigate({ to: "/$org/$project/variables/files", params: { org, project: p }, search: { create: true } }),
+    ),
+    can.org("values.edit") && (
+      <DropdownMenuItem key="store" onSelect={() => navigate({ to: "/$org/variables/stores/new", params: { org } })}>
+        <DatabaseZap />
+        New secret store
+      </DropdownMenuItem>
     ),
   ].filter(Boolean);
   const organizationItems = [
@@ -475,6 +486,17 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
     { label: "Organization", items: organizationItems },
   ].filter((group) => group.items.length > 0);
   if (groups.length === 0) return null;
+  // Someone who may make something here may also connect an agent, which
+  // acts as them; a viewer reaches the same dialog from Find and their account.
+  const agent = (
+    <DropdownMenuItem key="agent" onSelect={connectAgent}>
+      <Bot />
+      Connect an agent…
+    </DropdownMenuItem>
+  );
+  const testingGroup = groups.find((group) => group.label === "Testing");
+  if (testingGroup) testingGroup.items.push(agent);
+  else groups.splice(Math.min(1, groups.length), 0, { label: "Testing", items: [agent] });
   return (
     <>
       <DropdownMenu>

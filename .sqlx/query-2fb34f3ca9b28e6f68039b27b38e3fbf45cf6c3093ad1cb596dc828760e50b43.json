@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE secret_stores SET config = $2, cache_seconds = coalesce($3, cache_seconds),\n       credential = CASE WHEN $4 THEN $5 ELSE credential END, tunnel_id = $6, ca_certificate = $7, updated_at = now()\n     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb",
+        "Int4",
+        "Bool",
+        "Bytea",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2fb34f3ca9b28e6f68039b27b38e3fbf45cf6c3093ad1cb596dc828760e50b43"
+}

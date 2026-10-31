@@ -10,10 +10,12 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::access::OrgAction;
+use crate::api::alert_routes::{self, Uses, may_list};
 use crate::api::audit;
-use crate::api::types::{Cursor, Page, required};
+use crate::api::types::required;
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
+use crate::events::publish;
 use crate::notify::channels::{ChannelConfig, ChannelPatch, ChannelSettings, Message, WebhookEvent};
 use crate::notify::deliver::{Envelope, Payload, new_secret};
 use crate::notify::send_checked;
@@ -23,10 +25,9 @@ pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(list, create))
     .routes(routes!(get_channel, update, delete))
+    .routes(routes!(restore))
     .routes(routes!(test))
     .routes(routes!(rotate_secret))
-    .routes(routes!(replay))
-    .routes(routes!(deliveries))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -42,21 +43,178 @@ pub struct Channel {
   pub events: Vec<String>,
   /// Why ferricheck switched the channel off itself.
   pub disabled_reason: Option<String>,
+  pub health: Health,
+  /// The latest attempt to deliver anything here.
+  pub last_delivery: Option<LastDelivery>,
+  pub used_by: UsedBy,
   pub created_at: DateTime<Utc>,
+  /// When it was deleted; it can be restored until it is purged 30 days on.
+  pub deleted_at: Option<DateTime<Utc>>,
+  pub can: Vec<OrgAction>,
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/channels", tag = "alerting", params(("org" = String, Path)),
-  responses((status = 200, body = Vec<Channel>)))]
-async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Channel>>> {
-  let channels = sqlx::query_as!(
-    Channel,
-    "SELECT id, kind, name, summary, enabled, events, disabled_reason, created_at
-     FROM alert_channels WHERE org_id = $1 ORDER BY name",
-    access.org_id
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthStatus {
+  /// The latest delivery that finished arrived.
+  Healthy,
+  /// A delivery gave up and none has arrived since.
+  Failing,
+  /// Nothing was sent here yet.
+  Untested,
+  /// Switched off, or deleted.
+  Off,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Health {
+  pub status: HealthStatus,
+  /// Since when it has been failing.
+  pub since: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LastDelivery {
+  pub at: DateTime<Utc>,
+  /// As the delivery log says it: `delivered`, `retrying`, `failed` or `not_sent`.
+  pub status: String,
+  pub response_status: Option<i16>,
+  pub error: Option<String>,
+}
+
+/// What would stop the channel being deleted.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UsedBy {
+  pub routes: i64,
+  pub policies: i64,
+  /// Open incidents it was paged for, which it must hear the end of.
+  pub open_incidents: i64,
+  /// Suites it tells when they fail and recover.
+  pub suites: i64,
+}
+
+/// The organization's channels, or the one named, with their health, use
+/// and latest delivery.
+pub(crate) async fn load(
+  state: &AppState,
+  access: &OrgAccess,
+  id: Option<Uuid>,
+  deleted: bool,
+) -> ApiResult<Vec<Channel>> {
+  let rows = sqlx::query!(
+    r#"SELECT c.id, c.kind, c.name, c.summary, c.enabled, c.events, c.disabled_reason, c.created_at, c.deleted_at,
+              c.failing_since,
+              (SELECT count(*) FROM alert_routes r WHERE r.channel_id = c.id) AS "routes!",
+              (SELECT count(DISTINCT t.policy_id) FROM escalation_targets t WHERE t.channel_id = c.id) AS "policies!",
+              (SELECT count(DISTINCT e.incident_id) FROM escalation_recipients x
+               JOIN escalation_runs e ON e.id = x.run_id WHERE x.channel_id = c.id) AS "open_incidents!",
+              (SELECT count(*) FROM suite_channels s WHERE s.channel_id = c.id) AS "suites!",
+              l.attempted_at AS "last_at?", l.status AS "last_status?", l.response_status AS "last_code?",
+              l.last_error AS "last_error?",
+              EXISTS (SELECT 1 FROM notifications n WHERE n.channel_id = c.id AND n.status <> 'pending')
+                AS "finished!"
+       FROM alert_channels c
+       LEFT JOIN LATERAL (
+         SELECT n.attempted_at, n.response_status, n.last_error,
+                CASE WHEN n.status = 'pending' THEN 'retrying' WHEN n.status = 'sent' THEN 'delivered'
+                     ELSE n.status END AS status
+         FROM notifications n WHERE n.channel_id = c.id AND n.attempted_at IS NOT NULL
+         ORDER BY n.id DESC LIMIT 1) l ON true
+       WHERE c.org_id = $1 AND ($2::uuid IS NULL OR c.id = $2) AND ($2::uuid IS NOT NULL OR (c.deleted_at IS NOT NULL) = $3)
+       ORDER BY lower(c.name), c.id"#,
+    access.org_id,
+    id,
+    deleted,
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(channels))
+  let can: Vec<OrgAction> = [OrgAction::ChannelsEdit]
+    .into_iter()
+    .filter(|action| access.require(*action).is_ok())
+    .collect();
+  Ok(
+    rows
+      .into_iter()
+      .map(|row| {
+        let status = if !row.enabled || row.deleted_at.is_some() {
+          HealthStatus::Off
+        } else if row.failing_since.is_some() {
+          HealthStatus::Failing
+        } else if row.finished {
+          HealthStatus::Healthy
+        } else {
+          HealthStatus::Untested
+        };
+        Channel {
+          id: row.id,
+          kind: row.kind,
+          name: row.name,
+          summary: row.summary,
+          enabled: row.enabled,
+          events: row.events,
+          disabled_reason: row.disabled_reason,
+          health: Health {
+            status,
+            since: row.failing_since.filter(|_| status == HealthStatus::Failing),
+          },
+          last_delivery: row.last_at.map(|at| LastDelivery {
+            at,
+            status: row.last_status.unwrap_or_default(),
+            response_status: row.last_code,
+            error: row.last_error,
+          }),
+          used_by: UsedBy {
+            routes: row.routes,
+            policies: row.policies,
+            open_incidents: row.open_incidents,
+            suites: row.suites,
+          },
+          created_at: row.created_at,
+          deleted_at: row.deleted_at,
+          can: can.clone(),
+        }
+      })
+      .collect(),
+  )
+}
+
+/// A channel as a write returned it, before its health and use are read.
+struct ChannelRow {
+  id: Uuid,
+  kind: String,
+  name: String,
+  summary: String,
+  enabled: bool,
+  events: Vec<String>,
+}
+
+async fn load_one(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Channel> {
+  load(state, access, Some(id), false)
+    .await?
+    .pop()
+    .ok_or(ApiError::NotFound("channel"))
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ChannelFilter {
+  /// The deleted channels that can still be restored, instead of the rest.
+  #[serde(default)]
+  pub deleted: bool,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/channels", tag = "alerting", params(("org" = String, Path), ChannelFilter),
+  responses((status = 200, body = Vec<Channel>)))]
+async fn list(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Query(filter): Query<ChannelFilter>,
+) -> ApiResult<Json<Vec<Channel>>> {
+  may_list(&access)?;
+  Ok(Json(load(&state, &access, None, filter.deleted).await?))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -100,13 +258,16 @@ async fn create(
   }
   validate(&config)?;
   let events = subscriptions(&config, &input.events)?;
-  let sealed = state.crypto.seal_json(&config)?;
+  let sealed = state
+    .keys
+    .seal_json(access.org_id, crate::crypto::Purpose::Channel, &config)
+    .await?;
   let mut tx = state.db.begin().await?;
   let channel = sqlx::query_as!(
-    Channel,
+    ChannelRow,
     "INSERT INTO alert_channels (org_id, kind, name, config, summary, enabled, events)
      VALUES ($1, $2, $3, $4, $5, $6, $7)
-     RETURNING id, kind, name, summary, enabled, events, disabled_reason, created_at",
+     RETURNING id, kind, name, summary, enabled, events",
     access.org_id,
     config.kind().as_str(),
     name,
@@ -134,8 +295,16 @@ async fn create(
     json!({ "name": channel.name, "kind": channel.kind, "summary": channel.summary, "events": channel.events }),
   )
   .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    None,
+    "alerting.updated",
+    json!({ "channelId": channel.id }),
+  )
+  .await?;
   tx.commit().await?;
-  Ok((StatusCode::CREATED, Json(channel)))
+  Ok((StatusCode::CREATED, Json(load_one(&state, &access, channel.id).await?)))
 }
 
 fn validate(config: &ChannelConfig) -> ApiResult<()> {
@@ -162,6 +331,139 @@ pub struct ChannelDetail {
   pub channel: Channel,
   /// The configuration without its credentials.
   pub settings: ChannelSettings,
+  /// The last 7 days of deliveries here.
+  pub stats: ChannelStats,
+  /// Everything that sends here.
+  pub uses: ChannelUses,
+  /// For an incident tool: where it sends back what happens there.
+  pub inbound: Option<Inbound>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Inbound {
+  /// The address to give the tool's webhook.
+  pub url: String,
+  /// Whether a signing secret is set, without which nothing is taken back.
+  pub configured: bool,
+  /// When it last sent something that verified.
+  pub received_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelStats {
+  pub delivered: i64,
+  pub failed: i64,
+  pub not_sent: i64,
+  pub p95_latency_ms: Option<i32>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelUses {
+  pub routes: Vec<UsingRoute>,
+  pub policies: Vec<UsingPolicy>,
+  pub open_incidents: Vec<UsingIncident>,
+  pub suites: Vec<UsingSuite>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UsingSuite {
+  pub id: Uuid,
+  pub name: String,
+  pub project_slug: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UsingRoute {
+  pub id: Uuid,
+  /// Null for the organization's.
+  pub project_slug: Option<String>,
+  /// What it covers, as a sentence: "every incident in Web".
+  pub covers: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UsingPolicy {
+  pub id: Uuid,
+  pub name: String,
+  /// The steps, counted from 1, that page the channel.
+  pub steps: Vec<i32>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UsingIncident {
+  pub id: Uuid,
+  pub title: String,
+  pub project_slug: String,
+}
+
+async fn uses(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<ChannelUses> {
+  let mut tx = state.db.begin().await?;
+  let described = alert_routes::using_routes(&mut tx, access.org_id, Uses::Channel(id)).await?;
+  let policies = sqlx::query!(
+    r#"SELECT p.id, p.name, array_agg(DISTINCT t.position + 1 ORDER BY t.position + 1) AS "steps!: Vec<i32>"
+       FROM escalation_targets t JOIN escalation_policies p ON p.id = t.policy_id
+       WHERE t.channel_id = $1 GROUP BY p.id, p.name ORDER BY lower(p.name)"#,
+    id
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  let incidents = sqlx::query!(
+    r#"SELECT DISTINCT i.id, i.title, p.slug
+       FROM escalation_recipients x JOIN escalation_runs e ON e.id = x.run_id
+       JOIN incidents i ON i.id = e.incident_id JOIN projects p ON p.id = i.project_id
+       WHERE x.channel_id = $1 AND ($2::uuid[] IS NULL OR i.project_id = ANY($2))
+       ORDER BY i.id DESC"#,
+    id,
+    access.reachable(),
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  let suites = sqlx::query_as!(
+    UsingSuite,
+    r#"SELECT s.id, s.name, p.slug AS project_slug
+       FROM suite_channels c JOIN suites s ON s.id = c.suite_id JOIN projects p ON p.id = s.project_id
+       WHERE c.channel_id = $1 AND ($2::uuid[] IS NULL OR s.project_id = ANY($2))
+       ORDER BY lower(s.name)"#,
+    id,
+    access.reachable(),
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  tx.commit().await?;
+  Ok(ChannelUses {
+    suites,
+    routes: described
+      .into_iter()
+      .map(|route| UsingRoute {
+        id: route.id,
+        project_slug: route.project_slug,
+        covers: route.covers,
+      })
+      .collect(),
+    policies: policies
+      .into_iter()
+      .map(|row| UsingPolicy {
+        id: row.id,
+        name: row.name,
+        steps: row.steps,
+      })
+      .collect(),
+    open_incidents: incidents
+      .into_iter()
+      .map(|row| UsingIncident {
+        id: row.id,
+        title: row.title,
+        project_slug: row.slug,
+      })
+      .collect(),
+  })
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/channels/{id}", tag = "alerting",
@@ -172,29 +474,46 @@ async fn get_channel(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<ChannelDetail>> {
   let (_, id) = path;
-  access.require(OrgAction::ChannelsEdit)?;
+  access.require(OrgAction::AlertsRead)?;
   let row = sqlx::query!(
-    "SELECT id, kind, name, summary, enabled, events, disabled_reason, created_at, config
-     FROM alert_channels WHERE id = $1 AND org_id = $2",
+    "SELECT id, config, inbound_at FROM alert_channels WHERE id = $1 AND org_id = $2",
     id,
     access.org_id
   )
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("channel"))?;
-  let config: ChannelConfig = state.crypto.open_json(&row.config)?;
+  let config: ChannelConfig = state
+    .keys
+    .open_json(access.org_id, crate::crypto::Purpose::Channel, &row.config)
+    .await?;
+  let inbound = matches!(
+    config,
+    ChannelConfig::Pagerduty { .. } | ChannelConfig::Jsm { .. } | ChannelConfig::IncidentIo { .. }
+  )
+  .then(|| Inbound {
+    url: state.config.link(&format!("/api/v1/inbound/{id}")),
+    configured: config.inbound_secret().is_some(),
+    received_at: row.inbound_at,
+  });
+  let week = sqlx::query_as!(
+    ChannelStats,
+    r#"SELECT count(*) FILTER (WHERE status = 'sent') AS "delivered!",
+              count(*) FILTER (WHERE status = 'failed') AS "failed!",
+              count(*) FILTER (WHERE status = 'not_sent') AS "not_sent!",
+              (percentile_disc(0.95) WITHIN GROUP (ORDER BY latency_ms) FILTER (WHERE status = 'sent'))::int
+                AS p95_latency_ms
+       FROM notifications WHERE channel_id = $1 AND created_at > now() - interval '7 days'"#,
+    id
+  )
+  .fetch_one(&state.db)
+  .await?;
   Ok(Json(ChannelDetail {
-    channel: Channel {
-      id: row.id,
-      kind: row.kind,
-      name: row.name,
-      summary: row.summary,
-      enabled: row.enabled,
-      events: row.events,
-      disabled_reason: row.disabled_reason,
-      created_at: row.created_at,
-    },
+    channel: load_one(&state, &access, row.id).await?,
+    stats: week,
+    uses: uses(&state, &access, id).await?,
     settings: ChannelSettings::from(&config),
+    inbound,
   }))
 }
 
@@ -227,14 +546,18 @@ async fn update(
     .transpose()?;
   let mut tx = state.db.begin().await?;
   let before = sqlx::query!(
-    "SELECT name, kind, summary, enabled, events, config FROM alert_channels WHERE id = $1 AND org_id = $2 FOR UPDATE",
+    "SELECT name, kind, summary, enabled, events, config FROM alert_channels
+     WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL FOR UPDATE",
     id,
     access.org_id
   )
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("channel"))?;
-  let stored: ChannelConfig = state.crypto.open_json(&before.config)?;
+  let stored: ChannelConfig = state
+    .keys
+    .open_json(access.org_id, crate::crypto::Purpose::Channel, &before.config)
+    .await?;
   let config = match input.config {
     Some(change) => {
       let config = change
@@ -251,16 +574,19 @@ async fn update(
     None => Vec::new(),
   };
   let channel = sqlx::query_as!(
-    Channel,
+    ChannelRow,
     "UPDATE alert_channels SET name = coalesce($3, name), config = $4, summary = $5, kind = $6,
             enabled = coalesce($7, enabled), events = $8,
             disabled_reason = CASE WHEN $7 THEN NULL ELSE disabled_reason END
      WHERE id = $1 AND org_id = $2
-     RETURNING id, kind, name, summary, enabled, events, disabled_reason, created_at",
+     RETURNING id, kind, name, summary, enabled, events",
     id,
     access.org_id,
     name,
-    state.crypto.seal_json(&config)?,
+    state
+      .keys
+      .seal_json(access.org_id, crate::crypto::Purpose::Channel, &config)
+      .await?,
     config.summary(),
     config.kind().as_str(),
     input.enabled,
@@ -283,12 +609,24 @@ async fn update(
     json!({ "name": channel.name, "changes": changes }),
   )
   .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    None,
+    "alerting.updated",
+    json!({ "channelId": id }),
+  )
+  .await?;
   tx.commit().await?;
-  Ok(Json(channel))
+  Ok(Json(load_one(&state, &access, channel.id).await?))
 }
 
+/// Refused while a route, an escalation step, a suite or an open incident
+/// it was paged for uses the channel, naming them. Otherwise
+/// the channel is deleted softly: out of every list and sending nothing,
+/// its deliveries kept, restorable for 30 days.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/channels/{id}", tag = "alerting",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204), (status = 409)))]
 async fn delete(
   State(state): State<AppState>,
   access: OrgAccess,
@@ -297,27 +635,123 @@ async fn delete(
   let (_, id) = path;
   access.require(OrgAction::ChannelsEdit)?;
   let mut tx = state.db.begin().await?;
-  let deleted = sqlx::query!(
-    "DELETE FROM alert_channels WHERE id = $1 AND org_id = $2",
+  let name = sqlx::query_scalar!(
+    "SELECT name FROM alert_channels WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL FOR UPDATE",
     id,
     access.org_id
   )
-  .execute(&mut *tx)
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("channel"))?;
+  let mut uses = Vec::new();
+  let routes = alert_routes::using(&mut tx, access.org_id, Uses::Channel(id)).await?;
+  if !routes.is_empty() {
+    uses.push(alert_routes::listed(&routes));
+  }
+  let other = sqlx::query!(
+    r#"SELECT
+         coalesce((SELECT array_agg(DISTINCT p.name ORDER BY p.name) FROM escalation_targets t
+                   JOIN escalation_policies p ON p.id = t.policy_id WHERE t.channel_id = $1), '{}') AS "policies!",
+         (SELECT count(DISTINCT e.incident_id) FROM escalation_recipients r
+          JOIN escalation_runs e ON e.id = r.run_id WHERE r.channel_id = $1) AS "incidents!",
+         coalesce((SELECT array_agg(s.name ORDER BY s.name) FROM suite_channels c
+                   JOIN suites s ON s.id = c.suite_id WHERE c.channel_id = $1), '{}') AS "suites!""#,
+    id,
+  )
+  .fetch_one(&mut *tx)
   .await?;
-  if deleted.rows_affected() == 0 {
-    return Err(ApiError::NotFound("channel"));
+  match other.policies.as_slice() {
+    [] => {},
+    [one] => uses.push(format!("the escalation policy {one}")),
+    many => uses.push(format!("the escalation policies {}", many.join(", "))),
+  }
+  match other.suites.as_slice() {
+    [] => {},
+    [one] => uses.push(format!("the suite {one}")),
+    many => uses.push(format!("the suites {}", many.join(", "))),
+  }
+  match other.incidents {
+    0 => {},
+    1 => uses.push("an open incident it was paged for".to_owned()),
+    n => uses.push(format!("{n} open incidents it was paged for")),
+  }
+  if !uses.is_empty() {
+    let listed = match uses.split_last() {
+      Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+      _ => uses.concat(),
+    };
+    return Err(ApiError::Conflict(format!(
+      "{name} is used by {listed}; send them elsewhere first"
+    )));
   }
   sqlx::query!(
-    r#"UPDATE escalation_steps s SET channel_ids = array_remove(s.channel_ids, $1)
-       FROM escalation_policies p WHERE p.id = s.policy_id AND p.org_id = $2 AND $1 = ANY(s.channel_ids)"#,
+    "UPDATE alert_channels SET deleted_at = now(), deleted_by = $2 WHERE id = $1",
     id,
-    access.org_id
+    access.actor.user_id(),
   )
   .execute(&mut *tx)
   .await?;
-  audit::record(&mut *tx, &access, "channel.deleted", id, json!({})).await?;
+  sqlx::query!(
+    "UPDATE notifications SET status = 'failed', last_error = 'the channel was deleted'
+     WHERE channel_id = $1 AND status = 'pending'",
+    id
+  )
+  .execute(&mut *tx)
+  .await?;
+  audit::record(&mut *tx, &access, "channel.deleted", id, json!({ "name": name })).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    None,
+    "alerting.updated",
+    json!({ "channelId": id }),
+  )
+  .await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
+}
+
+/// Brings back a channel deleted in the last 30 days, switched off until
+/// someone turns it on.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/channels/{id}/restore", tag = "alerting",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Channel), (status = 409)))]
+async fn restore(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<Channel>> {
+  let (_, id) = path;
+  access.require(OrgAction::ChannelsEdit)?;
+  let mut tx = state.db.begin().await?;
+  let channel = sqlx::query_as!(
+    ChannelRow,
+    "UPDATE alert_channels SET deleted_at = NULL, deleted_by = NULL, enabled = false
+     WHERE id = $1 AND org_id = $2 AND deleted_at IS NOT NULL
+     RETURNING id, kind, name, summary, enabled, events",
+    id,
+    access.org_id,
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("channel"))?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "channel.restored",
+    id,
+    json!({ "name": channel.name }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    None,
+    "alerting.updated",
+    json!({ "channelId": id }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(Json(load_one(&state, &access, channel.id).await?))
 }
 
 /// Sends a sample alert now and reports what the channel answered. The
@@ -333,14 +767,17 @@ async fn test(
   access.require(OrgAction::ChannelsEdit)?;
   let row = sqlx::query!(
     "SELECT c.config, o.name AS org_name FROM alert_channels c JOIN organizations o ON o.id = c.org_id
-     WHERE c.id = $1 AND c.org_id = $2",
+     WHERE c.id = $1 AND c.org_id = $2 AND c.deleted_at IS NULL",
     id,
     access.org_id
   )
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("channel"))?;
-  let config: ChannelConfig = state.crypto.open_json(&row.config)?;
+  let config: ChannelConfig = state
+    .keys
+    .open_json(access.org_id, crate::crypto::Purpose::Channel, &row.config)
+    .await?;
   let message = Message {
     event: "test".to_owned(),
     incident_id: Some(Uuid::nil()),
@@ -348,7 +785,7 @@ async fn test(
     severity: Severity::Major.as_str().to_owned(),
     check_name: Some("Example check".to_owned()),
     check_id: None,
-    project: Some("Default".to_owned()),
+    project: None,
     organization: row.org_name,
     error: None,
     cause: None,
@@ -357,7 +794,9 @@ async fn test(
     url: state.config.link(&format!("/{slug}/alerts/channels")),
     location: None,
     tunnel: None,
+    suite: None,
     dedup_key: None,
+    respond_url: None,
   };
   let record = serde_json::to_value(&message).map_err(anyhow::Error::from)?;
   let envelope = Envelope {
@@ -370,32 +809,7 @@ async fn test(
     Ok(receipt) => (receipt, None),
     Err(failure) => (failure.receipt, Some(failure.message)),
   };
-  let mut tx = state.db.begin().await?;
-  sqlx::query!(
-    "INSERT INTO notifications (id, org_id, channel_id, event, payload, status, attempts, last_error, sent_at,
-                                attempted_at, response_status, latency_ms, response_excerpt)
-     VALUES ($1, $2, $3, 'test', $4, $5, 1, $6, CASE WHEN $6::text IS NULL THEN now() END, now(), $7, $8, $9)",
-    envelope.id,
-    access.org_id,
-    id,
-    record,
-    if error.is_none() { "sent" } else { "failed" },
-    error,
-    receipt.status.and_then(|s| i16::try_from(s).ok()),
-    receipt.latency_ms.and_then(|ms| i32::try_from(ms).ok()),
-    receipt.excerpt,
-  )
-  .execute(&mut *tx)
-  .await?;
-  audit::record(
-    &mut *tx,
-    &access,
-    "channel.tested",
-    id,
-    json!({ "delivered": error.is_none() }),
-  )
-  .await?;
-  tx.commit().await?;
+  record_test(&state, &access, id, envelope.id, &record, &receipt, error.as_deref()).await?;
   match error {
     None => Ok(StatusCode::NO_CONTENT),
     Some(error) => Err(ApiError::Unavailable(format!(
@@ -440,14 +854,18 @@ async fn rotate_secret(
   }
   let mut tx = state.db.begin().await?;
   let stored = sqlx::query_scalar!(
-    "SELECT config FROM alert_channels WHERE id = $1 AND org_id = $2 FOR UPDATE",
+    "SELECT config FROM alert_channels WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL FOR UPDATE",
     id,
     access.org_id
   )
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("channel"))?;
-  let ChannelConfig::Webhook { url, secret, .. } = state.crypto.open_json(&stored)? else {
+  let ChannelConfig::Webhook { url, secret, .. } = state
+    .keys
+    .open_json(access.org_id, crate::crypto::Purpose::Channel, &stored)
+    .await?
+  else {
     return Err(ApiError::Unprocessable(
       "only webhooks have a signing secret".to_owned(),
     ));
@@ -463,7 +881,10 @@ async fn rotate_secret(
   sqlx::query!(
     "UPDATE alert_channels SET config = $2, summary = $3 WHERE id = $1",
     id,
-    state.crypto.seal_json(&config)?,
+    state
+      .keys
+      .seal_json(access.org_id, crate::crypto::Purpose::Channel, &config)
+      .await?,
     config.summary(),
   )
   .execute(&mut *tx)
@@ -476,6 +897,14 @@ async fn rotate_secret(
     json!({ "overlapMinutes": overlap }),
   )
   .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    None,
+    "alerting.updated",
+    json!({ "channelId": id }),
+  )
+  .await?;
   tx.commit().await?;
   Ok(Json(RotatedSecret {
     secret: fresh,
@@ -483,127 +912,76 @@ async fn rotate_secret(
   }))
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct Delivery {
-  pub id: Uuid,
-  pub channel_id: Uuid,
-  pub channel_name: String,
-  pub incident_id: Option<Uuid>,
-  /// An incident event (`opened`, `resolved`, ...), `test`, or a webhook
-  /// event type (`check.updated`, `audit.recorded`, ...).
-  pub event: String,
-  /// `pending`, `sent` or `failed`.
-  pub status: String,
-  pub attempts: i16,
-  pub last_error: Option<String>,
-  /// The HTTP status of the latest attempt.
-  pub response_status: Option<i16>,
-  pub latency_ms: Option<i32>,
-  /// The start of the latest response body.
-  pub response_excerpt: Option<String>,
-  pub attempted_at: Option<DateTime<Utc>>,
-  /// The delivery this one replays; both carry the same `webhook-id`.
-  pub replay_of: Option<Uuid>,
-  pub created_at: DateTime<Utc>,
-  pub sent_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
-#[serde(rename_all = "camelCase")]
-#[into_params(parameter_in = Query)]
-pub struct DeliveryFilter {
-  /// Only this channel's deliveries.
-  pub channel: Option<Uuid>,
-  /// `pending`, `sent` or `failed`.
-  pub status: Option<String>,
-}
-
-/// The delivery log: what was sent where, what the far end answered, and
-/// what failed.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/notifications", tag = "alerting",
-  params(("org" = String, Path), Cursor, DeliveryFilter), responses((status = 200, body = Page<Delivery>)))]
-async fn deliveries(
-  State(state): State<AppState>,
-  access: OrgAccess,
-  Query(cursor): Query<Cursor>,
-  Query(filter): Query<DeliveryFilter>,
-) -> ApiResult<Json<Page<Delivery>>> {
-  let limit = cursor.limit();
-  let rows = sqlx::query_as!(
-    Delivery,
-    r#"SELECT n.id, n.channel_id AS "channel_id!", c.name AS channel_name, n.incident_id, n.event, n.status, n.attempts, n.last_error,
-            n.response_status, n.latency_ms, n.response_excerpt, n.attempted_at, n.replay_of, n.created_at, n.sent_at
-     FROM notifications n JOIN alert_channels c ON c.id = n.channel_id
-     WHERE n.org_id = $1 AND n.id < $2 AND ($4::uuid IS NULL OR n.channel_id = $4)
-       AND ($5::text IS NULL OR n.status = $5)
-       AND ($6::uuid[] IS NULL OR (n.incident_id IS NULL AND $7) OR EXISTS (
-         SELECT 1 FROM incidents i WHERE i.id = n.incident_id AND i.project_id = ANY($6)))
-     ORDER BY n.id DESC LIMIT $3"#,
-    access.org_id,
-    cursor.before(),
-    limit + 1,
-    filter.channel,
-    filter.status,
-    access.reachable(),
-    access.org_wide(),
-  )
-  .fetch_all(&state.db)
-  .await?;
-  Ok(Json(Page::from_overfetch(rows, limit, |row| row.id)))
-}
-
-/// Sends a delivery again, as a new entry in the log under the same
-/// `webhook-id`, so a receiver that deduplicates sees one message.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/notifications/{id}/replay", tag = "alerting",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 201, body = Delivery)))]
-async fn replay(
-  State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
-) -> ApiResult<(StatusCode, Json<Delivery>)> {
-  let (_, id) = path;
-  access.require(OrgAction::ChannelsEdit)?;
+/// Keeps a test in the delivery log like any other delivery: it starts or
+/// ends the channel's failing streak, without telling admins who are
+/// looking at it.
+async fn record_test(
+  state: &AppState,
+  access: &OrgAccess,
+  id: Uuid,
+  delivery: Uuid,
+  record: &serde_json::Value,
+  receipt: &crate::notify::deliver::Receipt,
+  error: Option<&str>,
+) -> ApiResult<()> {
+  let status = match (error, receipt.skipped) {
+    (Some(_), _) => "failed",
+    (None, true) => "not_sent",
+    (None, false) => "sent",
+  };
   let mut tx = state.db.begin().await?;
-  let original = sqlx::query!(
-    "SELECT n.channel_id, n.event, c.enabled FROM notifications n JOIN alert_channels c ON c.id = n.channel_id
-     WHERE n.id = $1 AND n.org_id = $2",
+  sqlx::query!(
+    "INSERT INTO notifications (id, org_id, channel_id, event, payload, request, status, attempts, last_error, sent_at,
+                                attempted_at, response_status, latency_ms, response_excerpt)
+     VALUES ($1, $2, $3, 'test', $4, $4, $5, 1, $6, CASE WHEN $6::text IS NULL THEN now() END, now(), $7, $8, $9)",
+    delivery,
+    access.org_id,
     id,
-    access.org_id
+    record,
+    status,
+    error,
+    receipt.status.and_then(|s| i16::try_from(s).ok()),
+    receipt.latency_ms.and_then(|ms| i32::try_from(ms).ok()),
+    receipt.excerpt,
   )
-  .fetch_optional(&mut *tx)
-  .await?
-  .ok_or(ApiError::NotFound("delivery"))?;
-  if original.event == "test" {
-    return Err(ApiError::Unprocessable("send a new test instead".to_owned()));
-  }
-  if !original.enabled {
-    return Err(ApiError::Conflict("turn the channel on first".to_owned()));
-  }
-  let delivery = sqlx::query_as!(
-    Delivery,
-    r#"WITH copy AS (
-         INSERT INTO notifications (org_id, channel_id, incident_id, event, payload, replay_of)
-         SELECT org_id, channel_id, incident_id, event, payload, coalesce(replay_of, id)
-         FROM notifications WHERE id = $1
-         RETURNING *
-       )
-       SELECT n.id AS "id!", n.channel_id AS "channel_id!", c.name AS channel_name, n.incident_id, n.event AS "event!",
-              n.status AS "status!", n.attempts AS "attempts!", n.last_error, n.response_status, n.latency_ms,
-              n.response_excerpt, n.attempted_at, n.replay_of, n.created_at AS "created_at!", n.sent_at
-       FROM copy n JOIN alert_channels c ON c.id = n.channel_id"#,
-    id,
-  )
-  .fetch_one(&mut *tx)
+  .execute(&mut *tx)
   .await?;
+  sqlx::query!(
+    "INSERT INTO notification_attempts (notification_id, attempt, response_status, latency_ms, response_excerpt, error)
+     VALUES ($1, 1, $2, $3, $4, $5)",
+    delivery,
+    receipt.status.and_then(|s| i16::try_from(s).ok()),
+    receipt.latency_ms.and_then(|ms| i32::try_from(ms).ok()),
+    receipt.excerpt,
+    error,
+  )
+  .execute(&mut *tx)
+  .await?;
+  if status != "not_sent" {
+    sqlx::query!(
+      "UPDATE alert_channels SET failing_since = CASE WHEN $2 THEN coalesce(failing_since, now()) END WHERE id = $1",
+      id,
+      error.is_some(),
+    )
+    .execute(&mut *tx)
+    .await?;
+  }
   audit::record(
     &mut *tx,
-    &access,
-    "notification.replayed",
+    access,
+    "channel.tested",
     id,
-    json!({ "channelId": original.channel_id, "event": original.event, "replay": delivery.id }),
+    json!({ "delivered": error.is_none() }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    None,
+    "alerting.updated",
+    json!({ "channelId": id }),
   )
   .await?;
   tx.commit().await?;
-  Ok((StatusCode::CREATED, Json(delivery)))
+  Ok(())
 }

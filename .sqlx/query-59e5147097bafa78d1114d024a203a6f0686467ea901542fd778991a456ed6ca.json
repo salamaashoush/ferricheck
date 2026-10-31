@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notifications (org_id, channel_id, incident_id, event, payload, replay_of)\n     SELECT org_id, channel_id, incident_id, event, payload, coalesce(replay_of, id)\n     FROM notifications WHERE id = $1\n     RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "59e5147097bafa78d1114d024a203a6f0686467ea901542fd778991a456ed6ca"
+}

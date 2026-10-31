@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE on_call_schedules SET name = $3 WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL RETURNING time_zone",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "time_zone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "on_call_schedules",
+            "name": "time_zone"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f4074a6d8abec35c2d3651d92e01c965d943d8a6fd72fde8a12645870d139ce7"
+}

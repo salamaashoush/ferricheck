@@ -1,0 +1,84 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT name, provider, config, credential IS NOT NULL AS \"has_token!\", tunnel_id, ca_certificate\n       FROM secret_stores WHERE id = $1 AND org_id = $2 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "secret_stores",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "provider",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "secret_stores",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "config",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "secret_stores",
+            "name": "config"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "has_token!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "tunnel_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "secret_stores",
+            "name": "tunnel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "ca_certificate",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "secret_stores",
+            "name": "ca_certificate"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      true,
+      true
+    ]
+  },
+  "hash": "8c10e252535da03769c03d897724e5c05246e2b70263ab90237662d630f0d522"
+}

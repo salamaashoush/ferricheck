@@ -567,17 +567,38 @@ pub(crate) async fn refuse_shown(tx: &mut Transaction<'_, Postgres>, project: Uu
   if shown.is_empty() {
     return Ok(());
   }
-  let places: Vec<String> = shown
+  // Worded like the other refusals of something in use: what uses it,
+  // then what to do.
+  let mut uses: Vec<(String, Vec<String>)> = Vec::new();
+  for row in shown {
+    let place = format!("{} on {}", row.component, row.page);
+    match uses.last_mut() {
+      Some((check, places)) if *check == row.check_name => places.push(place),
+      _ => uses.push((row.check_name, vec![place])),
+    }
+  }
+  let listed: Vec<String> = uses
     .iter()
-    .map(|row| format!("{} as {} on {}", row.check_name, row.component, row.page))
+    .map(|(check, places)| format!("{check} is used by {}", and_list(places)))
     .collect();
+  let components: usize = uses.iter().map(|(_, places)| places.len()).sum();
   Err(ApiError::Conflict(format!(
-    "{} {} shown on a status page ({}); remove {} from the page first",
-    shown.len(),
-    if shown.len() == 1 { "check is" } else { "checks are" },
-    places.join(", "),
-    if shown.len() == 1 { "it" } else { "them" },
+    "{}; take {} off {} first",
+    listed.join("; "),
+    if uses.len() == 1 { "it" } else { "them" },
+    if components == 1 {
+      "that component"
+    } else {
+      "those components"
+    },
   )))
+}
+
+fn and_list(items: &[String]) -> String {
+  match items.split_last() {
+    Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+    _ => items.concat(),
+  }
 }
 
 #[cfg(test)]

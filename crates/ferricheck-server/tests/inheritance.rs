@@ -202,11 +202,15 @@ async fn project_admins_edit_their_projects_routes_and_windows_only(pool: PgPool
     .await;
   assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
   assert_eq!(
-    ids(&listed.body),
-    vec![ours["id"].as_str().unwrap(), everyone["id"].as_str().unwrap()],
+    ids(&listed.body)[..2],
+    [ours["id"].as_str().unwrap(), everyone["id"].as_str().unwrap()],
     "its own routes, then the organization's it inherits"
   );
   assert_eq!(listed.body[1]["projectId"], Value::Null);
+  assert_eq!(
+    listed.body[2]["fallback"], true,
+    "and last the organization's fallback, for what no route covers"
+  );
   let windows = org
     .send(&admin, Method::GET, "projects/storefront/maintenance", None)
     .await;
@@ -230,11 +234,11 @@ async fn project_admins_edit_their_projects_routes_and_windows_only(pool: PgPool
       &admin,
       Method::PUT,
       &route,
-      Some(json!({ "channelId": channel, "remindMinutes": 30 })),
+      Some(json!({ "channelId": channel, "events": ["opened", "acknowledged", "resolved"] })),
     )
     .await;
   assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
-  assert_eq!(changed.body["remindMinutes"], 30);
+  assert_eq!(changed.body["events"], json!(["opened", "acknowledged", "resolved"]));
   let window = format!("projects/storefront/maintenance/{}", our_window["id"].as_str().unwrap());
   let moved = org
     .send(&admin, Method::PUT, &window, Some(now_window("Longer deploy")))
@@ -673,7 +677,7 @@ async fn deploying_routes_and_windows_is_idempotent_and_prunes(pool: PgPool) {
   org
     .created(
       "escalation-policies",
-      json!({ "name": "Primary on call", "steps": [{ "delayMinutes": 0, "channelIds": [org.channel("Pager").await] }] }),
+      json!({ "name": "Primary on call", "steps": [{ "delayMinutes": 0, "targets": [{ "channel": org.channel("Pager").await }] }] }),
     )
     .await;
   let web_made = org
@@ -684,7 +688,7 @@ async fn deploying_routes_and_windows_is_idempotent_and_prunes(pool: PgPool) {
     .await;
   let routes = json!([
     { "key": "team", "channel": "#storefront" },
-    { "key": "on-call", "policy": "Primary on call", "tags": ["Checkout"], "remindMinutes": 30 },
+    { "key": "on-call", "policy": "Primary on call", "tags": ["Checkout"] },
   ]);
   let windows = json!([
     { "key": "weekly-deploy", "name": "Weekly deploy", "startsAt": "2030-01-07T22:00:00Z",
@@ -744,7 +748,11 @@ async fn deploying_routes_and_windows_is_idempotent_and_prunes(pool: PgPool) {
     left_ids.contains(&web_made["id"].as_str().unwrap().to_owned()),
     "a route made in the web app is not the deploy's to remove"
   );
-  assert_eq!(left_ids.len(), 2);
+  assert_eq!(
+    left_ids.len(),
+    3,
+    "the web app's route, the inherited one and the fallback"
+  );
 
   let unknown = deploy(deploy_file(&json!([{ "key": "x", "channel": "#nowhere" }]), &json!([]))).await;
   assert_eq!(unknown.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", unknown.body);

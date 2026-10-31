@@ -1,0 +1,141 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT j.location_id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, j.priority,\n              count(*) AS \"queued!\", min(j.scheduled_at) AS oldest_due_at,\n              EXISTS (\n                SELECT 1 FROM runners r\n                WHERE r.location_id = j.location_id AND r.revoked_at IS NULL\n                  AND r.capabilities IS NOT NULL\n                  AND job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels,\n                               j.isolation, true)\n              ) AS \"satisfiable!\",\n              location_room(j.location_id, 1) = 0 AS \"capped!\"\n       FROM jobs j\n       WHERE j.status = 'queued' AND j.scheduled_at <= now()\n         AND ($1::uuid IS NULL OR j.location_id = $1) AND ($2::uuid IS NULL OR j.org_id = $2)\n       GROUP BY j.location_id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, j.priority\n       ORDER BY j.location_id, j.priority DESC, count(*) DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "location_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "resource",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "resource"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "browser",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "browser"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "browsers",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "browsers"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "labels",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "labels"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "isolation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "isolation"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "priority",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "priority"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "queued!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "oldest_due_at",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "satisfiable!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "capped!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "dcd051e7018155766d61bbc83045c3521ae84176380d06077901957e0d01cb33"
+}

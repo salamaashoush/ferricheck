@@ -360,7 +360,7 @@ async fn warn(
       .collect();
     if !missing.is_empty() {
       plan.warnings.push(format!(
-        "it reads {}, which {target_name} does not define: its runs fail until it does",
+        "it reads {}, which {target_name} does not define: its runs are not judged until it does",
         missing.join(", ")
       ));
     }

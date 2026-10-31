@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.slug, org_key_uses(k.id) AS \"left!\" FROM org_keys k JOIN organizations o ON o.id = k.org_id\n       WHERE k.retired_at IS NOT NULL ORDER BY o.slug",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "left!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "07de215b76e619e7f2d1388bd8403a6d7145d543d796b2eecbabbc88df80bb03"
+}

@@ -1,28 +1,62 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { FlaskConical } from "lucide-react";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { FlaskConical, Workflow } from "lucide-react";
 import { useRef, useState } from "react";
 import { z } from "zod";
-import { suiteRunsQuery } from "#/api/queries";
+import { suiteRunsQuery, suitesQuery } from "#/api/queries";
+import { PanelToolbar } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
 import { FilterBar } from "#/components/app/filter-bar";
-import { Page, PageHeader } from "#/components/app/page";
-import { ProjectFilter, facetOf, projectColumn, projectFacet, useProjectNames } from "#/components/app/scope";
-import { SuiteRunsTable } from "#/components/app/suites";
+import {
+  NewInProject,
+  ProjectFilter,
+  facetOf,
+  projectColumn,
+  projectFacet,
+  useProjectNames,
+} from "#/components/app/scope";
+import { SuiteRunsTable, SuitesTable } from "#/components/app/suites";
 import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
 
-const STATUSES = ["all", "failed", "passed", "running", "not_judged", "cancelled"] as const;
+/** A text search that asks the server once typing settles, not per key. */
+function useSettled(initial: string | undefined, set: (value: string | undefined) => void) {
+  const [text, setText] = useState(initial ?? "");
+  const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const onChange = (value: string) => {
+    setText(value);
+    clearTimeout(pending.current);
+    pending.current = setTimeout(() => set(value.trim() || undefined), 300);
+  };
+  return [text, onChange] as const;
+}
+
+const SUITE_STATUSES = ["all", "failed", "passed", "none"] as const;
 
 export const suitesSearch = z.object({
-  status: z.enum(STATUSES).default("all"),
-  branch: z.string().optional(),
+  status: z.enum(SUITE_STATUSES).default("all"),
+  q: z.string().optional(),
   project: projectFacet,
 });
 
 export type SuitesSearch = z.infer<typeof suitesSearch>;
 
-/** Suite runs: a project's, or with `project` null every project's the caller reaches, with a Project facet. */
-export function SuitesSection({
+/** Set up CI: the project's page, or at organization level a choice of project. */
+export function SetUpCi({ org, project }: { org: string; project: string | null }) {
+  return (
+    <NewInProject
+      org={org}
+      project={project}
+      action="suites.run"
+      label="Set up CI"
+      size="sm"
+      icon={<Workflow className="size-4" />}
+      href={(slug) => `/${org}/${slug}/suites/setup`}
+    />
+  );
+}
+
+/** Suites: a project's, or with `project` null every reached project's, with a Project facet. */
+export function SuitesPanel({
   org,
   project,
   search,
@@ -33,23 +67,116 @@ export function SuitesSection({
   search: SuitesSearch;
   onSearch: (patch: Partial<SuitesSearch>) => void;
 }) {
-  const [branch, setBranch] = useState(search.branch ?? "");
+  const [text, onText] = useSettled(search.q, (q) => set({ q }));
   const facet = facetOf(project, search.project);
   const names = useProjectNames(org);
-
-  // Typing a branch name asks the server once it settles, not per key.
-  const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const onBranch = (value: string) => {
-    setBranch(value);
-    clearTimeout(pending.current);
-    pending.current = setTimeout(() => set({ branch: value.trim() || undefined }), 300);
+  const suites = useQuery(
+    suitesQuery(org, project, { q: search.q, status: search.status === "all" ? undefined : search.status }, facet),
+  );
+  const filtered = search.status !== "all" || !!search.q || facet.length > 0;
+  const clear = () => {
+    onText("");
+    set({ status: "all", q: undefined, project: undefined });
   };
+  const listed = (suites.data?.length ?? 0) > 0;
+  return (
+    <>
+      <PanelToolbar
+        description={
+          project
+            ? "Every suite this project runs, each by its default branch's latest run."
+            : "Every project's suites you can see, failing first. Each opens in its project."
+        }
+      >
+        {listed && <SetUpCi org={org} project={project} />}
+      </PanelToolbar>
+      <div className="mb-3">
+        <FilterBar active={(search.q ? 1 : 0) + facet.length} onClear={clear}>
+          <SegmentedControl
+            label="Status"
+            value={search.status}
+            onChange={(status) => set({ status })}
+            items={[
+              { value: "all", label: "All" },
+              { value: "failed", label: "Failed", tone: "bad" },
+              { value: "passed", label: "Passed", tone: "ok" },
+              { value: "none", label: "No runs", tone: "neutral" },
+            ]}
+          />
+          <SearchField value={text} onChange={onText} placeholder="Search suites" label="Suite" />
+          {!project && <ProjectFilter org={org} value={facet} onChange={(value) => set({ project: value })} />}
+        </FilterBar>
+      </div>
+      <SuitesTable
+        org={org}
+        suites={suites.data}
+        loading={suites.isPending}
+        error={suites.error}
+        onRetry={() => void suites.refetch()}
+        projectColumn={project ? undefined : projectColumn(org, names, (suite) => suite.projectSlug)}
+        empty={
+          filtered ? (
+            <EmptyState
+              icon={FlaskConical}
+              title="No suites match these filters"
+              description={search.q ? `No suite's name or source has "${search.q}".` : undefined}
+              action={
+                <Button variant="outline" size="sm" onClick={clear}>
+                  Clear filters
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={FlaskConical}
+              title="No suites yet"
+              description="A suite appears with its first run of ferricheck run, from CI or a terminal."
+              action={<SetUpCi org={org} project={project} />}
+            />
+          )
+        }
+      />
+    </>
+  );
+}
 
+const RUN_STATUSES = ["all", "running", "failed", "passed", "not_judged", "cancelled"] as const;
+
+export const suiteRunsSearch = z.object({
+  status: z.enum(RUN_STATUSES).default("all"),
+  branch: z.string().optional(),
+  project: projectFacet,
+});
+
+export type SuiteRunsSearch = z.infer<typeof suiteRunsSearch>;
+
+/**
+ * Suite runs, newest first: a suite's when `suite` is given, else a
+ * project's or every reached project's, with a Project facet.
+ */
+export function SuiteRunsPanel({
+  org,
+  project,
+  suite,
+  search,
+  onSearch: set,
+  description,
+}: {
+  org: string;
+  project: string | null;
+  suite?: string;
+  search: SuiteRunsSearch;
+  onSearch: (patch: Partial<SuiteRunsSearch>) => void;
+  description: string;
+}) {
+  const [branch, onBranch] = useSettled(search.branch, (value) => set({ branch: value }));
+  const facet = facetOf(project, search.project);
+  const names = useProjectNames(org);
   const runs = useInfiniteQuery(
     suiteRunsQuery(
       org,
       project,
-      { branch: search.branch, status: search.status === "all" ? undefined : search.status },
+      { suite, branch: search.branch, status: search.status === "all" ? undefined : search.status },
       facet,
     ),
   );
@@ -59,33 +186,30 @@ export function SuitesSection({
     set({ status: "all", branch: undefined, project: undefined });
   };
   return (
-    <Page>
-      <PageHeader
-        title="Suites"
-        description={
-          project
-            ? "Test suites run from CI with ferricheck run, each spread across a pool's workers."
-            : "Every project's suite runs you can see, newest first. Each opens in its project."
-        }
-      />
-      <FilterBar active={(search.branch ? 1 : 0) + facet.length} onClear={clear}>
-        <SegmentedControl
-          label="Status"
-          value={search.status}
-          onChange={(status) => set({ status })}
-          items={[
-            { value: "all", label: "All" },
-            { value: "failed", label: "Failed", tone: "bad" },
-            { value: "passed", label: "Passed", tone: "ok" },
-            { value: "running", label: "Running", tone: "info" },
-            { value: "not_judged", label: "Not judged", tone: "neutral" },
-          ]}
-        />
-        <SearchField value={branch} onChange={onBranch} placeholder="Search branches" label="Branch" />
-        {!project && <ProjectFilter org={org} value={facet} onChange={(value) => set({ project: value })} />}
-      </FilterBar>
+    <>
+      <PanelToolbar description={description} />
+      <div className="mb-3">
+        <FilterBar active={(search.branch ? 1 : 0) + facet.length} onClear={clear}>
+          <SegmentedControl
+            label="Status"
+            value={search.status}
+            onChange={(status) => set({ status })}
+            items={[
+              { value: "all", label: "All" },
+              { value: "running", label: "Running", tone: "info" },
+              { value: "failed", label: "Failed", tone: "bad" },
+              { value: "passed", label: "Passed", tone: "ok" },
+              { value: "not_judged", label: "Not judged", tone: "neutral" },
+              { value: "cancelled", label: "Cancelled", tone: "neutral" },
+            ]}
+          />
+          <SearchField value={branch} onChange={onBranch} placeholder="Search branches" label="Branch" />
+          {!project && <ProjectFilter org={org} value={facet} onChange={(value) => set({ project: value })} />}
+        </FilterBar>
+      </div>
       <SuiteRunsTable
         org={org}
+        showSuite={!suite}
         projectColumn={project ? undefined : projectColumn(org, names, (run) => run.projectSlug)}
         runs={runs.data?.pages.flatMap((page) => page.items)}
         loading={runs.isPending}
@@ -101,7 +225,7 @@ export function SuitesSection({
             <EmptyState
               icon={FlaskConical}
               title="No suite runs match these filters"
-              description={search.branch ? `Nothing ran on branch "${search.branch}" with these filters.` : undefined}
+              description={search.branch ? `Nothing ran on a branch starting "${search.branch}".` : undefined}
               action={
                 <Button variant="outline" size="sm" onClick={clear}>
                   Clear filters
@@ -112,11 +236,11 @@ export function SuitesSection({
             <EmptyState
               icon={FlaskConical}
               title="No suite runs yet"
-              description="Run ferricheck run in a ferridriver project, locally or in CI, to start one."
+              description="Each ferricheck run of a suite lands here, newest first."
             />
           )
         }
       />
-    </Page>
+    </>
   );
 }

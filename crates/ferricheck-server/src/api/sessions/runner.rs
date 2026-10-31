@@ -15,7 +15,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{OPEN, timeline};
-use crate::api::runner::Caller;
+use crate::api::runner::JobToken;
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
 use crate::notify::channels::WebhookEvent;
@@ -168,7 +168,12 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
       .fetch_optional(&state.db)
       .await?
       .ok_or_else(|| anyhow::anyhow!("the browser file it starts from was deleted"))?;
-      Some(serde_json::from_slice(&state.crypto.open(&sealed)?)?)
+      Some(serde_json::from_slice(
+        &state
+          .keys
+          .open(row.org_id, crate::crypto::Purpose::BrowserFile, &sealed)
+          .await?,
+      )?)
     },
     None => None,
   };
@@ -204,7 +209,7 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
   })
 }
 
-/// The session behind a job leased to the caller.
+/// The session behind a job leased with `token`.
 pub(super) struct Leased {
   pub org: Uuid,
   pub project: Uuid,
@@ -212,16 +217,15 @@ pub(super) struct Leased {
   pub kind: ferricheck_core::SessionKind,
 }
 
-pub(super) async fn leased_session(state: &AppState, caller: &Caller, job: Uuid) -> ApiResult<Leased> {
+pub(super) async fn leased_session(state: &AppState, token: &JobToken, job: Uuid) -> ApiResult<Leased> {
   let row = sqlx::query!(
     r#"SELECT j.org_id, j.project_id, j.browser_session_id AS "session_id!",
               (SELECT s.kind FROM browser_sessions s WHERE s.id = j.browser_session_id) AS kind
        FROM jobs j
-       WHERE j.id = $1 AND ((j.runner_id = $2 AND j.token_hash IS NULL) OR j.token_hash = $3)
+       WHERE j.id = $1 AND j.token_hash = $2
          AND j.status = 'leased' AND j.kind = 'session' AND j.browser_session_id IS NOT NULL"#,
     job,
-    caller.runner(),
-    caller.token_hash(),
+    token.hash(),
   )
   .fetch_optional(&state.db)
   .await?
@@ -263,11 +267,11 @@ async fn settle(state: &AppState, org: Uuid, id: Uuid, evidence: Option<SessionE
 /// page and the replay it kept. Ends the job too.
 pub async fn finish(
   State(state): State<AppState>,
-  caller: Caller,
+  token: JobToken,
   Path(job): Path<Uuid>,
   Json(outcome): Json<SessionOutcome>,
 ) -> ApiResult<StatusCode> {
-  let leased = leased_session(&state, &caller, job).await?;
+  let leased = leased_session(&state, &token, job).await?;
   let id = leased.session;
   if outcome.spec.as_ref().is_some_and(|spec| spec.len() > MAX_SPEC) {
     return Err(ApiError::BadRequest("the spec is too large".to_owned()));
@@ -332,11 +336,11 @@ pub async fn finish(
 /// request named, which the waiting request then answers with.
 pub async fn saved_state(
   State(state): State<AppState>,
-  caller: Caller,
+  token: JobToken,
   Path(job): Path<Uuid>,
   Json(saved): Json<SavedState>,
 ) -> ApiResult<StatusCode> {
-  let leased = leased_session(&state, &caller, job).await?;
+  let leased = leased_session(&state, &token, job).await?;
   let id = leased.session;
   let request = sqlx::query_scalar!(
     "SELECT state_request FROM browser_sessions WHERE id = $1 AND state_request->>'id' = $2",

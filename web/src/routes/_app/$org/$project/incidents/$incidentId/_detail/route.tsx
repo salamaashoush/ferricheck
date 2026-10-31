@@ -1,6 +1,6 @@
 import { Link, Outlet, createFileRoute } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import type { ReactNode } from "react";
 import { CheckCheck, Hand, Link2, Link2Off, Megaphone, MoreHorizontal, Pencil, Sparkles } from "lucide-react";
 import { api, unwrap } from "#/api/client";
@@ -8,6 +8,7 @@ import type { Schemas } from "#/api/client";
 import { incidentQuery, keys, locationNamesQuery, projectAccessQuery, statusPagesQuery } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { InlineAlert } from "#/components/app/inline-alert";
+import { IncidentPaging } from "#/components/app/incident-paging";
 import { InlineSelect } from "#/components/app/inline-select";
 import { KeyValue } from "#/components/app/key-value";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
@@ -135,8 +136,9 @@ function IncidentDetail() {
     </Link>
   );
 
-  // The rail is a list of sections, so each concern adds one entry.
-  const rail: { id: string; title: string; content: ReactNode }[] = [
+  // The rail is a list of sections, so each concern adds one entry; one that
+  // renders its own section gives `section` instead of a title and content.
+  const rail: ({ id: string; title: string; content: ReactNode } | { id: string; section: ReactNode })[] = [
     {
       id: "ownership",
       title: "Ownership",
@@ -242,6 +244,7 @@ function IncidentDetail() {
           },
         ]
       : []),
+    { id: "paging", section: <IncidentPaging org={org} project={project} incident={incident.id} /> },
     {
       id: "details",
       title: "Details",
@@ -470,11 +473,15 @@ function IncidentDetail() {
         </DetailMain>
 
         <DetailRail>
-          {rail.map((section) => (
-            <Section key={section.id} id={section.id} title={section.title}>
-              {section.content}
-            </Section>
-          ))}
+          {rail.map((entry) =>
+            "section" in entry ? (
+              <Fragment key={entry.id}>{entry.section}</Fragment>
+            ) : (
+              <Section key={entry.id} id={entry.id} title={entry.title}>
+                {entry.content}
+              </Section>
+            ),
+          )}
         </DetailRail>
       </DetailLayout>
     </Page>

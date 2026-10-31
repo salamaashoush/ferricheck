@@ -28,7 +28,10 @@ const TONE: Record<string, Tone> = {
   online: "ok",
   published: "ok",
   connected: "ok",
+  delivered: "ok",
+  healthy: "ok",
   degraded: "warn",
+  retrying: "warn",
   acknowledged: "warn",
   minor: "warn",
   partial: "warn",
@@ -83,6 +86,7 @@ const TONE: Record<string, Tone> = {
   cancelled: "neutral",
   skipped: "neutral",
   interrupted: "neutral",
+  muted: "neutral",
   never_connected: "info",
   draining: "info",
   disconnected: "neutral",
@@ -90,6 +94,9 @@ const TONE: Record<string, Tone> = {
   closed: "neutral",
   empty: "neutral",
   not_an_incident: "neutral",
+  not_sent: "neutral",
+  off: "neutral",
+  untested: "info",
 };
 
 export const DOT: Record<Tone, string> = {
@@ -141,17 +148,24 @@ const LABEL: Record<string, string> = {
   in_progress: "In progress",
   in_review: "In review",
   wont_do: "Won't do",
+  retrying: "Retrying",
+  delivered: "Delivered",
+  not_sent: "Not sent",
+  healthy: "Healthy",
+  untested: "Untested",
+  off: "Off",
 };
+
+/** The error causes that say nothing about the target. */
+const UNJUDGED = new Set(["platform", "tunnel_offline", "configuration"]);
 
 /**
  * A run's status as shown: an error the platform caused (a runner lost, a job
- * it could not prepare) or a tunnel with no agent reads as not judged, since
- * it never counts against the check.
+ * it could not prepare), a tunnel with no agent, or a value nothing defines
+ * reads as not judged, since it never counts against the check.
  */
 export function runStatus(run: { status: string; errorCause?: string | null }): string {
-  return run.status === "error" && (run.errorCause === "platform" || run.errorCause === "tunnel_offline")
-    ? "not_judged"
-    : run.status;
+  return run.status === "error" && UNJUDGED.has(run.errorCause ?? "") ? "not_judged" : run.status;
 }
 
 /**

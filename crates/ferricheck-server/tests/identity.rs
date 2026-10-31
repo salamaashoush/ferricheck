@@ -385,9 +385,9 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
   for (project, name) in [(&alpha, "ALPHA_TOKEN"), (&beta, "BETA_TOKEN")] {
     let secret = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/{project}/secrets"),
+        &format!("/api/v1/orgs/{org}/projects/{project}/variables"),
         &owner,
-        json!({ "name": name, "value": "hunter2" }),
+        json!({ "kind": "secret", "name": name, "value": "hunter2" }),
       )
       .await;
     assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
@@ -460,12 +460,13 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
     json!([])
   );
   let secrets: Vec<String> = app
-    .get(&format!("{mine_at}/secrets"), &pat)
+    .get(&format!("{mine_at}/variables"), &pat)
     .await
     .body
     .as_array()
     .unwrap()
     .iter()
+    .filter(|s| s["kind"] == "secret" && s["level"] != "organization")
     .map(|s| s["name"].as_str().unwrap().to_owned())
     .collect();
   assert_eq!(secrets, vec!["ALPHA_TOKEN"]);
@@ -481,7 +482,7 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
   assert!(!sla.body.to_string().contains(&theirs), "{}", sla.body);
   let status_pages = app.get(&format!("{base}/status-pages"), &pat).await;
   assert_eq!(ids(&status_pages.body), vec![pages[0].clone()]);
-  let notices = app.get(&format!("{base}/notifications"), &pat).await;
+  let notices = app.get(&format!("{base}/deliveries"), &pat).await;
   assert_eq!(notices.status, StatusCode::OK);
   let members = app.get(&format!("{base}/members"), &pat).await;
   assert_eq!(members.status, StatusCode::OK);
@@ -518,7 +519,7 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
     format!("{theirs_at}/checks"),
     format!("{theirs_at}/runs"),
     format!("{theirs_at}/incidents"),
-    format!("{theirs_at}/secrets"),
+    format!("{theirs_at}/variables"),
     format!("{base}/status-pages/{}", pages[1]),
     format!("{base}/status-pages/{}/reports", pages[1]),
   ] {
@@ -603,8 +604,8 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
     ),
     (
       Method::POST,
-      format!("{theirs_at}/secrets"),
-      Some(json!({ "name": "MINE", "value": "x" })),
+      format!("{theirs_at}/variables"),
+      Some(json!({ "kind": "secret", "name": "MINE", "value": "x" })),
     ),
   ] {
     let response = app.request(method.clone(), &path, Some(&pat), body).await;
@@ -1375,6 +1376,8 @@ struct Fixture {
   session: String,
   recording: String,
   suite_run: Uuid,
+  suite: Uuid,
+  test: Uuid,
   comparison: Uuid,
   outsider: Uuid,
   membership: Uuid,
@@ -1427,7 +1430,7 @@ async fn fixture(app: &TestApp, label: &str) -> (String, Fixture) {
     .post(
       "/runner/v1/heartbeat",
       &runner,
-      json!({ "running": [], "waitMs": 0, "version": "test", "capabilities": {
+      json!({ "protocol": 5, "running": [], "waitMs": 0, "version": "test", "capabilities": {
         "kinds": ["session", "recording"], "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
         "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process",
         "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 8, "free": 8 } } } }),
@@ -1447,6 +1450,13 @@ async fn fixture(app: &TestApp, label: &str) -> (String, Fixture) {
   } = opened;
   let (tunnel, doomed_tunnel, policy, job) = tunnels_and_work(app, &owner, &base, &project, &location).await;
   let comparison = comparison(app, acme, &project, suite_run).await;
+  let (suite, test): (Uuid, Uuid) = sqlx::query_as(
+    "SELECT r.suite_id, c.test_id FROM visual_comparisons c JOIN suite_runs r ON r.id = c.suite_run_id WHERE c.id = $1",
+  )
+  .bind(comparison)
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap();
   let (_, outsider) = join(app, &org, &format!("outsider-{label}@example.com"), "member").await;
   grant(app, &owner, &org, &project, json!({ "userId": outsider }), "viewer").await;
   let membership: Uuid = sqlx::query_scalar("SELECT id FROM project_members WHERE user_id = $1 AND project_id = $2")
@@ -1494,6 +1504,8 @@ async fn fixture(app: &TestApp, label: &str) -> (String, Fixture) {
       session,
       recording,
       suite_run,
+      suite,
+      test,
       comparison,
       outsider,
       membership,
@@ -1518,8 +1530,9 @@ async fn draft_and_suite_run(app: &TestApp, org: Uuid, project: &str, location: 
   .await
   .unwrap();
   let suite_run: Uuid = sqlx::query_scalar(
-    "INSERT INTO suite_runs (org_id, project_id, location_id, mode, manifest, listing, source, total)
-     VALUES ($1, $2, $3, 'test', 'm', 'l', 'cli', 0) RETURNING id",
+    "WITH s AS (INSERT INTO suites (org_id, project_id, source, name) VALUES ($1, $2, 'cli', 'cli') RETURNING id)
+     INSERT INTO suite_runs (org_id, project_id, location_id, mode, manifest, listing, suite_id, total)
+     SELECT $1, $2, $3, 'test', 'm', 'l', s.id, 0 FROM s RETURNING suite_runs.id",
   )
   .bind(org)
   .bind(project)
@@ -1557,7 +1570,7 @@ async fn values(app: &TestApp, owner: &str, base: &str, project: &str) -> (Strin
       app,
       owner,
       &format!("{base}/projects/{project}/variables"),
-      json!({ "name": "BASE_URL", "value": "https://example.com" }),
+      json!({ "kind": "plain", "name": "BASE_URL", "value": "https://example.com" }),
     )
     .await,
   );
@@ -1565,8 +1578,8 @@ async fn values(app: &TestApp, owner: &str, base: &str, project: &str) -> (Strin
     &created_id(
       app,
       owner,
-      &format!("{base}/projects/{project}/secrets"),
-      json!({ "name": "API_TOKEN", "value": "hunter2" }),
+      &format!("{base}/projects/{project}/variables"),
+      json!({ "kind": "secret", "name": "API_TOKEN", "value": "hunter2" }),
     )
     .await,
   );
@@ -2008,9 +2021,37 @@ const ROWS: &[Row] = &[
   (
     Some("suites.run"),
     "POST",
+    "/projects/{project}/suite-listings",
+    "/projects/{project}/suite-listings",
+    Some(r#"{"manifest": "{digest}", "location": "office"}"#),
+  ),
+  (
+    Some("suites.run"),
+    "POST",
     "/projects/{project}/suite-runs/{id}/cancel",
     "/projects/{project}/suite-runs/{suite_run}/cancel",
     None,
+  ),
+  (
+    Some("suites.run"),
+    "POST",
+    "/projects/{project}/tests/{id}/mute",
+    "/projects/{project}/tests/{test}/mute",
+    Some(r#"{"reason": "Flaky on the payments sandbox"}"#),
+  ),
+  (
+    Some("suites.run"),
+    "DELETE",
+    "/projects/{project}/tests/{id}/mute",
+    "/projects/{project}/tests/{test}/mute",
+    None,
+  ),
+  (
+    Some("project.edit"),
+    "PATCH",
+    "/projects/{project}/suites/{id}",
+    "/projects/{project}/suites/{suite}",
+    Some(r#"{"defaultBranch": "main"}"#),
   ),
   (
     Some("suites.run"),
@@ -2137,11 +2178,18 @@ const ROWS: &[Row] = &[
     "POST",
     "/projects/{project}/variables",
     "/projects/{project}/variables",
-    Some(r#"{"name": "TEAM", "value": "web"}"#),
+    Some(r#"{"kind": "plain", "name": "TEAM", "value": "web"}"#),
   ),
   (
     Some("values.edit"),
-    "PUT",
+    "POST",
+    "/projects/{project}/variables/{id}/versions/{version}/restore",
+    "/projects/{project}/variables/{variable}/versions/1/restore",
+    None,
+  ),
+  (
+    Some("values.edit"),
+    "PATCH",
     "/projects/{project}/variables/{id}",
     "/projects/{project}/variables/{variable}",
     Some(r#"{"value": "https://shop.example.com"}"#),
@@ -2149,15 +2197,15 @@ const ROWS: &[Row] = &[
   (
     Some("values.edit"),
     "POST",
-    "/projects/{project}/secrets",
-    "/projects/{project}/secrets",
-    Some(r#"{"name": "PASSWORD", "value": "x"}"#),
+    "/projects/{project}/variables",
+    "/projects/{project}/variables",
+    Some(r#"{"kind": "secret", "name": "PASSWORD", "value": "x"}"#),
   ),
   (
     Some("values.edit"),
-    "PUT",
-    "/projects/{project}/secrets/{id}",
-    "/projects/{project}/secrets/{secret}",
+    "PATCH",
+    "/projects/{project}/variables/{id}",
+    "/projects/{project}/variables/{secret}",
     Some(r#"{"value": "hunter3"}"#),
   ),
   (
@@ -2300,8 +2348,8 @@ const ROWS: &[Row] = &[
   (
     Some("values.edit"),
     "DELETE",
-    "/projects/{project}/secrets/{id}",
-    "/projects/{project}/secrets/{secret}",
+    "/projects/{project}/variables/{id}",
+    "/projects/{project}/variables/{secret}",
     None,
   ),
   (
@@ -2397,6 +2445,8 @@ fn fill(text: &str, fx: &Fixture, opened: &Opened) -> String {
     ("policy", fx.policy.clone()),
     ("job", fx.job.clone()),
     ("suite_run", fx.suite_run.to_string()),
+    ("suite", fx.suite.to_string()),
+    ("test", fx.test.to_string()),
     ("comparison", fx.comparison.to_string()),
     ("outsider", fx.outsider.to_string()),
     ("membership", fx.membership.to_string()),
@@ -2516,8 +2566,8 @@ async fn another_projects_object_is_not_found_under_this_one(pool: PgPool) {
       "environments/{environment}",
       json!({ "name": "elsewhere" }),
     ),
-    (Method::PUT, "variables/{variable}", json!({ "value": "other" })),
-    (Method::PUT, "secrets/{secret}", json!({ "value": "other" })),
+    (Method::PATCH, "variables/{variable}", json!({ "value": "other" })),
+    (Method::PATCH, "variables/{secret}", json!({ "value": "other" })),
     (Method::PUT, "browser-files/{file}", json!({ "content": STORAGE_STATE })),
     (Method::PUT, "trust-policies/{policy}", trust_policy()),
     (Method::POST, "suite-runs/{suite_run}/cancel", json!({})),
@@ -2986,6 +3036,7 @@ async fn mcp_hides_tools_a_key_cannot_call(pool: PgPool) {
       "comment_on_incident",
       "diagnose_run",
       "get_incident",
+      "get_incident_paging",
       "get_postmortem",
       "list_follow_ups",
       "list_incidents",

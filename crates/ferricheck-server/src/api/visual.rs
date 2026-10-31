@@ -213,8 +213,16 @@ async fn list_comparisons(
   }
   let summary = summary(&state, access.project_id, filter.suite_run, filter.check, filter.run).await?;
   let base = format!("/{}/{}", access.slug, access.project_slug);
-  let url = match (filter.suite_run, filter.check) {
-    (Some(run), _) => Some(state.config.link(&format!("{base}/suites/{run}/visual"))),
+  let suite = match filter.suite_run {
+    Some(run) => {
+      sqlx::query_scalar!("SELECT suite_id FROM suite_runs WHERE id = $1", run)
+        .fetch_optional(&state.db)
+        .await?
+    },
+    None => None,
+  };
+  let url = match (filter.suite_run.zip(suite), filter.check) {
+    (Some((run, suite)), _) => Some(state.config.link(&format!("{base}/suites/{suite}/runs/{run}/visual"))),
     (None, Some(check)) => Some(state.config.link(&format!("{base}/checks/{check}/visual"))),
     _ => None,
   };

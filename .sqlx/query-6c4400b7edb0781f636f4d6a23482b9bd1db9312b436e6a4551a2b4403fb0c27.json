@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT e.incident_id, i.status, e.plan, e.round, e.next_step, e.acknowledged_at\n     FROM escalation_runs e JOIN incidents i ON i.id = e.incident_id WHERE e.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "incident_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "escalation_runs",
+            "name": "incident_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "plan",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "escalation_runs",
+            "name": "plan"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "round",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "escalation_runs",
+            "name": "round"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "next_step",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "escalation_runs",
+            "name": "next_step"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "acknowledged_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "escalation_runs",
+            "name": "acknowledged_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "6c4400b7edb0781f636f4d6a23482b9bd1db9312b436e6a4551a2b4403fb0c27"
+}

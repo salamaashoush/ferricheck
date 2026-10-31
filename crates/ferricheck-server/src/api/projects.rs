@@ -277,9 +277,10 @@ pub(crate) async fn rows(
          ) c
          CROSS JOIN LATERAL (
            SELECT count(*) AS total, count(*) FILTER (WHERE latest.status = 'failed') AS failing
-           FROM (SELECT DISTINCT ON (r.source) r.status FROM suite_runs r
-                 WHERE r.project_id = p.id AND r.branch = p.visual_branch AND r.status IN ('passed', 'failed')
-                 ORDER BY r.source, r.id DESC) latest
+           FROM (SELECT DISTINCT ON (r.suite_id) r.status FROM suite_runs r JOIN suites su ON su.id = r.suite_id
+                 WHERE r.project_id = p.id AND r.branch = coalesce(su.default_branch, p.visual_branch)
+                   AND r.status IN ('passed', 'failed')
+                 ORDER BY r.suite_id, r.id DESC) latest
          ) s
          LEFT JOIN LATERAL (
            SELECT r.id, r.status, r.branch, r.created_at FROM suite_runs r WHERE r.project_id = p.id
@@ -606,6 +607,7 @@ pub enum ObjectKind {
   Check,
   Run,
   Incident,
+  Suite,
   SuiteRun,
   Test,
   Session,
@@ -627,6 +629,38 @@ pub struct ResolveQuery {
 pub struct Resolved {
   pub project_id: Uuid,
   pub project_slug: String,
+  /// The object's page below its project's, such as
+  /// `suites/{suite}/runs/{run}`.
+  pub path: String,
+}
+
+/// The project of a suite's run or test, or a browser check's test, and
+/// its page under the suite or the check.
+async fn nested(state: &AppState, kind: ObjectKind, id: Uuid, org: Uuid) -> ApiResult<Option<(Uuid, String)>> {
+  if matches!(kind, ObjectKind::SuiteRun) {
+    let run = sqlx::query!(
+      "SELECT project_id, suite_id FROM suite_runs WHERE id = $1 AND org_id = $2",
+      id,
+      org
+    )
+    .fetch_optional(&state.db)
+    .await?;
+    return Ok(run.map(|run| (run.project_id, format!("suites/{}/runs/{id}", run.suite_id))));
+  }
+  let test = sqlx::query!(
+    r#"SELECT t.project_id, t.check_id, s.id AS "suite_id?" FROM tests t
+       LEFT JOIN suites s ON s.project_id = t.project_id AND s.source = t.source
+       WHERE t.id = $1 AND t.org_id = $2"#,
+    id,
+    org
+  )
+  .fetch_optional(&state.db)
+  .await?;
+  Ok(test.and_then(|test| match (test.check_id, test.suite_id) {
+    (Some(check), _) => Some((test.project_id, format!("checks/{check}/tests/{id}"))),
+    (None, Some(suite)) => Some((test.project_id, format!("suites/{suite}/tests/{id}"))),
+    (None, None) => None,
+  }))
 }
 
 /// The project an object of the organization is in now, for a link that
@@ -641,6 +675,18 @@ async fn resolve(
 ) -> ApiResult<Json<Resolved>> {
   let org = access.org_id;
   let id = query.id;
+  // A suite's run and test sit under the suite, a check's test under the
+  // check; everything else under its section.
+  let mut path = match query.kind {
+    ObjectKind::Check => format!("checks/{id}"),
+    ObjectKind::Run => format!("runs/{id}"),
+    ObjectKind::Incident => format!("incidents/{id}"),
+    ObjectKind::Suite => format!("suites/{id}"),
+    ObjectKind::SuiteRun | ObjectKind::Test => String::new(),
+    ObjectKind::Session | ObjectKind::Recording => format!("sessions/{id}"),
+    ObjectKind::Draft => format!("drafts/{id}"),
+    ObjectKind::Tunnel => format!("tunnels/{id}"),
+  };
   let project = match query.kind {
     ObjectKind::Check => {
       sqlx::query_scalar!("SELECT project_id FROM checks WHERE id = $1 AND org_id = $2", id, org)
@@ -665,20 +711,15 @@ async fn resolve(
       .fetch_optional(&state.db)
       .await?
     },
-    ObjectKind::SuiteRun => {
-      sqlx::query_scalar!(
-        "SELECT project_id FROM suite_runs WHERE id = $1 AND org_id = $2",
-        id,
-        org
-      )
-      .fetch_optional(&state.db)
-      .await?
-    },
-    ObjectKind::Test => {
-      sqlx::query_scalar!("SELECT project_id FROM tests WHERE id = $1 AND org_id = $2", id, org)
+    ObjectKind::Suite => {
+      sqlx::query_scalar!("SELECT project_id FROM suites WHERE id = $1 AND org_id = $2", id, org)
         .fetch_optional(&state.db)
         .await?
     },
+    ObjectKind::SuiteRun | ObjectKind::Test => nested(&state, query.kind, id, org).await?.map(|(project, page)| {
+      path = page;
+      project
+    }),
     ObjectKind::Session | ObjectKind::Recording => {
       sqlx::query_scalar!(
         "SELECT project_id FROM browser_sessions WHERE id = $1 AND org_id = $2 AND recorder = $3",
@@ -713,6 +754,7 @@ async fn resolve(
   Ok(Json(Resolved {
     project_id: project,
     project_slug: slug,
+    path,
   }))
 }
 

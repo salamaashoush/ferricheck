@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id FROM checks c\n       JOIN alert_routes r ON r.org_id = $1 AND r.subject = 'incidents' AND NOT r.fallback\n       WHERE c.id = $2\n         AND (r.project_id IS NULL OR r.project_id = c.project_id)\n         AND (r.check_id IS NULL OR r.check_id = c.id)\n         AND (cardinality(r.tags) = 0 OR r.tags && c.tags)\n         AND c.severity = ANY(r.severities)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a598c4d0eb98dda14013b151ac5bf0065165edfa373ff316f42c66303dcdff96"
+}

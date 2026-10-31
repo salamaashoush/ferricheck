@@ -1,10 +1,12 @@
 import type { Browser, Page } from "@ferridriver/test";
 import {
+  ACCOUNT_SETTINGS,
   FOOT,
   ORG_SETTINGS,
   PROJECT_SETTINGS,
   SETTINGS,
   SIDEBAR,
+  accountPath,
   entryLabel,
   entryPath,
   settingsPath,
@@ -13,6 +15,7 @@ import {
 } from "../src/lib/navigation";
 import type { SectionKey } from "../src/lib/navigation";
 import { mailUrl } from "./stack";
+import { startSuiteRun } from "./suite-runs";
 import {
   FIRST_PROJECT,
   expect,
@@ -101,7 +104,13 @@ async function fixtures(page: Page, org: string): Promise<Fixtures> {
     title: "Status",
     slug: `status-${unique()}`,
   });
+  const run = await startSuiteRun(page, org, {
+    spec: "import { test } from '@ferridriver/test';\ntest('opens', async () => {});\n",
+    config: "[test]\nretries = 0\n",
+    titles: ["opens"],
+  });
   const web_ = `/${org}/${FIRST_PROJECT.slug}`;
+  const suite = `${web_}/suites/${run.suite.id}`;
   return {
     org,
     payments: payments.slug,
@@ -110,6 +119,14 @@ async function fixtures(page: Page, org: string): Promise<Fixtures> {
       incidents: [`${web_}/incidents/${incident.id}`],
       maintenance: [`${web_}/maintenance/${window.id}`],
       tunnels: [`${web_}/tunnels/${tunnel.tunnel.id}`, `${web_}/tunnels/${tunnel.tunnel.id}/keys`],
+      suites: [
+        suite,
+        `${suite}/tests`,
+        `${suite}/settings`,
+        `${suite}/runs/${run.id}`,
+        `${suite}/runs/${run.id}/units`,
+        `${web_}/suites/setup`,
+      ],
       locations: [`/${org}/locations/${location.id}`, `/${org}/locations/${location.id}/settings`],
       "status-pages": [`/${org}/status-pages/${statusPage.page?.id ?? statusPage.id}`],
     },
@@ -336,7 +353,7 @@ test("each breadcrumb segment leads to the page it names, and the window title i
     details.tunnels![1]!,
     details.locations![1]!,
     details["status-pages"]![0]!,
-    `/${org}/web/variables/secrets`,
+    `/${org}/web/variables/environments`,
     `/${org}/alerts/escalation`,
     `/${org}/settings/members`,
   ];
@@ -483,6 +500,8 @@ function declaredPaths(org: string, project: string | null) {
     ...(inProject ? PROJECT_SETTINGS : ORG_SETTINGS).flatMap((group) =>
       group.items.map((item) => settingsPath(item, org, project)),
     ),
+    // The account's pages open in the frame of the organization last open.
+    ...(inProject ? [] : ACCOUNT_SETTINGS.flatMap((group) => group.items.map(accountPath))),
   ];
 }
 

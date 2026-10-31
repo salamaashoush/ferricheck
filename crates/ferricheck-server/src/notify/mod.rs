@@ -8,6 +8,7 @@ pub mod channels;
 pub mod deliver;
 pub mod otlp;
 pub mod platform;
+pub mod push;
 
 use std::time::Duration;
 
@@ -54,7 +55,7 @@ where
     r#"INSERT INTO notifications (org_id, channel_id, event, payload)
        SELECT $1, ch.id, $2, jsonb_build_object('type', $2::text, 'timestamp', now(), 'data', $3::jsonb)
        FROM alert_channels ch
-       WHERE ch.org_id = $1 AND ch.enabled AND ch.kind = 'webhook' AND $2 = ANY(ch.events)"#,
+       WHERE ch.org_id = $1 AND ch.enabled AND ch.deleted_at IS NULL AND ch.kind = 'webhook' AND $2 = ANY(ch.events)"#,
     org,
     event.as_str(),
     data,
@@ -71,6 +72,9 @@ struct Claimed {
   /// alert about a location that names no channel, which goes to admins.
   channel_id: Option<Uuid>,
   incident_id: Option<Uuid>,
+  /// A person paged, and how: by `email` or `push`.
+  user_id: Option<Uuid>,
+  method: Option<String>,
   event: String,
   payload: Value,
   attempts: i16,
@@ -95,7 +99,7 @@ pub async fn deliver_due(state: &AppState) -> anyhow::Result<usize> {
                              AND e.status = 'pending' AND e.id < n.id)
          ORDER BY n.next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, org_id, channel_id, incident_id, event, payload, attempts,
+       RETURNING id, org_id, channel_id, incident_id, user_id, method, event, payload, attempts,
                  coalesce(replay_of, id) AS "message_id!", created_at"#,
     BATCH,
   )
@@ -104,8 +108,8 @@ pub async fn deliver_due(state: &AppState) -> anyhow::Result<usize> {
   let count = claimed.len();
   futures::stream::iter(claimed)
     .for_each_concurrent(16, |row| async move {
-      let result = send_one(state, &row).await;
-      if let Err(error) = settle(state, &row, result).await {
+      let (request, result) = send_one(state, &row).await;
+      if let Err(error) = settle(state, &row, request, result).await {
         tracing::error!(%error, "recording a delivery failed");
       }
     })
@@ -113,34 +117,62 @@ pub async fn deliver_due(state: &AppState) -> anyhow::Result<usize> {
   Ok(count)
 }
 
-async fn settle(state: &AppState, row: &Claimed, result: Result<Receipt, Failure>) -> sqlx::Result<()> {
-  match result {
+async fn settle(
+  state: &AppState,
+  row: &Claimed,
+  request: Option<Value>,
+  result: Result<Receipt, Failure>,
+) -> sqlx::Result<()> {
+  let mut tx = state.db.begin().await?;
+  let (receipt, error) = match &result {
+    Ok(receipt) => (receipt, None),
+    Err(failure) => (&failure.receipt, Some(failure.message.as_str())),
+  };
+  sqlx::query!(
+    "INSERT INTO notification_attempts (notification_id, attempt, response_status, latency_ms, response_excerpt, error)
+     VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+    row.id,
+    row.attempts,
+    receipt.status.and_then(|s| i16::try_from(s).ok()),
+    receipt.latency_ms.and_then(|ms| i32::try_from(ms).ok()),
+    receipt.excerpt,
+    error,
+  )
+  .execute(&mut *tx)
+  .await?;
+  let finished = match result {
     Ok(receipt) => {
       metrics::counter!("ferricheck_notifications_total", "result" => "sent").increment(1);
       sqlx::query!(
-        "UPDATE notifications SET status = 'sent', sent_at = now(), last_error = NULL, attempted_at = now(),
-                response_status = $2, latency_ms = $3, response_excerpt = $4
+        "UPDATE notifications SET status = $2, sent_at = now(), last_error = NULL, attempted_at = now(),
+                response_status = $3, latency_ms = $4, response_excerpt = $5, request = coalesce(request, $6)
          WHERE id = $1",
         row.id,
+        if receipt.skipped { "not_sent" } else { "sent" },
         receipt.status.and_then(|s| i16::try_from(s).ok()),
         receipt.latency_ms.and_then(|ms| i32::try_from(ms).ok()),
         receipt.excerpt,
+        request,
       )
-      .execute(&state.db)
+      .execute(&mut *tx)
       .await?;
+      if !receipt.skipped {
+        recovered(&mut tx, row).await?;
+      }
+      true
     },
     Err(failure) => {
       tracing::warn!(notification = %row.id, error = %failure.message, "delivery failed");
       metrics::counter!("ferricheck_notifications_total", "result" => "failed").increment(1);
       let give_up = failure.gone || row.attempts >= MAX_ATTEMPTS;
       let wait = deliver::backoff(row.attempts, failure.retry_after);
-      let mut tx = state.db.begin().await?;
       sqlx::query!(
         r#"UPDATE notifications SET
              status = CASE WHEN $2 THEN 'failed' ELSE 'pending' END,
              last_error = $3,
              next_attempt_at = now() + make_interval(secs => $4),
-             attempted_at = now(), response_status = $5, latency_ms = $6, response_excerpt = $7
+             attempted_at = now(), response_status = $5, latency_ms = $6, response_excerpt = $7,
+             request = coalesce(request, $8)
            WHERE id = $1"#,
         row.id,
         give_up,
@@ -149,14 +181,113 @@ async fn settle(state: &AppState, row: &Claimed, result: Result<Receipt, Failure
         failure.receipt.status.and_then(|s| i16::try_from(s).ok()),
         failure.receipt.latency_ms.and_then(|ms| i32::try_from(ms).ok()),
         failure.receipt.excerpt,
+        request,
       )
       .execute(&mut *tx)
       .await?;
       if failure.gone {
         disable_gone(&mut tx, row).await?;
       }
-      tx.commit().await?;
+      if give_up {
+        gave_up(&mut tx, row, &failure.message).await?;
+      }
+      give_up
     },
+  };
+  if finished && let Some(incident) = row.incident_id {
+    // The incident's Paging section shows each delivery's outcome.
+    let project = sqlx::query_scalar!("SELECT project_id FROM incidents WHERE id = $1", incident)
+      .fetch_one(&mut *tx)
+      .await?;
+    crate::events::publish(
+      &mut *tx,
+      row.org_id,
+      Some(project),
+      "incident.updated",
+      json!({ "incidentId": incident }),
+    )
+    .await?;
+  }
+  tx.commit().await
+}
+
+/// A delivery that arrived ends its channel's failing streak.
+async fn recovered(tx: &mut sqlx::Transaction<'_, Postgres>, row: &Claimed) -> sqlx::Result<()> {
+  let Some(channel) = row.channel_id else {
+    return Ok(());
+  };
+  let cleared = sqlx::query!(
+    "UPDATE alert_channels SET failing_since = NULL WHERE id = $1 AND failing_since IS NOT NULL",
+    channel
+  )
+  .execute(&mut **tx)
+  .await?;
+  if cleared.rows_affected() > 0 {
+    crate::events::publish(
+      &mut **tx,
+      row.org_id,
+      None,
+      "alerting.updated",
+      json!({ "channelId": channel }),
+    )
+    .await?;
+  }
+  Ok(())
+}
+
+/// A delivery that gave up starts its channel's failing streak, which
+/// admins hear about once, and a page that never arrived goes on the
+/// incident's timeline.
+async fn gave_up(tx: &mut sqlx::Transaction<'_, Postgres>, row: &Claimed, error: &str) -> sqlx::Result<()> {
+  if let (Some(user), Some(incident)) = (row.user_id, row.incident_id) {
+    let name = sqlx::query_scalar!("SELECT name FROM users WHERE id = $1", user)
+      .fetch_one(&mut **tx)
+      .await?;
+    sqlx::query!(
+      "INSERT INTO incident_events (incident_id, kind, body) VALUES ($1, 'page_failed', $2)",
+      incident,
+      format!(
+        "{name} did not get the {} message by {}: {error}",
+        row.event,
+        row.method.as_deref().unwrap_or("email")
+      ),
+    )
+    .execute(&mut **tx)
+    .await?;
+  }
+  let Some(channel) = row.channel_id else {
+    return Ok(());
+  };
+  let started = sqlx::query!(
+    "UPDATE alert_channels SET failing_since = now() WHERE id = $1 AND failing_since IS NULL",
+    channel
+  )
+  .execute(&mut **tx)
+  .await?;
+  if started.rows_affected() > 0 {
+    platform::channel_failing(tx, row.org_id, channel, error)
+      .await
+      .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+    crate::events::publish(
+      &mut **tx,
+      row.org_id,
+      None,
+      "alerting.updated",
+      json!({ "channelId": channel }),
+    )
+    .await?;
+  }
+  if let Some(incident) = row.incident_id {
+    let name = sqlx::query_scalar!("SELECT name FROM alert_channels WHERE id = $1", channel)
+      .fetch_one(&mut **tx)
+      .await?;
+    sqlx::query!(
+      "INSERT INTO incident_events (incident_id, kind, body) VALUES ($1, 'page_failed', $2)",
+      incident,
+      format!("{name} did not take the {} message: {error}", row.event),
+    )
+    .execute(&mut **tx)
+    .await?;
   }
   Ok(())
 }
@@ -198,7 +329,7 @@ async fn disable_gone(tx: &mut sqlx::Transaction<'_, Postgres>, row: &Claimed) -
     &mut **tx,
     row.org_id,
     None,
-    "channel.updated",
+    "alerting.updated",
     json!({ "channelId": channel_id }),
   )
   .await
@@ -213,26 +344,47 @@ fn failed(error: &dyn std::fmt::Display) -> Failure {
   }
 }
 
-async fn send_one(state: &AppState, row: &Claimed) -> Result<Receipt, Failure> {
+/// Sends the row, returning what was sent (credentials never are) beside
+/// the outcome.
+async fn send_one(state: &AppState, row: &Claimed) -> (Option<Value>, Result<Receipt, Failure>) {
   if row.event == "otlp.span" {
-    return export(state, row.org_id, &row.payload).await;
+    return (None, export(state, row.org_id, &row.payload).await);
   }
+  let mut request = None;
+  let result = deliver_row(state, row, &mut request).await;
+  (request, result)
+}
+
+async fn deliver_row(state: &AppState, row: &Claimed, request: &mut Option<Value>) -> Result<Receipt, Failure> {
   let config: ChannelConfig = match row.channel_id {
     Some(channel_id) => {
-      let channel = sqlx::query!("SELECT config, enabled FROM alert_channels WHERE id = $1", channel_id)
-        .fetch_optional(&state.db)
+      let channel = sqlx::query!(
+        "SELECT config, enabled AND deleted_at IS NULL AS \"enabled!\" FROM alert_channels WHERE id = $1",
+        channel_id
+      )
+      .fetch_optional(&state.db)
+      .await
+      .map_err(|e| failed(&e))?
+      .ok_or_else(|| failed(&"channel deleted"))?;
+      if !channel.enabled {
+        return Ok(Receipt::skipped("the channel is off"));
+      }
+      state
+        .keys
+        .open_json(row.org_id, crate::crypto::Purpose::Channel, &channel.config)
         .await
         .map_err(|e| failed(&e))?
-        .ok_or_else(|| failed(&"channel deleted"))?;
-      if !channel.enabled {
-        return Ok(Receipt {
-          excerpt: Some("not sent: the channel is off".to_owned()),
-          ..Receipt::default()
-        });
-      }
-      state.crypto.open_json(&channel.config).map_err(|e| failed(&e))?
     },
-    None => platform::admins(state, row.org_id).await.map_err(|e| failed(&e))?,
+    None => match row.user_id {
+      Some(user) => {
+        let email = sqlx::query_scalar!(r#"SELECT email::text AS "email!" FROM users WHERE id = $1"#, user)
+          .fetch_one(&state.db)
+          .await
+          .map_err(|e| failed(&e))?;
+        ChannelConfig::Email { to: vec![email] }
+      },
+      None => platform::admins(state, row.org_id).await.map_err(|e| failed(&e))?,
+    },
   };
   let payload = match (row.incident_id, row.event.as_str()) {
     (Some(incident), _) => Payload::Incident(Box::new(
@@ -246,7 +398,11 @@ async fn send_one(state: &AppState, row: &Claimed) -> Result<Receipt, Failure> {
       | platform::RECOVERED
       | platform::OUTDATED
       | platform::TUNNEL_OFFLINE
-      | platform::TUNNEL_RECOVERED,
+      | platform::TUNNEL_RECOVERED
+      | platform::CHANNEL_FAILING
+      | platform::SCHEDULE_LEFT
+      | crate::engine::suites::FAILED
+      | crate::engine::suites::RECOVERED,
     ) => Payload::Incident(Box::new(
       platform::message(state, row.org_id, &row.event, row.created_at, row.payload.clone())
         .await
@@ -257,6 +413,11 @@ async fn send_one(state: &AppState, row: &Claimed) -> Result<Receipt, Failure> {
     )),
     (None, _) => Payload::Event(row.payload.clone()),
   };
+  let payload = with_respond_link(state, row, &config, payload).await?;
+  *request = Some(logged(state, &payload));
+  if let (Some(user), Some("push"), Payload::Incident(message)) = (row.user_id, row.method.as_deref(), &payload) {
+    return push_person(state, user, message).await;
+  }
   let link = match (row.incident_id, row.channel_id) {
     (Some(incident), Some(channel)) => sqlx::query_scalar!(
       "SELECT external_key FROM incident_links WHERE incident_id = $1 AND channel_id = $2",
@@ -288,6 +449,79 @@ async fn send_one(state: &AppState, row: &Claimed) -> Result<Receipt, Failure> {
   Ok(receipt)
 }
 
+/// Whom a message's respond link acts as.
+enum Responder {
+  /// The person a page goes to.
+  Person(Uuid),
+  /// Nobody: an email to the admins or a chat room, whose readers sign in.
+  SignedIn,
+}
+
+/// Whether a message carries a respond link, and whom it acts as. Incident
+/// tools and webhooks have their own ways, and a resolved incident needs
+/// none.
+fn responds_as(row: &Claimed, config: &ChannelConfig, message: &Message) -> Option<Responder> {
+  if message.resolved_at.is_some()
+    || !matches!(
+      message.event.as_str(),
+      "opened" | "escalated" | "reminder" | "acknowledged"
+    )
+  {
+    return None;
+  }
+  match (row.channel_id, row.user_id, config) {
+    (None, Some(user), _) => Some(Responder::Person(user)),
+    (None, None, _)
+    | (
+      Some(_),
+      _,
+      ChannelConfig::Email { .. }
+      | ChannelConfig::Slack { .. }
+      | ChannelConfig::Discord { .. }
+      | ChannelConfig::Teams { .. },
+    ) => Some(Responder::SignedIn),
+    _ => None,
+  }
+}
+
+async fn with_respond_link(
+  state: &AppState,
+  row: &Claimed,
+  config: &ChannelConfig,
+  mut payload: Payload,
+) -> Result<Payload, Failure> {
+  if let (Payload::Incident(message), Some(incident)) = (&mut payload, row.incident_id)
+    && let Some(responder) = responds_as(row, config, message)
+  {
+    let person = match responder {
+      Responder::Person(user) => Some(user),
+      Responder::SignedIn => None,
+    };
+    message.respond_url = Some(
+      crate::api::respond::issue(&state.db, state, incident, person)
+        .await
+        .map_err(|e| failed(&e))?,
+    );
+  }
+  Ok(payload)
+}
+
+/// What the delivery log keeps of a message. A respond link is a credential
+/// for the person paged, and others read the log, so it keeps only that
+/// there was one.
+fn logged(state: &AppState, payload: &Payload) -> Value {
+  match payload {
+    Payload::Incident(message) => {
+      let mut kept = (**message).clone();
+      if kept.respond_url.is_some() {
+        kept.respond_url = Some(state.config.link("/respond/(withheld)"));
+      }
+      serde_json::to_value(kept).unwrap_or(Value::Null)
+    },
+    Payload::Event(body) => body.clone(),
+  }
+}
+
 /// Sends a run's span to the organization's collector as it is configured
 /// now; one removed since the span was queued drops it. A collector that
 /// refuses the span outright is not asked again.
@@ -300,13 +534,14 @@ async fn export(state: &AppState, org: Uuid, body: &Value) -> Result<Receipt, Fa
   .await
   .map_err(|e| failed(&e))?;
   let Some(endpoint) = row.as_ref().and_then(|row| row.otlp_endpoint.clone()) else {
-    return Ok(Receipt {
-      excerpt: Some("not sent: no collector is configured".to_owned()),
-      ..Receipt::default()
-    });
+    return Ok(Receipt::skipped("no collector is configured"));
   };
   let headers: std::collections::BTreeMap<String, String> = match row.and_then(|row| row.otlp_headers) {
-    Some(sealed) => state.crypto.open_json(&sealed).map_err(|e| failed(&e))?,
+    Some(sealed) => state
+      .keys
+      .open_json(org, crate::crypto::Purpose::OtlpHeaders, &sealed)
+      .await
+      .map_err(|e| failed(&e))?,
     None => std::collections::BTreeMap::new(),
   };
   let url = otlp::traces_url(&endpoint);
@@ -373,6 +608,80 @@ pub async fn build_message(state: &AppState, incident_id: Uuid, event: &str) -> 
       .link(&format!("/{}/{}/incidents/{}", row.slug, row.project_slug, row.id)),
     location: None,
     tunnel: None,
+    suite: None,
     dedup_key: None,
+    respond_url: None,
   })
+}
+
+/// Pushes a page to every browser the person turned push on in. It
+/// arrived when any took it; a push service that has forgotten a
+/// subscription (404 or 410) has it deleted.
+async fn push_person(state: &AppState, user: Uuid, message: &Message) -> Result<Receipt, Failure> {
+  let subscriptions = sqlx::query!(
+    "SELECT id, endpoint, keys FROM push_subscriptions WHERE user_id = $1 ORDER BY created_at",
+    user
+  )
+  .fetch_all(&state.db)
+  .await
+  .map_err(|e| failed(&e))?;
+  if subscriptions.is_empty() {
+    return Ok(Receipt::skipped("no browser has push on"));
+  }
+  let body = serde_json::to_vec(&json!({
+    "title": message.title,
+    "body": message.project.as_deref().map_or_else(|| message.organization.clone(), |p| format!("{p}, {}", message.organization)),
+    "url": message.url,
+    "tag": message.incident_id,
+    "event": message.event,
+    "respond": message.respond_url,
+  }))
+  .map_err(|e| failed(&e))?;
+  let contact = state.config.public_url.to_string();
+  let signer = state.push.key(state).await.map_err(|e| failed(&e))?;
+  let mut last = Err(failed(&"no push was sent"));
+  for subscription in subscriptions {
+    let attempt = async {
+      crate::egress::check_url(&subscription.endpoint, state.config.allow_private_egress).map_err(|m| failed(&m))?;
+      let keys: push::Keys = state
+        .crypto
+        .open_json(crate::crypto::Purpose::PushSubscription, &subscription.keys)
+        .map_err(|e| failed(&e))?;
+      let encrypted = push::encrypt(&keys, &body).map_err(|e| failed(&e))?;
+      let authorization = push::authorization(signer, &subscription.endpoint, &contact).map_err(|e| failed(&e))?;
+      deliver::send(
+        state
+          .egress
+          .post(&subscription.endpoint)
+          .header("TTL", "3600")
+          .header("Urgency", "high")
+          .header("Content-Encoding", "aes128gcm")
+          .header("Content-Type", "application/octet-stream")
+          .header("Authorization", authorization)
+          .body(encrypted),
+      )
+      .await
+    }
+    .await;
+    match &attempt {
+      Ok(_) => {
+        let _ = sqlx::query!(
+          "UPDATE push_subscriptions SET last_used_at = now() WHERE id = $1",
+          subscription.id
+        )
+        .execute(&state.db)
+        .await;
+      },
+      Err(failure) if matches!(failure.receipt.status, Some(404 | 410)) => {
+        let _ = sqlx::query!("DELETE FROM push_subscriptions WHERE id = $1", subscription.id)
+          .execute(&state.db)
+          .await;
+      },
+      Err(_) => {},
+    }
+    if attempt.is_ok() || last.is_err() {
+      last = attempt;
+    }
+  }
+  last
 }

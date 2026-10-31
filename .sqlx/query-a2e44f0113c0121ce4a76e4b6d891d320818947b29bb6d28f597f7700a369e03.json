@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM on_call_schedules WHERE deleted_at < now() - interval '30 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "a2e44f0113c0121ce4a76e4b6d891d320818947b29bb6d28f597f7700a369e03"
+}

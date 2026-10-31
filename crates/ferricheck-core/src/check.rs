@@ -1275,9 +1275,12 @@ impl CheckConfig {
 }
 
 impl CheckConfig {
-  /// The secret and variable names the definition uses: `{{NAME}}`
-  /// anywhere in its text, and `process.env.NAME` in a browser script. Only
-  /// literal references are found; `process.env[name]` is not.
+  /// The secret and variable names the definition reads: `{{NAME}}`
+  /// anywhere in its text, and in a browser script `process.env.NAME`,
+  /// `process.env["NAME"]` and `const { NAME } = process.env`. It is the
+  /// one rule for what a check reads: its runner receives exactly these,
+  /// and a variable is used by the checks whose list names it. A name
+  /// built at run time (`process.env[name]`) is not found.
   #[must_use]
   pub fn references(&self) -> std::collections::BTreeSet<String> {
     let mut names = std::collections::BTreeSet::new();
@@ -1319,10 +1322,42 @@ impl CheckConfig {
         if let Some(name) = name.filter(|name| is_identifier(name)) {
           names.insert(name.to_owned());
         }
+        if !after.starts_with(['.', '[']) {
+          names.extend(destructured(&config.script[..at]));
+        }
       }
     }
     names
   }
+}
+
+/// The names `const { A, B: b, C = "x" } =` takes from what follows it,
+/// given the script up to that point.
+fn destructured(before: &str) -> Vec<String> {
+  let Some(pattern) = before
+    .trim_end()
+    .strip_suffix('=')
+    .filter(|rest| !rest.ends_with(['=', '!', '<', '>']))
+    .map(str::trim_end)
+    .and_then(|rest| rest.strip_suffix('}'))
+  else {
+    return Vec::new();
+  };
+  let Some(open) = pattern.rfind('{') else {
+    return Vec::new();
+  };
+  pattern[open + 1..]
+    .split(',')
+    .filter_map(|part| {
+      // `...rest` takes whatever is left, which names nothing.
+      let part = part.trim();
+      if part.starts_with("...") {
+        return None;
+      }
+      let name = part.split([':', '=']).next().unwrap_or_default().trim();
+      is_identifier(name).then(|| name.to_owned())
+    })
+    .collect()
 }
 
 fn is_identifier(name: &str) -> bool {
@@ -1394,6 +1429,40 @@ mod tests {
     assert_eq!(
       browser.references().into_iter().collect::<Vec<_>>(),
       ["APP_PASSWORD", "BASIC_PASSWORD", "USER_NAME"]
+    );
+  }
+
+  #[test]
+  fn secret_names_match_whole_identifiers() {
+    let reads = |config: serde_json::Value| {
+      serde_json::from_value::<CheckConfig>(config)
+        .unwrap()
+        .references()
+        .contains("TOKEN")
+    };
+    assert!(reads(
+      serde_json::json!({ "kind": "http", "config": { "url": "https://x/{{TOKEN}}" } })
+    ));
+    assert!(reads(
+      serde_json::json!({ "kind": "browser", "config": { "script": "f(process.env.TOKEN)" } })
+    ));
+    assert!(!reads(
+      serde_json::json!({ "kind": "browser", "config": { "script": "f(process.env.API_TOKEN_2)" } })
+    ));
+    assert!(!reads(
+      serde_json::json!({ "kind": "browser", "config": { "script": "const TOKENS = 1;" } })
+    ));
+  }
+
+  #[test]
+  fn finds_destructured_names_and_nothing_a_comment_mentions() {
+    let browser: CheckConfig = serde_json::from_value(serde_json::json!({ "kind": "browser", "config": {
+      "script": "// API_TOKEN is read below\nconst { BASE_URL, USER: user, PASSWORD = '', ...rest } = process.env;\nif (a === process.env) {}\nconst x = { y } = other;"
+    } }))
+    .unwrap();
+    assert_eq!(
+      browser.references().into_iter().collect::<Vec<_>>(),
+      ["BASE_URL", "PASSWORD", "USER"]
     );
   }
 

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM alert_channels WHERE deleted_at < now() - interval '30 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "2be3a26518e6ff3da0e5c818bba271d9c7891a970730a23f0daa3e570bdf28ae"
+}

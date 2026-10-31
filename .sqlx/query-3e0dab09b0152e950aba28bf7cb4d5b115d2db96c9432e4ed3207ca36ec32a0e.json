@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.channel_id, r.policy_id,\n                coalesce((SELECT array_agg(t.channel_id) FROM escalation_targets t\n                          JOIN alert_channels ch ON ch.id = t.channel_id AND ch.enabled AND ch.deleted_at IS NULL\n                          WHERE t.policy_id = r.policy_id AND t.position = 0), '{}') AS \"first_step!\"\n         FROM alert_routes r WHERE r.org_id = $1 AND r.fallback",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "channel_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "policy_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "policy_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "first_step!",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "3e0dab09b0152e950aba28bf7cb4d5b115d2db96c9432e4ed3207ca36ec32a0e"
+}

@@ -35,7 +35,8 @@
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string |
-| `FERRICHECK_SECRET_KEY` | 32 random bytes, base64; encrypts secrets and channel credentials. Keep it; losing it loses them |
+| `FERRICHECK_SECRET_KEY` | 32 random bytes, base64: the operator key, which wraps each organization's data key and seals the web push signing key. Keep it; losing it loses every secret, and browsers must turn push on again |
+| `FERRICHECK_SECRET_KEYS_PREVIOUS` | Earlier operator keys, comma separated, kept during a rotation (Security notes) |
 | `FERRICHECK_PUBLIC_URL` | The web app's origin, used in links and to check the `Origin` of cookie-authenticated writes |
 | `FERRICHECK_STORAGE` | `file:///path` or `s3://bucket/prefix` (AWS variables for credentials) |
 | `FERRICHECK_SMTP_URL`, `FERRICHECK_MAIL_FROM` | Email for verification, invitations and email alerts |
@@ -483,17 +484,49 @@ runners never connected, once that delay has passed since it was made. A
 paused location is not reported: pause one (its Settings tab) for planned
 network work, and its scheduled checks are skipped rather than failed. A runner older than the
 control plane is reported once per version. The reports go to the channels
-chosen under Settings, Observability, Location alerts; with none chosen,
-the organization's owners and admins are emailed. PagerDuty and other
+of the routes that cover locations, runners and tunnels (Alerts, Routes,
+For "Locations, runners and tunnels"); with none, the fallback route takes
+them, which emails the owners and admins until it is changed. PagerDuty and other
 incident tools receive an offline report and its recovery under one
 deduplication key, so the recovery resolves the page.
 
+### Acknowledging from PagerDuty, Jira Service Management or incident.io
+
+A channel to one of these tools can take back what happens there: an
+alert acknowledged or resolved in the tool acknowledges or resolves the
+incident in ferricheck. The channel's page gives the address,
+`<public URL>/api/v1/inbound/<channel id>`; set it up in the tool, then
+put the secret under the channel's Edit, Signing secret:
+
+- PagerDuty: a generic v3 webhook subscription on the service, for
+  `incident.acknowledged` and `incident.resolved`; paste the signing
+  secret PagerDuty shows.
+- Jira Service Management: an outgoing Webhook integration (Premium or
+  Enterprise) for Acknowledge and Close, with the header
+  `Authorization: Bearer <secret>` and a secret of your own of 16
+  characters or more; enter the same secret.
+- incident.io: a webhook endpoint for escalation status updated and alert
+  resolved; paste its signing secret (`whsec_...`).
+
+A request that does not verify is answered 401 and changes nothing. The
+timeline says where it came from ("In PagerDuty, by Ana Example") and the
+audit log records the `inbound` method; the tool is not sent back the
+acknowledgement it reported. Emails, push notifications and chat messages
+carry an "Acknowledge or resolve" link to `/respond/<token>`: one sent to
+a person acts as them, without signing in, for 14 days or until the
+incident is resolved, recorded with the `link` method; one in a chat room
+asks whoever opens it to sign in. The delivery log keeps that a link was
+sent, never the link.
+
 ### Upgrading runners
 
-Upgrade the control plane first: a runner refuses to work against one
-older than its protocol. A runner older than the control plane reads
-Outdated beside its status and keeps working; the location page offers
-the commands to upgrade, one runner at a time.
+Upgrade the control plane first. A runner speaking an older runner
+protocol than the control plane's (5) is refused every job: register,
+claim and heartbeat answer `426 Upgrade Required`, naming the protocol it
+speaks and the one it needs, and it stops. A runner of the current
+protocol that is older than the control plane reads Outdated beside its
+status and keeps working; the location page offers the commands to
+upgrade, one runner at a time.
 
 To stop old runners taking work, set `FERRICHECK_MIN_RUNNER_VERSION` on
 the control plane, such as `0.9.0`. Runners older than it are answered
@@ -504,6 +537,10 @@ Unsupported on its location and runner pages until it is upgraded and
 started again with the same work directory, when it is the same runner.
 Leave it unset unless you mean it: a refused runner at a private location
 stops that customer's monitoring.
+
+A runner from before suite listings advertises no `listing` jobs, so
+`run_suite_files` needs a location with an upgraded runner; suite runs
+themselves are unaffected.
 
 ### Locations and runners from a terminal
 
@@ -646,6 +683,19 @@ them after the run's job is deleted.
   unless `FERRICHECK_ALLOW_PRIVATE_EGRESS` is set for a self-hosted install
   that alerts internal services.
 - `/metrics` is unauthenticated; expose it only to your scraper.
+- Rotate `FERRICHECK_SECRET_KEY` in two deploys. First add the new key to
+  `FERRICHECK_SECRET_KEYS_PREVIOUS` on every replica (and `ferricheck
+  migrate`), so all of them can open what it will wrap. Then make it
+  `FERRICHECK_SECRET_KEY` and move the old one to
+  `FERRICHECK_SECRET_KEYS_PREVIOUS`. Within a minute the replicas have
+  rewrapped every organization's data key; `ferricheck keys status` says
+  when nothing is left under the old key, which can then leave the
+  configuration. A replica started without a key that still wraps a data
+  key fails `/readyz` rather than failing runs.
+- An organization's own key is rotated by its admins on Settings, Data,
+  Encryption (or `POST /api/v1/orgs/{org}/encryption/rotate`): a new key
+  seals from that moment and the old one's values move over in the
+  background.
 
 ## API rate limits
 
@@ -708,9 +758,14 @@ signature with each secret. A channel can also subscribe to events beyond
 its routes: incidents for every check, checks created, updated and
 deleted, runs failing and recovering, deploys and audit entries.
 
-The delivery log on the Alerts page shows each attempt's status code,
-latency and response, and sends one again under the same `webhook-id`. An
-endpoint answering `410 Gone` is switched off, with the reason shown.
+Alerts, Deliveries (at organization level, inside each project, and on
+each channel's page) lists what was sent where, each attempt's status
+code, latency and response, and the message as sent without credentials,
+and sends one again under the same `webhook-id`. A delivery retries with
+backoff for about two hours; one that gives up marks its channel Failing
+until a delivery arrives, and the organization's owners and admins are
+emailed once, never through the failing channel. An endpoint answering
+`410 Gone` is switched off, with the reason shown.
 
 ## Incident tools
 
@@ -802,39 +857,108 @@ compile or defines no tests is the check's own error and counts like a
 failure. A scheduled run no runner started within its interval is
 recorded the same way, as not run, and is not retried. `ferricheck_platform_errors_total`
 counts the first kind; a rising rate points at a runner or location to look
-after.
+after. A run that was never sent because a name its check reads has no
+value (cause `configuration`) is not judged either, and is not retried
+elsewhere, since every location would read the same.
 
 ## Variables, secrets and environments
 
 Checks read `{{NAME}}` (HTTP, multistep, TCP, DNS and SSL fields, a browser
-check's context) and `process.env.NAME` (browser scripts) from secrets and
-variables. A secret is encrypted, never shown again and redacted from every
-result; a variable is shown in the app and API and in results as it is, so
-use variables for base URLs, account names and feature flags, and secrets
-for anything that grants access.
+check's context) and `process.env.NAME` (browser scripts, including
+`const { NAME } = process.env`) from variables. A variable is plain, shown
+in the app, the API and results as it is, or secret: encrypted, never
+shown again and redacted from every result. Use plain ones for base URLs,
+account names and feature flags, and secrets for anything that grants
+access. A check reads only the names its definition names; a name a script
+builds at run time (`process.env[name]`) is not sent.
 
-Both can be defined for the whole organization (Variables at organization
-level, its Variables and Secrets tabs), for a project (the project's
-Variables), or for one of the project's environments (the same tabs with
-an environment chosen; Environments lists them). An environment such as
-`staging`
-holds its own values over the project's, and a check targets one
-environment or none; a check can also carry variable values of its own.
-A check reads each name from its own values first, then its environment,
-its project and the organization. One name is either a secret or a variable
-at a given scope.
+Each can be defined for the whole organization, for a project, or for one
+of the project's environments; all of them are in one table under
+Variables, at organization level the organization's own and every
+project's, inside a project everything its checks read. An environment
+such as `staging` holds its own values over the project's, and a check
+targets one environment or none; a check can also carry plain values of
+its own. A check reads each name from its own values first, then its
+environment, its project and the organization; a value another hides is
+marked "Hidden by" in the list, and the Environment filter shows exactly
+what one environment's checks read.
+
+Each row says how many checks read it and opens a panel with them, when a
+run last received it, and its history: every new value is a version, and
+a replaced secret can be restored for 30 days. A run's Values tab says
+which value of each name it read and where from (a secret by its version),
+its Changes tab names a value read differently from the last pass, and a
+check's Values tab says what its next run reads. A run whose check reads a
+name nothing defines is not sent: it shows as not judged, naming the
+variable, and opens no incident. Deleting a variable checks
+read is refused when nothing else defines the name; when a broader value
+does, the confirmation says what the checks read instead. An environment
+that checks run in, or that a CI trust policy releases, cannot be deleted.
 
 So one script that opens `process.env.BASE_URL` monitors staging and
 production as two checks, each targeting its environment. A performance
-check's page may use variables but not secrets, because the browser's trace
-keeps the URL it loaded. An environment that checks still run in cannot be
-deleted; move or delete those checks first.
+check's page may use plain values but not secrets, because the browser's
+trace keeps the URL it loaded.
 
-The API is `/api/v1/orgs/{org}/variables` and `/environments` beside
-`/secrets` (each with an optional `projectId` and `environmentId`), and
-the MCP tools `list_variables`, `set_variable` and `list_environments`.
-`GET /api/v1/orgs/{org}/environments` and `/browser-files` list every
-reached project's, paged and narrowed by `?project=`.
+A secret can also stay in your own store. Under Variables, Stores (at
+organization level), Add store opens a page for Vault, AWS Secrets Manager,
+GCP Secret Manager, Azure Key Vault or 1Password. Every one but 1Password
+trusts a short-lived token ferricheck signs, and the store's panel gives
+the issuer (your `FERRICHECK_PUBLIC_URL`, which the provider must reach),
+the subject and the audience to trust:
+
+- Vault: a JWT auth role with `bound_audiences` and `bound_subject`, or a
+  Vault token kept instead.
+- AWS: an IAM OpenID Connect identity provider and a role whose trust
+  policy names the subject.
+- GCP: an OIDC provider in a workload identity pool, `google.subject`
+  mapped from `assertion.sub`, with Secret Manager Secret Accessor for the
+  subject's principal or a service account it acts as.
+- Azure: a federated credential on an application, audience
+  `api://AzureADTokenExchange`, with Key Vault Secrets User on the vault.
+- 1Password: a Connect server's address and an access token, kept
+  encrypted.
+
+A secret then names the store and a reference: `web/stripe#api_key` in
+Vault, a Secrets Manager name or ARN, a GCP secret's name (or
+`name/versions/3`), an Azure secret's name (or `name/version`), each with
+`#field` for one field of a JSON secret, or `vault/item#field` in
+1Password (by name or id, `password` by default). It is read when a run
+needs it and kept in memory for the store's cache time (five minutes by
+default). If the store refuses, the run is not judged and the store shows
+the error; Test on the store tries a reference without showing it.
+
+A store on a private network is reached through one of a project's tunnels
+(Network on its page): add the store's host and port to the tunnel's
+allowlist, and give the store's certificate authority when it is your own.
+Only that project's secrets may then read from it, and the tunnel cannot
+be deleted while the store uses it. ferricheck speaks TLS to the store
+itself, so the tunnel's agent never sees a token or a value.
+
+A deploy file names a store's secrets, never a secret's value:
+
+```toml
+[secrets.STRIPE_KEY]
+store = "vault-prod"
+reference = "web/stripe#api_key"
+
+[environments.staging.secrets.STRIPE_KEY]
+store = "vault-prod"
+reference = "web/stripe-staging#api_key"
+```
+
+`ferricheck export` writes them back the same way. A deploy never replaces
+a secret whose value ferricheck keeps, and such a secret is left out of
+an export.
+
+From a terminal, `ferricheck variables list|set|unset|usage` (secret values
+from standard input or `--from-env`, never the command line); over MCP,
+`list_variables`, `set_variable` (plain only), `delete_variable`, `get_check_values` and
+`list_environments`. The API is `/api/v1/orgs/{org}/variables` and
+`/api/v1/orgs/{org}/projects/{project}/variables` (`kind` plain or secret),
+with `/environments` beside them; `GET /api/v1/orgs/{org}/environments`
+and `/browser-files` list every reached project's, paged and narrowed by
+`?project=`.
 
 ## Monitoring as code
 
@@ -1127,9 +1251,7 @@ with the Recording preset; `GET .../sessions?recorder=true` lists them.
 ### Operating sessions
 
 - The runner opens a WebSocket to `{FERRICHECK_URL}/runner/v1/sessions/{job}/socket`,
-  through `HTTPS_PROXY` when one is set. Sessions and AI drafts need runner
-  protocol 5; an older runner that takes one has it settled as a platform
-  error that says to upgrade the runner. Whatever sits in front of the web app and the control
+  through `HTTPS_PROXY` when one is set. Whatever sits in front of the web app and the control
   plane must pass WebSocket upgrades on that path, on `/sockets/...` and on
   the endpoints above, and keep an idle connection open for more than 20
   seconds; each side pings every 20.
@@ -1233,9 +1355,9 @@ were unreachable or timed out, Offline once its agents are gone, Never
 connected before the first, and Closed for a run's tunnel that ended.
 Online says nothing about whether hosts answer; Traffic shows that. A
 tunnel whose checks have had no agent for its offline alert's delay (5
-minutes unless changed, off with `null`) is reported once to the platform
-alert channels chosen under Observability, or by email to owners and
-admins, and again when an agent is back; so is one with checks that never
+minutes unless changed, off with `null`) is reported once through the
+routes covering infrastructure (the project's "Its tunnels' alerts" and
+the organization's), or the fallback route, and again when an agent is back; so is one with checks that never
 had an agent, once the delay has passed since it was made. A tunnel no
 check uses never alerts.
 
@@ -1244,9 +1366,7 @@ connection it tried, and failed, reads Not judged with cause
 `tunnel_offline`: no incident, no streak, no change to uptime, and no retry
 from another location, since every location goes through the same tunnel.
 The run's page names the tunnel and shows what the run sent through it. A
-run that failed for another reason stays failed. Runners of protocol 4
-(this release) report it; an older runner handed a job naming a tunnel
-records a platform error saying to upgrade it.
+run that failed for another reason stays failed.
 
 For a job naming a tunnel, the runner starts a proxy on `127.0.0.1`,
 open only with credentials of the job's own, and sends the job's connections
@@ -1425,7 +1545,7 @@ Options:
 - `--project` (or `FERRICHECK_PROJECT`) is the ferricheck project the run
   and its tests' history belong to; `--environment` picks one of its
   environments.
-- `--location` (alias `--pool`) picks the location whose runners run it;
+- `--location` picks the location whose runners run it;
   without it, a location with a runner online that runs suites, the
   organization's own first. `--label` (repeatable) and `--browser` narrow
   which runners there take its tests.
@@ -1445,31 +1565,57 @@ Options:
   one, for the CI's test tab. A `blob` report opens with
   `ferridriver show-report`.
 - On GitHub Actions, GitLab CI and Buildkite the run records the
-  repository, branch, commit, build link and the build's id and attempt.
-  The same build id and attempt return the same run, so a retried step
-  follows the run it started instead of starting another, and re-running
-  the whole build (a new attempt) starts a new one. A job that runs two
-  suites gives each its own `--build-id`. Outside CI the checkout's
-  repository, branch and commit are recorded, and `--idempotency-key`
-  covers a retried invocation.
-- `--source` scopes test identities within the project. It defaults to the
-  repository and the suite's directory (`acme/web:e2e`), so a test keeps
-  its history across runs, branches and machines.
+  repository, branch, commit (a pull request's head commit, not the merge
+  commit), its subject, the pull request, what triggered the build, the
+  build link, and the build's id and attempt. The same build, attempt and
+  work return the same run, so a retried step follows the run it started;
+  legs of a matrix that differ in browser, labels or files get runs of
+  their own. Outside CI the checkout's repository, branch, commit and
+  subject are recorded, and `--idempotency-key` covers a retried
+  invocation.
+- A re-attempt of a build (`GITHUB_RUN_ATTEMPT` above 1, a Buildkite
+  retry) runs only the tests the attempt before left without a final
+  pass, a serial group whole; when nothing failed there, it reports that
+  attempt's run. `--rerun-all` runs everything. A retried GitLab job is a
+  new job, so it runs everything.
+- SIGTERM, which a CI system sends a job it cancels, cancels the run as
+  Ctrl-C does, recorded as cancelled by CI.
+- `--fail-on-flaky` exits 1 when a test was flaky; otherwise a flaky test
+  passed. A test muted on the suite's page still runs, and its failure is
+  printed as muted and fails nothing.
+- `--github-status` posts a commit status `ferricheck/<suite>` (pending,
+  then the verdict) and `--pr-comment` keeps one comment per suite on the
+  pull request with the failed and flaky tests, each failure marked new or
+  failing on the default branch too. Both use the job's `GITHUB_TOKEN`
+  (`permissions: statuses: write, pull-requests: write`); the server holds
+  no repository credential. What GitHub refuses, a spent rate limit
+  included, is printed and never fails the run.
+- `--source` names the suite and scopes test identities within the
+  project. It defaults to the repository and the suite's directory
+  (`acme/web:e2e`), so a test keeps its history across runs, branches and
+  machines. The first run of a source makes its suite, which takes the
+  repository's default branch from CI.
 - `--tunnel office` sends the tests' connections through one of the
   project's tunnels; `--tunnel` alone opens one from this machine for the
   run (see Tunnels).
 
-A GitHub Actions job running a spec suite on a private pool and publishing
-the JUnit report:
+A GitHub Actions job running a spec suite at a private location, posting
+its verdict to the pull request and publishing the JUnit report (the
+project's Suites page shows the same file under Set up CI):
 
 ```yaml
 e2e:
   runs-on: ubuntu-latest
+  permissions:
+    contents: read
+    statuses: write
+    pull-requests: write
   env:
     FERRICHECK_URL: https://ferricheck.example.com
     FERRICHECK_ORG: acme
     FERRICHECK_API_KEY: ${{ secrets.FERRICHECK_CI_KEY }}
     FERRICHECK_PROJECT: web
+    GITHUB_TOKEN: ${{ github.token }}
   steps:
     - uses: actions/checkout@v4
     - run: npm ci
@@ -1478,7 +1624,7 @@ e2e:
       working-directory: e2e
       run: >
         ferricheck run --location eu-pool --env BASE_URL --env TEST_PASSWORD
-        --max-failures 20 --reporter junit=results.xml
+        --max-failures 20 --reporter junit=results.xml --github-status --pr-comment
     - uses: actions/upload-artifact@v4
       if: always()
       with:
@@ -1811,10 +1957,13 @@ since deleted.
 
 Coding agents connect to `/mcp` and can do what their scopes allow: list
 projects and locations, try a definition with `test_check` before saving it,
-create and update checks, pause, mute, resolve incidents and run checks in
-batches. `tools/list` shows only the tools the scopes reach, so an agent that
-should only triage gets `incidents:write` and never sees `deploy`. An agent
-authenticates one of two ways.
+create and update checks, pause, mute, resolve incidents, run checks in
+batches and run suites. `tools/list` shows only the tools the scopes reach,
+so an agent that should only triage gets `incidents:write` and never sees
+`deploy`. The endpoint offers every scope its tools need, and a tool refused
+for a scope says which. An agent with a shell can use the CLI instead,
+signed in with `ferricheck login` (below). An agent authenticates to `/mcp`
+one of two ways.
 
 Signing in over OAuth, which MCP clients do on their own when `/mcp` answers
 `401`: add the URL and nothing else.
@@ -1849,7 +1998,8 @@ way. Behind the scenes:
   address may use any port; HTTPS, loopback HTTP and a native app's own
   scheme are accepted.
 - Access tokens (`fcoa_`) last an hour and work only at `/mcp` and at a
-  browser session's CDP and MCP endpoints, not at the API behind it.
+  browser session's CDP and MCP endpoints, not at the API behind it; the
+  CLI's tokens, issued for the API, are refused at `/mcp`.
   Refresh tokens (`fcor_`) last 30 days and are replaced on every use; presenting one already used, or an authorization code twice,
   revokes everything the grant issued. `/api/v1/oauth/revoke` (RFC 7009)
   takes either.
@@ -1858,10 +2008,13 @@ way. Behind the scenes:
   time of each call, so demoting someone narrows their agents at once.
   Leaving the organization, SCIM deactivation and a password reset
   disconnect them.
-- Settings, Connected agents lists the agents a person connected and
-  disconnects them; admins see and disconnect everyone's. The audit log
-  records `agent.authorized` and `agent.revoked`, and every change an agent
-  makes as the person with method `mcp` and the client's registered name.
+- Account, Connected agents lists the agents a person connected, in every
+  organization, and disconnects them. Organization settings, Security,
+  Connected agents is the admins': everyone's agents, and the agent policy
+  (Allow agents, Scope limit, Clients), applied to every grant at its next
+  use. The audit log records `agent.authorized`, `agent.revoked` and
+  `agent.policy_updated`, and every change an agent makes as the person
+  with method `mcp` and the client's registered name.
 
 With an API key as a bearer token, for CI and for agents that run without a
 person:
@@ -1894,15 +2047,49 @@ claude mcp add --transport http ferricheck https://ferricheck.example.com/mcp \
   `list_failing_tests` gives what failed with every attempt's error and
   artifact names, and `start_suite_run` with `rerun_of` (and `only_failed`)
   runs an earlier run's tests again without a CI machine.
+- `run_suite_files` runs specs an agent with no shell wrote: it takes the
+  files inline (at most 200 files, 512 KiB each, 4 MiB in all), ships them,
+  has a worker list them (a `listing` job, which needs a runner new enough
+  to advertise it) and starts the run. A suite with `node_modules` ships
+  with `ferricheck run`.
 - `create_session` opens a browser at a location and answers with a
   connect URL the agent drives directly over CDP or MCP; `end_session`
   releases it (see Browser sessions). With `tunnel_id`, from
   `list_tunnels`, the browser reaches the hosts a tunnel opens, such as an
   app behind a firewall.
 
+### Signing the CLI in
+
+`ferricheck login` signs the CLI in as a person, to one organization, as an
+MCP client signs in:
+
+```bash
+ferricheck login --url https://ferricheck.example.com
+ferricheck whoami
+```
+
+- It opens the browser at the consent screen, listening for the answer on
+  `127.0.0.1` at a port the system picks (RFC 8252); `--no-browser` prints
+  the link instead. Over SSH, or where Linux has no display, it uses the
+  device flow: it prints a code to enter at `/device` on any device
+  (`--device` asks for it).
+- It asks for every scope but `admin` (`--scope` names others); the consent
+  screen ticks no more than the person's role and the agent policy allow.
+- The grant shows among the person's connected agents as ferricheck CLI on
+  the machine's host name (`--device-name` to name it otherwise), and the
+  agent policy covers it like any client.
+- The login is kept in `credentials.json` in `~/.config/ferricheck`
+  (`$XDG_CONFIG_HOME/ferricheck`, `%APPDATA%\ferricheck` on Windows,
+  `FERRICHECK_CONFIG_DIR` to move it), readable by its owner only, per
+  server and organization, and renewed as it expires. Commands use it when
+  there is no `--api-key`, `FERRICHECK_API_KEY` or CI job to exchange a
+  token for, and take the server and organization from it.
+- `ferricheck logout` disconnects it and forgets it; `--all` every login.
+
 `ferricheck skills` prints all of this for an agent, with every command's
-options and every tool's arguments read from the binary itself; `ferricheck
-skills > FERRICHECK.md` gives a coding agent the context in a repository.
+options and every tool's arguments read from the binary itself, starting
+with a first five minutes; `ferricheck skills > FERRICHECK.md` gives a coding
+agent the context in a repository.
 
 ## API keys and scopes
 
@@ -1922,7 +2109,7 @@ narrow whatever its role reaches (Project access). Scopes:
 - `incidents:read`, `incidents:write` (acknowledge, resolve, comment, open,
   diagnose runs).
 - `alerting:read`, `alerting:write`: channels, routes, escalation policies,
-  maintenance windows, the delivery log.
+  on-call schedules and overrides, maintenance windows, the delivery log.
 - `status_pages:read`, `status_pages:write`.
 - `secrets:write`: secrets, variables and environments.
 - `tunnels:write`: create tunnels, change their allowlists, create and

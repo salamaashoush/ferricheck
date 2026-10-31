@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT t.stable_id AS \"stable_id!\" FROM test_results r JOIN tests t ON t.id = r.test_id\n       WHERE r.suite_run_id = $1 AND r.final AND r.status IN ('failed', 'timed_out', 'interrupted')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "stable_id!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "stable_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "451447503ba21c3f4a4f6f7b5557a0357f44e0e6c910728e629f641970a91151"
+}

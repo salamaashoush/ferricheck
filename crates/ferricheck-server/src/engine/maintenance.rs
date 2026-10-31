@@ -87,6 +87,14 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   sqlx::query!("DELETE FROM sessions WHERE expires_at < now()")
     .execute(&state.db)
     .await?;
+  // A replaced secret can be restored for 30 days; then only who set it
+  // and when is kept.
+  sqlx::query!(
+    "UPDATE variable_versions SET ciphertext = NULL
+     WHERE ciphertext IS NOT NULL AND superseded_at < now() - interval '30 days'"
+  )
+  .execute(&state.db)
+  .await?;
   sqlx::query!("DELETE FROM email_tokens WHERE expires_at < now() - interval '7 days'")
     .execute(&state.db)
     .await?;
@@ -96,7 +104,20 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   sqlx::query!("DELETE FROM mfa_challenges WHERE expires_at < now()")
     .execute(&state.db)
     .await?;
+  sqlx::query!("DELETE FROM respond_tokens WHERE expires_at < now()")
+    .execute(&state.db)
+    .await?;
   sqlx::query!("DELETE FROM notifications WHERE status <> 'pending' AND created_at < now() - interval '30 days'")
+    .execute(&state.db)
+    .await?;
+  // A channel deleted 30 days ago is past restoring, and so are its
+  // deliveries. Nothing references it: deleting it was refused while
+  // anything did, and nothing can name a deleted channel since.
+  sqlx::query!("DELETE FROM alert_channels WHERE deleted_at < now() - interval '30 days'")
+    .execute(&state.db)
+    .await?;
+  // The same for a schedule: deleting one was refused while a policy paged it.
+  sqlx::query!("DELETE FROM on_call_schedules WHERE deleted_at < now() - interval '30 days'")
     .execute(&state.db)
     .await?;
   // One span per run adds up; a delivered span has nothing left to show.
@@ -416,6 +437,20 @@ pub async fn purge_deleted_projects(state: &AppState) -> anyhow::Result<usize> {
       .execute(&mut *tx)
       .await?;
     sqlx::query!("DELETE FROM jobs WHERE id = ANY($1)", &trials)
+      .execute(&mut *tx)
+      .await?;
+    // A store reached through one of the project's tunnels served only the
+    // project's secrets, so it goes with them.
+    let stores = sqlx::query_scalar!(
+      "SELECT s.id FROM secret_stores s JOIN tunnels t ON t.id = s.tunnel_id WHERE t.project_id = $1",
+      id
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query!("DELETE FROM variables WHERE store_id = ANY($1)", &stores)
+      .execute(&mut *tx)
+      .await?;
+    sqlx::query!("DELETE FROM secret_stores WHERE id = ANY($1)", &stores)
       .execute(&mut *tx)
       .await?;
     sqlx::query!("DELETE FROM projects WHERE id = $1", id)

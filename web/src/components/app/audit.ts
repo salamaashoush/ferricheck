@@ -10,6 +10,7 @@ import {
   maintenanceWindowQuery,
   runQuery,
   statusPagesQuery,
+  suiteQuery,
   suiteRunQuery,
   tunnelQuery,
 } from "#/api/queries";
@@ -50,7 +51,9 @@ const NOUN: Record<string, string> = {
   session: "browser session",
   sso: "single sign-on",
   status_page: "status page",
+  suite: "suite",
   suites: "suite run",
+  test: "test",
   trust_policy: "CI trust policy",
   tunnel: "tunnel",
   user: "account",
@@ -107,6 +110,9 @@ const LABEL: Record<string, string> = {
   "status_page.notice_updated": "Updated status notice",
   "suites.started": "Started suite run",
   "suites.cancelled": "Cancelled suite run",
+  "suite.updated": "Changed suite settings",
+  "test.muted": "Muted test",
+  "test.unmuted": "Unmuted test",
   "tunnel.token_rotated": "Rotated tunnel token",
   "visual.merge": "Merged baselines",
   "visual.merged": "Merged baselines",
@@ -251,7 +257,7 @@ function targetRoute(entry: AuditEntry): TargetRoute | undefined {
     case "variable":
       return { to: "/$org/variables", params: {} };
     case "secret":
-      return { to: "/$org/variables/secrets", params: {} };
+      return { to: "/$org/variables", params: {} };
     case "location":
       return { to: "/$org/locations/$locationId", params: { locationId: id } };
     default:
@@ -277,13 +283,18 @@ function projectRoute(prefix: string, id: string): { to: string; params: Record<
     case "variable":
       return { to: "/$org/$project/variables", params: {} };
     case "secret":
-      return { to: "/$org/$project/variables/secrets", params: {} };
+      return { to: "/$org/$project/variables", params: {} };
     case "draft":
       return { to: "/$org/$project/drafts/$draftId", params: { draftId: id } };
     case "run":
       return { to: "/$org/$project/runs/$runId", params: { runId: id } };
+    case "suite":
+      return { to: "/$org/$project/suites/$suiteId", params: { suiteId: id } };
+    // A run's and a test's pages sit under their suite, which the entry does not name.
     case "suites":
-      return { to: "/$org/$project/suites/$runId", params: { runId: id } };
+      return { to: "/$org/go/$kind/$id", params: { kind: "suite_run", id } };
+    case "test":
+      return { to: "/$org/go/$kind/$id", params: { kind: "test", id } };
     case "session":
       return { to: "/$org/$project/sessions/$sessionId", params: { sessionId: id } };
     case "recording":
@@ -344,6 +355,8 @@ function singleQuery(org: string, project: string | null | undefined, prefix: st
         return runQuery(org, project, id);
       case "suites":
         return suiteRunQuery(org, project, id);
+      case "suite":
+        return suiteQuery(org, project, id);
       default:
         return undefined;
     }

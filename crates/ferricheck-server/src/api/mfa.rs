@@ -135,7 +135,7 @@ async fn setup(
   sqlx::query!(
     "UPDATE users SET totp_secret = $2, totp_last_step = NULL WHERE id = $1 AND totp_enabled_at IS NULL",
     user,
-    state.crypto.seal(&secret)?,
+    state.crypto.seal(crate::crypto::Purpose::Totp, &secret)?,
   )
   .execute(&state.db)
   .await?;
@@ -183,7 +183,7 @@ async fn confirm(
   let sealed = row
     .totp_secret
     .ok_or_else(|| ApiError::Conflict("start setting up an authenticator first".to_owned()))?;
-  let secret = state.crypto.open(&sealed)?;
+  let secret = state.crypto.open(crate::crypto::Purpose::Totp, &sealed)?;
   let step = totp::verify(&secret, &body.code, Utc::now().timestamp(), None)
     .ok_or_else(|| wrong_code("check that your phone's clock is right and try the newest code"))?;
   sqlx::query!(
@@ -409,7 +409,7 @@ async fn accept(conn: &mut PgConnection, state: &AppState, user: Uuid, code: &st
   let Some(sealed) = row.totp_secret else {
     return Ok(false);
   };
-  let secret = state.crypto.open(&sealed)?;
+  let secret = state.crypto.open(crate::crypto::Purpose::Totp, &sealed)?;
   if let Some(step) = totp::verify(&secret, code, Utc::now().timestamp(), row.totp_last_step) {
     sqlx::query!("UPDATE users SET totp_last_step = $2 WHERE id = $1", user, step)
       .execute(&mut *conn)

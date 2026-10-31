@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::crypto::Purpose;
 use crate::mail::Mail;
 use crate::state::AppState;
 
@@ -144,7 +145,7 @@ impl Target {
 async fn target(state: &AppState, subscriber: Uuid) -> anyhow::Result<Option<Target>> {
   let Some(row) = sqlx::query!(
     r#"SELECT s.email, s.webhook_url, s.webhook_secret, s.token_sealed, s.disabled_at,
-              p.id AS page_id, p.title, p.slug, p.published,
+              p.id AS page_id, p.org_id, p.title, p.slug, p.published,
               CASE WHEN p.domain_verified_at IS NOT NULL THEN p.custom_domain END AS page_domain
        FROM status_subscribers s JOIN status_pages p ON p.id = s.page_id WHERE s.id = $1"#,
     subscriber
@@ -157,16 +158,24 @@ async fn target(state: &AppState, subscriber: Uuid) -> anyhow::Result<Option<Tar
   if row.disabled_at.is_some() || !row.published {
     return Ok(None);
   }
-  let open = |sealed: Option<Vec<u8>>| -> anyhow::Result<Option<String>> {
-    sealed
-      .map(|bytes| Ok(String::from_utf8(state.crypto.open(&bytes)?)?))
-      .transpose()
+  let open = |purpose: Purpose, sealed: Option<Vec<u8>>| async move {
+    match sealed {
+      Some(bytes) => Ok::<_, anyhow::Error>(Some(String::from_utf8(
+        state.keys.open(row.org_id, purpose, &bytes).await?,
+      )?)),
+      None => Ok(None),
+    }
   };
   Ok(Some(Target {
     email: row.email,
-    url: open(row.webhook_url)?,
-    secret: open(row.webhook_secret)?,
-    token: String::from_utf8(state.crypto.open(&row.token_sealed)?)?,
+    url: open(Purpose::StatusWebhookUrl, row.webhook_url).await?,
+    secret: open(Purpose::StatusWebhookSecret, row.webhook_secret).await?,
+    token: String::from_utf8(
+      state
+        .keys
+        .open(row.org_id, Purpose::StatusSubscriberToken, &row.token_sealed)
+        .await?,
+    )?,
     page_id: row.page_id,
     page_title: row.title,
     page_slug: row.slug,

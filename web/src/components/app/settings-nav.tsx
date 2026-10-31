@@ -1,6 +1,7 @@
 import { Link, useLocation } from "@tanstack/react-router";
 import {
   Activity,
+  BellRing,
   Bot,
   CreditCard,
   Database,
@@ -9,14 +10,15 @@ import {
   ScrollText,
   Settings,
   ShieldCheck,
+  UserRound,
   Users,
   Workflow,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import { useGateRights } from "#/hooks/use-rights";
-import { allowed, settingsGroups, settingsPath } from "#/lib/navigation";
-import type { SettingsItem, SettingsKind } from "#/lib/navigation";
+import { ACCOUNT_SETTINGS, accountPath, allowed, settingsGroups, settingsPath } from "#/lib/navigation";
+import type { SettingsGroup, SettingsItem, SettingsKind } from "#/lib/navigation";
 
 const ICONS: Record<SettingsKind, Record<string, LucideIcon>> = {
   organization: {
@@ -35,6 +37,12 @@ const ICONS: Record<SettingsKind, Record<string, LucideIcon>> = {
     access: ShieldCheck,
     audit: ScrollText,
     ci: Workflow,
+  },
+  account: {
+    profile: UserRound,
+    security: ShieldCheck,
+    paging: BellRing,
+    agents: Bot,
   },
 };
 
@@ -61,16 +69,53 @@ function current(items: SettingsItem[], pathname: string, base: string) {
  * headed with whose settings these are, grouped at `lg`, a row that
  * scrolls sideways below it.
  */
-export function SettingsMenu({ kind, org, project }: { kind: SettingsKind; org: string; project?: string }) {
-  const pathname = useLocation({ select: (location) => location.pathname });
+export function SettingsMenu({
+  kind,
+  org,
+  project,
+}: {
+  kind: Exclude<SettingsKind, "account">;
+  org: string;
+  project?: string;
+}) {
   const groups = useSettingsGroups(kind, org, project);
-  const base = settingsPath({ path: "" }, org, project);
+  return (
+    <Menu
+      kind={kind}
+      title={kind === "project" ? "Project settings" : "Organization settings"}
+      groups={groups}
+      base={settingsPath({ path: "" }, org, project)}
+      pathOf={(item) => settingsPath(item, org, project)}
+    />
+  );
+}
+
+/** The account's own menu: the same for everyone, so nothing is gated. */
+export function AccountMenu() {
+  return (
+    <Menu kind="account" title="Account settings" groups={ACCOUNT_SETTINGS} base="/account" pathOf={accountPath} />
+  );
+}
+
+function Menu({
+  kind,
+  title,
+  groups,
+  base,
+  pathOf,
+}: {
+  kind: SettingsKind;
+  title: string;
+  groups: readonly SettingsGroup[];
+  base: string;
+  pathOf: (item: SettingsItem) => string;
+}) {
+  const pathname = useLocation({ select: (location) => location.pathname });
   const active = current(
     groups.flatMap((group) => group.items),
     pathname,
     base,
   );
-  const title = kind === "project" ? "Project settings" : "Organization settings";
   return (
     <nav aria-label={title}>
       <p className="mb-2 hidden type-label text-muted-foreground lg:block">{title}</p>
@@ -84,7 +129,7 @@ export function SettingsMenu({ kind, org, project }: { kind: SettingsKind; org: 
               return (
                 <Link
                   key={item.key}
-                  to={settingsPath(item, org, project)}
+                  to={pathOf(item)}
                   aria-current={on ? "page" : undefined}
                   activeOptions={{ exact: true }}
                   className={cn(

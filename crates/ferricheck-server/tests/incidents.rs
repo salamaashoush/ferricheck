@@ -313,7 +313,7 @@ async fn a_location_recovering_lands_on_the_timeline(pool: PgPool) {
     .iter()
     .map(|event| event["kind"].as_str().unwrap())
     .collect();
-  assert_eq!(kinds, vec!["opened", "location_failing", "location_recovered"]);
+  assert_eq!(kinds, vec!["opened", "paged", "location_failing", "location_recovered"]);
   assert_eq!(detail.body["status"], "open");
   assert_eq!(detail.body["failingLocations"], json!([lab]));
 
@@ -379,7 +379,7 @@ async fn components_follow_several_checks_and_keep_them(pool: PgPool) {
   assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
   assert_eq!(
     refused.body["error"]["message"],
-    "1 check is shown on a status page (Card charge as Card payments on Acme status); remove it from the page first"
+    "Card charge is used by Card payments on Acme status; take it off that component first"
   );
   let component = listed.body[0]["id"].as_str().unwrap();
   let kept = org
@@ -927,7 +927,7 @@ async fn an_incident_attaches_to_one_open_parent_across_projects(pool: PgPool) {
     .collect();
   assert_eq!(
     kinds,
-    vec!["opened", "child_attached", "child_attached", "child_detached"]
+    vec!["opened", "paged", "child_attached", "child_attached", "child_detached"]
   );
 
   let resolved = org

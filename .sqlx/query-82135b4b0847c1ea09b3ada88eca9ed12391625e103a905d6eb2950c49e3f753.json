@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE notifications SET status = 'not_sent', response_excerpt = $2\n     WHERE incident_id = $1 AND user_id IS NOT NULL AND status = 'pending' AND attempts = 0\n       AND next_attempt_at > now() AND event IN ('opened', 'escalated', 'reminder')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "82135b4b0847c1ea09b3ada88eca9ed12391625e103a905d6eb2950c49e3f753"
+}

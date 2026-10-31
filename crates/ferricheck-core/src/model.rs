@@ -169,9 +169,25 @@ text_enum!(
   /// retried elsewhere and kept out of incidents and uptime. A tunnel
   /// with no agent for a connection the run tried (`tunnel_offline`) is
   /// not judged either, and not retried elsewhere, since every location
-  /// goes through the same tunnel.
-  ErrorCause { Check = "check", Platform = "platform", TunnelOffline = "tunnel_offline" }
+  /// goes through the same tunnel. Nor is a run never sent because a name
+  /// its definition reads has no value (`configuration`): every location
+  /// would read the same nothing.
+  ErrorCause {
+    Check = "check",
+    Platform = "platform",
+    TunnelOffline = "tunnel_offline",
+    Configuration = "configuration",
+  }
 );
+
+impl ErrorCause {
+  /// Another location would fare no better: the tunnel or the values are
+  /// the same everywhere.
+  #[must_use]
+  pub const fn retried_elsewhere(self) -> bool {
+    matches!(self, Self::Platform)
+  }
+}
 
 impl ErrorCause {
   /// The run says nothing about the target, so it is shown and never
@@ -189,26 +205,22 @@ text_enum!(IncidentStatus { Open = "open", Acknowledged = "acknowledged", Resolv
 text_enum!(JobKind {
   Run = "run",
   Trial = "trial",
-  /// What runners from before sessions advertise for recordings. Nothing
-  /// is queued as this kind any more; it is read so their claims parse.
-  Recording = "recording",
   /// One unit of a suite run: a group of a CI suite's tests.
   Suite = "suite",
   /// A browser kept alive for someone elsewhere to drive (see
   /// `crate::session`).
   Session = "session",
+  /// A suite's tests listed from its shipped files.
+  Listing = "listing",
 });
 
 impl JobKind {
-  /// What a runner of the first protocol, which advertises nothing, can
-  /// run: everything that existed before it stopped being current.
-  pub const FIRST_PROTOCOL: &'static [Self] = &[Self::Run, Self::Trial, Self::Recording];
   /// What a current runner runs.
-  pub const CURRENT: &'static [Self] = &[Self::Run, Self::Trial, Self::Suite, Self::Session];
+  pub const CURRENT: &'static [Self] = &[Self::Run, Self::Trial, Self::Suite, Self::Session, Self::Listing];
 
   /// Whether a job of this kind runs code its organization chose, and so
   /// needs a sandbox on a pool shared between organizations. A suite runs
-  /// its specs; a session hands its browser to whoever drives it, over CDP
+  /// its specs, and listing one loads them; a session hands its browser to whoever drives it, over CDP
   /// or MCP as freely as a script; every other job with a browser loads a
   /// page the organization picked, whose JavaScript can read `file://`
   /// URLs and open sockets (WebRTC) no proxy setting covers. The checks a
@@ -217,7 +229,7 @@ impl JobKind {
   #[must_use]
   pub const fn runs_customer_code(self, uses_browser: bool) -> bool {
     match self {
-      Self::Suite | Self::Session | Self::Recording => true,
+      Self::Suite | Self::Session | Self::Listing => true,
       Self::Run | Self::Trial => uses_browser,
     }
   }

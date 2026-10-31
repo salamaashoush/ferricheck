@@ -63,12 +63,16 @@ pub struct Receipt {
   pub excerpt: Option<String>,
   /// Something this delivery created that later ones must update.
   pub link: Option<String>,
+  /// Nothing was sent, on purpose: the excerpt says why.
+  pub skipped: bool,
 }
 
 impl Receipt {
-  fn skipped(why: &str) -> Self {
+  #[must_use]
+  pub fn skipped(why: &str) -> Self {
     Self {
       excerpt: Some(why.to_owned()),
+      skipped: true,
       ..Self::default()
     }
   }
@@ -99,7 +103,7 @@ const EXCERPT: usize = 500;
 
 /// Sends the request and reads what came back. Redirects count as
 /// failures: the client never follows them.
-async fn send(request: reqwest::RequestBuilder) -> Result<Receipt, Failure> {
+pub(crate) async fn send(request: reqwest::RequestBuilder) -> Result<Receipt, Failure> {
   let started = Instant::now();
   let response = request
     .send()
@@ -117,6 +121,7 @@ async fn send(request: reqwest::RequestBuilder) -> Result<Receipt, Failure> {
     latency_ms: Some(u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX)),
     excerpt: Some(body.chars().take(EXCERPT).collect()).filter(|text: &String| !text.is_empty()),
     link: None,
+    skipped: false,
   };
   if status.is_success() {
     return Ok(receipt);
@@ -196,6 +201,63 @@ pub fn new_secret() -> String {
   format!("whsec_{}", STANDARD.encode(bytes))
 }
 
+/// A message to a chat room: Slack's blocks, Discord's embed or a Teams
+/// card, each linking to the incident and, while it is open, to respond.
+async fn chat(out: Outbound<'_>, config: &ChannelConfig, message: &Message) -> Result<Receipt, Failure> {
+  match config {
+    ChannelConfig::Slack { webhook_url } => {
+      let payload = json!({
+        "text": message.headline(),
+        "attachments": [{
+          "color": message.color(),
+          "blocks": [
+            { "type": "section", "text": { "type": "mrkdwn", "text": format!("*<{}|{}>*\n{}", message.url, message.headline(), message.body()) } },
+            { "type": "context", "elements": [{ "type": "mrkdwn", "text": match &message.respond_url {
+              Some(respond) => format!("{} · <{respond}|Acknowledge or resolve>", message.context()),
+              None => message.context(),
+            } }] }
+          ]
+        }]
+      });
+      send(out.http.post(webhook_url).json(&payload)).await
+    },
+    ChannelConfig::Discord { webhook_url } => {
+      let color = u32::from_str_radix(message.color().trim_start_matches('#'), 16).unwrap_or(0);
+      let payload = json!({
+        "embeds": [{ "title": message.headline(), "url": message.url, "color": color,
+                     "description": match &message.respond_url {
+                       Some(respond) => format!("{}\n\n[Acknowledge or resolve]({respond})", message.body()),
+                       None => message.body(),
+                     },
+                     "footer": { "text": message.context() } }]
+      });
+      send(out.http.post(webhook_url).json(&payload)).await
+    },
+    ChannelConfig::Teams { webhook_url } => {
+      let payload = json!({
+        "type": "message",
+        "attachments": [{
+          "contentType": "application/vnd.microsoft.card.adaptive",
+          "content": {
+            "type": "AdaptiveCard", "version": "1.4",
+            "body": [
+              { "type": "TextBlock", "size": "Medium", "weight": "Bolder", "text": message.headline() },
+              { "type": "TextBlock", "wrap": true, "text": message.body() }
+            ],
+            "actions": std::iter::once(json!({ "type": "Action.OpenUrl", "title": "Open", "url": message.url }))
+              .chain(message.respond_url.as_ref().map(|respond| {
+                json!({ "type": "Action.OpenUrl", "title": "Acknowledge or resolve", "url": respond })
+              }))
+              .collect::<Vec<_>>()
+          }
+        }]
+      });
+      send(out.http.post(webhook_url).json(&payload)).await
+    },
+    _ => Err(Failure::plain("not a chat channel")),
+  }
+}
+
 /// The body a webhook receives for an incident: the message as it always
 /// was, plus the event's `type` and `timestamp`.
 fn incident_body(message: &Message) -> Value {
@@ -232,7 +294,15 @@ pub async fn deliver(out: Outbound<'_>, config: &ChannelConfig, envelope: &Envel
           .send(Mail {
             to: address.clone(),
             subject: format!("[{}] {}", message.organization, message.headline()),
-            text: format!("{}\n\n{}\n\nOpen: {}", message.headline(), message.body(), message.url),
+            text: match &message.respond_url {
+              Some(respond) => format!(
+                "{}\n\n{}\n\nAcknowledge or resolve: {respond}\nOpen: {}",
+                message.headline(),
+                message.body(),
+                message.url
+              ),
+              None => format!("{}\n\n{}\n\nOpen: {}", message.headline(), message.body(), message.url),
+            },
             html: None,
           })
           .await
@@ -240,46 +310,11 @@ pub async fn deliver(out: Outbound<'_>, config: &ChannelConfig, envelope: &Envel
       }
       Ok(Receipt::default())
     },
-    ChannelConfig::Slack { webhook_url } => {
-      let payload = json!({
-        "text": message.headline(),
-        "attachments": [{
-          "color": message.color(),
-          "blocks": [
-            { "type": "section", "text": { "type": "mrkdwn", "text": format!("*<{}|{}>*\n{}", message.url, message.headline(), message.body()) } },
-            { "type": "context", "elements": [{ "type": "mrkdwn", "text": message.context() }] }
-          ]
-        }]
-      });
-      send(out.http.post(webhook_url).json(&payload)).await
-    },
-    ChannelConfig::Discord { webhook_url } => {
-      let color = u32::from_str_radix(message.color().trim_start_matches('#'), 16).unwrap_or(0);
-      let payload = json!({
-        "embeds": [{ "title": message.headline(), "url": message.url, "description": message.body(), "color": color,
-                     "footer": { "text": message.context() } }]
-      });
-      send(out.http.post(webhook_url).json(&payload)).await
-    },
-    ChannelConfig::Teams { webhook_url } => {
-      let payload = json!({
-        "type": "message",
-        "attachments": [{
-          "contentType": "application/vnd.microsoft.card.adaptive",
-          "content": {
-            "type": "AdaptiveCard", "version": "1.4",
-            "body": [
-              { "type": "TextBlock", "size": "Medium", "weight": "Bolder", "text": message.headline() },
-              { "type": "TextBlock", "wrap": true, "text": message.body() }
-            ],
-            "actions": [{ "type": "Action.OpenUrl", "title": "Open", "url": message.url }]
-          }
-        }]
-      });
-      send(out.http.post(webhook_url).json(&payload)).await
+    ChannelConfig::Slack { .. } | ChannelConfig::Discord { .. } | ChannelConfig::Teams { .. } => {
+      chat(out, config, message).await
     },
     ChannelConfig::Webhook { .. } => webhook(out, config, envelope, &incident_body(message)).await,
-    ChannelConfig::Pagerduty { routing_key } => {
+    ChannelConfig::Pagerduty { routing_key, .. } => {
       let action = match message.event.as_str() {
         "resolved" | "location.recovered" | "tunnel.recovered" => "resolve",
         "acknowledged" => "acknowledge",
@@ -305,10 +340,11 @@ pub async fn deliver(out: Outbound<'_>, config: &ChannelConfig, envelope: &Envel
       let url = out.vendor("pagerduty", "https://events.pagerduty.com", "/v2/enqueue");
       send(out.http.post(url).json(&payload)).await
     },
-    ChannelConfig::Jsm { api_key } => jsm(out, api_key, message).await,
+    ChannelConfig::Jsm { api_key, .. } => jsm(out, api_key, message).await,
     ChannelConfig::IncidentIo {
       alert_source_config_id,
       token,
+      ..
     } => incident_io(out, alert_source_config_id, token, message).await,
     ChannelConfig::Servicenow {
       instance_url,

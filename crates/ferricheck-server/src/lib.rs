@@ -1,28 +1,33 @@
 //! The ferricheck control plane.
 
 pub mod access;
+pub mod agent_policy;
 pub mod ai;
 pub mod api;
 pub mod auth;
 pub mod config;
 pub mod crypto;
+pub mod data_migrations;
 pub mod dns;
 pub mod egress;
 pub mod engine;
 pub mod error;
 pub mod events;
 pub mod federation;
+pub mod issuer;
 pub mod limiter;
 pub mod mail;
 pub mod mcp;
 pub mod notify;
 pub mod oauth_client;
 pub mod oidc;
+pub mod oncall;
 pub mod plans;
 pub mod relay;
 pub mod scopes;
 pub mod state;
 pub mod storage;
+pub mod stores;
 pub mod totp;
 pub mod tunnel;
 mod zip_index;
@@ -60,6 +65,7 @@ pub async fn serve(
   let pool = connect(&config).await?;
   MIGRATOR.run(&pool).await.context("running migrations")?;
   let state = AppState::new(pool.clone(), config.clone())?;
+  data_migrations::run(&pool, &state.crypto).await?;
   engine::maintenance::ensure_partitions(&state).await?;
   engine::spawn_hub(&state);
   if config.role == config::Role::All {

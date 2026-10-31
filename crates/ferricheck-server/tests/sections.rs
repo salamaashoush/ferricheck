@@ -82,9 +82,12 @@ async fn fill(app: &TestApp, cookie: &str, org: &str, project: &str, name: &str)
   .await
   .unwrap();
   let suite_run: Uuid = sqlx::query_scalar(
-    "INSERT INTO suite_runs (org_id, project_id, location_id, mode, manifest, listing, source, branch, status, total)
-     SELECT p.org_id, p.id, $2, 'test', 'm', 'l', 'e2e', 'main', 'passed', 1 FROM projects p
-     WHERE p.org_id = (SELECT id FROM organizations WHERE slug = $3) AND p.slug = $1 RETURNING id",
+    "WITH p AS (SELECT p.org_id, p.id FROM projects p
+                 WHERE p.org_id = (SELECT id FROM organizations WHERE slug = $3) AND p.slug = $1),
+          s AS (INSERT INTO suites (org_id, project_id, source, name) SELECT org_id, id, 'e2e', 'e2e' FROM p
+                RETURNING id)
+     INSERT INTO suite_runs (org_id, project_id, location_id, mode, manifest, listing, suite_id, branch, status, total)
+     SELECT p.org_id, p.id, $2, 'test', 'm', 'l', s.id, 'main', 'passed', 1 FROM p, s RETURNING id",
   )
   .bind(project)
   .bind(PUBLIC_LOCATION.parse::<Uuid>().unwrap())

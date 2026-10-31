@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM escalation_runs e JOIN escalation_recipients t ON t.run_id = e.id\n                     WHERE e.incident_id = $1 AND t.admins AND e.plan->'events' ? $2) AS \"x!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "x!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "59b2fb63df7c4f69baf1aff527059f66d6ac885b9d583624c9a419491260b1bf"
+}

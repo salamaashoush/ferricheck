@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notification_attempts (notification_id, attempt, response_status, latency_ms, response_excerpt, error)\n     VALUES ($1, 1, $2, $3, $4, $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2",
+        "Int4",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "18001024bdb6689f38b840500a6f88f38494763c47d2c32779a1c9cd34864da9"
+}

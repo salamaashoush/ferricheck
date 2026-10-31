@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notification_rules (user_id, urgency, method, after_minutes) VALUES ($1, $2, $3, $4)\n         ON CONFLICT (user_id, urgency, method) DO UPDATE SET after_minutes = least(notification_rules.after_minutes, EXCLUDED.after_minutes)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1cd1979ab4b726989d7b3894f12bfc6c59712f6cdee33271e818f85bb6dc36b6"
+}

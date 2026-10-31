@@ -75,7 +75,7 @@ test("a project admin adds a route and sees the organization's inherited", async
   await open(admin.page, `/${org}/${storefront.slug}/alerts`);
   const inherited = admin.page.getByRole("table", { name: /^From / });
   await expect(inherited.getByText("Operations")).toBeVisible();
-  await expect(inherited.getByText("Every project's checks")).toBeVisible();
+  await expect(inherited.getByText("Every incident in every project")).toBeVisible();
   await expect(inherited.getByRole("button")).toHaveCount(0);
   await expect(admin.page.getByText("Read-only here. Change them in")).toBeVisible();
 
@@ -90,8 +90,8 @@ test("a project admin adds a route and sees the organization's inherited", async
   await expect(dialog).toHaveCount(0);
   const own = admin.page.getByRole("table", { name: "Storefront's routes" });
   await expect(own.getByText("Storefront team")).toBeVisible();
-  await expect(own.getByText("Tagged checkout")).toBeVisible();
-  await expect(own.getByRole("button", { name: "Edit the route to Storefront team" })).toBeVisible();
+  await expect(own.getByText("Incidents tagged checkout in Storefront")).toBeVisible();
+  await expect(own.getByRole("button", { name: "Actions for the route to Storefront team" })).toBeVisible();
 
   // The organization's own routes stay its admins'.
   const refused = await admin.page.request.post(`/api/v1/orgs/${org}/alert-routes`, {

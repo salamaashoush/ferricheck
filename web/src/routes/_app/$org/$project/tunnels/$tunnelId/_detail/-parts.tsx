@@ -34,9 +34,13 @@ function StreamJob({ org, project, stream }: { org: string; project: string; str
         {label}
       </Link>
     );
-  if (stream.suiteRunId)
+  if (stream.suiteRunId && stream.suiteId)
     return (
-      <Link to="/$org/$project/suites/$runId" params={{ org, project, runId: stream.suiteRunId }} className={className}>
+      <Link
+        to="/$org/$project/suites/$suiteId/runs/$runId"
+        params={{ org, project, suiteId: stream.suiteId, runId: stream.suiteRunId }}
+        className={className}
+      >
         {label}
       </Link>
     );

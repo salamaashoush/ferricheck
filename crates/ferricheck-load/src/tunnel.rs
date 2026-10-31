@@ -117,7 +117,6 @@ fn capabilities() -> Capabilities {
     },
     labels: Vec::new(),
     isolation: Isolation::default(),
-    plain_scripts: true,
   }
 }
 
@@ -131,12 +130,8 @@ impl Worker {
           capacity: 1,
           wait_ms: 5000,
           version: env!("CARGO_PKG_VERSION").to_owned(),
-          in_flight: Vec::new(),
-          slots: 1,
-          ferridriver: None,
-          browsers: Vec::new(),
           protocol: ferricheck_core::protocol::PROTOCOL_VERSION,
-          capabilities: Some(capabilities()),
+          capabilities: capabilities(),
         })
         .await?;
       if let Some(offer) = claimed.offers.into_iter().next() {

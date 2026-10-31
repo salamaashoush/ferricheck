@@ -185,6 +185,13 @@ function RunDetail() {
                 count: page.changes.length,
                 hidden: page.changes.length === 0,
               },
+              {
+                label: "Values",
+                to: "/$org/$project/runs/$runId/values",
+                params,
+                count: run.values?.values.length,
+                hidden: !run.values?.values.length,
+              },
               { label: "Trace", to: "/$org/$project/runs/$runId/trace", params, hidden: !page.trace },
               { label: "Output", to: "/$org/$project/runs/$runId/output", params, hidden: !detail.log },
             ]}
@@ -239,6 +246,14 @@ function RunDetail() {
                 items={[
                   { label: "Started", value: <Timestamp iso={run.startedAt} absolute /> },
                   { label: "Location", value: location },
+                  ...(run.values?.environment
+                    ? [
+                        {
+                          label: "Environment",
+                          value: <span className="font-mono type-meta">{run.values.environment}</span>,
+                        },
+                      ]
+                    : []),
                   { label: "Duration", value: <span className="tabular-nums">{ms(run.durationMs)}</span> },
                   { label: "Trigger", value: trigger },
                   ...(run.checkVersion != null

@@ -61,7 +61,11 @@ pub async fn send_due(state: &AppState) -> anyhow::Result<usize> {
     )
     .fetch_all(&state.db)
     .await?;
-    let text = render(&digest, &state.config.link(&format!("/{}", digest.org_slug)));
+    let text = render(
+      &digest,
+      &state.config.link(&format!("/{}", digest.org_slug)),
+      &state.config.link("/account"),
+    );
     for to in recipients {
       let mail = Mail {
         to,
@@ -139,7 +143,7 @@ fn count(n: i64, noun: &str) -> String {
 }
 
 #[must_use]
-pub fn render(digest: &Digest, dashboard: &str) -> String {
+pub fn render(digest: &Digest, dashboard: &str, account: &str) -> String {
   let uptime = if digest.runs == 0 {
     "no runs".to_owned()
   } else {
@@ -174,7 +178,7 @@ pub fn render(digest: &Digest, dashboard: &str) -> String {
   }
   let _ = write!(
     text,
-    "\nOpen the dashboard: {dashboard}\n\nStop these emails from your account page: {dashboard}/account"
+    "\nOpen the dashboard: {dashboard}\n\nStop these emails from your account page: {account}"
   );
   text
 }
@@ -196,14 +200,18 @@ mod tests {
       mean_minutes_to_resolve: Some(12.4),
       worst: vec![("Checkout".into(), 97.5)],
     };
-    let text = render(&digest, "https://ferricheck.example.com/acme");
+    let text = render(
+      &digest,
+      "https://ferricheck.example.com/acme",
+      "https://ferricheck.example.com/account",
+    );
     assert!(text.contains("3 checks ran 2000 times: 99.00% uptime."), "{text}");
     assert!(
       text.contains("2 incidents opened, resolved in 12 minutes on average."),
       "{text}"
     );
     assert!(text.contains("1 incident is still open."), "{text}");
-    assert!(text.ends_with("https://ferricheck.example.com/acme/account"));
+    assert!(text.ends_with("https://ferricheck.example.com/account"));
     assert!(text.contains(" 97.50%  Checkout"));
   }
 }

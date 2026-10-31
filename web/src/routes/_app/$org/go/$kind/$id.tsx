@@ -4,20 +4,20 @@ import { resolveQuery } from "#/api/queries";
 
 type Kind = Schemas["ObjectKind"];
 
-/** Each kind's page under its project, by the segments after the project. */
-const PAGES: Record<Kind, (id: string) => string> = {
-  check: (id) => `checks/${id}`,
-  run: (id) => `runs/${id}`,
-  incident: (id) => `incidents/${id}`,
-  suite_run: (id) => `suites/${id}`,
-  test: (id) => `suites/tests/${id}`,
-  session: (id) => `sessions/${id}`,
-  recording: (id) => `sessions/${id}`,
-  draft: (id) => `drafts/${id}`,
-  tunnel: (id) => `tunnels/${id}`,
-};
+const KINDS: readonly Kind[] = [
+  "check",
+  "run",
+  "incident",
+  "suite",
+  "suite_run",
+  "test",
+  "session",
+  "recording",
+  "draft",
+  "tunnel",
+];
 
-const kind = (value: string): value is Kind => Object.hasOwn(PAGES, value);
+const kind = (value: string): value is Kind => (KINDS as readonly string[]).includes(value);
 
 /**
  * An object by its id alone, for links made where its project is not known
@@ -28,6 +28,7 @@ export const Route = createFileRoute("/_app/$org/go/$kind/$id")({
   loader: async ({ context, params }) => {
     if (!kind(params.kind)) throw notFound();
     const found = await context.queryClient.fetchQuery(resolveQuery(params.org, params.kind, params.id));
-    throw redirect({ href: `/${params.org}/${found.projectSlug}/${PAGES[params.kind](params.id)}`, replace: true });
+    // The server says where the object's page is: a suite's run and test sit under the suite.
+    throw redirect({ href: `/${params.org}/${found.projectSlug}/${found.path}`, replace: true });
   },
 });

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE alert_routes SET subject = $4, channel_id = $5, policy_id = $6, check_id = $7, tags = $8, severities = $9,\n            events = $10\n     WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8a7e08f45f816a6e0055f6db6af4d06f25668b01b0b797c519bc9b761db11309"
+}

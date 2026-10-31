@@ -46,11 +46,22 @@ async fn state(app: &TestApp, check: Uuid, status: &str) {
   .unwrap();
 }
 
-/// A finished suite run of `source` on `branch`.
+/// A finished suite run of `source` on `branch`, in the suite that source
+/// names.
 async fn suite_run(app: &TestApp, project: &str, source: &str, branch: &str, status: &str) {
   sqlx::query(
-    "INSERT INTO suite_runs (org_id, project_id, location_id, mode, manifest, listing, source, branch, status, total)
-     SELECT org_id, id, $2, 'test', 'm', 'l', $3, $4, $5, 1 FROM projects WHERE id = $1",
+    "INSERT INTO suites (org_id, project_id, source, name) SELECT org_id, id, $2, $2 FROM projects WHERE id = $1
+     ON CONFLICT (project_id, source) DO NOTHING",
+  )
+  .bind(project.parse::<Uuid>().unwrap())
+  .bind(source)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  sqlx::query(
+    "INSERT INTO suite_runs (org_id, project_id, location_id, mode, manifest, listing, suite_id, branch, status, total)
+     SELECT p.org_id, p.id, $2, 'test', 'm', 'l', s.id, $4, $5, 1
+     FROM projects p JOIN suites s ON s.project_id = p.id AND s.source = $3 WHERE p.id = $1",
   )
   .bind(project.parse::<Uuid>().unwrap())
   .bind(PUBLIC_LOCATION.parse::<Uuid>().unwrap())
@@ -967,7 +978,7 @@ async fn checks_move_with_their_history_or_are_refused_with_why(pool: PgPool) {
   };
   made(
     &format!("{}/variables", project("web")),
-    json!({ "name": "PATH_PART", "value": "health" }),
+    json!({ "kind": "plain", "name": "PATH_PART", "value": "health" }),
   )
   .await;
   made(

@@ -56,6 +56,7 @@ pub fn config(database_url: String) -> ServerConfig {
     bind: "127.0.0.1:0".parse().unwrap(),
     public_url: ORIGIN.parse().unwrap(),
     secret_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".to_owned(),
+    secret_keys_previous: String::new(),
     storage: format!(
       "file://{}",
       std::env::temp_dir()
@@ -348,4 +349,58 @@ impl TestApp {
     assert_eq!(runner.status, StatusCode::CREATED, "{}", runner.body);
     (id, runner.body["token"].as_str().unwrap().to_owned())
   }
+
+  /// Claims as a runner of the current protocol that runs every kind of
+  /// job on every browser, and starts each job it is offered, as a runner
+  /// does.
+  pub async fn start_jobs(&self, runner: &str, capacity: u32) -> Vec<Started> {
+    let claimed = self
+      .post(
+        "/runner/v1/claim",
+        runner,
+        json!({ "capacity": capacity, "waitMs": 0, "version": "test", "protocol": PROTOCOL,
+                "capabilities": every_job(capacity) }),
+      )
+      .await;
+    assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
+    let mut started = Vec::new();
+    for offer in claimed.body["offers"].as_array().cloned().unwrap_or_default() {
+      let id = offer["id"].as_str().unwrap().to_owned();
+      let token = offer["token"].as_str().unwrap().to_owned();
+      let job = self.post(&format!("/runner/v1/jobs/{id}/ack"), &token, json!({})).await;
+      assert_eq!(job.status, StatusCode::OK, "{}", job.body);
+      started.push(Started {
+        id,
+        job: job.body,
+        token,
+      });
+    }
+    started
+  }
+}
+
+/// The runner protocol the control plane serves.
+pub const PROTOCOL: u32 = ferricheck_core::protocol::PROTOCOL_VERSION;
+
+/// A job a runner started, with the token it acts on the job with.
+pub struct Started {
+  pub id: String,
+  pub job: Value,
+  pub token: String,
+}
+
+/// What a runner of the current protocol that runs every kind of job, on
+/// every browser and `slots` at a time, says about itself.
+pub fn every_job(slots: u32) -> Value {
+  json!({
+    "kinds": ["run", "trial", "suite", "session"],
+    "browsers": [{ "name": "chromium", "version": "1.0" }, { "name": "firefox", "version": "1.0" },
+                 { "name": "webkit", "version": "1.0" }],
+    "browsersProbed": true,
+    "os": "linux",
+    "arch": "x86_64",
+    "slots": { "cpu": { "total": slots, "free": slots }, "browser": { "total": slots, "free": slots } },
+    "labels": [],
+    "isolation": "process",
+  })
 }

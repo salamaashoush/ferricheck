@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notifications (org_id, incident_id, user_id, method, event, payload)\n     SELECT i.org_id, i.id, person, 'email', $3, '{}'::jsonb FROM incidents i, unnest($2::uuid[]) AS person\n     WHERE i.id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "32d007fd2e370031af3d75d8d8c9c0cc596f4a63bc86ba98c8a75200923c7e32"
+}

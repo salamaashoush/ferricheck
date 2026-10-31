@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import {
+  BellOff,
   BellRing,
   CheckIcon,
   CircleAlert,
@@ -49,6 +50,9 @@ export const EVENTS: Record<
   escalated: { icon: Siren, verb: () => "escalated", tone: "bad" },
   reminded: { icon: BellRing, verb: () => "sent a reminder" },
   acknowledged: { icon: Hand, verb: () => "acknowledged", tone: "warn" },
+  unacknowledged: { icon: Siren, verb: () => "reopened the incident", tone: "bad" },
+  paged: { icon: BellRing, verb: () => "paged" },
+  page_failed: { icon: BellOff, verb: () => "could not deliver a page", tone: "bad" },
   assigned: {
     icon: UserRound,
     verb: (event) => (event.body ? `assigned ${event.body}` : "unassigned the incident"),

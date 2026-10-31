@@ -126,13 +126,22 @@ impl Fixture {
 
   /// The manage token of the subscriber with this address, as its emails carry it.
   async fn token(&self, address: &str) -> String {
-    let sealed: Vec<u8> =
-      sqlx::query_scalar("SELECT token_sealed FROM status_subscribers WHERE coalesce(email, webhook_label) LIKE $1")
-        .bind(format!("{address}%"))
-        .fetch_one(&self.app.state.db)
-        .await
-        .unwrap();
-    String::from_utf8(self.app.state.crypto.open(&sealed).unwrap()).unwrap()
+    let (org, sealed): (uuid::Uuid, Vec<u8>) = sqlx::query_as(
+      "SELECT p.org_id, s.token_sealed FROM status_subscribers s JOIN status_pages p ON p.id = s.page_id
+       WHERE coalesce(s.email, s.webhook_label) LIKE $1",
+    )
+    .bind(format!("{address}%"))
+    .fetch_one(&self.app.state.db)
+    .await
+    .unwrap();
+    let token = self
+      .app
+      .state
+      .keys
+      .open(org, ferricheck_server::crypto::Purpose::StatusSubscriberToken, &sealed)
+      .await
+      .unwrap();
+    String::from_utf8(token).unwrap()
   }
 
   async fn report(&self, component: &str, message: &str) -> String {

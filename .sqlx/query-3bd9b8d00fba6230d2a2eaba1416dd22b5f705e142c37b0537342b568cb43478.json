@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM alert_routes WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $3 AND NOT fallback",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3bd9b8d00fba6230d2a2eaba1416dd22b5f705e142c37b0537342b568cb43478"
+}

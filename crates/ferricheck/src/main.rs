@@ -1,12 +1,19 @@
 //! `ferricheck`: the control plane, the runner, and their tooling in one binary.
+// Every line for stdout goes through `output::print`, which ends quietly
+// when the reader goes away; `println!` panics there.
+#![deny(clippy::print_stdout)]
 
 mod alerting;
 mod ci;
+mod credentials;
 mod deploy;
 mod ephemeral;
 mod files;
+mod github;
 mod incidents;
+mod keys;
 mod locations;
+mod login;
 mod oidc;
 mod output;
 mod projects;
@@ -20,6 +27,7 @@ mod telemetry;
 mod trial;
 mod trigger;
 mod tunnels;
+mod variables;
 mod visual;
 
 use std::process::ExitCode;
@@ -88,11 +96,48 @@ enum Command {
     #[command(flatten)]
     tunnel: ferricheck_runner::tunnel::TunnelConfig,
   },
-  /// Apply database migrations and exit.
+  /// Apply database migrations, then the data migrations that need the
+  /// encryption key, and exit.
   Migrate {
     #[arg(long, env = "DATABASE_URL")]
     database_url: String,
+    #[arg(long, env = "FERRICHECK_SECRET_KEY", hide_env_values = true)]
+    secret_key: String,
+    #[arg(
+      long,
+      env = "FERRICHECK_SECRET_KEYS_PREVIOUS",
+      default_value = "",
+      hide_env_values = true
+    )]
+    secret_keys_previous: String,
   },
+  /// What the operator keys and the organizations' data keys hold, while a
+  /// rotation moves values to the current keys. Run where the control
+  /// plane's database and keys are.
+  #[command(after_help = "Examples:
+  ferricheck keys status
+  ferricheck keys status --output json")]
+  Keys(keys::KeysArgs),
+  /// Sign this machine in to an organization in your browser, or with a
+  /// code on another device where no browser opens. Commands then use the
+  /// login when no API key is set, renewing it as it expires.
+  #[command(after_help = "Examples:
+  ferricheck login --url https://ferricheck.example.com
+  ferricheck login --device
+  ferricheck login --scope checks:read,suites:run")]
+  Login(login::LoginArgs),
+  /// Sign out of an organization: forget its login here and disconnect it.
+  #[command(after_help = "Examples:
+  ferricheck logout
+  ferricheck logout --org acme
+  ferricheck logout --all")]
+  Logout(login::LogoutArgs),
+  /// Print who the credentials belong to, where they came from, and what
+  /// they may do.
+  #[command(after_help = "Examples:
+  ferricheck whoami
+  ferricheck whoami --output json")]
+  Whoami(login::WhoamiArgs),
   /// Sync the checks, values, alert routes and maintenance windows declared
   /// in a file to a project.
   #[command(after_help = "Examples:
@@ -157,6 +202,29 @@ enum Command {
   #[command(after_help = "Examples:
   ferricheck maintenance list --project storefront")]
   Maintenance(alerting::MaintenanceArgs),
+  /// The organization's alert channels: their health, what uses each, and
+  /// a test alert.
+  #[command(after_help = "Examples:
+  ferricheck channels list
+  ferricheck channels test '#ops'")]
+  Channels(alerting::ChannelsArgs),
+  /// The organization's escalation policies.
+  #[command(after_help = "Examples:
+  ferricheck policies list")]
+  Policies(alerting::PoliciesArgs),
+  /// Who is on call, and taking cover for a shift.
+  #[command(
+    name = "oncall",
+    after_help = "Examples:
+  ferricheck oncall list
+  ferricheck oncall override --schedule 'Payments primary' --member 'Ana Example' --from 2026-11-07T18:00:00Z --to 2026-11-08T09:00:00Z"
+  )]
+  OnCall(alerting::OnCallArgs),
+  /// The delivery log: what was sent where, and what the far end answered.
+  #[command(after_help = "Examples:
+  ferricheck deliveries --failed
+  ferricheck deliveries --project storefront --channel '#ops'")]
+  Deliveries(alerting::DeliveriesArgs),
   /// The incidents inbox across the projects the credentials reach, and
   /// working one incident: acknowledge, comment, update, resolve.
   #[command(after_help = "Examples:
@@ -191,6 +259,13 @@ enum Command {
   ferricheck runners list --location office
   ferricheck runners drain runner-7f3a")]
   Runners(runners::RunnersArgs),
+  /// List the variables checks read, plain or secret; set or delete one,
+  /// and see what reads it.
+  #[command(after_help = "Examples:
+  ferricheck variables list --project storefront --environment production
+  printf %s \"$TOKEN\" | ferricheck variables set API_TOKEN --secret --project storefront
+  ferricheck variables usage API_TOKEN --project storefront")]
+  Variables(variables::VariablesArgs),
   /// Print the API's `OpenAPI` document.
   Openapi,
   /// Print what an agent needs to drive ferricheck: the rules, every command
@@ -291,15 +366,24 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
       ferricheck_runner::tunnel::run(tunnel, shutdown).await?;
       Ok(Value::Null)
     },
-    Command::Migrate { database_url } => {
+    Command::Migrate {
+      database_url,
+      secret_key,
+      secret_keys_previous,
+    } => {
       let pool = sqlx::PgPool::connect(&database_url)
         .await
         .context("connecting to Postgres")?;
       ferricheck_server::MIGRATOR.run(&pool).await?;
+      let crypto = ferricheck_server::crypto::Crypto::new(&secret_key, &secret_keys_previous)?;
+      ferricheck_server::data_migrations::run(&pool, &crypto).await?;
       tracing::info!("migrations applied");
       let version = ferricheck_server::MIGRATOR.iter().map(|m| m.version).max();
       Ok(json!({ "version": version }))
     },
+    Command::Login(args) => login::login(args, out).await,
+    Command::Logout(args) => login::logout(args, out).await,
+    Command::Whoami(args) => login::whoami(args, out).await,
     Command::Deploy(args) => deploy::run(args, out).await,
     Command::Export(args) => deploy::export(args, out).await,
     Command::Test(args) => trial::run(args, out).await,
@@ -312,14 +396,20 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Maintenance(args) => alerting::maintenance(args, out).await,
     Command::Incidents(args) => incidents::run(args, out).await,
     Command::StatusPages(args) => status_pages::run(args, out).await,
+    Command::Channels(args) => alerting::channels(args, out).await,
+    Command::Policies(args) => alerting::policies(args, out).await,
+    Command::OnCall(args) => alerting::oncall(args, out).await,
+    Command::Deliveries(args) => alerting::deliveries(args, out).await,
     Command::Locations(args) => locations::run(args, out).await,
     Command::Runners(args) => runners::run(args, out).await,
+    Command::Variables(args) => variables::run(args, out).await,
+    Command::Keys(args) => keys::run(args, out).await,
     Command::Tunnels(args) => tunnels::run(args, out).await,
     Command::Openapi => {
       let document = ferricheck_server::api::openapi();
       if out.human() {
         // Printed from the document itself, so its sections keep their order.
-        println!("{}", serde_json::to_string_pretty(&document)?);
+        output::print(format_args!("{}\n", serde_json::to_string_pretty(&document)?));
         return Ok(Value::Null);
       }
       Ok(serde_json::to_value(document)?)

@@ -1,9 +1,19 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { CircleAlert, FolderPlus, MapPin, Megaphone, Search } from "lucide-react";
+import { BellRing, Bot, CalendarDays, CircleAlert, FolderPlus, MapPin, Megaphone, Search } from "lucide-react";
 import type { Schemas } from "#/api/client";
-import { checksQuery, incidentsQuery, locationsQuery, orgQuery, projectsQuery, statusPagesQuery } from "#/api/queries";
+import {
+  channelsQuery,
+  checksQuery,
+  incidentsQuery,
+  locationsQuery,
+  orgQuery,
+  projectsQuery,
+  schedulesQuery,
+  statusPagesQuery,
+} from "#/api/queries";
+import { useConnectAgent } from "#/components/app/connect-agent";
 import { ACTIVE, incidentRef } from "#/lib/incidents";
 import { recentProjects, sectionIcon } from "#/components/app/nav";
 import { settingsIcon, useSettingsGroups } from "#/components/app/settings-nav";
@@ -30,16 +40,18 @@ function useShortcut() {
 
 /**
  * Find (⌘K or Ctrl K): the checks of the level the page is at, the
- * projects (an archived one only when searched for), the locations and
- * status pages, every section and each of its tabs, and the settings the
- * caller may read, from the same declaration as the sidebar and the
- * settings menus. The objects load only once Find opens.
+ * projects (an archived one only when searched for), Connect an agent,
+ * the locations, status pages, alert channels and on-call schedules, every
+ * section and each of its tabs, and the settings the caller may read, from
+ * the same declaration as the sidebar and the settings menus. The objects
+ * load only once Find opens.
  */
 export function CommandMenu({ org, project }: { org: string; project?: Schemas["Project"] }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const navigate = useNavigate();
   const shortcut = useShortcut();
+  const connectAgent = useConnectAgent();
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const slug = project?.slug;
@@ -51,6 +63,8 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
   const statusPages = useQuery({ ...statusPagesQuery(org), enabled: open });
   const incidents = useInfiniteQuery({ ...incidentsQuery(org, slug ?? null, ACTIVE), enabled: open });
   const active = incidents.data?.pages[0]?.items ?? [];
+  const channels = useQuery({ ...channelsQuery(org), enabled: open && organization.can.includes("alerts.read") });
+  const schedules = useQuery({ ...schedulesQuery(org), enabled: open && organization.can.includes("alerts.read") });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "k" && (event.metaKey || event.ctrlKey)) {
@@ -124,6 +138,18 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               </CommandItem>
             )}
           </CommandGroup>
+          <CommandGroup heading="Agents">
+            <CommandItem
+              value="Connect an agent MCP Claude Code Cursor VS Code CLI"
+              onSelect={() => {
+                setOpen(false);
+                connectAgent();
+              }}
+            >
+              <Bot />
+              Connect an agent…
+            </CommandItem>
+          </CommandGroup>
           <CommandGroup heading={scope}>
             {pages.flatMap((entry) => {
               const label = entryLabel(entry, inProject);
@@ -193,6 +219,34 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
                 >
                   <Megaphone />
                   {statusPage.title}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+          {channels.data && channels.data.length > 0 && (
+            <CommandGroup heading="Channels">
+              {channels.data.map((channel) => (
+                <CommandItem
+                  key={channel.id}
+                  value={`Channel ${channel.name}`}
+                  onSelect={() => go(`/${org}/alerts/channels/${channel.id}`)}
+                >
+                  <BellRing />
+                  {channel.name}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+          {schedules.data && schedules.data.length > 0 && (
+            <CommandGroup heading="On-call schedules">
+              {schedules.data.map((schedule) => (
+                <CommandItem
+                  key={schedule.id}
+                  value={`Schedule ${schedule.name}`}
+                  onSelect={() => go(`/${org}/alerts/on-call/${schedule.id}`)}
+                >
+                  <CalendarDays />
+                  {schedule.name}
                 </CommandItem>
               ))}
             </CommandGroup>

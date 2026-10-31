@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { channelsQuery, keys, observabilityQuery } from "#/api/queries";
+import { keys, observabilityQuery } from "#/api/queries";
 import { HeaderRows } from "#/components/app/check-form/shared";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { PageHeader } from "#/components/app/page";
@@ -11,17 +11,12 @@ import { PageSkeleton } from "#/components/app/skeletons";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
-import { Checkbox } from "#/components/ui/checkbox";
 import { Field, FieldDescription, FieldLabel, FieldSet, FieldLegend } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Switch } from "#/components/ui/switch";
 
 export const Route = createFileRoute("/_app/$org/settings/observability")({
-  loader: ({ context, params }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(observabilityQuery(params.org)),
-      context.queryClient.ensureQueryData(channelsQuery(params.org)),
-    ]),
+  loader: ({ context, params }) => context.queryClient.ensureQueryData(observabilityQuery(params.org)),
   staticData: { crumb: "Observability" },
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Observability,
@@ -41,7 +36,6 @@ function savedInput(settings: Settings): Body {
     traceState: settings.traceState ?? null,
     traceUrlTemplate: settings.traceUrlTemplate ?? null,
     otlp: settings.otlp ? { endpoint: settings.otlp.endpoint } : null,
-    platformAlertChannelIds: settings.platformAlertChannelIds,
   };
 }
 
@@ -224,66 +218,17 @@ function OpenTelemetryExport({ org, settings }: { org: string; settings: Setting
   );
 }
 
-function LocationAlerts({
-  org,
-  settings,
-  channels,
-}: {
-  org: string;
-  settings: Settings;
-  channels: Schemas["Channel"][];
-}) {
-  const { draft, setDraft, dirty, commit } = useDraft(settings.platformAlertChannelIds);
-  const save = useSaveObservability(org, settings, "Location alerts saved", (saved) =>
-    commit(saved.platformAlertChannelIds),
-  );
-  return (
-    <SettingsCard
-      title="Location alerts"
-      description="When a private location has had no runner online for its alert delay, or a runner is older than ferricheck, these channels hear about it. With none chosen, owners and admins are emailed."
-      save={{ dirty, pending: save.isPending, onSave: () => save.mutate({ platformAlertChannelIds: draft }) }}
-      error={save.error}
-      errorTitle="Location alerts not saved"
-    >
-      {channels.length === 0 ? (
-        <p className="text-muted-foreground">No channels yet; owners and admins are emailed.</p>
-      ) : (
-        <div className="flex flex-col gap-2">
-          {channels.map((channel) => (
-            <Field key={channel.id} orientation="horizontal">
-              <Checkbox
-                id={`alert-${channel.id}`}
-                checked={draft.includes(channel.id)}
-                onCheckedChange={(checked) =>
-                  setDraft((current) =>
-                    checked === true ? [...current, channel.id] : current.filter((id) => id !== channel.id),
-                  )
-                }
-              />
-              <FieldLabel htmlFor={`alert-${channel.id}`}>
-                {channel.name} <span className="text-faint">{channel.summary}</span>
-              </FieldLabel>
-            </Field>
-          ))}
-        </div>
-      )}
-    </SettingsCard>
-  );
-}
-
 function Observability() {
   const { org } = Route.useParams();
   const { data: settings } = useSuspenseQuery(observabilityQuery(org));
-  const { data: channels } = useSuspenseQuery(channelsQuery(org));
   return (
     <>
       <PageHeader
         title="Observability"
-        description="Find a run in your own tracing backend, send every run to your OpenTelemetry collector, and choose who hears about your private locations."
+        description="Find a run in your own tracing backend and send every run to your OpenTelemetry collector."
       />
       <TraceCorrelation org={org} settings={settings} />
       <OpenTelemetryExport org={org} settings={settings} />
-      <LocationAlerts org={org} settings={settings} channels={channels} />
     </>
   );
 }

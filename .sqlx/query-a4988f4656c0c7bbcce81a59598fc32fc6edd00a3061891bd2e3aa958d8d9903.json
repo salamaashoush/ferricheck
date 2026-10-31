@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id AS \"id!\", r.org_id AS \"org_id!\", r.channel_id, r.policy_id, r.events AS \"events!\"\n       FROM incidents i\n       JOIN alert_routes r ON r.org_id = i.org_id AND r.subject = 'incidents' AND NOT r.fallback\n       LEFT JOIN checks c ON c.id = i.check_id\n       WHERE i.id = $1\n         AND (r.project_id IS NULL OR r.project_id = i.project_id)\n         AND (r.check_id IS NULL OR r.check_id = c.id)\n         AND (cardinality(r.tags) = 0 OR r.tags && c.tags)\n         AND i.severity = ANY(r.severities)\n       ORDER BY r.created_at, r.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "channel_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "policy_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "policy_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "events!",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "events"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "a4988f4656c0c7bbcce81a59598fc32fc6edd00a3061891bd2e3aa958d8d9903"
+}

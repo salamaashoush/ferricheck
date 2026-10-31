@@ -1,4 +1,5 @@
 import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
+import { useSuspenseQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { runQuery, runTestsQuery } from "#/api/queries";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
@@ -23,11 +24,13 @@ function TestsTab() {
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const page = useRunPage(org, project, runId);
+  const { data: run } = useSuspenseQuery(runQuery(org, project, runId));
   return (
     <RunTests
       org={org}
       project={project}
       runId={runId}
+      checkId={run.checkId}
       tests={page.tests ?? []}
       selected={search.test}
       onSelect={(test) => void navigate({ search: (prev) => ({ ...prev, test }), replace: true, resetScroll: false })}

@@ -24,7 +24,7 @@ test("a section's tab stays the same tab where the other level has it", () => {
   expect(switchedPath("/acme/variables/environments", "acme", undefined, "web")).toBe(
     "/acme/web/variables/environments",
   );
-  expect(switchedPath("/acme/alerts/deliveries", "acme", undefined, "web")).toBe("/acme/web/alerts");
+  expect(switchedPath("/acme/alerts/deliveries", "acme", undefined, "web")).toBe("/acme/web/alerts/deliveries");
   expect(switchedPath("/acme/web/alerts/nope", "acme", "web", "payments")).toBe("/acme/payments/alerts");
   expect(switchedPath("/acme/usage", "acme", undefined, "web")).toBe("/acme/web/usage");
 });

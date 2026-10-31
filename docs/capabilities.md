@@ -40,7 +40,7 @@ covered by `web/e2e/browser-options.test.ts` and `web/e2e/video.test.ts`.
 | Headers for some hosts only | the script: `check.setHeaders(headers, { hosts })` | none | none | same test |
 | A run fails on a metric outside its budget | Script, Metric budgets | `config.metricBudgets` | none | same test; `browser.rs` `a_metric_outside_its_budget_or_missing_fails_the_run` |
 | A metric's history | none yet | `GET .../checks/{id}/metrics` | none | same test |
-| No plain script for a runner from before them | none | none | none | `execution.rs` `plain_scripts_go_only_to_runners_that_run_them`, `sessions.rs` `a_recording_is_written_in_the_style_its_runner_records` |
+| A runner older than the current protocol is refused every job | none | `426` from `/runner/v1/*` | none | `execution.rs` `runners_below_the_current_protocol_are_refused` |
 | Completion of the check API and a plain script's globals | the editor | `GET /api/v1/editor/types` | none | `api.rs` `the_editor_knows_the_globals_of_each_script_style`, `web/e2e/plain-scripts.test.ts` |
 
 New checks, recordings and AI drafts are plain scripts; a check saved with
@@ -170,6 +170,27 @@ New session dialog, `ferricheck session open` and the MCP tool
 
 Sessions run Chromium only.
 
+## Suites from CI
+
+What `ferricheck run` and a suite's pages do beyond running ferridriver's
+own suite. The design is `design/suites.md`.
+
+| Capability | Where | API | Test |
+|---|---|---|---|
+| A suite made by its first run, under its source | Suites | `suite` on a run, `GET .../suites` | `suites.rs` `a_source_makes_its_suite_and_later_runs_join_it` |
+| Health on the default branch: pass rate, failing streak, flaky and muted tests | Suite page | `GET .../suites/{id}` | `suites.rs` `a_run_is_compared_with_the_last_settled_run_of_the_default_branch`, `web/e2e/suites.test.ts` |
+| New failures against the default branch | Run, Tests | `baseline` on a run, `onBaseline` on its tests | same test; `ferricheck run --pr-comment` |
+| Flaky tests across runs | Suite, Tests; the MCP tool `list_suite_tests` | `GET .../suites/{id}/tests?view=flaky` | `suites.rs` `flakiness_reads_across_the_default_branch` |
+| Matrix legs as runs of their own | none: legs that differ in browser, labels or files | `fingerprint` on a run | `suites.rs` `legs_of_one_build_are_runs_of_their_own` |
+| A re-attempt reruns only what failed | `ferricheck run` on a re-attempt; `--rerun-all` | `onlyFailed` without `rerunOf` | `suites.rs` `a_re_attempt_reruns_only_what_had_no_final_pass`, `crates/ferricheck/tests/run.rs` |
+| Rerun failed, or every test | Run, Rerun failed | `rerunOf`, `onlyFailed` | `web/e2e/suites.test.ts` |
+| Failed tests first | none | `prioritized` on a run | `suites.rs` `tests_that_failed_last_time_go_first` |
+| A muted test fails nothing | Suite, Tests, Mute test; the test's page; the MCP tools `mute_test`, `unmute_test` | `POST\|DELETE .../tests/{id}/mute` | `suites.rs` `a_muted_failure_fails_nothing`, `web/e2e/suites.test.ts` |
+| Told when the default branch fails and recovers | Suite, Settings, Notifications | `notify` on a suite | `suites.rs` `a_suite_tells_its_channels_when_the_default_branch_fails_and_recovers` |
+| Commit status and pull request comment | `ferricheck run --github-status --pr-comment` | GitHub's API, with `GITHUB_TOKEN` | `crates/ferricheck/tests/run.rs` `suites_run_on_the_grid_through_the_cli` |
+| CI cancelling the job cancels the run | SIGTERM to `ferricheck run` | `POST .../suite-runs/{id}/cancel` with `ci` | same test |
+| A job file for the project | Suites, Set up CI | none | `web/e2e/suites.test.ts` |
+
 ## Where it runs
 
 | Capability | Where it is set | API | Test |
@@ -183,6 +204,8 @@ Sessions run Chromium only.
 | Refusing runners older than a version | `FERRICHECK_MIN_RUNNER_VERSION` on the control plane | `426` on register and claim; `versionStatus` on a runner | `locations.rs` `runners_older_than_the_minimum_are_refused_with_426`, `e2e.rs` `a_runner_older_than_the_minimum_stops_instead_of_retrying` |
 | A private location kept to chosen projects | Location, Settings, Projects; project settings, Locations; `ferricheck locations projects`; the MCP tool `list_locations` (`grant`, `project`) | `GET\|PUT .../locations/{id}/grant`, `GET .../projects/{project}/locations` | `grants.rs` `a_project_a_location_does_not_run_is_refused_it_wherever_work_picks_one`, `a_runner_at_a_limited_location_is_never_handed_another_projects_work`, `narrowing_a_grant_is_refused_while_checks_of_projects_left_out_use_it`, `a_move_into_a_project_a_location_does_not_run_is_refused_in_the_dry_run`, `a_deleted_projects_grant_waits_for_its_restore`, `web/e2e/location-grants.test.ts` |
 | Locations, keys and runners from a terminal | `ferricheck locations`, `ferricheck runners` | the same routes | `crates/ferricheck/tests/locations.rs` |
+| A suite listed on a worker, for a client with no ferridriver | the MCP tool `run_suite_files` | `POST\|GET .../projects/{project}/suite-listings`; job kind `listing` | `e2e.rs` `mcp_agents_run_suites_from_inline_files` |
+| Commands signed in as a person, with no key | `ferricheck login`, `logout`, `whoami` | the OAuth endpoints, for the API's resource | `crates/ferricheck/tests/login.rs` |
 | A tunnel's keys, rotated without an outage | Tunnel, Keys; Add an agent; `ferricheck tunnels keys`; `FERRICHECK_TUNNEL_KEY` on the agent | `POST\|GET .../tunnels/{id}/keys`, `DELETE .../keys/{key}?disconnect=` | `tunnels.rs` `keys_overlap_and_revoke_with_or_without_their_agents`, `e2e.rs` `a_tunnel_rotates_its_key_without_a_failed_connection`, `web/e2e/tunnels.test.ts` |
 | A tunnel's status and agents, kept 30 days | Tunnels list and Tunnel, Agents; `ferricheck tunnels get`; the MCP tool `get_tunnel` | `status`, `attention`, `recent` on a tunnel, `GET .../tunnels/{id}/agents`, `POST .../agents/{agent}/disconnect` | `tunnels.rs` `status_follows_the_agents`, `disconnecting_an_agent_drops_it_alone`, `agents_follow_their_tunnel_and_survive_a_rename` |
 | A tunnel's offline alert | Tunnel, Settings, Offline alert | `offlineAlertMinutes` on the tunnel | `tunnels.rs` `the_offline_alert_fires_once_with_checks_and_recovers` |
@@ -214,6 +237,21 @@ seconds.
 |---|---|---|---|
 | A project's alert routes, beside the organization's it inherits | The project's Alerts, Routes; `[[alerts.route]]` in a deploy file; `ferricheck routes`; the MCP tools `list_alert_routes`, `create_alert_route`, `update_alert_route`, `delete_alert_route` | `.../projects/{project}/alert-routes` | `inheritance.rs` `an_incident_notifies_its_projects_routes_and_the_organizations`, `project_admins_edit_their_projects_routes_and_windows_only`, `web/e2e/inheritance.test.ts` |
 | Routes for every project, and every reached project's | Alerts, Routes, at organization level | `/orgs/{org}/alert-routes` (`?project=`) | same tests, `sections.rs` `sections_list_the_projects_the_caller_reaches` |
+| Severity routing, and a fallback for what no route covers | Alerts, Routes; `ferricheck routes add --severity`; `severities` in `[[alerts.route]]` and the MCP route tools | `/orgs/{org}/alert-routes` (`severities`, `fallback`) | `engine.rs` `severities_choose_the_route_and_the_fallback_takes_the_rest` |
+| Alerts about locations, runners and tunnels as routes | Alerts, Routes, For "Locations, runners and tunnels" or "Its tunnels' alerts"; `ferricheck routes add --infrastructure`; `subject` in deploy files and MCP | `subject: infrastructure` | `engine.rs` `infrastructure_routes_send_to_channels`, `observability.rs` `location_health_alerts_go_to_the_infrastructure_routes_or_the_admins` |
+| Who hears when a check fails | A check's Alerts tab | `.../checks/{id}/alerting` | `engine.rs` `severities_choose_the_route_and_the_fallback_takes_the_rest`, `web/e2e/alerting.test.ts` |
+| Escalation that repeats and outlives acknowledgement | Alerts, Escalation policies, a policy's page | `/orgs/{org}/escalation-policies` (`steps[].targets`, `repeat`, `repeatAfterMinutes`, `ackTimeoutMinutes`) | `engine.rs` `reminders_repeat_until_someone_acknowledges`, `an_acknowledgement_that_times_out_pages_again` |
+| An open incident keeps its paging and tells everyone paged when it ends | Automatic | `escalation_runs`, `escalation_recipients` | `engine.rs` `changing_routes_mid_incident_changes_neither_its_paging_nor_who_hears_it_end` |
+| On-call schedules: rotations, weekly hours, overrides, gaps | Alerts, On call, a schedule's page and its Rotations; `ferricheck oncall list`, `ferricheck oncall override`; the MCP tools `who_is_on_call`, `create_override` | `/orgs/{org}/schedules`, `.../schedules/{id}/shifts`, `.../schedules/{id}/overrides`, `/orgs/{org}/on-call` | `alerting.rs` `schedules_rotate_stack_and_let_members_take_cover`, `someone_leaving_leaves_the_rotations_and_the_admins_hear_of_it`, `oncall.rs` `shifts_rotate_layers_stack_and_overrides_win` |
+| A policy pages whoever is on call and members, the way each asked | Escalation policy steps; Account, How you are paged and Push; `ferricheck policies list`; the MCP tool `list_escalation_policies` | `steps[].targets` (`schedule`, `member`), `/me/paging`, `/me/paging/rules`, `/me/paging/browsers` | `engine.rs` `a_policy_pages_whoever_is_on_call_the_way_they_asked`, `a_page_waiting_on_its_delay_is_not_sent_once_acknowledged`, `alerting.rs` `people_choose_how_they_are_paged_and_subscribe_to_their_shifts` |
+| Your shifts in your own calendar | Account, Your on-call shifts | `/me/shifts`, `POST /me/calendar-token`, `/calendar/{token}` | `alerting.rs` `people_choose_how_they_are_paged_and_subscribe_to_their_shifts` |
+| Acknowledge or resolve from the email, push notification or chat message | The link in each page, `/respond/{token}`; push notifications' Acknowledge and Resolve | `GET/POST /respond/{token}` | `engine.rs` `a_paged_person_acknowledges_from_the_link_they_were_sent`, `web/e2e/alerting.test.ts` |
+| Acknowledgements and resolutions from PagerDuty, JSM and incident.io | A channel's page (the address) and Edit, Signing secret | `POST /inbound/{channel}` | `engine.rs` `an_incident_tool_acknowledges_and_resolves_what_it_was_sent`, `inbound.rs` unit tests |
+| A page held by a mute or maintenance goes out when it ends | Automatic | | `engine.rs` `an_incident_opened_while_muted_pages_once_the_mute_ends` |
+| Deleting a channel, policy or schedule in use is refused, naming what uses it (routes, policies, suites, open incidents); channels and schedules restore for 30 days | Alerts, Channels and Escalation policies | `DELETE .../channels/{id}` (`409`), `POST .../channels/{id}/restore`, `DELETE .../escalation-policies/{id}` (`409`) | `alerting.rs` `escalation_policies_keep_their_steps_in_order` |
+| A channel's health, use and what it was sent | Alerts, Channels, a channel's page; `ferricheck channels`; the MCP tool `list_channels` | `/orgs/{org}/channels`, `/orgs/{org}/channels/{id}` (`health`, `usedBy`, `stats`, `uses`) | `governance.rs` `a_failing_channel_says_so_on_its_page_the_incident_and_to_admins`, `web/e2e/alerting.test.ts` |
+| The delivery log at both levels, every attempt and the message sent | Alerts, Deliveries; `ferricheck deliveries`; the MCP tool `list_deliveries` | `/orgs/{org}/deliveries`, `.../projects/{project}/deliveries`, `/orgs/{org}/deliveries/{id}` | same tests, `governance.rs` `webhooks_are_standard_webhooks_with_rotation_events_and_a_delivery_log` |
+| Whom an incident paged and whether it arrived | The incident's Paging section and timeline; the MCP tool `get_incident_paging` | `.../incidents/{id}/paging` | `governance.rs` `a_failing_channel_says_so_on_its_page_the_incident_and_to_admins` |
 | A project's maintenance windows, beside the organization's | Project, Maintenance; `[[maintenance]]` in a deploy file; `ferricheck maintenance`; the MCP tools `list_maintenance_windows` and the rest | `.../projects/{project}/maintenance` | `inheritance.rs` `an_organization_window_silences_every_project_and_a_projects_only_its_own`, `web/e2e/inheritance.test.ts` |
 | Routes and windows as code, idempotent and exported | `ferricheck deploy`, `ferricheck export` | `.../deploy`, `.../export` | `inheritance.rs` `deploying_routes_and_windows_is_idempotent_and_prunes`, `crates/ferricheck/src/deploy.rs` `routes_and_windows_read_back_as_they_were` |
 | The incidents inbox across projects | All incidents, Project facet; `ferricheck incidents list`; the MCP tool `list_org_incidents` | `GET /orgs/{org}/incidents?project=` | `inheritance.rs` `the_inbox_lists_the_projects_each_person_reaches`, `web/e2e/inheritance.test.ts` |

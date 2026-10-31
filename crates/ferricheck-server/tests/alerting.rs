@@ -78,7 +78,7 @@ async fn routes_send_to_one_target_and_cover_one_scope(pool: PgPool) {
   let policy = org
     .post(
       "escalation-policies",
-      json!({ "name": "On call", "steps": [{ "delayMinutes": 0, "channelIds": [channel] }] }),
+      json!({ "name": "On call", "steps": [{ "delayMinutes": 0, "targets": [{ "channel": channel }] }] }),
     )
     .await;
   assert_eq!(policy.status, StatusCode::CREATED, "{}", policy.body);
@@ -88,14 +88,6 @@ async fn routes_send_to_one_target_and_cover_one_scope(pool: PgPool) {
     (json!({ "channelId": channel, "policyId": policy }), Some("channelId")),
     (json!({}), Some("channelId")),
     (json!({ "policyId": policy, "events": ["resolved"] }), Some("events")),
-    (
-      json!({ "channelId": channel, "remindMinutes": 2 }),
-      Some("remindMinutes"),
-    ),
-    (
-      json!({ "channelId": channel, "events": ["resolved"], "remindMinutes": 30 }),
-      Some("remindMinutes"),
-    ),
     (
       json!({ "channelId": channel, "checkId": org.check("Checkout", &[]).await, "tags": ["db"] }),
       Some("checkId"),
@@ -130,12 +122,12 @@ async fn routes_send_to_one_target_and_cover_one_scope(pool: PgPool) {
   let created = org
     .post(
       "alert-routes",
-      json!({ "policyId": policy, "tags": [" Payments", "payments", "billing"], "remindMinutes": 15 }),
+      json!({ "policyId": policy, "tags": [" Payments", "payments", "billing"] }),
     )
     .await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
   assert_eq!(created.body["tags"], json!(["billing", "payments"]));
-  assert_eq!(created.body["remindMinutes"], 15);
+  assert_eq!(created.body["policyId"], policy.as_str());
   assert_eq!(created.body["channelId"], Value::Null);
 
   let id = created.body["id"].as_str().unwrap();
@@ -149,7 +141,6 @@ async fn routes_send_to_one_target_and_cover_one_scope(pool: PgPool) {
   assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
   assert_eq!(moved.body["policyId"], Value::Null);
   assert_eq!(moved.body["tags"], json!([]));
-  assert_eq!(moved.body["remindMinutes"], Value::Null);
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -158,63 +149,137 @@ async fn escalation_policies_keep_their_steps_in_order(pool: PgPool) {
   let first = org.channel("First line").await;
   let second = org.channel("Second line").await;
 
-  let backwards = org
+  let slow = org
     .post(
       "escalation-policies",
-      json!({ "name": "Backwards", "steps": [
-        { "delayMinutes": 15, "channelIds": [first] },
-        { "delayMinutes": 5, "channelIds": [second] },
+      json!({ "name": "Slow", "steps": [
+        { "delayMinutes": 15, "targets": [{ "channel": first }] },
+        { "delayMinutes": 1441, "targets": [{ "channel": second }] },
       ] }),
     )
     .await;
-  assert_eq!(backwards.status, StatusCode::UNPROCESSABLE_ENTITY);
-  assert_eq!(backwards.body["error"]["field"], "steps.1.delayMinutes");
+  assert_eq!(slow.status, StatusCode::UNPROCESSABLE_ENTITY);
+  assert_eq!(slow.body["error"]["field"], "steps.1.delayMinutes");
 
   let stranger = org
     .post(
       "escalation-policies",
-      json!({ "name": "Stranger", "steps": [{ "delayMinutes": 0, "channelIds": [Uuid::now_v7()] }] }),
+      json!({ "name": "Stranger", "steps": [{ "delayMinutes": 0, "targets": [{ "channel": Uuid::now_v7() }] }] }),
     )
     .await;
   assert_eq!(stranger.status, StatusCode::UNPROCESSABLE_ENTITY);
-  assert_eq!(stranger.body["error"]["field"], "steps.0.channelIds");
+  assert_eq!(stranger.body["error"]["field"], "steps.0.targets");
+
+  for (body, field) in [
+    (json!({ "repeat": 10 }), "repeat"),
+    (json!({ "repeatAfterMinutes": 0 }), "repeatAfterMinutes"),
+    (json!({ "ackTimeoutMinutes": 10 }), "ackTimeoutMinutes"),
+  ] {
+    let mut policy =
+      json!({ "name": "Out of range", "steps": [{ "delayMinutes": 0, "targets": [{ "channel": first }] }] });
+    policy
+      .as_object_mut()
+      .unwrap()
+      .extend(body.as_object().unwrap().clone());
+    let refused = org.post("escalation-policies", policy).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(refused.body["error"]["field"], field, "{body}");
+  }
 
   let created = org
     .post(
       "escalation-policies",
-      json!({ "name": "Payments on call", "steps": [
-        { "delayMinutes": 0, "channelIds": [first, first] },
-        { "delayMinutes": 15, "channelIds": [second, first] },
+      json!({ "name": "Payments on call", "repeat": 2, "repeatAfterMinutes": 20, "steps": [
+        { "delayMinutes": 0, "targets": [{ "channel": first }, { "channel": first }] },
+        { "delayMinutes": 15, "targets": [{ "channel": second }, { "channel": first }] },
       ] }),
     )
     .await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
   let id = created.body["id"].as_str().unwrap().to_owned();
-  assert_eq!(created.body["steps"][0]["channelIds"], json!([first]), "duplicates go");
+  assert_eq!(
+    created.body["steps"][0]["targets"],
+    json!([{ "channel": first }]),
+    "duplicates go"
+  );
   assert_eq!(created.body["steps"][1]["delayMinutes"], 15);
+  assert_eq!(
+    created.body["steps"][1]["targets"],
+    json!([{ "channel": second }, { "channel": first }]),
+    "targets keep their order"
+  );
+  assert_eq!(created.body["repeat"], 2);
+  assert_eq!(created.body["repeatAfterMinutes"], 20);
+
+  let taken = org
+    .post(
+      "escalation-policies",
+      json!({ "name": "payments ON CALL", "steps": [{ "delayMinutes": 0, "targets": [{ "channel": first }] }] }),
+    )
+    .await;
+  assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.body);
+  assert_eq!(taken.body["error"]["field"], "name");
 
   let deleted = org
     .send(axum::http::Method::DELETE, &format!("channels/{first}"), Value::Null)
     .await;
-  assert_eq!(deleted.status, StatusCode::NO_CONTENT);
-  let policy = org.get(&format!("escalation-policies/{id}")).await;
+  assert_eq!(deleted.status, StatusCode::CONFLICT, "{}", deleted.body);
   assert_eq!(
-    policy.body["steps"][0]["channelIds"],
-    json!([]),
-    "a deleted channel leaves its steps"
+    deleted.body["error"]["message"],
+    "First line is used by the escalation policy Payments on call; send them elsewhere first",
+    "a channel a step pages is never quietly taken out of it"
   );
-  assert_eq!(policy.body["steps"][1]["channelIds"], json!([second]));
+  let policy = org.get(&format!("escalation-policies/{id}")).await;
+  assert_eq!(policy.body["steps"][0]["targets"], json!([{ "channel": first }]));
+
+  org
+    .post("alert-routes", json!({ "policyId": id, "tags": ["payments"] }))
+    .await;
+  let in_use = org
+    .send(
+      axum::http::Method::DELETE,
+      &format!("escalation-policies/{id}"),
+      Value::Null,
+    )
+    .await;
+  assert_eq!(in_use.status, StatusCode::CONFLICT, "{}", in_use.body);
+  assert_eq!(
+    in_use.body["error"]["message"],
+    "Payments on call is used by the route for incidents tagged payments in every project; send it elsewhere first"
+  );
 
   let renamed = org
     .send(
       axum::http::Method::PUT,
       &format!("escalation-policies/{id}"),
-      json!({ "name": "Payments", "steps": [{ "delayMinutes": 5, "channelIds": [second] }] }),
+      json!({ "name": "Payments", "steps": [{ "delayMinutes": 5, "targets": [{ "channel": second }] }] }),
     )
     .await;
   assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
   assert_eq!(renamed.body["steps"].as_array().unwrap().len(), 1);
+  assert_eq!(
+    renamed.body["repeat"], 0,
+    "a replaced policy repeats only if it says so"
+  );
   assert_eq!(org.get("escalation-policies").await.body[0]["name"], "Payments");
+
+  let unused = org
+    .send(axum::http::Method::DELETE, &format!("channels/{first}"), Value::Null)
+    .await;
+  assert_eq!(unused.status, StatusCode::NO_CONTENT, "{}", unused.body);
+  assert_eq!(
+    org.get("channels").await.body.as_array().unwrap().len(),
+    1,
+    "a deleted channel leaves the list"
+  );
+  let deleted = org.get("channels?deleted=true").await;
+  assert_eq!(deleted.body[0]["name"], "First line");
+  let restored = org.post(&format!("channels/{first}/restore"), json!({})).await;
+  assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+  assert_eq!(
+    restored.body["enabled"], false,
+    "a restored channel waits to be turned on"
+  );
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -267,7 +332,13 @@ async fn incidents_open_by_hand_and_record_who_changed_what(pool: PgPool) {
     .collect();
   assert_eq!(
     kinds[1..],
-    [("assigned", "Salama"), ("severity", "critical"), ("assigned", "")]
+    [
+      ("assigned", "Salama"),
+      ("paged", "Paged Owners and admins"),
+      ("severity", "critical"),
+      ("assigned", "")
+    ],
+    "with no route of its own, the fallback emails the owners and admins"
   );
 
   let unchanged = org
@@ -279,7 +350,7 @@ async fn incidents_open_by_hand_and_record_who_changed_what(pool: PgPool) {
     .await;
   assert_eq!(
     unchanged.body["events"].as_array().unwrap().len(),
-    4,
+    5,
     "no change, no event"
   );
 
@@ -774,4 +845,320 @@ async fn windows_and_routes_naming_checks_move_to_their_projects(pool: PgPool) {
     .execute(&pool)
     .await;
   assert!(other_project.is_err(), "a route's check is its project's");
+}
+
+/// Someone else in the organization with `role`, signed in.
+async fn member(org: &Org, email: &str, role: &str) -> String {
+  let (cookie, _) = org.app.signup(email, &format!("{email} own")).await;
+  sqlx::query(
+    "INSERT INTO memberships (org_id, user_id, role)
+     SELECT o.id, u.id, $3 FROM organizations o, users u WHERE o.slug = $1 AND u.email = $2",
+  )
+  .bind(&org.slug)
+  .bind(email)
+  .bind(role)
+  .execute(&org.app.state.db)
+  .await
+  .unwrap();
+  cookie
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn viewers_read_channels_and_policies_and_guests_do_not(pool: PgPool) {
+  let org = Org::new(pool).await;
+  let channel = org.channel("Ops").await;
+  let policy = org
+    .post(
+      "escalation-policies",
+      json!({ "name": "On call", "steps": [{ "delayMinutes": 0, "targets": [{ "channel": channel }] }] }),
+    )
+    .await;
+  assert_eq!(policy.status, StatusCode::CREATED, "{}", policy.body);
+  assert_eq!(policy.body["can"], json!(["alerts.edit"]));
+
+  let viewer = member(&org, "viewer@example.com", "viewer").await;
+  let guest = member(&org, "guest@example.com", "guest").await;
+  for rest in ["channels", "escalation-policies", &format!("channels/{channel}")] {
+    let read = org.app.get(&org.path(rest), &viewer).await;
+    assert_eq!(read.status, StatusCode::OK, "{rest}: {}", read.body);
+    let refused = org.app.get(&org.path(rest), &guest).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{rest}: {}", refused.body);
+  }
+  let deliveries = org.app.get(&org.path("deliveries"), &guest).await;
+  assert_eq!(
+    deliveries.status,
+    StatusCode::OK,
+    "a guest reads the deliveries of the projects it reaches"
+  );
+  let listed = org.app.get(&org.path("channels"), &viewer).await;
+  assert_eq!(listed.body[0]["can"], json!([]), "a viewer reads but changes nothing");
+  let me = org.app.get(&format!("/api/v1/orgs/{}", org.slug), &viewer).await;
+  assert!(
+    me.body["can"].as_array().unwrap().contains(&json!("alerts.read")),
+    "{}",
+    me.body
+  );
+}
+
+async fn user_id(org: &Org, email: &str) -> String {
+  sqlx::query_scalar::<_, Uuid>("SELECT id FROM users WHERE email = $1")
+    .bind(email)
+    .fetch_one(&org.app.state.db)
+    .await
+    .unwrap()
+    .to_string()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn schedules_rotate_stack_and_let_members_take_cover(pool: PgPool) {
+  let org = Org::new(pool).await;
+  let ana = member(&org, "ana@example.com", "member").await;
+  let (me, ana_id) = (
+    user_id(&org, "salama@example.com").await,
+    user_id(&org, "ana@example.com").await,
+  );
+  let created = org
+    .post(
+      "schedules",
+      json!({ "name": "Payments primary", "timeZone": "UTC", "layers": [
+        { "name": "Days", "startsAt": "2037-11-02T09:00:00Z", "shiftMinutes": 1440, "members": [me, ana_id] },
+        { "name": "Evenings", "startsAt": "2037-11-02T09:00:00Z", "shiftMinutes": 10080, "members": [ana_id],
+          "hours": [{ "day": 0, "from": "18:00", "to": "22:00" }] },
+      ] }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let schedule = created.body["id"].as_str().unwrap().to_owned();
+  sqlx::query("UPDATE on_call_layers SET effective_from = '2037-11-01T00:00:00Z' WHERE schedule_id = $1::uuid")
+    .bind(&schedule)
+    .execute(&org.app.state.db)
+    .await
+    .unwrap();
+
+  let shifts = org
+    .get(&format!(
+      "schedules/{schedule}/shifts?from=2037-11-02T08:00:00Z&to=2037-11-04T09:00:00Z"
+    ))
+    .await;
+  assert_eq!(shifts.status, StatusCode::OK, "{}", shifts.body);
+  let who: Vec<(String, String)> = shifts.body["onCall"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|s| {
+      (
+        s["userId"].as_str().unwrap().to_owned(),
+        s["startsAt"].as_str().unwrap().to_owned(),
+      )
+    })
+    .collect();
+  let at = |user: &str, when: &str| (user.to_owned(), when.to_owned());
+  assert_eq!(
+    who,
+    vec![
+      at(&me, "2037-11-02T09:00:00Z"),
+      at(&ana_id, "2037-11-02T18:00:00Z"),
+      at(&me, "2037-11-02T22:00:00Z"),
+      at(&ana_id, "2037-11-03T09:00:00Z"),
+    ],
+    "days take turns and the evening layer wins on Monday evening"
+  );
+  assert_eq!(
+    shifts.body["gaps"],
+    json!([{ "startsAt": "2037-11-02T08:00:00Z", "endsAt": "2037-11-02T09:00:00Z" }]),
+    "nobody is on call before the first handoff"
+  );
+
+  let from = (chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339();
+  let to = (chrono::Utc::now() + chrono::Duration::days(2)).to_rfc3339();
+  let path = org.path(&format!("schedules/{schedule}/overrides"));
+  let cover = org
+    .app
+    .post(&path, &ana, json!({ "userId": ana_id, "startsAt": from, "endsAt": to }))
+    .await;
+  assert_eq!(
+    cover.status,
+    StatusCode::CREATED,
+    "someone in the rotations takes cover themselves: {}",
+    cover.body
+  );
+  let other = org
+    .app
+    .post(&path, &ana, json!({ "userId": me, "startsAt": from, "endsAt": to }))
+    .await;
+  assert_eq!(other.status, StatusCode::FORBIDDEN, "but puts nobody else on call");
+
+  let policy = org
+    .post(
+      "escalation-policies",
+      json!({ "name": "Payments", "steps": [{ "delayMinutes": 0, "targets": [{ "schedule": schedule }] }] }),
+    )
+    .await;
+  assert_eq!(policy.status, StatusCode::CREATED, "{}", policy.body);
+  let detail = org.get(&format!("schedules/{schedule}")).await;
+  assert_eq!(detail.body["usedBy"][0]["name"], "Payments");
+  let refused = org
+    .send(axum::http::Method::DELETE, &format!("schedules/{schedule}"), json!({}))
+    .await;
+  assert_eq!(
+    refused.status,
+    StatusCode::CONFLICT,
+    "a schedule a policy pages is not deleted under it: {}",
+    refused.body
+  );
+  let removed = org
+    .send(
+      axum::http::Method::DELETE,
+      &format!("escalation-policies/{}", policy.body["id"].as_str().unwrap()),
+      json!({}),
+    )
+    .await;
+  assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+  let deleted = org
+    .send(axum::http::Method::DELETE, &format!("schedules/{schedule}"), json!({}))
+    .await;
+  assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+  let restored = org.post(&format!("schedules/{schedule}/restore"), json!({})).await;
+  assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+
+  let deleted = org
+    .send(axum::http::Method::DELETE, &format!("schedules/{schedule}"), json!({}))
+    .await;
+  assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+  sqlx::query("UPDATE on_call_schedules SET deleted_at = now() - interval '31 days' WHERE id = $1::uuid")
+    .bind(&schedule)
+    .execute(&org.app.state.db)
+    .await
+    .unwrap();
+  ferricheck_server::engine::maintenance::maintain(&org.app.state)
+    .await
+    .unwrap();
+  let gone = org.get(&format!("schedules/{schedule}")).await;
+  assert_eq!(gone.status, StatusCode::NOT_FOUND, "past restoring, it is purged");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn someone_leaving_leaves_the_rotations_and_the_admins_hear_of_it(pool: PgPool) {
+  let org = Org::new(pool).await;
+  member(&org, "ana@example.com", "member").await;
+  let (me, ana) = (
+    user_id(&org, "salama@example.com").await,
+    user_id(&org, "ana@example.com").await,
+  );
+  let created = org
+    .post(
+      "schedules",
+      json!({ "name": "Payments primary", "layers": [
+        { "name": "Weekly", "startsAt": "2037-11-02T09:00:00Z", "shiftMinutes": 10080, "members": [me, ana] },
+      ] }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let schedule = created.body["id"].as_str().unwrap().to_owned();
+  sqlx::query("DELETE FROM memberships WHERE user_id = $1::uuid")
+    .bind(&ana)
+    .execute(&org.app.state.db)
+    .await
+    .unwrap();
+
+  let detail = org.get(&format!("schedules/{schedule}")).await;
+  let members: Vec<&str> = detail.body["layers"][0]["members"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|m| m["userId"].as_str().unwrap())
+    .collect();
+  assert_eq!(members, vec![me.as_str()]);
+  let told: Vec<(String, Option<String>)> =
+    sqlx::query_as("SELECT payload->>'title', kind FROM notifications WHERE event = 'schedule.left'")
+      .fetch_all(&org.app.state.db)
+      .await
+      .unwrap();
+  assert_eq!(
+    told,
+    vec![(
+      "Payments primary lost Salama, who left the organization".to_owned(),
+      Some("infrastructure".to_owned())
+    )]
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn people_choose_how_they_are_paged_and_subscribe_to_their_shifts(pool: PgPool) {
+  use base64::Engine;
+  use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+  use p256::elliptic_curve::sec1::ToEncodedPoint;
+
+  let org = Org::new(pool).await;
+  let put_rules = |rules: Value| {
+    org.app.request(
+      axum::http::Method::PUT,
+      "/api/v1/me/paging/rules",
+      Some(&org.cookie),
+      Some(rules),
+    )
+  };
+  let paging = org.app.get("/api/v1/me/paging", &org.cookie).await;
+  assert_eq!(paging.status, StatusCode::OK, "{}", paging.body);
+  assert_eq!(
+    paging.body["rules"]["urgent"],
+    json!([{ "method": "email", "afterMinutes": 0 }]),
+    "with no rules of their own a person is emailed at once"
+  );
+  let push_only = json!({ "urgent": [{ "method": "push", "afterMinutes": 0 }],
+                          "notUrgent": [{ "method": "email", "afterMinutes": 0 }] });
+  let refused = put_rules(push_only.clone()).await;
+  assert_eq!(
+    refused.status,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "push alone with no browser reaches nobody: {}",
+    refused.body
+  );
+
+  let added = org
+    .app
+    .post(
+      "/api/v1/me/paging/browsers",
+      &org.cookie,
+      json!({ "endpoint": "https://push.example.com/send/abc", "label": "Firefox on a laptop",
+              "keys": { "p256dh": "bm90IGEga2V5", "auth": "c2VjcmV0" } }),
+    )
+    .await;
+  assert_eq!(
+    added.status,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "keys that are not a browser's are refused"
+  );
+  let browser = p256::SecretKey::from_slice(&[9_u8; 32]).unwrap();
+  let added = org
+    .app
+    .post(
+      "/api/v1/me/paging/browsers",
+      &org.cookie,
+      json!({ "endpoint": "https://push.example.com/send/abc", "label": "Firefox on a laptop",
+              "keys": { "p256dh": URL_SAFE_NO_PAD.encode(browser.public_key().to_encoded_point(false).as_bytes()),
+                        "auth": URL_SAFE_NO_PAD.encode([3_u8; 16]) } }),
+    )
+    .await;
+  assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+  assert_eq!(added.body["browsers"][0]["label"], "Firefox on a laptop");
+  assert!(added.body["pushKey"].as_str().is_some_and(|key| key.len() > 80));
+  let saved = put_rules(push_only).await;
+  assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+  assert_eq!(
+    saved.body["rules"]["urgent"],
+    json!([{ "method": "push", "afterMinutes": 0 }])
+  );
+
+  let feed = org.app.post("/api/v1/me/calendar-token", &org.cookie, json!({})).await;
+  assert_eq!(feed.status, StatusCode::OK, "{}", feed.body);
+  let url = feed.body["url"].as_str().unwrap();
+  let path = &url[url.find("/api/v1/calendar/").unwrap()..];
+  let calendar = org.app.request(axum::http::Method::GET, path, None, None).await;
+  assert_eq!(calendar.status, StatusCode::OK);
+  assert_eq!(calendar.headers[header::CONTENT_TYPE], "text/calendar; charset=utf-8");
+  let renewed = org.app.post("/api/v1/me/calendar-token", &org.cookie, json!({})).await;
+  assert_ne!(renewed.body["url"], feed.body["url"]);
+  let old = org.app.request(axum::http::Method::GET, path, None, None).await;
+  assert_eq!(old.status, StatusCode::NOT_FOUND, "a new feed retires the old one");
 }

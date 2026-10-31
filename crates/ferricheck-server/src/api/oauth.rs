@@ -173,7 +173,7 @@ async fn start(
     .append_pair("state", &pending.state)
     .append_pair("code_challenge", &challenge)
     .append_pair("code_challenge_method", "S256");
-  let sealed = URL_SAFE_NO_PAD.encode(state.crypto.seal_json(&pending)?);
+  let sealed = URL_SAFE_NO_PAD.encode(state.crypto.seal_json(crate::crypto::Purpose::OauthState, &pending)?);
   // Lax, so the cookie comes back on the provider's top-level redirect.
   let cookie = Cookie::build((STATE_COOKIE, sealed))
     .http_only(true)
@@ -279,7 +279,7 @@ async fn finish(
     .map_err(|_| ApiError::BadRequest("bad sign-in state".to_owned()))?;
   let pending: Pending = state
     .crypto
-    .open_json(&bytes)
+    .open_json(crate::crypto::Purpose::OauthState, &bytes)
     .map_err(|_| ApiError::BadRequest("bad sign-in state".to_owned()))?;
   if pending.provider != provider
     || query.state.as_deref() != Some(pending.state.as_str())

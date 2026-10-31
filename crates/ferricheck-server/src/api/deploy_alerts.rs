@@ -52,14 +52,18 @@ pub struct DeployRoute {
   /// One of the organization's escalation policies, by name.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub policy: Option<String>,
+  /// `infrastructure` for the project's tunnels; incidents when omitted.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub subject: Option<String>,
   /// Only the project's checks carrying any of these; every check without.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub tags: Vec<String>,
+  /// Only incidents of these severities; every one when omitted.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub severities: Option<Vec<String>>,
   /// Defaults to `opened` and `resolved`.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub events: Option<Vec<String>>,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub remind_minutes: Option<u32>,
 }
 
 /// A maintenance window of the project: `[[maintenance]]`.
@@ -129,12 +133,15 @@ async fn by_name(state: &AppState, org: Uuid, policies: bool) -> ApiResult<BTree
       .map(|row| (row.name, row.id))
       .collect::<Vec<_>>()
   } else {
-    sqlx::query!("SELECT id, name FROM alert_channels WHERE org_id = $1", org)
-      .fetch_all(&state.db)
-      .await?
-      .into_iter()
-      .map(|row| (row.name, row.id))
-      .collect()
+    sqlx::query!(
+      "SELECT id, name FROM alert_channels WHERE org_id = $1 AND deleted_at IS NULL",
+      org
+    )
+    .fetch_all(&state.db)
+    .await?
+    .into_iter()
+    .map(|row| (row.name, row.id))
+    .collect()
   };
   let mut named = BTreeMap::new();
   for (name, id) in rows {
@@ -172,14 +179,15 @@ pub(crate) async fn prepare(
   for route in &alerts.routes {
     let fail = |error: &dyn std::fmt::Display| ApiError::Unprocessable(format!("route {}: {error}", route.key));
     let input = RouteInput {
+      subject: route.subject.clone(),
       channel_id: resolve(&channels, "channel", route.channel.as_deref()).map_err(|e| fail(&e))?,
       policy_id: resolve(&policies, "escalation policy", route.policy.as_deref()).map_err(|e| fail(&e))?,
       check_id: None,
       tags: route.tags.clone(),
+      severities: route.severities.clone(),
       events: route.events.clone(),
-      remind_minutes: route.remind_minutes,
     };
-    let valid = alert_routes::check_route(state, owner, &input)
+    let valid = alert_routes::check_route(state, owner, &input, false)
       .await
       .map_err(|e| fail(&e))?;
     routes.push((route.key.clone(), input, valid));
@@ -245,7 +253,7 @@ async fn apply_routes(
   let owner = Owner::Project(access);
   let mut routes = Changes::default();
   let existing: BTreeMap<String, _> = sqlx::query!(
-    r#"SELECT id, key AS "key!", channel_id, policy_id, check_id, tags, events, remind_minutes FROM alert_routes
+    r#"SELECT id, key AS "key!", subject, channel_id, policy_id, check_id, tags, severities, events FROM alert_routes
        WHERE project_id = $1 AND key IS NOT NULL FOR UPDATE"#,
     access.project_id,
   )
@@ -260,9 +268,10 @@ async fn apply_routes(
         if row.channel_id == input.channel_id
           && row.policy_id == input.policy_id
           && row.check_id.is_none()
+          && row.subject == valid.subject
           && row.tags == valid.tags
-          && sorted(&row.events) == sorted(&valid.events)
-          && row.remind_minutes == valid.remind_minutes =>
+          && row.severities == valid.severities
+          && sorted(&row.events) == sorted(&valid.events) =>
       {
         routes.unchanged.push(key.clone());
       },
@@ -388,7 +397,7 @@ pub(crate) async fn export(
 ) -> ApiResult<(DeployAlerts, Vec<DeployWindow>, Vec<String>)> {
   let mut adopted = Vec::new();
   let rows = sqlx::query!(
-    r#"SELECT r.id, r.key, ch.name AS "channel?", p.name AS "policy?", r.tags, r.events, r.remind_minutes
+    r#"SELECT r.id, r.key, ch.name AS "channel?", p.name AS "policy?", r.subject, r.tags, r.severities, r.events
        FROM alert_routes r
        LEFT JOIN alert_channels ch ON ch.id = r.channel_id
        LEFT JOIN escalation_policies p ON p.id = r.policy_id
@@ -417,9 +426,10 @@ pub(crate) async fn export(
       key,
       channel: row.channel,
       policy: row.policy,
+      subject: (row.subject != "incidents").then_some(row.subject),
       tags: row.tags,
+      severities: (row.severities.len() != alert_routes::SEVERITIES.len()).then_some(row.severities),
       events: Some(row.events),
-      remind_minutes: row.remind_minutes.and_then(|m| u32::try_from(m).ok()),
     });
   }
 

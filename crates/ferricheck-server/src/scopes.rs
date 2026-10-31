@@ -36,8 +36,8 @@ pub enum Scope {
   /// Open, acknowledge, resolve and comment on incidents; diagnose runs.
   #[serde(rename = "incidents:write")]
   IncidentsWrite,
-  /// Channels, alert routes, escalation policies, maintenance windows and
-  /// sent notifications.
+  /// Channels, alert routes, escalation policies, on-call schedules,
+  /// maintenance windows and the delivery log.
   #[serde(rename = "alerting:read")]
   AlertingRead,
   #[serde(rename = "alerting:write")]
@@ -280,22 +280,22 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     ["overview" | "events" | "resolve"] | ["usage", ..] | ["reports", _] => Need::Scope(ChecksRead),
     ["incidents" | "follow-ups"] if read => Need::Scope(IncidentsRead),
     // Each project section's list across the projects the caller reaches.
-    ["checks" | "runs" | "suite-runs" | "sessions" | "drafts" | "tunnels" | "environments" | "browser-files"]
-      if read =>
-    {
-      Need::Scope(ChecksRead)
-    },
-    ["projects"] | ["locations" | "runners", ..] => pick(ChecksRead, Admin),
-    ["secrets" | "variables", ..] => pick(ChecksRead, SecretsWrite),
     [
-      "channels" | "alert-routes" | "escalation-policies" | "maintenance" | "notifications",
+      "checks" | "runs" | "suites" | "suite-runs" | "sessions" | "drafts" | "tunnels" | "environments"
+      | "browser-files",
+    ] if read => Need::Scope(ChecksRead),
+    ["projects"] | ["locations" | "runners", ..] => pick(ChecksRead, Admin),
+    ["variables" | "secret-stores", ..] => pick(ChecksRead, SecretsWrite),
+    [
+      "channels" | "alert-routes" | "escalation-policies" | "maintenance" | "deliveries" | "schedules" | "on-call",
       ..,
     ] => pick(AlertingRead, AlertingWrite),
     ["status-pages" | "notices", ..] => pick(StatusPagesRead, StatusPagesWrite),
     []
     | [
-      "members" | "invitations" | "api-keys" | "agents" | "billing" | "sso" | "domains" | "group-roles" | "scim-tokens"
-      | "audit" | "data-controls" | "data-export" | "observability" | "deleted-projects" | "leave",
+      "members" | "invitations" | "api-keys" | "agents" | "agent-policy" | "billing" | "sso" | "domains"
+      | "group-roles" | "scim-tokens" | "audit" | "data-controls" | "data-export" | "observability"
+      | "deleted-projects" | "leave" | "encryption",
       ..,
     ] => Need::Scope(Admin),
     _ => return None,
@@ -312,13 +312,16 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
   };
   let pick = |reading: Scope, writing: Scope| Need::Scope(if read { reading } else { writing });
   let need = match segments {
-    // The project itself: its name, access, keys, CI trust and visual settings.
-    [] | ["api-keys"] | ["members" | "trust-policies", ..] | ["visual", "settings"] => pick(ChecksRead, Admin),
+    // The project itself: its name, access, keys, CI trust and visual
+    // settings, and its suites' names, default branches and who they tell.
+    [] | ["api-keys"] | ["members" | "trust-policies" | "suites", ..] | ["visual", "settings"] => {
+      pick(ChecksRead, Admin)
+    },
     // Archiving, the slugs it had before, and what deleting it takes.
     ["archive" | "unarchive" | "impact"] | ["slugs" | "audit", ..] => Need::Scope(Admin),
     ["checks", "{id}", "run"] | ["batches"] | ["jobs", "{id}", "cancel"] if !read => Need::Scope(RunsTrigger),
     ["runs", "{id}", "diagnose"] => Need::Scope(IncidentsWrite),
-    ["suite-runs", ..] | ["tests", "{id}"] => pick(ChecksRead, SuitesRun),
+    ["suite-runs" | "suite-listings", ..] | ["tests", "{id}", ..] => pick(ChecksRead, SuitesRun),
     // Deciding on a screenshot rewrites the baseline others compare against.
     ["visual", ..] => pick(ChecksRead, VisualApprove),
     // Connecting to a session, whatever the method, drives its browser.
@@ -332,9 +335,9 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     // Opening the project (`visit`) writes only to the caller's own Recent list.
     ["visit" | "runs" | "usage"] | ["runs" | "batches" | "jobs", "{id}", ..] => Need::Scope(ChecksRead),
     ["locations"] if read => Need::Scope(ChecksRead),
-    ["secrets" | "variables" | "environments" | "browser-files", ..] => pick(ChecksRead, SecretsWrite),
+    ["variables" | "environments" | "browser-files", ..] => pick(ChecksRead, SecretsWrite),
     ["incidents" | "follow-ups", ..] => pick(IncidentsRead, IncidentsWrite),
-    ["maintenance" | "alert-routes", ..] => pick(AlertingRead, AlertingWrite),
+    ["maintenance" | "alert-routes" | "deliveries", ..] => pick(AlertingRead, AlertingWrite),
     _ => return None,
   };
   Some(need)

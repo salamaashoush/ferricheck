@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT retired_at AS \"retired_at!\", org_key_uses(id) AS \"left!\" FROM org_keys\n       WHERE org_id = $1 AND retired_at IS NOT NULL ORDER BY retired_at DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "retired_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "org_keys",
+            "name": "retired_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "left!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      null
+    ]
+  },
+  "hash": "64c71dd26d191d926c665ec68647673d9ec430712f448e5c4a296891dec83de2"
+}

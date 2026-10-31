@@ -4,7 +4,7 @@ use sqlx::PgPool;
 
 use crate::ai::Ai;
 use crate::config::ServerConfig;
-use crate::crypto::Crypto;
+use crate::crypto::{Crypto, OrgKeys};
 use crate::events::EventHub;
 use crate::mail::Mailer;
 use crate::storage::Storage;
@@ -16,6 +16,14 @@ pub struct Inner {
   pub db: PgPool,
   pub config: ServerConfig,
   pub crypto: Crypto,
+  /// Each organization's data key, which seals its values.
+  pub keys: OrgKeys,
+  /// ferricheck's signing key as an OIDC issuer for secret stores.
+  pub issuer: crate::issuer::Issuer,
+  /// The web push signing key.
+  pub push: crate::notify::push::WebPush,
+  /// Values fetched from secret stores lately.
+  pub stores: crate::stores::StoreCache,
   pub storage: Storage,
   pub hub: EventHub,
   pub mailer: Mailer,
@@ -44,7 +52,8 @@ impl std::ops::Deref for AppState {
 
 impl AppState {
   pub fn new(db: PgPool, config: ServerConfig) -> anyhow::Result<Self> {
-    let crypto = Crypto::from_base64(&config.secret_key)?;
+    let crypto = Crypto::new(&config.secret_key, &config.secret_keys_previous)?;
+    let keys = OrgKeys::new(db.clone(), crypto.clone());
     let storage = Storage::from_url(&config.storage)?;
     let mailer = Mailer::new(config.smtp_url.as_deref(), &config.mail_from)?;
     let http = reqwest::Client::builder()
@@ -60,6 +69,10 @@ impl AppState {
       db,
       config,
       crypto,
+      keys,
+      issuer: crate::issuer::Issuer::default(),
+      push: crate::notify::push::WebPush::default(),
+      stores: crate::stores::StoreCache::default(),
       storage,
       hub: EventHub::new(),
       mailer,

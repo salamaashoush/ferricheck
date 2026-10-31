@@ -18,7 +18,9 @@ loops and the caches. This document is the product design the two serve.
   incident of the organization, its parent, in any project the person
   responds in. The child keeps its own lifecycle (a check's incident
   still resolves when the check recovers) but stops paging: attaching
-  calls `alerts::stop`, so the parent pages for the outage. The parent
+  calls `alerts::incident_attached`, which stops its escalation runs and
+  withdraws its delayed pages, and acknowledging it later does not restart
+  them, so the parent pages for the outage. The parent
   lists its children, publishing from it ticks the pages showing their
   checks, and its postmortem covers them. One level only: a parent is
   never itself attached, and an incident with children is not attached
@@ -54,7 +56,7 @@ loops and the caches. This document is the product design the two serve.
 - **Maintenance announcement.** A maintenance window told on a page. Each
   occurrence of the window becomes a maintenance report.
 
-Notices are gone: reports replace them outright, and migration 0072 turned
+Notices are gone: reports replace them outright, and migration 0095 turned
 every notice into a report with one update.
 
 ## Automation
