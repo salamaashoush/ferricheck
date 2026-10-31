@@ -5663,12 +5663,14 @@ async fn an_archived_projects_checks_do_not_run(_: PgPoolOptions, connect: PgCon
     let runs = app.get(&format!("{base}/checks/{id}/runs"), &cookie).await;
     assert_eq!(runs.body["items"], json!([]), "an archived project's check ran");
     assert_eq!(hits.load(Ordering::SeqCst), 0, "the site was reached");
-    let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs WHERE check_id = $1")
+    // The scheduler may have queued the first run before the archive, which
+    // cancelled it; nothing else is queued or running.
+    let jobs: Vec<String> = sqlx::query_scalar("SELECT status FROM jobs WHERE check_id = $1")
       .bind(id)
-      .fetch_one(&app.state.db)
+      .fetch_all(&app.state.db)
       .await
       .unwrap();
-    assert_eq!(jobs, 0, "nothing was queued");
+    assert!(jobs.iter().all(|status| status == "cancelled"), "{jobs:?}");
 
     // Brought back, the check runs at once.
     let unarchived = app.post(&format!("{base}/unarchive"), &cookie, json!({})).await;
