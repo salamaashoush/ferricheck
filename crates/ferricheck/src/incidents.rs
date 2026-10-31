@@ -338,6 +338,29 @@ fn name(incident: &Value) -> String {
   )
 }
 
+/// Where an escalation run stands, as the incident page's Paging section says it.
+fn run_state(run: &Value) -> String {
+  if run["stopped"]["reason"] == "attached" {
+    return format!(
+      "stopped, attached to INC-{}",
+      run["stopped"]["number"].as_i64().unwrap_or_default()
+    );
+  }
+  if run["held"] == true {
+    return "held by a mute or maintenance window".to_owned();
+  }
+  match run["dueAt"].as_str() {
+    Some(at) => format!(
+      "next pages {} at {at}",
+      text(&run["next"].as_array().map_or(Value::Null, |names| {
+        Value::String(names.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
+      }))
+    ),
+    None if run["nextStep"].as_i64() >= run["steps"].as_i64() => "paged every step".to_owned(),
+    None => "stopped while acknowledged".to_owned(),
+  }
+}
+
 fn encode(value: &str) -> String {
   url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
@@ -469,6 +492,17 @@ async fn get(args: OneIncident, out: Output) -> anyhow::Result<Value> {
     .collect();
   if !attached.is_empty() {
     out.line(format!("Attached: {}", attached.join(", ")));
+  }
+  let paging = args
+    .remote
+    .send(Method::GET, &format!("{}/paging", at.path), None)
+    .await?;
+  for run in paging["runs"].as_array().into_iter().flatten() {
+    out.line(format!(
+      "Paging by {}: {}",
+      run["policyName"].as_str().unwrap_or("its route"),
+      run_state(run)
+    ));
   }
   let rows: Vec<Vec<String>> = incident["events"]
     .as_array()

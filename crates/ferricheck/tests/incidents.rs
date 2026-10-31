@@ -279,6 +279,8 @@ async fn incidents_are_worked_by_number_from_the_cli(_: PgPoolOptions, connect: 
     "{}",
     shown.stdout
   );
+  let child = cli.run(&["incidents", "get", "3"]).await;
+  assert!(child.stdout.contains("stopped, attached to INC-2"), "{}", child.stdout);
   let detached = cli.json(&["incidents", "attach", "3", "--detach"]).await;
   assert_eq!(detached["parentId"], Value::Null, "{detached}");
 
