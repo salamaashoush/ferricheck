@@ -929,6 +929,8 @@ Decide by the size of the input and what it changes:
      that turns live when a runner joins. An admin sends its link to
      whoever runs the machines, and it must survive a reload while they do.
      Its parts are SettingsCards, as an editor of independent parts is.
+     Adding an agent to a tunnel is the same page for the same reasons,
+     built from the same parts.
 5. **A ConfirmDialog** before anything that destroys data or cannot be
    undone, or changes many things at once.
 6. **A sheet** (`DetailSheet`) only for inspecting a record without
