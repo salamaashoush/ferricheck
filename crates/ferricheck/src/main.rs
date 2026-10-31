@@ -17,6 +17,7 @@ mod skills;
 mod telemetry;
 mod trial;
 mod trigger;
+mod tunnels;
 mod visual;
 
 use std::process::ExitCode;
@@ -74,11 +75,13 @@ enum Command {
   },
   /// Run a tunnel agent: open connections inside this machine's network
   /// for jobs that name the tunnel, connecting out to the control plane
-  /// only. A machine can run a runner and an agent side by side, and
-  /// several agents with one token share a tunnel's traffic.
+  /// only. The key decides the tunnel. A machine can run a runner and an
+  /// agent side by side, and several agents with the tunnel's keys share
+  /// its traffic.
   #[command(after_help = "Examples:
-  FERRICHECK_TUNNEL_TOKEN=fct_... ferricheck tunnel --name office
-  ferricheck tunnel --name office --allow '*.corp.example.com:443 10.0.0.0/8:5432'")]
+  FERRICHECK_TUNNEL_KEY=fct_... ferricheck tunnel
+  ferricheck tunnel --name office --allow '*.corp.example.com:443 10.0.0.0/8:5432'
+  ferricheck tunnel --health-addr 127.0.0.1:9090")]
   Tunnel {
     #[command(flatten)]
     tunnel: ferricheck_runner::tunnel::TunnelConfig,
@@ -162,6 +165,13 @@ enum Command {
   ferricheck locations projects office --project payments
   ferricheck locations keys create office --name k8s")]
   Locations(locations::LocationsArgs),
+  /// A project's tunnels: list and show them with their agents, create
+  /// one, manage its keys and allowlist, delete it.
+  #[command(after_help = "Examples:
+  ferricheck tunnels list --project storefront
+  ferricheck tunnels create office --allow '*.corp.example.com:443'
+  ferricheck tunnels keys create office --name 2026-q4")]
+  Tunnels(tunnels::TunnelsArgs),
   /// List the runners at private locations; pause, resume, drain or
   /// remove one.
   #[command(after_help = "Examples:
@@ -290,6 +300,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Incidents(args) => alerting::incidents(args, out).await,
     Command::Locations(args) => locations::run(args, out).await,
     Command::Runners(args) => runners::run(args, out).await,
+    Command::Tunnels(args) => tunnels::run(args, out).await,
     Command::Openapi => {
       let document = ferricheck_server::api::openapi();
       if out.human() {

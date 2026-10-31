@@ -267,7 +267,7 @@ pub async fn open(remote: &Remote, project: &str, scope: Scope, dir: &Path, out:
     .context("the control plane returned no tunnel")?
     .to_owned();
   let name = created["tunnel"]["name"].as_str().unwrap_or_default().to_owned();
-  let token = created["token"].as_str().unwrap_or_default().to_owned();
+  let key = created["key"]["token"].as_str().unwrap_or_default().to_owned();
   let stop = CancellationToken::new();
   let mut ephemeral = Ephemeral {
     remote: remote.clone(),
@@ -283,11 +283,12 @@ pub async fn open(remote: &Remote, project: &str, scope: Scope, dir: &Path, out:
     let mut agent = ferricheck_runner::tunnel::start(
       ferricheck_runner::tunnel::TunnelConfig {
         url: remote.base().clone(),
-        token,
-        name,
+        key,
+        name: Some(name),
         connections: 2,
         allow: scope.entries.clone(),
         ca_file: None,
+        health_addr: None,
       },
       stop.clone(),
     )

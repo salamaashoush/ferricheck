@@ -54,6 +54,7 @@ fn config(storage: &Path) -> ServerConfig {
     runner_image: None,
     runner_prune_days: 7,
     min_runner_version: None,
+    min_tunnel_version: None,
     sandbox_image: None,
   }
 }
@@ -703,7 +704,7 @@ test('reaches the app on the laptop', async ({{ page }}) => {{
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     loop {
       let streams = as_owner(&http, reqwest::Method::GET, streams_url.clone(), &cookie, None).await;
-      let recorded = streams
+      let recorded = streams["items"]
         .as_array()
         .unwrap()
         .iter()
