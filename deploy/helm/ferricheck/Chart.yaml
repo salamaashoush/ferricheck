@@ -1,0 +1,7 @@
+apiVersion: v2
+name: ferricheck
+description: "Synthetic monitoring on ferridriver: control plane, web app, runners and tunnel agents."
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.29.0-0"

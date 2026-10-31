@@ -1,0 +1,177 @@
+# The whole stack on one Docker host, from the published images:
+#
+#   cp .env.example .env    # then fill it in
+#   docker compose up -d
+#
+# Two control plane replicas behind Caddy, the web app, a runner that runs
+# every browser job in a container of its own, Postgres, and RustFS for
+# artifacts. Caddy terminates TLS for FERRICHECK_DOMAIN and, on demand, for
+# each status page custom domain ferricheck says is verified. docs/OPERATING.md (Deploying
+# with Docker Compose) walks through it.
+
+x-image: &image ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION:?set FERRICHECK_VERSION}
+
+x-control-plane: &control-plane
+  image: *image
+  command: ["serve"]
+  restart: unless-stopped
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    storage-bucket:
+      condition: service_completed_successfully
+  # A name without a value is passed on only when .env sets it.
+  environment: &control-plane-env
+    DATABASE_URL: postgres://ferricheck:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/ferricheck
+    FERRICHECK_SECRET_KEY: ${FERRICHECK_SECRET_KEY:?set FERRICHECK_SECRET_KEY}
+    FERRICHECK_SECRET_KEYS_PREVIOUS:
+    FERRICHECK_PUBLIC_URL: ${FERRICHECK_PUBLIC_URL:-https://${FERRICHECK_DOMAIN}}
+    FERRICHECK_STORAGE: s3://ferricheck/artifacts
+    AWS_ENDPOINT: http://storage:9000
+    AWS_ALLOW_HTTP: "true"
+    AWS_REGION: us-east-1
+    AWS_ACCESS_KEY_ID: ferricheck
+    AWS_SECRET_ACCESS_KEY: ${STORAGE_PASSWORD:?set STORAGE_PASSWORD}
+    FERRICHECK_SMTP_URL:
+    FERRICHECK_MAIL_FROM:
+    FERRICHECK_SIGNUP: ${FERRICHECK_SIGNUP:-invite}
+    # Caddy is the only way in, and it sets X-Forwarded-For.
+    FERRICHECK_TRUST_PROXY: "true"
+    FERRICHECK_RUNNER_IMAGE: ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION}
+    ANTHROPIC_API_KEY:
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/readyz"]
+    interval: 10s
+    timeout: 5s
+    retries: 6
+    start_period: 30s
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ferricheck
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ferricheck
+    # Each replica holds a pool of its own (FERRICHECK_DATABASE_POOL).
+    command: ["postgres", "-c", "max_connections=200"]
+    volumes: ["postgres:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ferricheck"]
+      interval: 2s
+      retries: 30
+
+  # S3-compatible storage for artifacts; a cloud bucket replaces it by
+  # changing the AWS_* settings above.
+  storage:
+    image: rustfs/rustfs:${RUSTFS_VERSION:-1.0.4}
+    restart: unless-stopped
+    environment:
+      RUSTFS_ACCESS_KEY: ferricheck
+      RUSTFS_SECRET_KEY: ${STORAGE_PASSWORD}
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+    volumes: ["storage:/data"]
+
+  storage-bucket:
+    image: amazon/aws-cli:latest
+    depends_on: [storage]
+    restart: on-failure
+    entrypoint: ["sh", "-c"]
+    command:
+      - aws --endpoint-url http://storage:9000 s3api head-bucket --bucket ferricheck || aws --endpoint-url http://storage:9000 s3 mb s3://ferricheck
+    environment:
+      AWS_ACCESS_KEY_ID: ferricheck
+      AWS_SECRET_ACCESS_KEY: ${STORAGE_PASSWORD}
+      AWS_REGION: us-east-1
+
+  # Schema and data migrations, once, before any replica starts.
+  migrate:
+    image: *image
+    command: ["migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://ferricheck:${POSTGRES_PASSWORD}@postgres:5432/ferricheck
+      FERRICHECK_SECRET_KEY: ${FERRICHECK_SECRET_KEY}
+      FERRICHECK_SECRET_KEYS_PREVIOUS:
+
+  # One service per replica, so each knows the address the other relays a
+  # browser session to.
+  controlplane-1:
+    <<: *control-plane
+    environment:
+      <<: *control-plane-env
+      FERRICHECK_INTERNAL_URL: http://controlplane-1:8080
+
+  controlplane-2:
+    <<: *control-plane
+    environment:
+      <<: *control-plane-env
+      FERRICHECK_INTERNAL_URL: http://controlplane-2:8080
+
+  web:
+    image: ${FERRICHECK_WEB_IMAGE:-ghcr.io/salamaashoush/ferricheck-web}:${FERRICHECK_VERSION}
+    restart: unless-stopped
+    depends_on:
+      controlplane-1:
+        condition: service_healthy
+    environment:
+      # Caddy's internal listener, which balances the replicas.
+      FERRICHECK_API_URL: http://caddy:8080
+      FERRICHECK_PUBLIC_URL: ${FERRICHECK_PUBLIC_URL:-https://${FERRICHECK_DOMAIN}}
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    environment:
+      FERRICHECK_DOMAIN: ${FERRICHECK_DOMAIN:?set FERRICHECK_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+  # The work directory is a host path, shared at the same path with every
+  # job's container, which the host's Docker daemon makes; it must be
+  # writable by the runner's user.
+  runner-dir:
+    image: alpine:3
+    command: ["sh", "-c", "mkdir -p /var/lib/ferricheck-runner && chown 10001:10001 /var/lib/ferricheck-runner"]
+    volumes: ["/var/lib/ferricheck-runner:/var/lib/ferricheck-runner"]
+    profiles: ["runner"]
+
+  runner:
+    image: *image
+    command: ["runner"]
+    restart: unless-stopped
+    depends_on:
+      runner-dir:
+        condition: service_completed_successfully
+      controlplane-1:
+        condition: service_healthy
+    # The Docker socket is root on this host: on a public pool, run runners
+    # on hosts of their own (docs/OPERATING.md, Sandboxes and public pools).
+    group_add: ["${DOCKER_GID:?set DOCKER_GID to the group owning /var/run/docker.sock}"]
+    environment:
+      FERRICHECK_URL: http://caddy:8080
+      FERRICHECK_LOCATION_KEY: ${FERRICHECK_LOCATION_KEY:-}
+      FERRICHECK_RUNNER_WORK_DIR: /var/lib/ferricheck-runner
+      FERRICHECK_RUNNER_LISTEN: 0.0.0.0:9465
+      FERRICHECK_SANDBOX: docker
+      FERRICHECK_SANDBOX_IMAGE: ${FERRICHECK_JOB_IMAGE:-ghcr.io/salamaashoush/ferricheck-job}:${FERRICHECK_VERSION}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/ferricheck-runner:/var/lib/ferricheck-runner
+    profiles: ["runner"]
+
+volumes:
+  postgres:
+  storage:
+  caddy-data:
+  caddy-config:

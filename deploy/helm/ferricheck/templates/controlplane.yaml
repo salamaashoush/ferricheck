@@ -1,0 +1,150 @@
+{{- $name := printf "%s-controlplane" (include "ferricheck.fullname" .) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controlplane
+spec:
+  replicas: {{ .Values.controlPlane.replicas }}
+  selector:
+    matchLabels:
+      {{- include "ferricheck.selector" (dict "root" . "component" "controlplane") | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels:
+        {{- include "ferricheck.selector" (dict "root" . "component" "controlplane") | nindent 8 }}
+      annotations:
+        {{- with .Values.controlPlane.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
+    spec:
+      automountServiceAccountToken: false
+      # Long enough for a request, an SSE stream's close and a browser
+      # session's relay to end before the replica goes.
+      terminationGracePeriodSeconds: 60
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: controlplane
+          image: {{ include "ferricheck.image" (dict "root" . "image" .Values.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve"]
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            {{- include "ferricheck.controlPlaneEnv" . | nindent 12 }}
+            {{- include "ferricheck.secretEnv" (dict "root" . "name" "FERRICHECK_SMTP_URL" "key" "smtpUrl" "optional" true) | nindent 12 }}
+            {{- include "ferricheck.secretEnv" (dict "root" . "name" "ANTHROPIC_API_KEY" "key" "anthropicApiKey" "optional" true) | nindent 12 }}
+            {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_ACCESS_KEY_ID" "key" "awsAccessKeyId" "optional" true) | nindent 12 }}
+            {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_SECRET_ACCESS_KEY" "key" "awsSecretAccessKey" "optional" true) | nindent 12 }}
+            - { name: FERRICHECK_BIND, value: "0.0.0.0:8080" }
+            - { name: FERRICHECK_PUBLIC_URL, value: {{ .Values.publicUrl | quote }} }
+            - { name: FERRICHECK_STORAGE, value: {{ .Values.storage.url | quote }} }
+            - { name: FERRICHECK_DATABASE_POOL, value: {{ .Values.controlPlane.databasePool | quote }} }
+            - { name: FERRICHECK_TRUST_PROXY, value: {{ .Values.trustProxy | quote }} }
+            - { name: FERRICHECK_RUNNER_IMAGE, value: {{ include "ferricheck.image" (dict "root" . "image" .Values.image) | quote }} }
+            - { name: AWS_REGION, value: {{ .Values.storage.region | quote }} }
+            {{- with .Values.storage.endpoint }}
+            - { name: AWS_ENDPOINT, value: {{ . | quote }} }
+            {{- end }}
+            - { name: AWS_ALLOW_HTTP, value: {{ .Values.storage.allowHttp | quote }} }
+            # Another replica relays a browser session here. A Deployment's
+            # pods have no stable name, and the relay only needs the address
+            # while the pod that holds the session lives.
+            - name: POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - { name: FERRICHECK_INTERNAL_URL, value: "http://$(POD_IP):8080" }
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            failureThreshold: 6
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 60
+          resources: {{- toYaml .Values.controlPlane.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.controlPlane.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.controlPlane.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      affinity:
+        {{- if .Values.controlPlane.affinity }}
+        {{- toYaml .Values.controlPlane.affinity | nindent 8 }}
+        {{- else }}
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "ferricheck.selector" (dict "root" . "component" "controlplane") | nindent 20 }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controlplane
+spec:
+  selector:
+    {{- include "ferricheck.selector" (dict "root" . "component" "controlplane") | nindent 4 }}
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+# Every replica by address, for scraping each one's /metrics.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-headless
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controlplane
+    ferricheck.dev/scrape: "true"
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: false
+  selector:
+    {{- include "ferricheck.selector" (dict "root" . "component" "controlplane") | nindent 4 }}
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.controlPlane.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "ferricheck.selector" (dict "root" . "component" "controlplane") | nindent 6 }}

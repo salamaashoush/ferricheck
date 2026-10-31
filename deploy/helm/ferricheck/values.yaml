@@ -1,0 +1,173 @@
+# The ferricheck image (control plane, runner and tunnel agent) and the web
+# app's. The tag defaults to the chart's appVersion; pin by digest in
+# production.
+image:
+  repository: ghcr.io/salamaashoush/ferricheck
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+webImage:
+  repository: ghcr.io/salamaashoush/ferricheck-web
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# The web app's origin: links, the Origin check on cookie writes, and how
+# the web app tells its own host from a status page's custom domain.
+publicUrl: https://ferricheck.example.com
+
+# Operator keys and connection strings. Either name a Secret you manage
+# (recommended: it outlives the release) holding the keys below, or let the
+# chart make one from these values.
+secrets:
+  existingSecret: ""
+  # 32 random bytes, base64 (openssl rand -base64 32). Losing it loses every
+  # secret. docs/OPERATING.md, Operator key rotation.
+  secretKey: ""
+  # Earlier operator keys, comma separated, kept while a rotation runs.
+  secretKeysPrevious: ""
+  databaseUrl: ""
+  smtpUrl: ""
+  anthropicApiKey: ""
+  awsAccessKeyId: ""
+  awsSecretAccessKey: ""
+  # Keys of the Secret, when it is yours.
+  keys:
+    secretKey: secret-key
+    secretKeysPrevious: secret-keys-previous
+    databaseUrl: database-url
+    smtpUrl: smtp-url
+    anthropicApiKey: anthropic-api-key
+    awsAccessKeyId: aws-access-key-id
+    awsSecretAccessKey: aws-secret-access-key
+
+storage:
+  # s3://bucket/prefix, or file:///path on a volume every replica mounts.
+  url: s3://ferricheck/artifacts
+  # S3-compatible endpoint (MinIO, R2); empty for AWS.
+  endpoint: ""
+  region: us-east-1
+  allowHttp: false
+
+# Read the client address from X-Forwarded-For. The API is reached only
+# through the web app, which passes on what the ingress set.
+trustProxy: true
+
+# Further environment for the control plane (FERRICHECK_SIGNUP,
+# FERRICHECK_MAIL_FROM, FERRICHECK_GITHUB_CLIENT_ID, ...).
+extraEnv: []
+
+controlPlane:
+  replicas: 2
+  # Connections each replica's pool holds; replicas times this must stay
+  # under Postgres's max_connections with room for migrations and psql.
+  databasePool: 20
+  resources:
+    requests: { cpu: 250m, memory: 256Mi }
+    limits: { memory: 1Gi }
+  podDisruptionBudget:
+    minAvailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+
+migrations:
+  # A Job before each install and upgrade. Migrations follow expand then
+  # contract (docs/OPERATING.md, Upgrading the control plane), so the
+  # replicas still running the previous release keep working against the
+  # new schema while the rollout replaces them.
+  enabled: true
+  backoffLimit: 2
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+
+web:
+  replicas: 2
+  resources:
+    requests: { cpu: 100m, memory: 192Mi }
+    limits: { memory: 512Mi }
+  podDisruptionBudget:
+    minAvailable: 1
+  service:
+    type: ClusterIP
+    port: 3000
+
+# Put only the web app on the public hostname; it proxies the API. Status
+# page custom domains need a proxy that issues certificates on demand
+# (Caddy, asking /api/v1/public/domains/check), not this Ingress.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ferricheck.example.com
+  tls:
+    secretName: ""
+
+runner:
+  enabled: false
+  # A Secret holding the location key (fcl_...) under the key below.
+  locationKeySecret: ""
+  locationKeySecretKey: location-key
+  # The pool's slug, for the autoscaler's query.
+  poolSlug: ""
+  concurrency: 8
+  browsers: 2
+  labels: ""
+  replicas: 1
+  # The node's directory runners keep their work in, mounted at the same
+  # path in every runner and job pod.
+  workRoot: /var/lib/ferricheck-runner
+  resources:
+    requests: { cpu: 500m, memory: 512Mi }
+    limits: { memory: 2Gi }
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  # Each job in a pod of its own, in the runtime class below; a public
+  # pool requires a sandbox.
+  sandbox:
+    enabled: true
+    image:
+      repository: ghcr.io/salamaashoush/ferricheck-job
+      tag: ""
+      digest: ""
+    runtimeClassName: gvisor
+    # Make the RuntimeClass too, for a cluster whose nodes have the handler
+    # (runsc for gVisor, kata for Kata Containers) but no class for it.
+    createRuntimeClass: false
+    runtimeClassHandler: runsc
+    cpus: 2
+    memoryMb: 2048
+    diskMb: 2048
+  # KEDA scales the runners on the pool's desired workers.
+  autoscaling:
+    enabled: false
+    minReplicas: 0
+    maxReplicas: 20
+    prometheusAddress: http://prometheus-operated.monitoring.svc:9090
+    pollingInterval: 15
+    # Scaling down lets leases lapse; wait several minutes of a lower number.
+    cooldownPeriod: 300
+  # Seconds a runner finishes its jobs in once asked to stop.
+  terminationGracePeriodSeconds: 600
+
+tunnel:
+  enabled: false
+  replicas: 2
+  # A Secret holding the tunnel key (fct_...).
+  keySecret: ""
+  keySecretKey: tunnel-key
+  name: ""
+  # Space separated host:port patterns the agent may open.
+  allow: ""
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+monitoring:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}

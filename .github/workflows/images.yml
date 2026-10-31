@@ -1,0 +1,68 @@
+name: Images
+
+# The three images a deployment runs (deploy/compose, deploy/helm): the
+# control plane and runner, the web app, and the job image sandboxed runners
+# start one container of per job. Published for a version tag only.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Tag to publish the images under, without the v"
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      REGISTRY: ghcr.io/${{ github.repository_owner }}
+    steps:
+      - name: Free the runner's disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force
+      - uses: actions/checkout@v4
+      - name: The version
+        id: version
+        env:
+          INPUT: ${{ inputs.version }}
+        run: echo "version=${INPUT:-${GITHUB_REF_NAME#v}}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Both Rust images take the same ferridriver; building it once keeps
+      # the control plane's runner and the job image on one binary.
+      - name: ferridriver at the pinned revision
+        run: |
+          rev=$(sed -n 's/^ferridriver-types = .*rev = "\([0-9a-f]\{40\}\)".*/\1/p' Cargo.toml)
+          cargo install --locked --profile release-fast --root "$RUNNER_TEMP/tools" \
+            --git https://github.com/salamaashoush/ferridriver --rev "$rev" ferridriver-cli
+          mkdir -p "$RUNNER_TEMP/ferridriver" && cp "$RUNNER_TEMP/tools/bin/ferridriver" "$RUNNER_TEMP/ferridriver/"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          build-contexts: ferridriver=${{ runner.temp }}/ferridriver
+          push: true
+          tags: ${{ env.REGISTRY }}/ferricheck:${{ steps.version.outputs.version }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.sandbox
+          build-contexts: ferridriver=${{ runner.temp }}/ferridriver
+          push: true
+          tags: ${{ env.REGISTRY }}/ferricheck-job:${{ steps.version.outputs.version }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: web
+          push: true
+          tags: ${{ env.REGISTRY }}/ferricheck-web:${{ steps.version.outputs.version }}

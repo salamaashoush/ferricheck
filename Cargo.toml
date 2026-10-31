@@ -118,5 +118,12 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+# The release build with thin LTO, for builders without the memory fat LTO
+# takes (Dockerfile, PROFILE=release-fast).
+[profile.release-fast]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+
 [profile.dev.package."*"]
 opt-level = 1

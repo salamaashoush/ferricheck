@@ -1,0 +1,244 @@
+{{- if .Values.runner.enabled }}
+{{- $name := printf "%s-runner" (include "ferricheck.fullname" .) }}
+{{- $sandbox := .Values.runner.sandbox }}
+{{- $root := .Values.runner.workRoot }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+{{- if $sandbox.enabled }}
+---
+# What a runner needs to make its jobs' pods and nothing more.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "list", "watch", "delete", "deletecollection"]
+  # kubectl exec opens a WebSocket (get) or an SPDY stream (create).
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+# Job pods may open no connection of their own, and accept only their
+# runner's, on the bridge's port. The runner refuses to start a job until
+# this policy is there.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "ferricheck.fullname" . }}-sandbox-jobs
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      ferricheck.role: sandbox-job
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "ferricheck.selector" (dict "root" . "component" "runner") | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 7070 }
+  egress: []
+{{- if $sandbox.createRuntimeClass }}
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: {{ $sandbox.runtimeClassName }}
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+handler: {{ $sandbox.runtimeClassHandler }}
+{{- end }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+    app.kubernetes.io/component: runner
+spec:
+  {{- if not .Values.runner.autoscaling.enabled }}
+  replicas: {{ .Values.runner.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "ferricheck.selector" (dict "root" . "component" "runner") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ferricheck.selector" (dict "root" . "component" "runner") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: {{ $sandbox.enabled }}
+      # A runner told to stop finishes what it holds and says goodbye.
+      terminationGracePeriodSeconds: {{ .Values.runner.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+      # Each pod keeps its work under a directory of its own on the node,
+      # which its jobs' pods mount at the same path.
+      initContainers:
+        - name: work-dir
+          image: {{ include "ferricheck.image" (dict "root" . "image" .Values.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["sh", "-c", "mkdir -p \"$WORK_DIR\" && chown 10001:10001 \"$WORK_DIR\""]
+          env:
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - { name: WORK_DIR, value: "{{ $root }}/$(POD_NAME)" }
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"], add: ["CHOWN"] }
+          volumeMounts:
+            - { name: work, mountPath: {{ $root }} }
+      containers:
+        - name: runner
+          image: {{ include "ferricheck.image" (dict "root" . "image" .Values.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["runner"]
+          ports:
+            - { name: health, containerPort: 9465 }
+          env:
+            - { name: FERRICHECK_URL, value: "http://{{ include "ferricheck.fullname" . }}-controlplane:8080" }
+            - name: FERRICHECK_LOCATION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "runner.locationKeySecret names the Secret holding the location key" .Values.runner.locationKeySecret }}
+                  key: {{ .Values.runner.locationKeySecretKey }}
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - { name: FERRICHECK_RUNNER_NAME, value: "$(POD_NAME)" }
+            - { name: FERRICHECK_RUNNER_WORK_DIR, value: "{{ $root }}/$(POD_NAME)" }
+            - { name: FERRICHECK_RUNNER_CONCURRENCY, value: {{ .Values.runner.concurrency | quote }} }
+            - { name: FERRICHECK_RUNNER_BROWSERS, value: {{ .Values.runner.browsers | quote }} }
+            - { name: FERRICHECK_RUNNER_LABELS, value: {{ .Values.runner.labels | quote }} }
+            - { name: FERRICHECK_RUNNER_LISTEN, value: "0.0.0.0:9465" }
+            # kubectl keeps its discovery cache under $HOME.
+            - { name: HOME, value: /tmp }
+            {{- if $sandbox.enabled }}
+            - { name: FERRICHECK_SANDBOX, value: kubernetes }
+            - { name: FERRICHECK_SANDBOX_IMAGE, value: {{ include "ferricheck.image" (dict "root" . "image" $sandbox.image) | quote }} }
+            - { name: FERRICHECK_SANDBOX_RUNTIME_CLASS, value: {{ $sandbox.runtimeClassName | quote }} }
+            - { name: FERRICHECK_SANDBOX_NETWORK_POLICY, value: "{{ include "ferricheck.fullname" . }}-sandbox-jobs" }
+            - { name: FERRICHECK_SANDBOX_CPUS, value: {{ $sandbox.cpus | quote }} }
+            - { name: FERRICHECK_SANDBOX_MEMORY_MB, value: {{ $sandbox.memoryMb | quote }} }
+            - { name: FERRICHECK_SANDBOX_DISK_MB, value: {{ $sandbox.diskMb | quote }} }
+            - name: FERRICHECK_SANDBOX_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            - name: FERRICHECK_SANDBOX_NODE
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            - { name: FERRICHECK_SANDBOX_OWNER_POD, value: "$(POD_NAME)" }
+            - name: FERRICHECK_SANDBOX_OWNER_UID
+              valueFrom: { fieldRef: { fieldPath: metadata.uid } }
+            {{- end }}
+          readinessProbe:
+            httpGet: { path: /readyz, port: health }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: health }
+            periodSeconds: 20
+            failureThreshold: 6
+          resources: {{- toYaml .Values.runner.resources | nindent 12 }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: work, mountPath: {{ $root }} }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: work
+          hostPath: { path: {{ $root }}, type: DirectoryOrCreate }
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.runner.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.runner.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.runner.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+    app.kubernetes.io/component: runner
+    ferricheck.dev/scrape: "true"
+spec:
+  clusterIP: None
+  selector:
+    {{- include "ferricheck.selector" (dict "root" . "component" "runner") | nindent 4 }}
+  ports:
+    - { name: health, port: 9465, targetPort: health }
+{{- if .Values.runner.autoscaling.enabled }}
+---
+# desiredWorkers already divides the pool's work by a worker's slots and
+# keeps the floor its minimum schedule asks for, so one replica per unit.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: {{ $name }}
+  minReplicaCount: {{ .Values.runner.autoscaling.minReplicas }}
+  maxReplicaCount: {{ .Values.runner.autoscaling.maxReplicas }}
+  pollingInterval: {{ .Values.runner.autoscaling.pollingInterval }}
+  cooldownPeriod: {{ .Values.runner.autoscaling.cooldownPeriod }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: {{ .Values.runner.autoscaling.cooldownPeriod }}
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: {{ .Values.runner.autoscaling.prometheusAddress | quote }}
+        query: max(ferricheck_pool_desired_workers{pool_slug="{{ required "runner.poolSlug names the pool to scale on" .Values.runner.poolSlug }}"})
+        threshold: "1"
+        activationThreshold: "0"
+{{- end }}
+{{- end }}

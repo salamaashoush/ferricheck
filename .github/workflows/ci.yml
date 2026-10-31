@@ -156,6 +156,24 @@ jobs:
           path: web-e2e-results.tgz
           retention-days: 7
 
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: helm lint deploy/helm/ferricheck -f deploy/helm/ferricheck/ci/full-values.yaml
+      - name: The chart's manifests against the Kubernetes schemas
+        run: |
+          helm template ferricheck deploy/helm/ferricheck -f deploy/helm/ferricheck/ci/full-values.yaml > manifests.yaml
+          docker run --rm -i ghcr.io/yannh/kubeconform:latest -strict -summary -ignore-missing-schemas - < manifests.yaml
+      - name: The compose file with its example settings
+        working-directory: deploy/compose
+        run: |
+          cp .env.example .env
+          sed -i 's/^FERRICHECK_SECRET_KEY=$/FERRICHECK_SECRET_KEY=x/; s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=x/; s/^STORAGE_PASSWORD=$/STORAGE_PASSWORD=x/; s/^DOCKER_GID=$/DOCKER_GID=999/' .env
+          docker compose --profile runner config --quiet
+
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 20

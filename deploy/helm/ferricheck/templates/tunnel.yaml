@@ -1,0 +1,74 @@
+{{- if .Values.tunnel.enabled }}
+{{- $name := printf "%s-tunnel" (include "ferricheck.fullname" .) }}
+# A tunnel agent: connections opened inside this cluster's network for jobs
+# that name the tunnel. It connects out to the control plane only.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+    app.kubernetes.io/component: tunnel
+spec:
+  replicas: {{ .Values.tunnel.replicas }}
+  selector:
+    matchLabels:
+      {{- include "ferricheck.selector" (dict "root" . "component" "tunnel") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ferricheck.selector" (dict "root" . "component" "tunnel") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: tunnel
+          image: {{ include "ferricheck.image" (dict "root" . "image" .Values.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["tunnel"]
+          ports:
+            - { name: health, containerPort: 9090 }
+          env:
+            - { name: FERRICHECK_URL, value: "http://{{ include "ferricheck.fullname" . }}-controlplane:8080" }
+            - name: FERRICHECK_TUNNEL_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "tunnel.keySecret names the Secret holding the tunnel key" .Values.tunnel.keySecret }}
+                  key: {{ .Values.tunnel.keySecretKey }}
+            {{- with .Values.tunnel.name }}
+            - { name: FERRICHECK_TUNNEL_NAME, value: {{ . | quote }} }
+            {{- end }}
+            {{- with .Values.tunnel.allow }}
+            - { name: FERRICHECK_TUNNEL_ALLOW, value: {{ . | quote }} }
+            {{- end }}
+            - { name: FERRICHECK_TUNNEL_HEALTH_ADDR, value: "0.0.0.0:9090" }
+          readinessProbe:
+            httpGet: { path: /readyz, port: health }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: health }
+            periodSeconds: 10
+          resources: {{- toYaml .Values.tunnel.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "ferricheck.selector" (dict "root" . "component" "tunnel") | nindent 6 }}
+{{- end }}
