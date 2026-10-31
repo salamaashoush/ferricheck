@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE notifications SET status = 'not_sent', response_excerpt = $3\n     WHERE incident_id = $1 AND channel_id = $2 AND event = $4 AND status = 'pending' AND attempts = 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c3c2e4807ce7b21d4cddd8c2153ef77f99f6a811b8496162036f966d1685180b"
+}

@@ -24,8 +24,8 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(inbox))
     .routes(routes!(list, create))
     .routes(routes!(get_incident, update))
-    .routes(routes!(acknowledge))
-    .routes(routes!(resolve))
+    .routes(routes!(acknowledge_incident))
+    .routes(routes!(resolve_incident))
     .routes(routes!(comment))
 }
 
@@ -469,11 +469,123 @@ async fn update(
   Ok(Json(load(&state, &access, id).await?))
 }
 
+/// The incident's organization and project, locked for the change.
+async fn lock_any(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> ApiResult<(Uuid, Uuid)> {
+  let row = sqlx::query!("SELECT org_id, project_id FROM incidents WHERE id = $1 FOR UPDATE", id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(ApiError::NotFound("incident"))?;
+  Ok((row.org_id, row.project_id))
+}
+
+/// Acknowledges an open incident as `actor`: tells everyone paged, stops
+/// the escalation, and records it on the timeline and in the audit log.
+/// Whoever calls it has decided `actor` may.
+pub(crate) async fn acknowledge(
+  tx: &mut Transaction<'_, Postgres>,
+  incident: Uuid,
+  actor: &audit::Actor<'_>,
+) -> ApiResult<()> {
+  let (org, project) = lock_any(tx, incident).await?;
+  let check = sqlx::query_scalar!(
+    r#"UPDATE incidents SET status = 'acknowledged', acknowledged_at = now(), acknowledged_by = $2
+       WHERE id = $1 AND status = 'open'
+       RETURNING check_id"#,
+    incident,
+    actor.user,
+  )
+  .fetch_optional(&mut **tx)
+  .await?
+  .ok_or_else(|| ApiError::Conflict("only an open incident can be acknowledged".to_owned()))?;
+  sqlx::query!(
+    "INSERT INTO incident_events (incident_id, kind, author_id) VALUES ($1, 'acknowledged', $2)",
+    incident,
+    actor.user
+  )
+  .execute(&mut **tx)
+  .await?;
+  alerts::incident_acknowledged(tx, incident).await?;
+  audit::write(
+    &mut **tx,
+    audit::Scope::Project { org, project },
+    *actor,
+    "incident.acknowledged",
+    incident,
+    json!({}),
+  )
+  .await?;
+  publish(
+    &mut **tx,
+    org,
+    Some(project),
+    "incident.updated",
+    json!({ "incidentId": incident, "checkId": check }),
+  )
+  .await?;
+  Ok(())
+}
+
+/// Resolves an incident as `actor`, with what fixed it when there is a
+/// note. If the check is still failing, its next failure opens a new one.
+pub(crate) async fn resolve(
+  tx: &mut Transaction<'_, Postgres>,
+  incident: Uuid,
+  actor: &audit::Actor<'_>,
+  note: &str,
+) -> ApiResult<()> {
+  let (org, project) = lock_any(tx, incident).await?;
+  let check = sqlx::query_scalar!(
+    r#"UPDATE incidents SET status = 'resolved', resolved_at = now(), failing_locations = '{}'
+       WHERE id = $1 AND status <> 'resolved'
+       RETURNING check_id"#,
+    incident,
+  )
+  .fetch_optional(&mut **tx)
+  .await?
+  .ok_or_else(|| ApiError::Conflict("the incident is already resolved".to_owned()))?;
+  // Start counting from zero, so the still-failing check reopens only after
+  // it crosses its threshold again.
+  sqlx::query!(
+    "UPDATE check_state SET consecutive_failures = 0 WHERE check_id = $1",
+    check
+  )
+  .execute(&mut **tx)
+  .await?;
+  sqlx::query!(
+    "INSERT INTO incident_events (incident_id, kind, body, author_id) VALUES ($1, 'resolved', $2, $3)",
+    incident,
+    if note.is_empty() { "Resolved by hand" } else { note },
+    actor.user
+  )
+  .execute(&mut **tx)
+  .await?;
+  alerts::incident_resolved(tx, incident).await?;
+  audit::write(
+    &mut **tx,
+    audit::Scope::Project { org, project },
+    *actor,
+    "incident.resolved",
+    incident,
+    json!({}),
+  )
+  .await?;
+  publish(
+    &mut **tx,
+    org,
+    Some(project),
+    "incident.resolved",
+    json!({ "incidentId": incident, "checkId": check }),
+  )
+  .await?;
+  Ok(())
+}
+
 /// Tells everyone (and `PagerDuty`) that someone is on it, and stops the
 /// escalation and reminders.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/acknowledge", tag = "incidents",
+  operation_id = "acknowledge",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = IncidentDetail)))]
-async fn acknowledge(
+async fn acknowledge_incident(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
@@ -482,34 +594,7 @@ async fn acknowledge(
   access.allow(ProjectAction::IncidentsRespond)?;
   let mut tx = state.db.begin().await?;
   lock(&mut tx, access.project_id, id).await?;
-  let check = sqlx::query_scalar!(
-    r#"UPDATE incidents SET status = 'acknowledged', acknowledged_at = now(), acknowledged_by = $3
-       WHERE id = $1 AND project_id = $2 AND status = 'open'
-       RETURNING check_id"#,
-    id,
-    access.project_id,
-    access.actor.user_id(),
-  )
-  .fetch_optional(&mut *tx)
-  .await?
-  .ok_or_else(|| ApiError::Conflict("only an open incident can be acknowledged".to_owned()))?;
-  sqlx::query!(
-    "INSERT INTO incident_events (incident_id, kind, author_id) VALUES ($1, 'acknowledged', $2)",
-    id,
-    access.actor.user_id()
-  )
-  .execute(&mut *tx)
-  .await?;
-  alerts::incident_acknowledged(&mut tx, id).await?;
-  audit::record(&mut *tx, &access, "incident.acknowledged", id, json!({})).await?;
-  publish(
-    &mut *tx,
-    access.org_id,
-    Some(access.project_id),
-    "incident.updated",
-    json!({ "incidentId": id, "checkId": check }),
-  )
-  .await?;
+  acknowledge(&mut tx, id, &audit::Actor::from(&access.org)).await?;
   tx.commit().await?;
   Ok(Json(load(&state, &access, id).await?))
 }
@@ -523,9 +608,10 @@ pub struct ResolveRequest {
 /// Closes the incident by hand. If the check is still failing, its next
 /// failure opens a new one.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/resolve", tag = "incidents",
+  operation_id = "resolve",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = ResolveRequest,
   responses((status = 200, body = IncidentDetail)))]
-async fn resolve(
+async fn resolve_incident(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
@@ -533,57 +619,21 @@ async fn resolve(
 ) -> ApiResult<Json<IncidentDetail>> {
   let (_, _, id) = path;
   access.allow(ProjectAction::IncidentsRespond)?;
-  let note = body
-    .and_then(|Json(body)| body.note)
-    .map(|note| note.trim().to_owned())
-    .unwrap_or_default();
+  let note = resolve_note(body.and_then(|Json(body)| body.note))?;
+  let mut tx = state.db.begin().await?;
+  lock(&mut tx, access.project_id, id).await?;
+  resolve(&mut tx, id, &audit::Actor::from(&access.org), &note).await?;
+  tx.commit().await?;
+  Ok(Json(load(&state, &access, id).await?))
+}
+
+/// What fixed it, trimmed, within the 5000 characters a note may have.
+pub(crate) fn resolve_note(note: Option<String>) -> ApiResult<String> {
+  let note = note.map(|note| note.trim().to_owned()).unwrap_or_default();
   if note.chars().count() > 5000 {
     return Err(ApiError::invalid("note", "at most 5000 characters"));
   }
-  let mut tx = state.db.begin().await?;
-  lock(&mut tx, access.project_id, id).await?;
-  let check = sqlx::query_scalar!(
-    r#"UPDATE incidents SET status = 'resolved', resolved_at = now(), failing_locations = '{}'
-       WHERE id = $1 AND project_id = $2 AND status <> 'resolved'
-       RETURNING check_id"#,
-    id,
-    access.project_id,
-  )
-  .fetch_optional(&mut *tx)
-  .await?
-  .ok_or_else(|| ApiError::Conflict("the incident is already resolved".to_owned()))?;
-  // Start counting from zero, so the still-failing check reopens only after
-  // it crosses its threshold again.
-  sqlx::query!(
-    "UPDATE check_state SET consecutive_failures = 0 WHERE check_id = $1",
-    check
-  )
-  .execute(&mut *tx)
-  .await?;
-  sqlx::query!(
-    "INSERT INTO incident_events (incident_id, kind, body, author_id) VALUES ($1, 'resolved', $2, $3)",
-    id,
-    if note.is_empty() {
-      "Resolved by hand".to_owned()
-    } else {
-      note
-    },
-    access.actor.user_id()
-  )
-  .execute(&mut *tx)
-  .await?;
-  alerts::incident_resolved(&mut tx, id).await?;
-  audit::record(&mut *tx, &access, "incident.resolved", id, json!({})).await?;
-  publish(
-    &mut *tx,
-    access.org_id,
-    Some(access.project_id),
-    "incident.resolved",
-    json!({ "incidentId": id, "checkId": check }),
-  )
-  .await?;
-  tx.commit().await?;
-  Ok(Json(load(&state, &access, id).await?))
+  Ok(note)
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

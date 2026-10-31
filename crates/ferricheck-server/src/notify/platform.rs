@@ -205,6 +205,7 @@ pub async fn message(
     location,
     tunnel,
     dedup_key: Some(alert.dedup_key),
+    respond_url: None,
   })
 }
 

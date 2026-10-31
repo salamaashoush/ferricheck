@@ -328,6 +328,19 @@ pub struct ChannelDetail {
   pub stats: ChannelStats,
   /// Everything that sends here.
   pub uses: ChannelUses,
+  /// For an incident tool: where it sends back what happens there.
+  pub inbound: Option<Inbound>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Inbound {
+  /// The address to give the tool's webhook.
+  pub url: String,
+  /// Whether a signing secret is set, without which nothing is taken back.
+  pub configured: bool,
+  /// When it last sent something that verified.
+  pub received_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -435,7 +448,7 @@ async fn get_channel(
   let (_, id) = path;
   access.require(OrgAction::AlertsRead)?;
   let row = sqlx::query!(
-    "SELECT id, config FROM alert_channels WHERE id = $1 AND org_id = $2",
+    "SELECT id, config, inbound_at FROM alert_channels WHERE id = $1 AND org_id = $2",
     id,
     access.org_id
   )
@@ -443,6 +456,15 @@ async fn get_channel(
   .await?
   .ok_or(ApiError::NotFound("channel"))?;
   let config: ChannelConfig = state.crypto.open_json(&row.config)?;
+  let inbound = matches!(
+    config,
+    ChannelConfig::Pagerduty { .. } | ChannelConfig::Jsm { .. } | ChannelConfig::IncidentIo { .. }
+  )
+  .then(|| Inbound {
+    url: state.config.link(&format!("/api/v1/inbound/{id}")),
+    configured: config.inbound_secret().is_some(),
+    received_at: row.inbound_at,
+  });
   let week = sqlx::query_as!(
     ChannelStats,
     r#"SELECT count(*) FILTER (WHERE status = 'sent') AS "delivered!",
@@ -460,6 +482,7 @@ async fn get_channel(
     stats: week,
     uses: uses(&state, &access, id).await?,
     settings: ChannelSettings::from(&config),
+    inbound,
   }))
 }
 
@@ -725,6 +748,7 @@ async fn test(
     location: None,
     tunnel: None,
     dedup_key: None,
+    respond_url: None,
   };
   let record = serde_json::to_value(&message).map_err(anyhow::Error::from)?;
   let envelope = Envelope {

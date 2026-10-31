@@ -575,6 +575,50 @@
         }
       }
     },
+    "/api/v1/inbound/{channel}": {
+      "post": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "Receives what `PagerDuty`, Jira Service Management or incident.io sends\nback for the alerts a channel opened there. Answers 401 to a request it\ncannot verify, and 200 to the rest, so the tool does not retry an event\nit has no use for.",
+        "operationId": "alerting_receive",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The tool's own webhook body, as it signed it",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Received"
+                }
+              }
+            }
+          },
+          "401": {},
+          "404": {}
+        }
+      }
+    },
     "/api/v1/invitations/accept": {
       "post": {
         "tags": [
@@ -15147,6 +15191,77 @@
         }
       }
     },
+    "/api/v1/respond/{token}": {
+      "get": {
+        "tags": [
+          "incidents"
+        ],
+        "summary": "The incident a link stands for. It needs no session: the link is the\ncredential, and it shows no more than the page it arrived in.",
+        "operationId": "incidents_view",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespondLink"
+                }
+              }
+            }
+          },
+          "404": {}
+        }
+      },
+      "post": {
+        "tags": [
+          "incidents"
+        ],
+        "summary": "Acknowledges or resolves the incident as the person the link was sent\nto, while they may still respond in its project.",
+        "operationId": "incidents_respond",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RespondInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespondLink"
+                }
+              }
+            }
+          },
+          "403": {},
+          "409": {}
+        }
+      }
+    },
     "/api/v1/whoami": {
       "get": {
         "tags": [
@@ -17560,6 +17675,13 @@
               "routingKey": {
                 "type": "string"
               },
+              "inboundSecret": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What the tool signs acknowledgements and resolutions it sends back\nwith; none takes nothing back."
+              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -17578,6 +17700,13 @@
             "properties": {
               "apiKey": {
                 "type": "string"
+              },
+              "inboundSecret": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What the tool signs acknowledgements and resolutions it sends back\nwith; none takes nothing back."
               },
               "kind": {
                 "type": "string",
@@ -17602,6 +17731,13 @@
               "token": {
                 "type": "string",
                 "description": "The alert source's secret."
+              },
+              "inboundSecret": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What the tool signs acknowledgements and resolutions it sends back\nwith; none takes nothing back."
               },
               "kind": {
                 "type": "string",
@@ -17708,6 +17844,17 @@
               "uses": {
                 "$ref": "#/components/schemas/ChannelUses",
                 "description": "Everything that sends here."
+              },
+              "inbound": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Inbound",
+                    "description": "For an incident tool: where it sends back what happens there."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }
@@ -17864,6 +18011,13 @@
                   "null"
                 ]
               },
+              "inboundSecret": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Omit to keep the stored one; `null` takes nothing back."
+              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -17883,6 +18037,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "inboundSecret": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Omit to keep the stored one; `null` takes nothing back."
               },
               "kind": {
                 "type": "string",
@@ -17909,6 +18070,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "inboundSecret": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Omit to keep the stored one; `null` takes nothing back."
               },
               "kind": {
                 "type": "string",
@@ -18097,10 +18265,15 @@
           },
           {
             "type": "object",
+            "description": "`inbound`: it sends acknowledgements and resolutions back.",
             "required": [
+              "inbound",
               "kind"
             ],
             "properties": {
+              "inbound": {
+                "type": "boolean"
+              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -18112,9 +18285,13 @@
           {
             "type": "object",
             "required": [
+              "inbound",
               "kind"
             ],
             "properties": {
+              "inbound": {
+                "type": "boolean"
+              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -18127,11 +18304,15 @@
             "type": "object",
             "required": [
               "alertSourceConfigId",
+              "inbound",
               "kind"
             ],
             "properties": {
               "alertSourceConfigId": {
                 "type": "string"
+              },
+              "inbound": {
+                "type": "boolean"
               },
               "kind": {
                 "type": "string",
@@ -22298,6 +22479,31 @@
           },
           "email": {
             "type": "string"
+          }
+        }
+      },
+      "Inbound": {
+        "type": "object",
+        "required": [
+          "url",
+          "configured"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The address to give the tool's webhook."
+          },
+          "configured": {
+            "type": "boolean",
+            "description": "Whether a signing secret is set, without which nothing is taken back."
+          },
+          "receivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it last sent something that verified."
           }
         }
       },
@@ -27821,6 +28027,18 @@
           }
         }
       },
+      "Received": {
+        "type": "object",
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "description": "What it did: `acknowledged`, `resolved`, or `ignored` for an event it\ndoes not act on, an alert it did not open, or an incident already\npast that."
+          }
+        }
+      },
       "RecordType": {
         "type": "string",
         "enum": [
@@ -28638,6 +28856,104 @@
           },
           "browser": {
             "$ref": "#/components/schemas/Slot"
+          }
+        }
+      },
+      "RespondInput": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`acknowledge` or `resolve`."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What fixed it, when resolving."
+          }
+        }
+      },
+      "RespondLink": {
+        "type": "object",
+        "description": "What a link stands for: the incident as it is now, and whom it acts as.",
+        "required": [
+          "incidentId",
+          "title",
+          "severity",
+          "status",
+          "openedAt",
+          "organization",
+          "orgSlug",
+          "project",
+          "projectSlug",
+          "url"
+        ],
+        "properties": {
+          "incidentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`open`, `acknowledged` or `resolved`."
+          },
+          "openedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "acknowledgedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "acknowledgedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resolvedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "organization": {
+            "type": "string"
+          },
+          "orgSlug": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "projectSlug": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "The incident's page."
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whom the link acts as; null for a link in a chat room, which asks\nwhoever opens it to sign in."
           }
         }
       },

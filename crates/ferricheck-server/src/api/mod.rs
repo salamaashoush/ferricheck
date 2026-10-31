@@ -27,6 +27,7 @@ pub mod escalation;
 pub mod events;
 pub mod health;
 pub mod idempotency;
+pub mod inbound;
 pub mod incidents;
 pub mod jobs;
 pub mod keys;
@@ -43,6 +44,7 @@ pub mod paging_me;
 pub mod ping;
 pub mod projects;
 pub mod reports;
+pub mod respond;
 pub mod runner;
 pub mod runs;
 pub mod schedules;
@@ -170,6 +172,8 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(deliveries::router())
     .merge(paging::router())
     .merge(paging_me::router())
+    .merge(respond::router())
+    .merge(inbound::router())
     .merge(schedules::router())
     .merge(alert_routes::router())
     .merge(escalation::router())

@@ -46,11 +46,19 @@ pub enum ChannelConfig {
   Pagerduty {
     #[serde(rename = "routingKey")]
     routing_key: String,
+    /// What the tool signs acknowledgements and resolutions it sends back
+    /// with; none takes nothing back.
+    #[serde(default, rename = "inboundSecret", skip_serializing_if = "Option::is_none")]
+    inbound_secret: Option<String>,
   },
   /// Jira Service Management alerts, through an API integration's key.
   Jsm {
     #[serde(rename = "apiKey")]
     api_key: String,
+    /// What the tool signs acknowledgements and resolutions it sends back
+    /// with; none takes nothing back.
+    #[serde(default, rename = "inboundSecret", skip_serializing_if = "Option::is_none")]
+    inbound_secret: Option<String>,
   },
   /// An incident.io HTTP alert source.
   IncidentIo {
@@ -58,6 +66,10 @@ pub enum ChannelConfig {
     alert_source_config_id: String,
     /// The alert source's secret.
     token: String,
+    /// What the tool signs acknowledgements and resolutions it sends back
+    /// with; none takes nothing back.
+    #[serde(default, rename = "inboundSecret", skip_serializing_if = "Option::is_none")]
+    inbound_secret: Option<String>,
   },
   /// `ServiceNow` Event Management, as a user with the `evt_mgmt_integration` role.
   Servicenow {
@@ -122,7 +134,23 @@ impl ChannelConfig {
     }
   }
 
+  /// The secret an incident tool signs what it sends back with.
+  #[must_use]
+  pub fn inbound_secret(&self) -> Option<&str> {
+    match self {
+      Self::Pagerduty { inbound_secret, .. }
+      | Self::Jsm { inbound_secret, .. }
+      | Self::IncidentIo { inbound_secret, .. } => inbound_secret.as_deref(),
+      _ => None,
+    }
+  }
+
   pub fn validate(&self) -> Result<(), Refusal> {
+    if let Some(secret) = self.inbound_secret()
+      && !(16..=500).contains(&secret.trim().len())
+    {
+      return Err(("inboundSecret", "a signing secret is 16 to 500 characters".to_owned()));
+    }
     let https = |field: &'static str, url: &str| -> Result<(), Refusal> {
       let parsed = url::Url::parse(url).map_err(|e| (field, format!("invalid URL: {e}")))?;
       if parsed.scheme() == "https" || matches!(parsed.host_str(), Some("localhost" | "127.0.0.1")) {
@@ -159,7 +187,7 @@ impl ChannelConfig {
         https("webhookUrl", webhook_url)
       },
       Self::Webhook { url, .. } => https("url", url),
-      Self::Pagerduty { routing_key } => {
+      Self::Pagerduty { routing_key, .. } => {
         if routing_key.len() == 32 && routing_key.chars().all(|c| c.is_ascii_alphanumeric()) {
           Ok(())
         } else {
@@ -194,7 +222,7 @@ impl ChannelConfig {
       }
     };
     match self {
-      Self::Jsm { api_key } => {
+      Self::Jsm { api_key, .. } => {
         given("apiKey", "API key", api_key, 200)?;
         if api_key.chars().any(char::is_whitespace) {
           return Err(("apiKey", "an API key has no spaces".to_owned()));
@@ -204,6 +232,7 @@ impl ChannelConfig {
       Self::IncidentIo {
         alert_source_config_id,
         token,
+        ..
       } => {
         given("alertSourceConfigId", "alert source ID", alert_source_config_id, 64)?;
         if !alert_source_config_id.chars().all(|c| c.is_ascii_alphanumeric()) {
@@ -272,8 +301,8 @@ impl ChannelConfig {
       Self::Webhook { url, secret, .. } => {
         format!("{}{}", host(url), if secret.is_some() { ", signed" } else { "" })
       },
-      Self::Pagerduty { routing_key } => format!("routing key …{}", tail(routing_key)),
-      Self::Jsm { api_key } => format!("API integration …{}", tail(api_key)),
+      Self::Pagerduty { routing_key, .. } => format!("routing key …{}", tail(routing_key)),
+      Self::Jsm { api_key, .. } => format!("API integration …{}", tail(api_key)),
       Self::IncidentIo {
         alert_source_config_id, ..
       } => format!("alert source {alert_source_config_id}"),
@@ -305,11 +334,17 @@ pub enum ChannelSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     rotating_until: Option<DateTime<Utc>>,
   },
-  Pagerduty {},
-  Jsm {},
+  /// `inbound`: it sends acknowledgements and resolutions back.
+  Pagerduty {
+    inbound: bool,
+  },
+  Jsm {
+    inbound: bool,
+  },
   #[serde(rename_all = "camelCase")]
   IncidentIo {
     alert_source_config_id: String,
+    inbound: bool,
   },
   #[serde(rename_all = "camelCase")]
   Servicenow {
@@ -342,12 +377,19 @@ impl From<&ChannelConfig> for ChannelSettings {
         signed: secret.is_some(),
         rotating_until: previous_until.filter(|until| previous_secret.is_some() && *until > Utc::now()),
       },
-      ChannelConfig::Pagerduty { .. } => Self::Pagerduty {},
-      ChannelConfig::Jsm { .. } => Self::Jsm {},
+      ChannelConfig::Pagerduty { inbound_secret, .. } => Self::Pagerduty {
+        inbound: inbound_secret.is_some(),
+      },
+      ChannelConfig::Jsm { inbound_secret, .. } => Self::Jsm {
+        inbound: inbound_secret.is_some(),
+      },
       ChannelConfig::IncidentIo {
-        alert_source_config_id, ..
+        alert_source_config_id,
+        inbound_secret,
+        ..
       } => Self::IncidentIo {
         alert_source_config_id: alert_source_config_id.clone(),
+        inbound: inbound_secret.is_some(),
       },
       ChannelConfig::Servicenow {
         instance_url, username, ..
@@ -430,16 +472,28 @@ pub enum ChannelPatch {
   Pagerduty {
     #[serde(rename = "routingKey", default)]
     routing_key: Option<String>,
+    /// Omit to keep the stored one; `null` takes nothing back.
+    #[serde(rename = "inboundSecret", default)]
+    #[schema(value_type = Option<String>)]
+    inbound_secret: SecretPatch,
   },
   Jsm {
     #[serde(rename = "apiKey", default)]
     api_key: Option<String>,
+    /// Omit to keep the stored one; `null` takes nothing back.
+    #[serde(rename = "inboundSecret", default)]
+    #[schema(value_type = Option<String>)]
+    inbound_secret: SecretPatch,
   },
   IncidentIo {
     #[serde(rename = "alertSourceConfigId", default)]
     alert_source_config_id: Option<String>,
     #[serde(default)]
     token: Option<String>,
+    /// Omit to keep the stored one; `null` takes nothing back.
+    #[serde(rename = "inboundSecret", default)]
+    #[schema(value_type = Option<String>)]
+    inbound_secret: SecretPatch,
   },
   Servicenow {
     #[serde(rename = "instanceUrl", default)]
@@ -528,36 +582,60 @@ impl ChannelPatch {
           previous_until: previous_until.filter(|_| rotation),
         }
       },
-      Self::Pagerduty { routing_key } => {
-        let stored = match stored {
-          ChannelConfig::Pagerduty { routing_key } => Some(routing_key),
-          _ => None,
+      Self::Pagerduty { .. } | Self::Jsm { .. } | Self::IncidentIo { .. } => self.apply_paging_tool(stored)?,
+      Self::Servicenow { .. } | Self::Jira { .. } => self.apply_incident_tool(stored)?,
+    })
+  }
+
+  fn apply_paging_tool(self, stored: ChannelConfig) -> Result<ChannelConfig, Refusal> {
+    Ok(match self {
+      Self::Pagerduty {
+        routing_key,
+        inbound_secret,
+      } => {
+        let (stored, stored_secret) = match stored {
+          ChannelConfig::Pagerduty {
+            routing_key,
+            inbound_secret,
+          } => (Some(routing_key), inbound_secret),
+          _ => (None, None),
         };
         ChannelConfig::Pagerduty {
           routing_key: keep("routingKey", "routing key", routing_key, stored)?,
+          inbound_secret: inbound_secret.apply(stored_secret),
         }
       },
-      Self::Jsm { api_key } => {
-        let stored = match stored {
-          ChannelConfig::Jsm { api_key } => Some(api_key),
-          _ => None,
+      Self::Jsm {
+        api_key,
+        inbound_secret,
+      } => {
+        let (stored, stored_secret) = match stored {
+          ChannelConfig::Jsm {
+            api_key,
+            inbound_secret,
+          } => (Some(api_key), inbound_secret),
+          _ => (None, None),
         };
         ChannelConfig::Jsm {
           api_key: keep("apiKey", "API key", api_key, stored)?,
+          inbound_secret: inbound_secret.apply(stored_secret),
         }
       },
       Self::IncidentIo {
         alert_source_config_id,
         token,
+        inbound_secret,
       } => {
-        let (stored_id, stored_token) = match stored {
+        let (stored_id, stored_token, stored_secret) = match stored {
           ChannelConfig::IncidentIo {
             alert_source_config_id,
             token,
-          } => (Some(alert_source_config_id), Some(token)),
-          _ => (None, None),
+            inbound_secret,
+          } => (Some(alert_source_config_id), Some(token), inbound_secret),
+          _ => (None, None, None),
         };
         ChannelConfig::IncidentIo {
+          inbound_secret: inbound_secret.apply(stored_secret),
           alert_source_config_id: keep(
             "alertSourceConfigId",
             "alert source ID",
@@ -567,7 +645,7 @@ impl ChannelPatch {
           token: keep("token", "alert source secret", token, stored_token)?,
         }
       },
-      Self::Servicenow { .. } | Self::Jira { .. } => self.apply_incident_tool(stored)?,
+      other => other.apply_incident_tool(stored)?,
     })
   }
 
@@ -738,6 +816,10 @@ pub struct Message {
   /// offline alert and the recovery that resolves it share one.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub dedup_key: Option<String>,
+  /// Where whoever it reaches acknowledges or resolves the incident: a link
+  /// acting as the person paged, or, in a room, one that asks for sign-in.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub respond_url: Option<String>,
 }
 
 impl Message {
@@ -856,7 +938,8 @@ mod tests {
     );
     assert!(
       ChannelConfig::Pagerduty {
-        routing_key: "short".into()
+        routing_key: "short".into(),
+        inbound_secret: None,
       }
       .validate()
       .is_err()
@@ -874,7 +957,8 @@ mod tests {
     assert_eq!(
       ChannelConfig::IncidentIo {
         alert_source_config_id: "01H/../x".into(),
-        token: "s".into()
+        token: "s".into(),
+        inbound_secret: None,
       }
       .validate()
       .unwrap_err()
@@ -894,6 +978,7 @@ mod tests {
     assert_eq!(webhook.summary(), "example.com, signed");
     let pd = ChannelConfig::Pagerduty {
       routing_key: "a".repeat(28) + "wxyz",
+      inbound_secret: Some("pagerduty signing secret".into()),
     };
     assert_eq!(pd.summary(), "routing key …wxyz");
     let servicenow = ChannelConfig::Servicenow {

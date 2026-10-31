@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE incident_events SET body = $2\n         WHERE incident_id = $1 AND kind = 'acknowledged' AND author_id IS NULL AND coalesce(body, '') = ''\n           AND created_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e6794f9bc82d5998e3b1b74f409f3f37c1eb30c924ae9c924262920f600ca08a"
+}

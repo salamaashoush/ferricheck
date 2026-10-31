@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, config FROM alert_channels WHERE id = $1 AND org_id = $2",
+  "query": "SELECT id, config, inbound_at FROM alert_channels WHERE id = $1 AND org_id = $2",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,17 @@
             "name": "config"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "inbound_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "alert_channels",
+            "name": "inbound_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -34,8 +45,9 @@
     },
     "nullable": [
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "fae62797e0d558a0091cda9ec1ce6b51b4a2b88a8be0a58653839a5f392b5c33"
+  "hash": "f8bc335ec3dca2cef0de0d79444cc3e2f795f2d113779728c34bd6608244599c"
 }

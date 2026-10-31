@@ -337,6 +337,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/inbound/{channel}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receives what `PagerDuty`, Jira Service Management or incident.io sends
+         *     back for the alerts a channel opened there. Answers 401 to a request it
+         *     cannot verify, and 200 to the rest, so the tool does not retry an event
+         *     it has no use for.
+         */
+        post: operations["alerting_receive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/invitations/accept": {
         parameters: {
             query?: never;
@@ -4689,6 +4711,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/respond/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The incident a link stands for. It needs no session: the link is the
+         *     credential, and it shows no more than the page it arrived in.
+         */
+        get: operations["incidents_view"];
+        put?: never;
+        /**
+         * Acknowledges or resolves the incident as the person the link was sent
+         *     to, while they may still respond in its project.
+         */
+        post: operations["incidents_respond"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/whoami": {
         parameters: {
             query?: never;
@@ -5543,16 +5589,31 @@ export interface components {
             kind: "webhook";
         } | {
             routingKey: string;
+            /**
+             * @description What the tool signs acknowledgements and resolutions it sends back
+             *     with; none takes nothing back.
+             */
+            inboundSecret?: string | null;
             /** @enum {string} */
             kind: "pagerduty";
         } | {
             apiKey: string;
+            /**
+             * @description What the tool signs acknowledgements and resolutions it sends back
+             *     with; none takes nothing back.
+             */
+            inboundSecret?: string | null;
             /** @enum {string} */
             kind: "jsm";
         } | {
             alertSourceConfigId: string;
             /** @description The alert source's secret. */
             token: string;
+            /**
+             * @description What the tool signs acknowledgements and resolutions it sends back
+             *     with; none takes nothing back.
+             */
+            inboundSecret?: string | null;
             /** @enum {string} */
             kind: "incident_io";
         } | {
@@ -5584,6 +5645,7 @@ export interface components {
             stats: components["schemas"]["ChannelStats"];
             /** @description Everything that sends here. */
             uses: components["schemas"]["ChannelUses"];
+            inbound?: components["schemas"]["Inbound"] | null;
         };
         ChannelInput: {
             name: string;
@@ -5622,15 +5684,21 @@ export interface components {
             kind: "webhook";
         } | {
             routingKey?: string | null;
+            /** @description Omit to keep the stored one; `null` takes nothing back. */
+            inboundSecret?: string | null;
             /** @enum {string} */
             kind: "pagerduty";
         } | {
             apiKey?: string | null;
+            /** @description Omit to keep the stored one; `null` takes nothing back. */
+            inboundSecret?: string | null;
             /** @enum {string} */
             kind: "jsm";
         } | {
             alertSourceConfigId?: string | null;
             token?: string | null;
+            /** @description Omit to keep the stored one; `null` takes nothing back. */
+            inboundSecret?: string | null;
             /** @enum {string} */
             kind: "incident_io";
         } | {
@@ -5679,13 +5747,16 @@ export interface components {
             /** @enum {string} */
             kind: "webhook";
         } | {
+            inbound: boolean;
             /** @enum {string} */
             kind: "pagerduty";
         } | {
+            inbound: boolean;
             /** @enum {string} */
             kind: "jsm";
         } | {
             alertSourceConfigId: string;
+            inbound: boolean;
             /** @enum {string} */
             kind: "incident_io";
         } | {
@@ -7153,6 +7224,17 @@ export interface components {
             userId: string;
             name: string;
             email: string;
+        };
+        Inbound: {
+            /** @description The address to give the tool's webhook. */
+            url: string;
+            /** @description Whether a signing secret is set, without which nothing is taken back. */
+            configured: boolean;
+            /**
+             * Format: date-time
+             * @description When it last sent something that verified.
+             */
+            receivedAt?: string | null;
         };
         Incident: {
             /** Format: uuid */
@@ -9239,6 +9321,14 @@ export interface components {
         Queued: {
             jobs: string[];
         };
+        Received: {
+            /**
+             * @description What it did: `acknowledged`, `resolved`, or `ignored` for an event it
+             *     does not act on, an alert it did not open, or an incident already
+             *     past that.
+             */
+            outcome: string;
+        };
         /** @enum {string} */
         RecordType: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "NS" | "CAA" | "SOA" | "SRV";
         /** @description One action the recorder turned into code. */
@@ -9505,6 +9595,39 @@ export interface components {
         ResourceSlots: {
             cpu: components["schemas"]["Slot"];
             browser: components["schemas"]["Slot"];
+        };
+        RespondInput: {
+            /** @description `acknowledge` or `resolve`. */
+            action: string;
+            /** @description What fixed it, when resolving. */
+            note?: string | null;
+        };
+        /** @description What a link stands for: the incident as it is now, and whom it acts as. */
+        RespondLink: {
+            /** Format: uuid */
+            incidentId: string;
+            title: string;
+            severity: string;
+            /** @description `open`, `acknowledged` or `resolved`. */
+            status: string;
+            /** Format: date-time */
+            openedAt: string;
+            /** Format: date-time */
+            acknowledgedAt?: string | null;
+            acknowledgedBy?: string | null;
+            /** Format: date-time */
+            resolvedAt?: string | null;
+            organization: string;
+            orgSlug: string;
+            project: string;
+            projectSlug: string;
+            /** @description The incident's page. */
+            url: string;
+            /**
+             * @description Whom the link acts as; null for a link in a chat room, which asks
+             *     whoever opens it to sign in.
+             */
+            person?: string | null;
         };
         ResponseSummary: {
             /** Format: int32 */
@@ -12471,6 +12594,44 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EditorTypes"];
                 };
+            };
+        };
+    };
+    alerting_receive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel: string;
+            };
+            cookie?: never;
+        };
+        /** @description The tool's own webhook body, as it signed it */
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Received"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -20485,6 +20646,70 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PublicStatus"];
                 };
+            };
+        };
+    };
+    incidents_view: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RespondLink"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    incidents_respond: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RespondInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RespondLink"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

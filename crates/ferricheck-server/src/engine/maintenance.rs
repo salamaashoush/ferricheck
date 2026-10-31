@@ -96,6 +96,9 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   sqlx::query!("DELETE FROM mfa_challenges WHERE expires_at < now()")
     .execute(&state.db)
     .await?;
+  sqlx::query!("DELETE FROM respond_tokens WHERE expires_at < now()")
+    .execute(&state.db)
+    .await?;
   sqlx::query!("DELETE FROM notifications WHERE status <> 'pending' AND created_at < now() - interval '30 days'")
     .execute(&state.db)
     .await?;
@@ -103,6 +106,10 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   // deliveries. Nothing references it: deleting it was refused while
   // anything did, and nothing can name a deleted channel since.
   sqlx::query!("DELETE FROM alert_channels WHERE deleted_at < now() - interval '30 days'")
+    .execute(&state.db)
+    .await?;
+  // The same for a schedule: deleting one was refused while a policy paged it.
+  sqlx::query!("DELETE FROM on_call_schedules WHERE deleted_at < now() - interval '30 days'")
     .execute(&state.db)
     .await?;
   // One span per run adds up; a delivered span has nothing left to show.

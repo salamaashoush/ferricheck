@@ -1466,3 +1466,181 @@ async fn an_accessibility_run_that_kept_its_trace_is_the_baseline(pool: PgPool) 
       .flatten();
   assert!(baseline.is_some(), "the kept trace counts as the baseline");
 }
+
+async fn respond_link(setup: &Setup, path: &str, body: Option<serde_json::Value>) -> common::Response {
+  let path = &path[path.find("/respond/").unwrap()..];
+  let method = if body.is_some() {
+    axum::http::Method::POST
+  } else {
+    axum::http::Method::GET
+  };
+  setup.app.request(method, &format!("/api/v1{path}"), None, body).await
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_paged_person_acknowledges_from_the_link_they_were_sent(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  let me: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'salama@example.com'")
+    .fetch_one(&setup.app.state.db)
+    .await
+    .unwrap();
+  let policy = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/escalation-policies", setup.slug),
+      &setup.cookie,
+      json!({ "name": "Me", "steps": [{ "delayMinutes": 0, "targets": [{ "member": me }] }] }),
+    )
+    .await;
+  assert_eq!(policy.status, StatusCode::CREATED, "{}", policy.body);
+  route(&setup, json!({ "policyId": policy.body["id"], "events": ["opened"] })).await;
+  let incident = fail_at(&setup, setup.locations[0]).await.unwrap();
+
+  ferricheck_server::notify::deliver_due(&setup.app.state).await.unwrap();
+  let (kept, links): (Option<String>, i64) = sqlx::query_as(
+    "SELECT (SELECT request->>'respondUrl' FROM notifications WHERE user_id IS NOT NULL),
+            (SELECT count(*) FROM respond_tokens WHERE incident_id = $1 AND user_id IS NOT NULL)",
+  )
+  .bind(incident)
+  .fetch_one(&setup.app.state.db)
+  .await
+  .unwrap();
+  assert_eq!(links, 1, "the page carried a link acting as the person");
+  assert!(
+    kept.is_some_and(|url| url.ends_with("/respond/(withheld)")),
+    "the delivery log keeps no usable link"
+  );
+
+  let state = &setup.app.state;
+  let mine = ferricheck_server::api::respond::issue(&state.db, state, incident, Some(me))
+    .await
+    .unwrap();
+  let shown = respond_link(&setup, &mine, None).await;
+  assert_eq!(shown.status, StatusCode::OK, "{}", shown.body);
+  assert_eq!(shown.body["person"], "Salama");
+  assert_eq!(shown.body["status"], "open");
+  let room = ferricheck_server::api::respond::issue(&state.db, state, incident, None)
+    .await
+    .unwrap();
+  let refused = respond_link(&setup, &room, Some(json!({ "action": "acknowledge" }))).await;
+  assert_eq!(
+    refused.status,
+    StatusCode::FORBIDDEN,
+    "a link in a room acts as nobody: {}",
+    refused.body
+  );
+
+  let done = respond_link(&setup, &mine, Some(json!({ "action": "acknowledge" }))).await;
+  assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+  assert_eq!(done.body["status"], "acknowledged");
+  assert_eq!(done.body["acknowledgedBy"], "Salama");
+  let method: String = sqlx::query_scalar("SELECT auth_method FROM audit_log WHERE action = 'incident.acknowledged'")
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+  assert_eq!(method, "link");
+  let again = respond_link(&setup, &mine, Some(json!({ "action": "acknowledge" }))).await;
+  assert_eq!(again.status, StatusCode::CONFLICT);
+
+  let resolved = respond_link(
+    &setup,
+    &mine,
+    Some(json!({ "action": "resolve", "note": "Rolled back" })),
+  )
+  .await;
+  assert_eq!(resolved.status, StatusCode::OK, "{}", resolved.body);
+  assert_eq!(resolved.body["status"], "resolved");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_incident_tool_acknowledges_and_resolves_what_it_was_sent(pool: PgPool) {
+  use hmac::{Hmac, KeyInit, Mac};
+  let setup = setup(pool, json!({})).await;
+  let created = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/channels", setup.slug),
+      &setup.cookie,
+      json!({ "name": "PagerDuty", "routeAll": false,
+              "config": { "kind": "pagerduty", "routingKey": "a".repeat(32), "inboundSecret": "pagerduty signing secret" } }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let channel = created.body["id"].as_str().unwrap().to_owned();
+  route(
+    &setup,
+    json!({ "channelId": channel, "events": ["opened", "acknowledged", "resolved"] }),
+  )
+  .await;
+  let incident = fail_at(&setup, setup.locations[0]).await.unwrap();
+
+  let hook = format!("/api/v1/inbound/{channel}");
+  let send = |body: Vec<u8>, signature: String| {
+    let request = axum::http::Request::post(&hook)
+      .header("content-type", "application/json")
+      .header("x-pagerduty-signature", signature)
+      .body(axum::body::Body::from(body))
+      .unwrap();
+    let router = setup.app.router.clone();
+    async move {
+      use tower::ServiceExt;
+      router.oneshot(request).await.unwrap().status()
+    }
+  };
+  let body = serde_json::to_vec(&json!({ "event": { "event_type": "incident.acknowledged",
+    "agent": { "summary": "Ana Example" }, "data": { "incident_key": incident.to_string() } } }))
+  .unwrap();
+  let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(b"pagerduty signing secret").unwrap();
+  mac.update(&body);
+  let signature = format!("v1={}", hex::encode(mac.finalize().into_bytes()));
+  assert_eq!(
+    send(body.clone(), "v1=00".to_owned()).await,
+    StatusCode::UNAUTHORIZED,
+    "an unsigned request changes nothing"
+  );
+  assert_eq!(send(body, signature).await, StatusCode::OK);
+
+  let (status, said, echoed): (String, Option<String>, String) = sqlx::query_as(
+    "SELECT i.status,
+            (SELECT body FROM incident_events WHERE incident_id = i.id AND kind = 'acknowledged'),
+            (SELECT status FROM notifications WHERE incident_id = i.id AND event = 'acknowledged' AND channel_id = $2::uuid)
+     FROM incidents i WHERE i.id = $1",
+  )
+  .bind(incident)
+  .bind(&channel)
+  .fetch_one(&setup.app.state.db)
+  .await
+  .unwrap();
+  assert_eq!(status, "acknowledged");
+  assert_eq!(said.as_deref(), Some("In PagerDuty, by Ana Example"));
+  assert_eq!(echoed, "not_sent", "PagerDuty is not told what it said");
+  let detail = setup
+    .app
+    .get(
+      &format!("/api/v1/orgs/{}/channels/{channel}", setup.slug),
+      &setup.cookie,
+    )
+    .await;
+  assert_eq!(detail.body["inbound"]["configured"], true);
+  assert!(detail.body["inbound"]["receivedAt"].is_string(), "{}", detail.body);
+  assert!(detail.body["inbound"]["url"].as_str().unwrap().ends_with(&hook));
+
+  let body = serde_json::to_vec(&json!({ "event": { "event_type": "incident.resolved",
+    "data": { "incident_key": incident.to_string() } } }))
+  .unwrap();
+  let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(b"pagerduty signing secret").unwrap();
+  mac.update(&body);
+  assert_eq!(
+    send(body, format!("v1={}", hex::encode(mac.finalize().into_bytes()))).await,
+    StatusCode::OK
+  );
+  let (status, said): (String, String) = sqlx::query_as(
+    "SELECT i.status, e.body FROM incidents i JOIN incident_events e ON e.incident_id = i.id AND e.kind = 'resolved'
+     WHERE i.id = $1",
+  )
+  .bind(incident)
+  .fetch_one(&setup.app.state.db)
+  .await
+  .unwrap();
+  assert_eq!((status.as_str(), said.as_str()), ("resolved", "In PagerDuty"));
+}

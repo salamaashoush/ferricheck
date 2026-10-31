@@ -407,10 +407,8 @@ async fn deliver_row(state: &AppState, row: &Claimed, request: &mut Option<Value
     )),
     (None, _) => Payload::Event(row.payload.clone()),
   };
-  *request = Some(match &payload {
-    Payload::Incident(message) => serde_json::to_value(message).unwrap_or(Value::Null),
-    Payload::Event(body) => body.clone(),
-  });
+  let payload = with_respond_link(state, row, &config, payload).await?;
+  *request = Some(logged(state, &payload));
   if let (Some(user), Some("push"), Payload::Incident(message)) = (row.user_id, row.method.as_deref(), &payload) {
     return push_person(state, user, message).await;
   }
@@ -443,6 +441,79 @@ async fn deliver_row(state: &AppState, row: &Claimed, request: &mut Option<Value
     .map_err(|e| failed(&e))?;
   }
   Ok(receipt)
+}
+
+/// Whom a message's respond link acts as.
+enum Responder {
+  /// The person a page goes to.
+  Person(Uuid),
+  /// Nobody: an email to the admins or a chat room, whose readers sign in.
+  SignedIn,
+}
+
+/// Whether a message carries a respond link, and whom it acts as. Incident
+/// tools and webhooks have their own ways, and a resolved incident needs
+/// none.
+fn responds_as(row: &Claimed, config: &ChannelConfig, message: &Message) -> Option<Responder> {
+  if message.resolved_at.is_some()
+    || !matches!(
+      message.event.as_str(),
+      "opened" | "escalated" | "reminder" | "acknowledged"
+    )
+  {
+    return None;
+  }
+  match (row.channel_id, row.user_id, config) {
+    (None, Some(user), _) => Some(Responder::Person(user)),
+    (None, None, _)
+    | (
+      Some(_),
+      _,
+      ChannelConfig::Email { .. }
+      | ChannelConfig::Slack { .. }
+      | ChannelConfig::Discord { .. }
+      | ChannelConfig::Teams { .. },
+    ) => Some(Responder::SignedIn),
+    _ => None,
+  }
+}
+
+async fn with_respond_link(
+  state: &AppState,
+  row: &Claimed,
+  config: &ChannelConfig,
+  mut payload: Payload,
+) -> Result<Payload, Failure> {
+  if let (Payload::Incident(message), Some(incident)) = (&mut payload, row.incident_id)
+    && let Some(responder) = responds_as(row, config, message)
+  {
+    let person = match responder {
+      Responder::Person(user) => Some(user),
+      Responder::SignedIn => None,
+    };
+    message.respond_url = Some(
+      crate::api::respond::issue(&state.db, state, incident, person)
+        .await
+        .map_err(|e| failed(&e))?,
+    );
+  }
+  Ok(payload)
+}
+
+/// What the delivery log keeps of a message. A respond link is a credential
+/// for the person paged, and others read the log, so it keeps only that
+/// there was one.
+fn logged(state: &AppState, payload: &Payload) -> Value {
+  match payload {
+    Payload::Incident(message) => {
+      let mut kept = (**message).clone();
+      if kept.respond_url.is_some() {
+        kept.respond_url = Some(state.config.link("/respond/(withheld)"));
+      }
+      serde_json::to_value(kept).unwrap_or(Value::Null)
+    },
+    Payload::Event(body) => body.clone(),
+  }
 }
 
 /// Sends a run's span to the organization's collector as it is configured
@@ -528,6 +599,7 @@ pub async fn build_message(state: &AppState, incident_id: Uuid, event: &str) -> 
     location: None,
     tunnel: None,
     dedup_key: None,
+    respond_url: None,
   })
 }
 
@@ -551,6 +623,7 @@ async fn push_person(state: &AppState, user: Uuid, message: &Message) -> Result<
     "url": message.url,
     "tag": message.incident_id,
     "event": message.event,
+    "respond": message.respond_url,
   }))
   .map_err(|e| failed(&e))?;
   let contact = state.config.public_url.to_string();

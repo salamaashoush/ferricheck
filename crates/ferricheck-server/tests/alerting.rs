@@ -1020,6 +1020,21 @@ async fn schedules_rotate_stack_and_let_members_take_cover(pool: PgPool) {
   assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
   let restored = org.post(&format!("schedules/{schedule}/restore"), json!({})).await;
   assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+
+  let deleted = org
+    .send(axum::http::Method::DELETE, &format!("schedules/{schedule}"), json!({}))
+    .await;
+  assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+  sqlx::query("UPDATE on_call_schedules SET deleted_at = now() - interval '31 days' WHERE id = $1::uuid")
+    .bind(&schedule)
+    .execute(&org.app.state.db)
+    .await
+    .unwrap();
+  ferricheck_server::engine::maintenance::maintain(&org.app.state)
+    .await
+    .unwrap();
+  let gone = org.get(&format!("schedules/{schedule}")).await;
+  assert_eq!(gone.status, StatusCode::NOT_FOUND, "past restoring, it is purged");
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
