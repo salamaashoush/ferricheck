@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::types::{Cursor, Page, non_empty, required};
-use crate::auth::{OrgAccess, ProjectAccess, reached_project};
+use crate::auth::{OrgAccess, ProjectAccess, reached_projects};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
 use crate::notify::alerts;
@@ -74,8 +74,9 @@ pub struct IncidentFilter {
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
 pub struct InboxFilter {
-  /// One project's, by slug or id.
-  pub project: Option<String>,
+  /// Only these projects', each by slug or id; repeat it for more than one.
+  #[serde(default)]
+  pub project: Vec<String>,
 }
 
 /// The incidents of every project the caller reaches, for whoever is on
@@ -87,12 +88,11 @@ async fn inbox(
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
   Query(filter): Query<IncidentFilter>,
-  Query(inbox): Query<InboxFilter>,
+  axum_extra::extract::Query(inbox): axum_extra::extract::Query<InboxFilter>,
 ) -> ApiResult<Json<Page<Incident>>> {
-  let project = reached_project(&state, &access, inbox.project.as_deref()).await?;
-  Ok(Json(
-    page(&state, access.org_id, project, access.reachable(), &cursor, &filter).await?,
-  ))
+  let projects = reached_projects(&state, &access, &inbox.project).await?;
+  let reach = projects.as_deref().or_else(|| access.reachable());
+  Ok(Json(page(&state, access.org_id, None, reach, &cursor, &filter).await?))
 }
 
 /// The project's incidents, newest first.

@@ -280,6 +280,16 @@ pub struct AuditFilter {
   pub to: Option<DateTime<Utc>>,
 }
 
+/// Narrows the organization's log to some projects' entries.
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AuditProjects {
+  /// Only entries about these projects, each by slug or id; repeat it for
+  /// more than one.
+  #[serde(default)]
+  pub project: Vec<String>,
+}
+
 /// The filter as query parameters bind it.
 struct Bound {
   actor: Option<Uuid>,
@@ -323,16 +333,20 @@ impl AuditFilter {
   }
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/audit", tag = "audit", params(("org" = String, Path), Cursor, AuditFilter),
-  responses((status = 200, body = Page<AuditEntry>)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/audit", tag = "audit",
+  params(("org" = String, Path), Cursor, AuditFilter, AuditProjects), responses((status = 200, body = Page<AuditEntry>)))]
 async fn list(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
   Query(filter): Query<AuditFilter>,
+  axum_extra::extract::Query(projects): axum_extra::extract::Query<AuditProjects>,
 ) -> ApiResult<Json<Page<AuditEntry>>> {
   access.require(OrgAction::AuditRead)?;
-  Ok(Json(entries(&state, access.org_id, None, &cursor, filter).await?))
+  let projects = crate::auth::reached_projects(&state, &access, &projects.project).await?;
+  Ok(Json(
+    entries(&state, access.org_id, projects.as_deref(), &cursor, filter).await?,
+  ))
 }
 
 /// The organization's log, the entries about this project only.
@@ -347,14 +361,14 @@ async fn list_project(
 ) -> ApiResult<Json<Page<AuditEntry>>> {
   access.allow(ProjectAction::AuditRead)?;
   Ok(Json(
-    entries(&state, access.org_id, Some(access.project_id), &cursor, filter).await?,
+    entries(&state, access.org_id, Some(&[access.project_id]), &cursor, filter).await?,
   ))
 }
 
 async fn entries(
   state: &AppState,
   org: Uuid,
-  project: Option<Uuid>,
+  projects: Option<&[Uuid]>,
   cursor: &Cursor,
   filter: AuditFilter,
 ) -> ApiResult<Page<AuditEntry>> {
@@ -379,7 +393,7 @@ async fn entries(
          AND ($8::text IS NULL OR a.target = $8)
          AND ($9::timestamptz IS NULL OR (a.id >= uuid_floor($9) AND a.created_at >= $9))
          AND ($10::timestamptz IS NULL OR (a.id < uuid_floor($10 + interval '1 millisecond') AND a.created_at < $10))
-         AND ($11::uuid IS NULL OR a.project_id = $11)
+         AND ($11::uuid[] IS NULL OR a.project_id = ANY($11))
        ORDER BY a.id DESC LIMIT $3"#,
     org,
     cursor.before(),
@@ -391,7 +405,7 @@ async fn entries(
     f.target,
     f.from,
     f.to,
-    project,
+    projects,
   )
   .fetch_all(&state.db)
   .await?;
@@ -400,16 +414,19 @@ async fn entries(
 
 /// The log as JSON Lines, oldest first, one entry per line in the shape the
 /// audit stream delivers. Takes the same filters as the list.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/audit/export", tag = "audit", params(("org" = String, Path), AuditFilter),
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/audit/export", tag = "audit",
+  params(("org" = String, Path), AuditFilter, AuditProjects),
   responses((status = 200, content_type = "application/x-ndjson", body = String)))]
 async fn export(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(filter): Query<AuditFilter>,
+  axum_extra::extract::Query(projects): axum_extra::extract::Query<AuditProjects>,
 ) -> ApiResult<Response> {
   access.require(OrgAction::AuditRead)?;
+  let projects = crate::auth::reached_projects(&state, &access, &projects.project).await?;
   let filename = format!("audit-{}-{}.jsonl", access.slug, Utc::now().format("%Y%m%d"));
-  export_lines(&state, &access, None, filter, filename).await
+  export_lines(&state, &access, projects, filter, filename).await
 }
 
 /// The project's entries as JSON Lines, as the organization's export writes them.
@@ -428,13 +445,13 @@ async fn export_project(
     access.project_slug,
     Utc::now().format("%Y%m%d")
   );
-  export_lines(&state, &access, Some(access.project_id), filter, filename).await
+  export_lines(&state, &access, Some(vec![access.project_id]), filter, filename).await
 }
 
 async fn export_lines(
   state: &AppState,
   access: &impl Recorder,
-  project: Option<Uuid>,
+  projects: Option<Vec<Uuid>>,
   filter: AuditFilter,
   filename: String,
 ) -> ApiResult<Response> {
@@ -456,7 +473,7 @@ async fn export_lines(
            AND ($6::text IS NULL OR a.target = $6)
            AND ($7::timestamptz IS NULL OR (a.id >= uuid_floor($7) AND a.created_at >= $7))
            AND ($8::timestamptz IS NULL OR (a.id < uuid_floor($8 + interval '1 millisecond') AND a.created_at < $8))
-           AND ($9::uuid IS NULL OR a.project_id = $9)
+           AND ($9::uuid[] IS NULL OR a.project_id = ANY($9))
          ORDER BY a.id"#,
       org,
       f.actor,
@@ -466,7 +483,7 @@ async fn export_lines(
       f.target,
       f.from,
       f.to,
-      project,
+      projects.as_deref(),
     )
     .fetch(&db);
     while let Some(line) = rows.try_next().await? {

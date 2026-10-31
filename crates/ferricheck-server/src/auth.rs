@@ -952,6 +952,28 @@ pub async fn reached_project(
     .ok_or(ApiError::NotFound("project"))
 }
 
+/// The projects a facet names, each one the caller reaches, or `None` for
+/// a facet naming none, which leaves the aggregate across every project the
+/// caller reaches. A name the caller does not reach is not found.
+pub async fn reached_projects(
+  state: &AppState,
+  access: &OrgAccess,
+  named: &[String],
+) -> Result<Option<Vec<Uuid>>, ApiError> {
+  if named.is_empty() {
+    return Ok(None);
+  }
+  let mut ids = Vec::with_capacity(named.len());
+  for name in named {
+    if let Some(id) = reached_project(state, access, Some(name)).await? {
+      ids.push(id);
+    }
+  }
+  ids.sort_unstable();
+  ids.dedup();
+  Ok(Some(ids))
+}
+
 /// A live project, as a path or a parameter named it.
 #[derive(Debug, Clone)]
 pub struct NamedProject {

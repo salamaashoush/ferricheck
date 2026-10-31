@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::header;
 use axum::response::IntoResponse;
 use chrono::{DateTime, Duration, Utc};
@@ -37,8 +37,10 @@ pub struct SlaQuery {
   pub timezone: Option<String>,
   /// The availability target in percent; 99.9 when omitted.
   pub target: Option<f64>,
-  /// One project's checks, by slug or id.
-  pub project: Option<String>,
+  /// Only these projects' checks, each by slug or id; repeat it for more
+  /// than one.
+  #[serde(default)]
+  pub project: Vec<String>,
   /// Only checks carrying this tag.
   pub tag: Option<String>,
 }
@@ -250,7 +252,8 @@ async fn build(state: &AppState, access: &OrgAccess, query: &SlaQuery) -> ApiRes
     return Err(ApiError::invalid("target", "a target is a percentage"));
   }
   let range = range(state, query).await?;
-  let project = crate::auth::reached_project(state, access, query.project.as_deref()).await?;
+  let projects = crate::auth::reached_projects(state, access, &query.project).await?;
+  let reach = projects.as_deref().or_else(|| access.reachable());
   // Rollups are hourly, so an edge inside an hour (a month in a zone with a
   // half-hour offset) takes in that whole hour.
   let rows = sqlx::query_as!(
@@ -262,16 +265,14 @@ async fn build(state: &AppState, access: &OrgAccess, query: &SlaQuery) -> ApiRes
        FROM checks c
        JOIN projects p ON p.id = c.project_id
        LEFT JOIN check_stats_hourly h ON h.check_id = c.id AND h.hour > $2::timestamptz - interval '1 hour' AND h.hour < $3
-       WHERE c.org_id = $1 AND ($4::uuid IS NULL OR c.project_id = $4) AND ($5::text IS NULL OR $5 = ANY(c.tags))
-         AND ($6::uuid[] IS NULL OR c.project_id = ANY($6))
+       WHERE c.org_id = $1 AND ($4::text IS NULL OR $4 = ANY(c.tags)) AND ($5::uuid[] IS NULL OR c.project_id = ANY($5))
        GROUP BY c.id, p.name, p.slug
        ORDER BY c.name, c.id"#,
     access.org_id,
     range.from,
     range.to,
-    project,
     query.tag.as_deref().map(|tag| tag.trim().to_lowercase()),
-    access.reachable(),
+    reach,
   )
   .fetch_all(&state.db)
   .await?;
@@ -348,7 +349,7 @@ async fn build(state: &AppState, access: &OrgAccess, query: &SlaQuery) -> ApiRes
 async fn sla(
   State(state): State<AppState>,
   access: OrgAccess,
-  Query(query): Query<SlaQuery>,
+  axum_extra::extract::Query(query): axum_extra::extract::Query<SlaQuery>,
 ) -> ApiResult<Json<SlaReport>> {
   Ok(Json(build(&state, &access, &query).await?.0))
 }
@@ -361,7 +362,7 @@ async fn sla(
 async fn sla_csv(
   State(state): State<AppState>,
   access: OrgAccess,
-  Query(query): Query<SlaQuery>,
+  axum_extra::extract::Query(query): axum_extra::extract::Query<SlaQuery>,
 ) -> ApiResult<impl IntoResponse> {
   let (report, label) = build(&state, &access, &query).await?;
   Ok((

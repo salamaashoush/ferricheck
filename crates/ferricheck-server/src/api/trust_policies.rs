@@ -748,7 +748,10 @@ async fn mint(
   .await?;
   audit::write(
     &mut *tx,
-    audit::Scope::Org(org),
+    audit::Scope::Project {
+      org,
+      project: policy.project_id,
+    },
     audit::Actor {
       user: None,
       key: Some(key.id),

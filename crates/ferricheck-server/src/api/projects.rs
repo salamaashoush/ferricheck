@@ -359,9 +359,13 @@ async fn create(
     )
     .await?;
   }
-  audit::record(
+  audit::write(
     &mut *tx,
-    &access,
+    audit::Scope::Project {
+      org: access.org_id,
+      project: row.id,
+    },
+    audit::Actor::from(&access),
     "project.created",
     &slug,
     json!({ "name": name, "projectId": row.id, "defaultAccess": body.default_access }),

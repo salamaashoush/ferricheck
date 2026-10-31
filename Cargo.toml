@@ -40,7 +40,7 @@ argon2 = "0.6"
 async-stream = "0.3"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros", "ws"] }
-axum-extra = { version = "0.12", features = ["cookie", "typed-header"] }
+axum-extra = { version = "0.12", features = ["cookie", "query", "typed-header"] }
 base64 = "0.22"
 bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
