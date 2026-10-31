@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::types::{Cursor, Page, non_empty, required};
-use crate::auth::{OrgAccess, ProjectAccess, reached_projects};
+use crate::auth::{Actor, OrgAccess, ProjectAccess, reached_projects};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
 use crate::notify::alerts;
@@ -24,7 +24,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(inbox))
     .routes(routes!(list, create))
     .routes(routes!(get_incident, update))
-    .routes(routes!(acknowledge))
+    .routes(routes!(acknowledge_route))
     .routes(routes!(resolve))
     .routes(routes!(comment))
 }
@@ -469,8 +469,9 @@ async fn update(
 /// Tells everyone (and `PagerDuty`) that someone is on it, and stops the
 /// escalation and reminders.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/acknowledge", tag = "incidents",
+  operation_id = "acknowledge",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = IncidentDetail)))]
-async fn acknowledge(
+async fn acknowledge_route(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
@@ -479,37 +480,46 @@ async fn acknowledge(
   access.allow(ProjectAction::IncidentsRespond)?;
   let mut tx = state.db.begin().await?;
   lock(&mut tx, access.project_id, id).await?;
-  let check = sqlx::query_scalar!(
-    r#"UPDATE incidents SET status = 'acknowledged', acknowledged_at = now(), acknowledged_by = $3
-       WHERE id = $1 AND project_id = $2 AND status = 'open'
-       RETURNING check_id"#,
-    id,
-    access.project_id,
-    access.actor.user_id(),
+  acknowledge(&mut tx, id, &access.actor).await?;
+  audit::record(&mut *tx, &access, "incident.acknowledged", id, json!({})).await?;
+  tx.commit().await?;
+  Ok(Json(load(&state, &access, id).await?))
+}
+
+/// Acknowledges an open incident as `actor`: records who and when, tells
+/// the channels that were paged, stops escalation and reminders, and
+/// publishes the change. Every way of acknowledging goes through here (the
+/// incident page, email links, `PagerDuty` and its peers); the caller has
+/// checked that the actor may, and writes its own audit entry.
+pub(crate) async fn acknowledge(tx: &mut Transaction<'_, Postgres>, incident: Uuid, actor: &Actor) -> ApiResult<()> {
+  let row = sqlx::query!(
+    r#"UPDATE incidents SET status = 'acknowledged', acknowledged_at = now(), acknowledged_by = $2
+       WHERE id = $1 AND status = 'open'
+       RETURNING org_id, project_id, check_id"#,
+    incident,
+    actor.user_id(),
   )
-  .fetch_optional(&mut *tx)
+  .fetch_optional(&mut **tx)
   .await?
   .ok_or_else(|| ApiError::Conflict("only an open incident can be acknowledged".to_owned()))?;
   sqlx::query!(
     "INSERT INTO incident_events (incident_id, kind, author_id) VALUES ($1, 'acknowledged', $2)",
-    id,
-    access.actor.user_id()
+    incident,
+    actor.user_id()
   )
-  .execute(&mut *tx)
+  .execute(&mut **tx)
   .await?;
-  alerts::enqueue(&mut tx, id, "acknowledged").await?;
-  alerts::stop(&mut tx, id, false).await?;
-  audit::record(&mut *tx, &access, "incident.acknowledged", id, json!({})).await?;
+  alerts::enqueue(tx, incident, "acknowledged").await?;
+  alerts::stop(tx, incident, false).await?;
   publish(
-    &mut *tx,
-    access.org_id,
-    Some(access.project_id),
+    &mut **tx,
+    row.org_id,
+    Some(row.project_id),
     "incident.updated",
-    json!({ "incidentId": id, "checkId": check }),
+    json!({ "incidentId": incident, "checkId": row.check_id }),
   )
   .await?;
-  tx.commit().await?;
-  Ok(Json(load(&state, &access, id).await?))
+  Ok(())
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
