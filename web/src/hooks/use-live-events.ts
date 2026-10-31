@@ -72,6 +72,11 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
       return [keys.org(org)];
     case "tunnel.updated":
       return [keys.tunnels(org)];
+    case "alerting.updated":
+      return [
+        [...keys.org(org), "alert-routes"],
+        [...keys.org(org), "maintenance"],
+      ];
     case "visual.updated":
       return [keys.visual(org), ...check];
     case "suite.updated":
@@ -107,6 +112,7 @@ const EVENTS = [
   "visual.updated",
   "project.updated",
   "access.updated",
+  "alerting.updated",
 ];
 
 /**

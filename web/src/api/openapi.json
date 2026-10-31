@@ -1201,6 +1201,7 @@
         "tags": [
           "alerting"
         ],
+        "summary": "The organization's own routes, covering every project.",
         "operationId": "alerting_list_routes",
         "parameters": [
           {
@@ -1266,11 +1267,46 @@
       }
     },
     "/api/v1/orgs/{org}/alert-routes/{id}": {
+      "get": {
+        "tags": [
+          "alerting"
+        ],
+        "operationId": "alerting_get_route",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Route"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [
           "alerting"
         ],
-        "summary": "Replaces where a route sends and what it covers. Open incidents keep the\nescalation they started with until they are acknowledged or resolved.",
         "operationId": "alerting_update_route",
         "parameters": [
           {
@@ -1521,6 +1557,18 @@
               "type": "string",
               "format": "date-time"
             }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only entries about these projects, each by slug or id; repeat it for\nmore than one.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         ],
         "responses": {
@@ -1597,6 +1645,18 @@
             "schema": {
               "type": "string",
               "format": "date-time"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only entries about these projects, each by slug or id; repeat it for\nmore than one.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         ],
@@ -2695,10 +2755,13 @@
           {
             "name": "project",
             "in": "query",
-            "description": "One project's, by slug or id.",
+            "description": "Only these projects', each by slug or id; repeat it for more than one.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         ],
@@ -4242,6 +4305,231 @@
               }
             }
           }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/alert-routes": {
+      "get": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "The project's routes, then the organization's, which cover it too.",
+        "operationId": "alerting_list_project_routes",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Route"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "A route of the project, covering its checks.",
+        "operationId": "alerting_create_project_route",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Route"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/alert-routes/{id}": {
+      "get": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "One of the project's routes.",
+        "operationId": "alerting_get_project_route",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Route"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "Replaces where one of the project's routes sends and what it covers.",
+        "operationId": "alerting_update_project_route",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Route"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "alerting"
+        ],
+        "operationId": "alerting_delete_project_route",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
         }
       }
     },
@@ -6308,7 +6596,7 @@
         "tags": [
           "checks"
         ],
-        "summary": "A project's checks in one environment exactly as `deploy` takes them,\nwith the project's variables and every environment's, so what was built\nin the web app can move into a repository. Exporting hands those checks\nto code: a check without a key gets one derived from its name, and from\nthen on a deploy that leaves it out deletes it.",
+        "summary": "A project's checks in one environment exactly as `deploy` takes them,\nwith the project's variables and every environment's, alert routes and\nmaintenance windows, so what was built in the web app can move into a\nrepository. Exporting hands those checks\nto code: a check without a key gets one derived from its name, and from\nthen on a deploy that leaves it out deletes it.",
         "operationId": "checks_export",
         "parameters": [
           {
@@ -10786,10 +11074,13 @@
           {
             "name": "project",
             "in": "query",
-            "description": "One project's checks, by slug or id.",
+            "description": "Only these projects' checks, each by slug or id; repeat it for more\nthan one.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           {
@@ -10881,10 +11172,13 @@
           {
             "name": "project",
             "in": "query",
-            "description": "One project's checks, by slug or id.",
+            "description": "Only these projects' checks, each by slug or id; repeat it for more\nthan one.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           {
@@ -11716,7 +12010,7 @@
         "tags": [
           "status-pages"
         ],
-        "summary": "Replaces the page's components, in the order given.",
+        "summary": "Replaces the page's components, in the order given. Components of\nchecks the caller does not reach (a project they were not given, or one\ndeleted and waiting for its restore) are not theirs to drop: each stays,\nafter the component it followed.",
         "operationId": "status_pages_set_components",
         "parameters": [
           {
@@ -14002,6 +14296,42 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "Changes": {
+        "type": "object",
+        "description": "What a deploy did to one kind of object, by key.",
+        "required": [
+          "created",
+          "updated",
+          "unchanged",
+          "deleted"
+        ],
+        "properties": {
+          "created": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "updated": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unchanged": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -16410,6 +16740,15 @@
             "items": {
               "$ref": "#/components/schemas/DeployCheck"
             }
+          },
+          "alerts": {
+            "$ref": "#/components/schemas/DeployAlerts"
+          },
+          "maintenance": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeployWindow"
+            }
           }
         }
       },
@@ -16570,6 +16909,18 @@
           }
         }
       },
+      "DeployAlerts": {
+        "type": "object",
+        "description": "The project's alerting in a deploy file: `[[alerts.route]]`.",
+        "properties": {
+          "routes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeployRoute"
+            }
+          }
+        }
+      },
       "DeployCheck": {
         "allOf": [
           {
@@ -16721,13 +17072,24 @@
               "$ref": "#/components/schemas/DeployCheck"
             }
           },
+          "alerts": {
+            "$ref": "#/components/schemas/DeployAlerts",
+            "description": "The project's alert routes. Each one listed is created or updated by\nkey; with `prune`, the project's keyed routes not listed are removed."
+          },
+          "maintenance": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeployWindow"
+            },
+            "description": "The project's maintenance windows, by key as `alerts` are."
+          },
           "dryRun": {
             "type": "boolean",
             "description": "Report what would change without changing it."
           },
           "prune": {
             "type": "boolean",
-            "description": "Delete key-managed checks the declaration no longer lists."
+            "description": "Delete key-managed checks, routes and windows the declaration no\nlonger lists."
           },
           "confirmation": {
             "type": [
@@ -16747,6 +17109,8 @@
           "deleted",
           "environments",
           "variables",
+          "routes",
+          "maintenance",
           "dryRun"
         ],
         "properties": {
@@ -16788,8 +17152,112 @@
             },
             "description": "Variables it created or changed: `NAME` for the project's,\n`environment/NAME` for an environment's."
           },
+          "routes": {
+            "$ref": "#/components/schemas/Changes",
+            "description": "The project's alert routes, by key."
+          },
+          "maintenance": {
+            "$ref": "#/components/schemas/Changes",
+            "description": "The project's maintenance windows, by key."
+          },
           "dryRun": {
             "type": "boolean"
+          }
+        }
+      },
+      "DeployRoute": {
+        "type": "object",
+        "description": "A route of the project, sending to a channel or an escalation policy by\nname so a file reads the same in every organization.",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Stable identity across deploys: `^[a-z0-9][a-z0-9_-]*$`."
+          },
+          "channel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One of the organization's channels, by name; or `policy`."
+          },
+          "policy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One of the organization's escalation policies, by name."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only the project's checks carrying any of these; every check without."
+          },
+          "events": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Defaults to `opened` and `resolved`."
+          },
+          "remindMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "DeployWindow": {
+        "type": "object",
+        "description": "A maintenance window of the project: `[[maintenance]]`.",
+        "required": [
+          "key",
+          "name",
+          "startsAt",
+          "endsAt"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Stable identity across deploys: `^[a-z0-9][a-z0-9_-]*$`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only the project's checks carrying any of these; every check without."
+          },
+          "recurrence": {
+            "$ref": "#/components/schemas/Recurrence"
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "IANA name; UTC when omitted."
           }
         }
       },
@@ -24277,12 +24745,21 @@
         "required": [
           "id",
           "tags",
-          "events"
+          "events",
+          "createdAt"
         ],
         "properties": {
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The project whose checks it covers; `null` for the organization's,\nwhich cover every project's."
           },
           "channelId": {
             "type": [
@@ -24299,27 +24776,20 @@
             ],
             "format": "uuid"
           },
-          "projectId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "At most one of project, check and tags is set; none covers every\ncheck in the organization."
-          },
           "checkId": {
             "type": [
               "string",
               "null"
             ],
-            "format": "uuid"
+            "format": "uuid",
+            "description": "One check of the project. With neither it nor `tags`, the route\ncovers every check it reaches."
           },
           "tags": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Checks carrying any of these tags."
+            "description": "Checks carrying any of these."
           },
           "events": {
             "type": "array",
@@ -24335,6 +24805,17 @@
             ],
             "format": "int32",
             "description": "Repeats the alert this often while the incident stays open and\nunacknowledged."
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key of a route a deploy file declares: the next deploy replaces\nit, or removes it once the file no longer does."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -24355,25 +24836,20 @@
             ],
             "format": "uuid"
           },
-          "projectId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
           "checkId": {
             "type": [
               "string",
               "null"
             ],
-            "format": "uuid"
+            "format": "uuid",
+            "description": "One of the project's checks; only a project's route names one."
           },
           "tags": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Narrows the route to checks carrying any of these; not beside `checkId`."
           },
           "events": {
             "type": [
@@ -24382,7 +24858,8 @@
             ],
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Defaults to `opened` and `resolved`."
           },
           "remindMinutes": {
             "type": [
@@ -29431,6 +29908,13 @@
           },
           "active": {
             "type": "boolean"
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key of a window a deploy file declares: the next deploy replaces\nit, or removes it once the file no longer does."
           }
         }
       },
@@ -29459,7 +29943,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "With `tags` empty too, the window covers every check it reaches: the\nproject's, or for the organization's every project's."
+            "description": "The project's checks it covers; only a project's window names any.\nWith `tags` empty too, the window covers every check it reaches: the\nproject's, or for the organization's every project's."
           },
           "tags": {
             "type": "array",

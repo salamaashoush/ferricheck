@@ -674,6 +674,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** The organization's own routes, covering every project. */
         get: operations["alerting_list_routes"];
         put?: never;
         post: operations["alerting_create_route"];
@@ -690,11 +691,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        /**
-         * Replaces where a route sends and what it covers. Open incidents keep the
-         *     escalation they started with until they are acknowledged or resolved.
-         */
+        get: operations["alerting_get_route"];
         put: operations["alerting_update_route"];
         post?: never;
         delete: operations["alerting_delete_route"];
@@ -1596,6 +1593,42 @@ export interface paths {
         patch: operations["projects_update"];
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/alert-routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project's routes, then the organization's, which cover it too. */
+        get: operations["alerting_list_project_routes"];
+        put?: never;
+        /** A route of the project, covering its checks. */
+        post: operations["alerting_create_project_route"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/alert-routes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One of the project's routes. */
+        get: operations["alerting_get_project_route"];
+        /** Replaces where one of the project's routes sends and what it covers. */
+        put: operations["alerting_update_project_route"];
+        post?: never;
+        delete: operations["alerting_delete_project_route"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/api-keys": {
         parameters: {
             query?: never;
@@ -2124,8 +2157,9 @@ export interface paths {
         put?: never;
         /**
          * A project's checks in one environment exactly as `deploy` takes them,
-         *     with the project's variables and every environment's, so what was built
-         *     in the web app can move into a repository. Exporting hands those checks
+         *     with the project's variables and every environment's, alert routes and
+         *     maintenance windows, so what was built in the web app can move into a
+         *     repository. Exporting hands those checks
          *     to code: a check without a key gets one derived from its name, and from
          *     then on a deploy that leaves it out deletes it.
          */
@@ -3685,7 +3719,12 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Replaces the page's components, in the order given. */
+        /**
+         * Replaces the page's components, in the order given. Components of
+         *     checks the caller does not reach (a project they were not given, or one
+         *     deleted and waiting for its restore) are not theirs to drop: each stays,
+         *     after the component it followed.
+         */
         put: operations["status_pages_set_components"];
         post?: never;
         delete?: never;
@@ -4517,6 +4556,13 @@ export interface components {
             /** Format: int32 */
             statusBefore: number;
         };
+        /** @description What a deploy did to one kind of object, by key. */
+        Changes: {
+            created: string[];
+            updated: string[];
+            unchanged: string[];
+            deleted: string[];
+        };
         Channel: {
             /** Format: uuid */
             id: string;
@@ -5234,6 +5280,8 @@ export interface components {
                 [key: string]: components["schemas"]["EnvironmentOverlay"];
             };
             checks: components["schemas"]["DeployCheck"][];
+            alerts?: components["schemas"]["DeployAlerts"];
+            maintenance?: components["schemas"]["DeployWindow"][];
         };
         /**
          * @description What everyone in the organization gets in a project unless given more.
@@ -5299,6 +5347,10 @@ export interface components {
             /** Format: date-time */
             sentAt?: string | null;
         };
+        /** @description The project's alerting in a deploy file: `[[alerts.route]]`. */
+        DeployAlerts: {
+            routes?: components["schemas"]["DeployRoute"][];
+        };
         DeployCheck: components["schemas"]["CheckConfig"] & components["schemas"]["RunPolicy"] & {
             /** @description Stable identity across deploys: `^[a-z0-9][a-z0-9_-]*$`. */
             key: string;
@@ -5353,9 +5405,19 @@ export interface components {
                 [key: string]: components["schemas"]["EnvironmentOverlay"];
             };
             checks: components["schemas"]["DeployCheck"][];
+            /**
+             * @description The project's alert routes. Each one listed is created or updated by
+             *     key; with `prune`, the project's keyed routes not listed are removed.
+             */
+            alerts?: components["schemas"]["DeployAlerts"];
+            /** @description The project's maintenance windows, by key as `alerts` are. */
+            maintenance?: components["schemas"]["DeployWindow"][];
             /** @description Report what would change without changing it. */
             dryRun?: boolean;
-            /** @description Delete key-managed checks the declaration no longer lists. */
+            /**
+             * @description Delete key-managed checks, routes and windows the declaration no
+             *     longer lists.
+             */
             prune?: boolean;
             /**
              * @description The token from a `confirmation_required` answer. A deploy made with an
@@ -5375,7 +5437,44 @@ export interface components {
              *     `environment/NAME` for an environment's.
              */
             variables: string[];
+            /** @description The project's alert routes, by key. */
+            routes: components["schemas"]["Changes"];
+            /** @description The project's maintenance windows, by key. */
+            maintenance: components["schemas"]["Changes"];
             dryRun: boolean;
+        };
+        /**
+         * @description A route of the project, sending to a channel or an escalation policy by
+         *     name so a file reads the same in every organization.
+         */
+        DeployRoute: {
+            /** @description Stable identity across deploys: `^[a-z0-9][a-z0-9_-]*$`. */
+            key: string;
+            /** @description One of the organization's channels, by name; or `policy`. */
+            channel?: string | null;
+            /** @description One of the organization's escalation policies, by name. */
+            policy?: string | null;
+            /** @description Only the project's checks carrying any of these; every check without. */
+            tags?: string[];
+            /** @description Defaults to `opened` and `resolved`. */
+            events?: string[] | null;
+            /** Format: int32 */
+            remindMinutes?: number | null;
+        };
+        /** @description A maintenance window of the project: `[[maintenance]]`. */
+        DeployWindow: {
+            /** @description Stable identity across deploys: `^[a-z0-9][a-z0-9_-]*$`. */
+            key: string;
+            name: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            /** @description Only the project's checks carrying any of these; every check without. */
+            tags?: string[];
+            recurrence?: components["schemas"]["Recurrence"];
+            /** @description IANA name; UTC when omitted. */
+            timezone?: string | null;
         };
         /**
          * @description What a page-load audit emulates.
@@ -8134,6 +8233,12 @@ export interface components {
             id: string;
             /**
              * Format: uuid
+             * @description The project whose checks it covers; `null` for the organization's,
+             *     which cover every project's.
+             */
+            projectId?: string | null;
+            /**
+             * Format: uuid
              * @description Exactly one of channel and policy is set.
              */
             channelId?: string | null;
@@ -8141,13 +8246,11 @@ export interface components {
             policyId?: string | null;
             /**
              * Format: uuid
-             * @description At most one of project, check and tags is set; none covers every
-             *     check in the organization.
+             * @description One check of the project. With neither it nor `tags`, the route
+             *     covers every check it reaches.
              */
-            projectId?: string | null;
-            /** Format: uuid */
             checkId?: string | null;
-            /** @description Checks carrying any of these tags. */
+            /** @description Checks carrying any of these. */
             tags: string[];
             /** @description Any of `opened`, `acknowledged`, `resolved`. */
             events: string[];
@@ -8157,17 +8260,27 @@ export interface components {
              *     unacknowledged.
              */
             remindMinutes?: number | null;
+            /**
+             * @description The key of a route a deploy file declares: the next deploy replaces
+             *     it, or removes it once the file no longer does.
+             */
+            key?: string | null;
+            /** Format: date-time */
+            createdAt: string;
         };
         RouteInput: {
             /** Format: uuid */
             channelId?: string | null;
             /** Format: uuid */
             policyId?: string | null;
-            /** Format: uuid */
-            projectId?: string | null;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description One of the project's checks; only a project's route names one.
+             */
             checkId?: string | null;
+            /** @description Narrows the route to checks carrying any of these; not beside `checkId`. */
             tags?: string[];
+            /** @description Defaults to `opened` and `resolved`. */
             events?: string[] | null;
             /** Format: int32 */
             remindMinutes?: number | null;
@@ -9992,6 +10105,11 @@ export interface components {
             /** @description IANA name; recurring windows repeat at the same local time in it. */
             timezone: string;
             active: boolean;
+            /**
+             * @description The key of a window a deploy file declares: the next deploy replaces
+             *     it, or removes it once the file no longer does.
+             */
+            key?: string | null;
         };
         WindowInput: {
             name: string;
@@ -10000,7 +10118,8 @@ export interface components {
             /** Format: date-time */
             endsAt: string;
             /**
-             * @description With `tags` empty too, the window covers every check it reaches: the
+             * @description The project's checks it covers; only a project's window names any.
+             *     With `tags` empty too, the window covers every check it reaches: the
              *     project's, or for the organization's every project's.
              */
             checkIds?: string[];
@@ -11038,6 +11157,28 @@ export interface operations {
             };
         };
     };
+    alerting_get_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Route"];
+                };
+            };
+        };
+    };
     alerting_update_route: {
         parameters: {
             query?: never;
@@ -11165,6 +11306,11 @@ export interface operations {
                 from?: string;
                 /** @description Entries before this time. */
                 to?: string;
+                /**
+                 * @description Only entries about these projects, each by slug or id; repeat it for
+                 *     more than one.
+                 */
+                project?: string[];
             };
             header?: never;
             path: {
@@ -11197,6 +11343,11 @@ export interface operations {
                 from?: string;
                 /** @description Entries before this time. */
                 to?: string;
+                /**
+                 * @description Only entries about these projects, each by slug or id; repeat it for
+                 *     more than one.
+                 */
+                project?: string[];
             };
             header?: never;
             path: {
@@ -11876,8 +12027,8 @@ export interface operations {
                 severity?: components["schemas"]["Severity"];
                 /** @description The assignee's user id. */
                 assignee?: string;
-                /** @description One project's, by slug or id. */
-                project?: string;
+                /** @description Only these projects', each by slug or id; repeat it for more than one. */
+                project?: string[];
             };
             header?: never;
             path: {
@@ -12835,6 +12986,125 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Project"];
                 };
+            };
+        };
+    };
+    alerting_list_project_routes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Route"][];
+                };
+            };
+        };
+    };
+    alerting_create_project_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Route"];
+                };
+            };
+        };
+    };
+    alerting_get_project_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Route"];
+                };
+            };
+        };
+    };
+    alerting_update_project_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Route"];
+                };
+            };
+        };
+    };
+    alerting_delete_project_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -16152,8 +16422,11 @@ export interface operations {
                 timezone?: string;
                 /** @description The availability target in percent; 99.9 when omitted. */
                 target?: number;
-                /** @description One project's checks, by slug or id. */
-                project?: string;
+                /**
+                 * @description Only these projects' checks, each by slug or id; repeat it for more
+                 *     than one.
+                 */
+                project?: string[];
                 /** @description Only checks carrying this tag. */
                 tag?: string;
             };
@@ -16190,8 +16463,11 @@ export interface operations {
                 timezone?: string;
                 /** @description The availability target in percent; 99.9 when omitted. */
                 target?: number;
-                /** @description One project's checks, by slug or id. */
-                project?: string;
+                /**
+                 * @description Only these projects' checks, each by slug or id; repeat it for more
+                 *     than one.
+                 */
+                project?: string[];
                 /** @description Only checks carrying this tag. */
                 tag?: string;
             };

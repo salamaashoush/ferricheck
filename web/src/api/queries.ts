@@ -479,9 +479,16 @@ export const devicesQuery = queryOptions({
 });
 
 /** A project's incidents, or with `project` null the inbox of every project the caller reaches. */
-export const incidentsQuery = (org: string, project: string | null, status?: "open" | "resolved", check?: string) =>
+/** A project's incidents, or with `project` null the inbox, narrowed to the `projects` facet when it names any. */
+export const incidentsQuery = (
+  org: string,
+  project: string | null,
+  status?: "open" | "resolved",
+  check?: string,
+  projects: readonly string[] = [],
+) =>
   infiniteQueryOptions({
-    queryKey: [...keys.incidents(org), "list", project ?? "inbox", status ?? "all", check ?? "any"],
+    queryKey: [...keys.incidents(org), "list", project ?? "inbox", status ?? "all", check ?? "any", projects],
     queryFn: ({ pageParam }) => {
       const query = { before: pageParam, limit: 50, status, check };
       return project
@@ -492,7 +499,7 @@ export const incidentsQuery = (org: string, project: string | null, status?: "op
           )
         : load(
             api.GET("/api/v1/orgs/{org}/incidents", {
-              params: { path: { org }, query },
+              params: { path: { org }, query: { ...query, project: [...projects] } },
             }),
           );
     },
@@ -528,15 +535,22 @@ export const channelQuery = (org: string, id: string) =>
       ),
   });
 
-export const routesQuery = (org: string) =>
+/** The organization's own routes, or with `project` that project's followed by the organization's it inherits. */
+export const routesQuery = (org: string, project: string | null = null) =>
   queryOptions({
-    queryKey: [...keys.org(org), "alert-routes"],
+    queryKey: [...keys.org(org), "alert-routes", project ?? "org"],
     queryFn: () =>
-      load(
-        api.GET("/api/v1/orgs/{org}/alert-routes", {
-          params: { path: { org } },
-        }),
-      ),
+      project
+        ? load(
+            api.GET("/api/v1/orgs/{org}/projects/{project}/alert-routes", {
+              params: { path: { org, project } },
+            }),
+          )
+        : load(
+            api.GET("/api/v1/orgs/{org}/alert-routes", {
+              params: { path: { org } },
+            }),
+          ),
   });
 
 export const escalationPoliciesQuery = (org: string) =>
@@ -550,9 +564,9 @@ export const escalationPoliciesQuery = (org: string) =>
       ),
   });
 
-/** What the SLA report covers: a month (`2026-10`) or a range, against a target. */
+/** What the SLA report covers: a month (`2026-10`) or a range, against a target, over some projects or every one. */
 export type SlaParams = {
-  project?: string;
+  project?: string[];
   month?: string;
   from?: string;
   to?: string;
@@ -737,10 +751,18 @@ export type AuditFilter = {
   to?: string;
 };
 
-/** The organization's audit log, or with `project` that project's entries. */
-export const auditQuery = (org: string, filter: AuditFilter = {}, project: string | null = null) =>
+/**
+ * The organization's audit log, narrowed to the `projects` facet when it
+ * names any, or with `project` that project's entries.
+ */
+export const auditQuery = (
+  org: string,
+  filter: AuditFilter = {},
+  project: string | null = null,
+  projects: readonly string[] = [],
+) =>
   infiniteQueryOptions({
-    queryKey: [...keys.org(org), "audit", project ?? "org", filter],
+    queryKey: [...keys.org(org), "audit", project ?? "org", filter, projects],
     queryFn: ({ pageParam }) => {
       const query = { ...filter, before: pageParam, limit: 50 };
       return project
@@ -751,7 +773,7 @@ export const auditQuery = (org: string, filter: AuditFilter = {}, project: strin
           )
         : load(
             api.GET("/api/v1/orgs/{org}/audit", {
-              params: { path: { org }, query },
+              params: { path: { org }, query: { ...query, project: [...projects] } },
             }),
           );
     },

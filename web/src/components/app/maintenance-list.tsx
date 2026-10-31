@@ -4,13 +4,14 @@ import { CalendarClock, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-reac
 import { useState } from "react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { checksQuery, keys, maintenanceQuery } from "#/api/queries";
+import { checksQuery, keys, maintenanceQuery, orgQuery } from "#/api/queries";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { DataTable, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { WindowStatus, describeScope, describeWhen } from "#/components/app/maintenance-form";
-import { Page, PageHeader } from "#/components/app/page";
+import { DeployBadge } from "#/components/app/managed-by-deploy";
+import { Page, PageHeader, Section } from "#/components/app/page";
 import { useAction } from "#/hooks/use-action";
 import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
@@ -34,19 +35,19 @@ function windowLink(org: string, project: string | null, window: Window) {
 
 /**
  * The organization's own windows, or a project's with the organization's
- * after them, which cover it too and are changed on the organization's page.
+ * after them, inherited: they cover the project too, read-only here and
+ * changed on the organization's page.
  */
 export function MaintenanceList({ org, project }: { org: string; project: string | null }) {
   const can = useRights(org);
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
   const { data: windows } = useSuspenseQuery(maintenanceQuery(org, project));
   const checks = useQuery({ ...checksQuery(org, project ?? ""), enabled: Boolean(project) });
-  const editable = (window: Window) =>
-    window.projectId ? can.project(window.projectId, "alerts.edit") : can.org("alerts.edit");
-  const mayCreate = project ? can.project(project, "alerts.edit") : can.org("alerts.edit");
+  const mayEdit = project ? can.project(project, "alerts.edit") : can.org("alerts.edit");
   const remove = useAction(
     (window: Window) =>
       unwrap(
-        project && window.projectId
+        project
           ? api.DELETE("/api/v1/orgs/{org}/projects/{project}/maintenance/{id}", {
               params: { path: { org, project, id: window.id } },
             })
@@ -62,7 +63,9 @@ export function MaintenanceList({ org, project }: { org: string; project: string
   const newWindow = project
     ? ({ to: "/$org/$project/maintenance/new", params: { org, project } } as const)
     : ({ to: "/$org/maintenance/new", params: { org } } as const);
-  const columns: Column<Window>[] = [
+  const own = project ? windows.filter((w) => w.projectId) : windows;
+  const inherited = project ? windows.filter((w) => !w.projectId) : [];
+  const columns = (editable: boolean): Column<Window>[] => [
     {
       id: "status",
       header: "Status",
@@ -72,11 +75,14 @@ export function MaintenanceList({ org, project }: { org: string; project: string
     {
       id: "name",
       header: "Window",
-      width: "w-64 max-w-64",
+      width: "w-72 max-w-72",
       cell: (window) => (
-        <Link {...windowLink(org, project, window)} className={`block truncate font-medium ${rowLink}`}>
-          {window.name}
-        </Link>
+        <div className="flex min-w-0 items-center gap-2">
+          <Link {...windowLink(org, project, window)} className={`min-w-0 truncate font-medium ${rowLink}`}>
+            {window.name}
+          </Link>
+          {window.key && <DeployBadge deployKey={window.key} />}
+        </div>
       ),
     },
     {
@@ -86,8 +92,8 @@ export function MaintenanceList({ org, project }: { org: string; project: string
       hideBelow: "md",
       cell: (window) => (
         <Truncate className="text-muted-foreground">
-          {project && !window.projectId && "Organization-wide: "}
-          {describeScope(window, (id) => checkName.get(id) ?? "a check in another project")}
+          {describeScope(window, (id) => checkName.get(id) ?? "a deleted check")}
+          {project && !window.projectId && ", in every project"}
         </Truncate>
       ),
     },
@@ -104,31 +110,34 @@ export function MaintenanceList({ org, project }: { org: string; project: string
       hideBelow: "sm",
       cell: (window) => duration(window.startsAt, window.endsAt),
     },
-    {
-      id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      width: "w-10",
-      cell: (window) =>
-        editable(window) && (
-          <WindowActions
-            window={window}
-            link={windowLink(org, project, window)}
-            onRemove={() => remove.mutateAsync(window)}
-          />
-        ),
-    },
+    ...(editable
+      ? [
+          {
+            id: "actions",
+            header: <span className="sr-only">Actions</span>,
+            width: "w-10",
+            cell: (window: Window) => (
+              <WindowActions
+                window={window}
+                link={windowLink(org, project, window)}
+                onRemove={() => remove.mutateAsync(window)}
+              />
+            ),
+          } satisfies Column<Window>,
+        ]
+      : []),
   ];
   return (
     <Page>
       <PageHeader
         description={
           project
-            ? "During a window checks keep running and recording, but nobody is alerted and the runs are marked. Organization-wide windows cover this project too."
+            ? "During a window checks keep running and recording, but nobody is alerted and the runs are marked."
             : "Windows here cover every project's checks. During one checks keep running and recording, but nobody is alerted and the runs are marked."
         }
         title={project ? "Maintenance" : "Org-wide maintenance"}
         actions={
-          mayCreate && (
+          mayEdit && (
             <Button asChild>
               <Link {...newWindow}>
                 <Plus /> Schedule window
@@ -139,16 +148,20 @@ export function MaintenanceList({ org, project }: { org: string; project: string
       />
       <DataTable
         label="Maintenance windows"
-        rows={windows}
+        rows={own}
         rowKey={(window) => window.id}
-        columns={columns}
+        columns={columns(mayEdit)}
         empty={
           <EmptyState
             icon={CalendarClock}
-            title="No windows scheduled"
-            description="Schedule one before planned work, so a deploy does not page anyone."
+            title={project ? "No windows of its own" : "No windows scheduled"}
+            description={
+              project && inherited.length > 0
+                ? "Only the organization's windows below silence its checks. Schedule one before planned work, so a deploy does not page anyone."
+                : "Schedule one before planned work, so a deploy does not page anyone."
+            }
             action={
-              mayCreate && (
+              mayEdit && (
                 <Button asChild size="sm">
                   <Link {...newWindow}>Schedule window</Link>
                 </Button>
@@ -157,6 +170,28 @@ export function MaintenanceList({ org, project }: { org: string; project: string
           />
         }
       />
+      {project && inherited.length > 0 && (
+        <Section
+          id="inherited"
+          title={`From ${organization.name}`}
+          description={
+            <>
+              Organization-wide windows silence every project, this one too. They change on the{" "}
+              <Link to="/$org/maintenance" params={{ org }} className="text-link hover:underline">
+                organization's maintenance page
+              </Link>
+              .
+            </>
+          }
+        >
+          <DataTable
+            label="Organization-wide maintenance windows"
+            rows={inherited}
+            rowKey={(window) => window.id}
+            columns={columns(false)}
+          />
+        </Section>
+      )}
     </Page>
   );
 }

@@ -29,6 +29,7 @@ import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
+import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
@@ -716,6 +717,7 @@ type Editing<T> = { open: boolean; item?: T };
 
 function Alerts() {
   const { org } = Route.useParams();
+  const can = useRights(org);
   const { data: channels } = useSuspenseQuery(channelsQuery(org));
   const { data: routes } = useSuspenseQuery(routesQuery(org));
   const { data: policies } = useSuspenseQuery(escalationPoliciesQuery(org));
@@ -876,8 +878,9 @@ function Alerts() {
         channels={channels}
         policies={policies}
         title="Routes"
-        description="A check's incidents go to every channel and escalation policy whose route covers it. A project's own routes are also on its settings."
-        editable
+        description="For every project's checks, or those with a tag in any project. A check's incidents go to every channel and escalation policy whose route covers it: these, and its project's own, which are in the project's settings under Routes."
+        editable={can.org("alerts.edit")}
+        hint={can.org("alerts.edit") ? undefined : "Only the organization's admins change routes for every project."}
       />
 
       <SettingsCard

@@ -19,6 +19,7 @@ import {
 } from "#/components/app/form";
 import { ActionBar, LeaveGuard } from "#/components/app/form-page";
 import { InlineAlert } from "#/components/app/inline-alert";
+import { ManagedByDeploy } from "#/components/app/managed-by-deploy";
 import { StatusBadge } from "#/components/app/status";
 import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
@@ -473,6 +474,11 @@ export function MaintenanceForm({
         void form.handleSubmit();
       }}
     >
+      {window?.key && (
+        <div className="mb-6">
+          <ManagedByDeploy deployKey={window.key} what="window" />
+        </div>
+      )}
       <FormSection title="Window" description="When the work happens, in the time zone it happens in.">
         <WhenFields form={form} />
       </FormSection>

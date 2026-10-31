@@ -1,14 +1,7 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import {
-  channelsQuery,
-  escalationPoliciesQuery,
-  orgQuery,
-  projectsQuery,
-  reachableChecksQuery,
-  routesQuery,
-} from "#/api/queries";
-import { RoutesCard, routeInProject, routeOrganizationWide } from "#/components/app/alert-routes";
+import { channelsQuery, escalationPoliciesQuery, orgQuery, projectsQuery, routesQuery } from "#/api/queries";
+import { RoutesCard } from "#/components/app/alert-routes";
 import { EmptyState } from "#/components/app/empty-state";
 import { PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -16,10 +9,9 @@ import { PageSkeleton } from "#/components/app/skeletons";
 export const Route = createFileRoute("/_app/$org/$project/settings/alerts")({
   loader: ({ context, params }) =>
     Promise.all([
-      context.queryClient.ensureQueryData(routesQuery(params.org)),
+      context.queryClient.ensureQueryData(routesQuery(params.org, params.project)),
       context.queryClient.ensureQueryData(channelsQuery(params.org)),
       context.queryClient.ensureQueryData(escalationPoliciesQuery(params.org)),
-      context.queryClient.ensureQueryData(reachableChecksQuery(params.org)),
       context.queryClient.ensureQueryData(orgQuery(params.org)),
     ]),
   staticData: { crumb: "Routes" },
@@ -32,15 +24,14 @@ function Routes() {
   const { org, project: slug } = Route.useParams();
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const { data: routes } = useSuspenseQuery(routesQuery(org));
+  const { data: routes } = useSuspenseQuery(routesQuery(org, slug));
   const { data: channels } = useSuspenseQuery(channelsQuery(org));
   const { data: policies } = useSuspenseQuery(escalationPoliciesQuery(org));
-  const { data: checks } = useSuspenseQuery(reachableChecksQuery(org));
   const project = projects.find((p) => p.slug === slug);
   if (!project) return null;
-  const editable = organization.can.includes("alerts.edit");
+  const editable = project.can.includes("alerts.edit");
   const settings = (
-    <Link to="/$org/settings/alerts" params={{ org }} className="text-link hover:underline">
+    <Link to="/$org/settings/alerts" params={{ org }} hash="routes" className="text-link hover:underline">
       organization settings
     </Link>
   );
@@ -53,17 +44,19 @@ function Routes() {
       <RoutesCard
         org={org}
         project={project}
-        routes={routes.filter((route) => routeInProject(route, project, checks))}
+        routes={routes.filter((route) => route.projectId === project.id)}
         channels={channels}
         policies={policies}
         title={`${project.name}'s routes`}
-        description="Routes for every check in the project, or for one of them."
+        description="For every check in the project, its checks with a tag, or one of them."
         editable={editable}
         hint={
           editable ? (
             <>Channels and escalation policies are set up in {settings}.</>
+          ) : project.archivedAt ? (
+            "Restore the project to change its routes."
           ) : (
-            "Only members of the organization can change routes."
+            "Only the project's admins change its routes."
           )
         }
         empty={
@@ -76,11 +69,13 @@ function Routes() {
       />
       <RoutesCard
         org={org}
-        routes={routes.filter(routeOrganizationWide)}
+        project={project}
+        inherited
+        routes={routes.filter((route) => !route.projectId)}
         channels={channels}
         policies={policies}
         title={`From ${organization.name}`}
-        description="Routes for every project's checks, which cover this project's too."
+        description="The organization's routes cover every project's checks, this one's too."
         editable={false}
         hint={<>Read-only here. Change them in {settings}.</>}
         empty={<EmptyState variant="inline" title="None." description="No route covers every project." />}
