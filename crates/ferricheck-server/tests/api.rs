@@ -1654,6 +1654,56 @@ impl<'a> Agent<'a> {
   }
 }
 
+/// An agent naming a project by a slug it had before is told, as the CLI
+/// is, in a last text block that leaves the structured answer as it was.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn mcp_tools_pass_on_the_old_slug_warning(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &cookie,
+      json!({ "name": "agent", "role": "admin" }),
+    )
+    .await;
+  let token = key.body["token"].as_str().unwrap();
+  let renamed = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{org}/projects/web"),
+      Some(&cookie),
+      Some(json!({ "slug": "storefront" })),
+    )
+    .await;
+  assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+  mcp(&app, token, None, initialize()).await;
+  let call = |project: &'static str| {
+    let app = &app;
+    async move {
+      mcp(
+        app,
+        token,
+        None,
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": { "name": "list_checks", "arguments": { "project": project } } }),
+      )
+      .await
+      .1
+    }
+  };
+  let old = call("web").await;
+  let content = old["result"]["content"].as_array().unwrap();
+  assert_eq!(
+    content.last().unwrap()["text"],
+    "Warning: project web is now storefront; update ferricheck.toml",
+    "{old}"
+  );
+  assert_eq!(old["result"]["structuredContent"], json!({ "items": [] }));
+  let current = call("storefront").await;
+  assert_eq!(current["result"]["content"].as_array().unwrap().len(), 1, "{current}");
+}
+
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn any_replica_answers_any_mcp_call(pool: PgPool) {
   let first = TestApp::new(pool.clone());
@@ -1890,12 +1940,26 @@ async fn channels_edit_without_revealing_credentials(pool: PgPool) {
       Method::PUT,
       &route,
       Some(&cookie),
-      Some(json!({ "channelId": created.body["id"], "projectId": project, "events": ["opened", "acknowledged"] })),
+      Some(json!({ "channelId": created.body["id"], "events": ["opened", "acknowledged"] })),
     )
     .await;
   assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
-  assert_eq!(moved.body["projectId"], project.as_str());
+  assert_eq!(
+    moved.body["projectId"],
+    serde_json::Value::Null,
+    "an organization route stays the organization's"
+  );
   assert_eq!(moved.body["events"], json!(["opened", "acknowledged"]));
+  let projects = app
+    .request(
+      Method::POST,
+      &format!("/api/v1/orgs/{org}/projects/{project}/alert-routes"),
+      Some(&cookie),
+      Some(json!({ "channelId": created.body["id"] })),
+    )
+    .await;
+  assert_eq!(projects.status, StatusCode::CREATED, "{}", projects.body);
+  assert_eq!(projects.body["projectId"], project.as_str());
   let no_events = app
     .request(
       Method::PUT,

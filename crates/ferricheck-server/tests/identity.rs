@@ -1381,12 +1381,39 @@ struct Fixture {
   membership: Uuid,
   visual: Value,
   window: String,
+  channel: String,
+  route: String,
 }
 
 async fn created_id(app: &TestApp, cookie: &str, path: &str, body: Value) -> Value {
   let created = app.post(path, cookie, body).await;
   assert!(created.status.is_success(), "POST {path}: {}", created.body);
   created.body
+}
+
+/// A channel of the organization and a route of the project sending to it.
+async fn routed(app: &TestApp, owner: &str, base: &str, project: &str) -> (String, String) {
+  let channel = created_id(
+    app,
+    owner,
+    &format!("{base}/channels"),
+    json!({ "name": "Storefront team", "config": { "kind": "email", "to": ["salama@example.com"] } }),
+  )
+  .await["id"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let route = created_id(
+    app,
+    owner,
+    &format!("{base}/projects/{project}/alert-routes"),
+    json!({ "channelId": channel }),
+  )
+  .await["id"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  (channel, route)
 }
 
 async fn fixture(app: &TestApp, label: &str) -> (String, Fixture) {
@@ -1443,6 +1470,7 @@ async fn fixture(app: &TestApp, label: &str) -> (String, Fixture) {
     .as_str()
     .unwrap()
     .to_owned();
+  let (channel, route) = routed(app, &owner, &base, &project).await;
   (
     owner,
     Fixture {
@@ -1472,6 +1500,8 @@ async fn fixture(app: &TestApp, label: &str) -> (String, Fixture) {
       membership,
       visual,
       window,
+      channel,
+      route,
     },
   )
 }
@@ -2168,6 +2198,20 @@ const ROWS: &[Row] = &[
     "/projects/{project}/maintenance/{window}",
     Some(WINDOW),
   ),
+  (
+    Some("alerts.edit"),
+    "POST",
+    "/projects/{project}/alert-routes",
+    "/projects/{project}/alert-routes",
+    Some(r#"{"channelId": "{channel}", "tags": ["checkout"]}"#),
+  ),
+  (
+    Some("alerts.edit"),
+    "PUT",
+    "/projects/{project}/alert-routes/{id}",
+    "/projects/{project}/alert-routes/{route}",
+    Some(r#"{"channelId": "{channel}", "events": ["opened"]}"#),
+  ),
   // Deletes, once nothing later needs what they remove.
   (
     Some("checks.edit"),
@@ -2233,6 +2277,13 @@ const ROWS: &[Row] = &[
     None,
   ),
   (
+    Some("alerts.edit"),
+    "DELETE",
+    "/projects/{project}/alert-routes/{id}",
+    "/projects/{project}/alert-routes/{route}",
+    None,
+  ),
+  (
     Some("checks.edit"),
     "POST",
     "/projects/{project}/checks/move",
@@ -2287,6 +2338,8 @@ fn fill(text: &str, fx: &Fixture, opened: &Opened) -> String {
     ("outsider", fx.outsider.to_string()),
     ("membership", fx.membership.to_string()),
     ("window", fx.window.clone()),
+    ("channel", fx.channel.clone()),
+    ("route", fx.route.clone()),
     ("session", opened.session.clone()),
     ("recording", opened.recording.clone()),
     ("ephemeral", opened.ephemeral.clone()),
@@ -2357,6 +2410,7 @@ async fn another_projects_object_is_not_found_under_this_one(pool: PgPool) {
     "suite-runs/{suite_run}",
     "visual/comparisons/{comparison}",
     "maintenance/{window}",
+    "alert-routes/{route}",
   ];
   let writes: [(Method, &str, Value); 10] = [
     (Method::PATCH, "checks/{check}", json!({ "name": "Moved" })),
@@ -2836,6 +2890,7 @@ async fn mcp_hides_tools_a_key_cannot_call(pool: PgPool) {
       "diagnose_run",
       "get_incident",
       "list_incidents",
+      "list_org_incidents",
       "resolve_incident"
     ]
   );
