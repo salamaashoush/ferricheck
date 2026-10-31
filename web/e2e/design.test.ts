@@ -50,8 +50,14 @@ test("the theme is kept on the account and follows it to another browser", async
 
   await other.getByRole("button", { name: /account menu$/ }).click();
   await other.getByRole("menuitem", { name: "Theme" }).click();
+  // Saved on the account before this browser goes: closing it would cancel
+  // the request still on its way.
+  const saved = other.waitForResponse(
+    (response) => response.url().endsWith("/api/v1/me") && response.request().method() === "PATCH",
+  );
   await other.getByRole("menuitemradio", { name: "Light" }).click();
   await expect(other.locator("html")).not.toHaveClass(/\bdark\b/);
+  expect((await saved).status()).toBe(200);
   await elsewhere.close();
 
   await page.reload();
