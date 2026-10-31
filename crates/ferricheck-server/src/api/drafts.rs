@@ -21,7 +21,7 @@ use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::checks::{Trial, enqueue_trial};
 use crate::api::types::{Cursor, Page, non_empty};
-use crate::auth::OrgAccess;
+use crate::auth::ProjectAccess;
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
 use crate::events::{publish, wake_location};
@@ -41,6 +41,7 @@ pub fn router() -> OpenApiRouter<AppState> {
 pub struct Draft {
   pub id: Uuid,
   pub project_id: Uuid,
+  pub project_slug: String,
   pub goal: String,
   pub url: String,
   /// `exploring`, `writing`, `trying`, `ready`, `failed`.
@@ -54,44 +55,46 @@ pub struct Draft {
   pub updated_at: DateTime<Utc>,
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/drafts", tag = "drafts", params(("org" = String, Path), Cursor),
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/drafts", tag = "drafts", params(("org" = String, Path), ("project" = String, Path), Cursor),
   responses((status = 200, body = Page<Draft>)))]
 async fn list(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Query(cursor): Query<Cursor>,
 ) -> ApiResult<Json<Page<Draft>>> {
   let limit = cursor.limit();
   let rows = sqlx::query_as!(
     Draft,
-    "SELECT id, project_id, goal, url, status, script, error, attempts, transcript, created_at, updated_at
-     FROM check_drafts WHERE org_id = $1 AND id < $2 AND ($4::uuid[] IS NULL OR project_id = ANY($4))
-     ORDER BY id DESC LIMIT $3",
-    access.org_id,
+    r#"SELECT d.id, d.project_id, p.slug AS project_slug, d.goal, d.url, d.status, d.script, d.error, d.attempts,
+              d.transcript, d.created_at, d.updated_at
+       FROM check_drafts d JOIN projects p ON p.id = d.project_id
+       WHERE d.project_id = $1 AND d.id < $2
+       ORDER BY d.id DESC LIMIT $3"#,
+    access.project_id,
     cursor.before(),
     limit + 1,
-    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;
   Ok(Json(Page::from_overfetch(rows, limit, |row| row.id)))
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/drafts/{id}", tag = "drafts",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Draft)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/drafts/{id}", tag = "drafts",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Draft)))]
 async fn get_draft(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<Draft>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let draft = sqlx::query_as!(
     Draft,
-    "SELECT id, project_id, goal, url, status, script, error, attempts, transcript, created_at, updated_at
-     FROM check_drafts WHERE id = $1 AND org_id = $2 AND ($3::uuid[] IS NULL OR project_id = ANY($3))",
+    r#"SELECT d.id, d.project_id, p.slug AS project_slug, d.goal, d.url, d.status, d.script, d.error, d.attempts,
+              d.transcript, d.created_at, d.updated_at
+       FROM check_drafts d JOIN projects p ON p.id = d.project_id
+       WHERE d.id = $1 AND d.project_id = $2"#,
     id,
-    access.org_id,
-    access.visible(),
+    access.project_id,
   )
   .fetch_optional(&state.db)
   .await?
@@ -102,7 +105,6 @@ async fn get_draft(
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DraftInput {
-  pub project_id: Uuid,
   /// What a user should be able to do, in plain words.
   pub goal: String,
   pub url: String,
@@ -112,14 +114,14 @@ pub struct DraftInput {
   pub browser: BrowserName,
 }
 
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/drafts", tag = "drafts", params(("org" = String, Path)),
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/drafts", tag = "drafts", params(("org" = String, Path), ("project" = String, Path)),
   request_body = DraftInput, responses((status = 202, body = Draft)))]
 async fn create(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Json(input): Json<DraftInput>,
 ) -> ApiResult<(StatusCode, Json<Draft>)> {
-  access.allow(input.project_id, ProjectAction::ChecksEdit, "project")?;
+  access.allow(ProjectAction::ChecksEdit)?;
   if state.ai.is_none() {
     return Err(ApiError::Unavailable("AI is not configured on this server".to_owned()));
   }
@@ -130,10 +132,8 @@ async fn create(
   }
   let mut tx = state.db.begin().await?;
   let usable = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2)
-          AND EXISTS (SELECT 1 FROM locations WHERE id = $3 AND id <> $4 AND (org_id IS NULL OR org_id = $2)
+    r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $2 AND id <> $3 AND (org_id IS NULL OR org_id = $1)
                       AND deleted_at IS NULL) AS "ok!""#,
-    input.project_id,
     access.org_id,
     input.location_id,
     CONTROL_PLANE_LOCATION,
@@ -141,20 +141,22 @@ async fn create(
   .fetch_one(&mut *tx)
   .await?;
   if !usable {
-    return Err(ApiError::Unprocessable("unknown project or location".to_owned()));
+    return Err(ApiError::invalid("locationId", "unknown location"));
   }
   crate::api::locations::refuse_paused(&mut *tx, &[input.location_id]).await?;
   let draft = sqlx::query_as!(
     Draft,
-    "INSERT INTO check_drafts (org_id, project_id, goal, url, status, created_by, transcript)
-     VALUES ($1, $2, $3, $4, 'exploring', $5, $6)
-     RETURNING id, project_id, goal, url, status, script, error, attempts, transcript, created_at, updated_at",
+    r#"INSERT INTO check_drafts (org_id, project_id, goal, url, status, created_by, transcript)
+       VALUES ($1, $2, $3, $4, 'exploring', $5, $6)
+       RETURNING id, project_id, $7::text AS "project_slug!", goal, url, status, script, error, attempts, transcript,
+                 created_at, updated_at"#,
     access.org_id,
-    input.project_id,
+    access.project_id,
     goal,
     url.as_str(),
     access.actor.user_id(),
     json!([{ "step": "explore", "at": Utc::now(), "locationId": input.location_id, "browser": input.browser }]),
+    access.project_slug,
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -184,25 +186,25 @@ async fn create(
 
 /// Starts a failed draft again from its page, with a fresh set of attempts,
 /// at the location and in the browser it first ran in.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/drafts/{id}/retry", tag = "drafts",
-  params(("org" = String, Path), ("id" = Uuid, Path)),
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/drafts/{id}/retry", tag = "drafts",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
   responses((status = 202, body = Draft), (status = 409, description = "The draft has not failed")))]
 async fn retry(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<(StatusCode, Json<Draft>)> {
-  let (_, id) = path;
+  let (_, _, id) = path;
+  access.allow(ProjectAction::ChecksEdit)?;
   let mut tx = state.db.begin().await?;
   let row = sqlx::query!(
-    "SELECT status, url, transcript, project_id FROM check_drafts WHERE id = $1 AND org_id = $2 FOR UPDATE",
+    "SELECT status, url, transcript FROM check_drafts WHERE id = $1 AND project_id = $2 FOR UPDATE",
     id,
-    access.org_id,
+    access.project_id,
   )
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("draft"))?;
-  access.allow(row.project_id, ProjectAction::ChecksEdit, "draft")?;
   if state.ai.is_none() {
     return Err(ApiError::Unavailable("AI is not configured on this server".to_owned()));
   }
@@ -234,12 +236,14 @@ async fn retry(
   transcript.push(json!({ "step": "explore", "at": Utc::now(), "locationId": location, "browser": browser }));
   let draft = sqlx::query_as!(
     Draft,
-    "UPDATE check_drafts SET status = 'exploring', script = NULL, error = NULL, attempts = 0, transcript = $2,
-            updated_at = now()
-     WHERE id = $1
-     RETURNING id, project_id, goal, url, status, script, error, attempts, transcript, created_at, updated_at",
+    r#"UPDATE check_drafts SET status = 'exploring', script = NULL, error = NULL, attempts = 0, transcript = $2,
+              updated_at = now()
+       WHERE id = $1
+       RETURNING id, project_id, $3::text AS "project_slug!", goal, url, status, script, error, attempts, transcript,
+                 created_at, updated_at"#,
     id,
     serde_json::Value::Array(transcript),
+    access.project_slug,
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -258,6 +262,7 @@ async fn retry(
   publish(
     &mut *tx,
     access.org_id,
+    Some(access.project_id),
     "draft.updated",
     json!({ "draftId": id, "status": draft.status }),
   )
@@ -327,7 +332,7 @@ async fn step(state: &AppState, draft_id: Uuid, job_id: Uuid) -> anyhow::Result<
   };
   update(
     state,
-    draft.org_id,
+    &draft,
     draft_id,
     "writing",
     draft.script.as_deref(),
@@ -356,16 +361,7 @@ async fn step(state: &AppState, draft_id: Uuid, job_id: Uuid) -> anyhow::Result<
   )
   .execute(&state.db)
   .await?;
-  update(
-    state,
-    draft.org_id,
-    draft_id,
-    "trying",
-    Some(&script),
-    None,
-    &transcript,
-  )
-  .await?;
+  update(state, &draft, draft_id, "trying", Some(&script), None, &transcript).await?;
   let config = CheckConfig::Browser(Box::new(BrowserConfig {
     script,
     style: ferricheck_core::ScriptStyle::Script,
@@ -385,7 +381,7 @@ async fn step(state: &AppState, draft_id: Uuid, job_id: Uuid) -> anyhow::Result<
       location: job.location_id,
       config: &config,
       timeout_ms: Some(90_000),
-      project: Some(draft.project_id),
+      project: draft.project_id,
       environment: None,
       variables: std::collections::BTreeMap::new(),
       draft: Some(draft_id),
@@ -423,7 +419,7 @@ async fn judge(
   let script = draft.script.clone().unwrap_or_default();
   if report.status == RunStatus::Passed {
     transcript.push(json!({ "step": "passed", "at": Utc::now(), "durationMs": report.duration_ms }));
-    update(state, draft.org_id, draft_id, "ready", Some(&script), None, transcript).await?;
+    update(state, draft, draft_id, "ready", Some(&script), None, transcript).await?;
     return Ok(None);
   }
   let failure = failure_text(&report);
@@ -431,7 +427,7 @@ async fn judge(
   if draft.attempts >= MAX_ATTEMPTS {
     update(
       state,
-      draft.org_id,
+      draft,
       draft_id,
       "failed",
       Some(&script),
@@ -479,7 +475,7 @@ fn truncate(text: &str, max: usize) -> &str {
 
 async fn update(
   state: &AppState,
-  org: Uuid,
+  draft: &DraftRow,
   id: Uuid,
   status: &str,
   script: Option<&str>,
@@ -499,7 +495,8 @@ async fn update(
   .await?;
   publish(
     &mut *tx,
-    org,
+    draft.org_id,
+    Some(draft.project_id),
     "draft.updated",
     json!({ "draftId": id, "status": status }),
   )
@@ -510,8 +507,8 @@ async fn update(
 
 pub(crate) async fn fail(state: &AppState, id: Uuid, error: &str) -> anyhow::Result<()> {
   let mut tx = state.db.begin().await?;
-  let org = sqlx::query_scalar!(
-    "UPDATE check_drafts SET status = 'failed', error = $2, updated_at = now() WHERE id = $1 RETURNING org_id",
+  let draft = sqlx::query!(
+    "UPDATE check_drafts SET status = 'failed', error = $2, updated_at = now() WHERE id = $1 RETURNING org_id, project_id",
     id,
     error
   )
@@ -519,7 +516,8 @@ pub(crate) async fn fail(state: &AppState, id: Uuid, error: &str) -> anyhow::Res
   .await?;
   publish(
     &mut *tx,
-    org,
+    draft.org_id,
+    Some(draft.project_id),
     "draft.updated",
     json!({ "draftId": id, "status": "failed" }),
   )

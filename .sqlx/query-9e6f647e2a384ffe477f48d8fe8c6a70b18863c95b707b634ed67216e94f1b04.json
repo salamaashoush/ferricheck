@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.id FROM visual_comparisons c\n       WHERE c.project_id = $1 AND ($2::uuid IS NULL OR c.suite_run_id = $2) AND ($3::uuid IS NULL OR c.check_id = $3)\n         AND ($4::uuid IS NULL OR c.run_id = $4) AND c.status = ANY($5) AND ($6::text IS NULL OR c.review = $6)\n       ORDER BY c.id DESC LIMIT $7",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9e6f647e2a384ffe477f48d8fe8c6a70b18863c95b707b634ed67216e94f1b04"
+}

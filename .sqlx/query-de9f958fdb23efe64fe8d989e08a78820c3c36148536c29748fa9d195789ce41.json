@@ -1,0 +1,109 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.incident_id, a.route_id, i.org_id, i.project_id, i.status, r.remind_minutes,\n              coalesce(a.step_at <= now(), false) AS \"step_due!\",\n              coalesce(a.remind_at <= now(), false) AS \"remind_due!\",\n              (coalesce(c.muted_until > now(), false) OR EXISTS (\n                 SELECT 1 FROM maintenance_windows w\n                 WHERE w.org_id = i.org_id AND w.starts_at <= now() AND maintenance_active(w, now())\n                   AND maintenance_covers(w, i.project_id, c.id, c.tags))) AS \"silenced!\"\n       FROM incident_alerts a\n       JOIN incidents i ON i.id = a.incident_id\n       JOIN alert_routes r ON r.id = a.route_id\n       LEFT JOIN checks c ON c.id = i.check_id\n       WHERE least(a.step_at, a.remind_at) <= now()\n       ORDER BY least(a.step_at, a.remind_at)\n       LIMIT $1\n       FOR UPDATE OF a SKIP LOCKED",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "incident_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incident_alerts",
+            "name": "incident_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "route_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incident_alerts",
+            "name": "route_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "remind_minutes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "remind_minutes"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "step_due!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "remind_due!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "silenced!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "de9f958fdb23efe64fe8d989e08a78820c3c36148536c29748fa9d195789ce41"
+}

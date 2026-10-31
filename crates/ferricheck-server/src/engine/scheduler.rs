@@ -192,7 +192,7 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
            AND (delivery >= $1 OR kind = 'session') AND kind NOT IN ('run', 'suite')
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, org_id, draft_id, browser_session_id"#,
+       RETURNING id, org_id, draft_id, browser_session_id, job_project(jobs) AS project"#,
     MAX_DELIVERIES,
     crate::api::jobs::not_run(LOST_RUNNER),
     crate::api::checks::TRIAL_ENV,
@@ -206,7 +206,7 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
            AND scheduled_at < now() - make_interval(secs => $1)
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, org_id, draft_id, browser_session_id"#,
+       RETURNING id, org_id, draft_id, browser_session_id, job_project(jobs) AS project"#,
     TRIAL_WAIT.as_secs_f64(),
     crate::api::jobs::not_run(NO_RUNNER),
     crate::api::checks::TRIAL_ENV,
@@ -221,7 +221,7 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
          SELECT id FROM jobs WHERE status IN ('queued', 'offered') AND kind = 'session' AND deadline <= now()
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, org_id, browser_session_id"#,
+       RETURNING id, org_id, browser_session_id, job_project(jobs) AS project"#,
     crate::api::jobs::not_run(UNSTARTED_SESSION),
   )
   .fetch_all(&mut *tx)
@@ -242,22 +242,23 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
     .collect();
   let ended: Vec<_> = lost
     .into_iter()
-    .map(|job| (job.id, job.org_id, job.draft_id, LOST_RUNNER))
+    .map(|job| (job.id, job.org_id, job.project, job.draft_id, LOST_RUNNER))
     .chain(
       unclaimed
         .into_iter()
-        .map(|job| (job.id, job.org_id, job.draft_id, NO_RUNNER)),
+        .map(|job| (job.id, job.org_id, job.project, job.draft_id, NO_RUNNER)),
     )
     .chain(
       unstarted
         .into_iter()
-        .map(|job| (job.id, job.org_id, None, UNSTARTED_SESSION)),
+        .map(|job| (job.id, job.org_id, job.project, None, UNSTARTED_SESSION)),
     )
     .collect();
-  for (id, org, _, _) in &ended {
+  for (id, org, project, _, _) in &ended {
     publish(
       &mut *tx,
       *org,
+      *project,
       "job.completed",
       serde_json::json!({ "jobId": id, "status": "cancelled" }),
     )
@@ -265,7 +266,7 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
   }
   tx.commit().await?;
 
-  for (_, _, draft, reason) in ended {
+  for (_, _, _, draft, reason) in ended {
     if let Some(draft) = draft {
       crate::api::drafts::fail(state, draft, reason).await?;
     }
@@ -524,7 +525,7 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
          FOR UPDATE OF j SKIP LOCKED
        )
        RETURNING id, org_id, kind, check_id, location_id, trigger, attempt, delivery, retry_of, judged_location_id,
-                 draft_id, browser_session_id, suite_unit_id, browser, labels, isolation"#,
+                 draft_id, browser_session_id, suite_unit_id, browser, labels, isolation, job_project(jobs) AS project"#,
     UNRUNNABLE_GRACE.as_secs_f64(),
     crate::api::checks::TRIAL_ENV,
   )
@@ -550,6 +551,7 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
     publish(
       &mut *tx,
       job.org_id,
+      job.project,
       "job.completed",
       serde_json::json!({ "jobId": job.id, "status": "cancelled" }),
     )

@@ -197,6 +197,7 @@ async fn disable_gone(tx: &mut sqlx::Transaction<'_, Postgres>, row: &Claimed) -
   crate::events::publish(
     &mut **tx,
     row.org_id,
+    None,
     "channel.updated",
     json!({ "channelId": channel_id }),
   )

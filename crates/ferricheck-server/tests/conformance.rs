@@ -189,7 +189,6 @@ struct Stack {
   app: TestApp,
   cookie: String,
   org: String,
-  project: String,
   location: String,
   shutdown: CancellationToken,
   runner: tokio::task::JoinHandle<anyhow::Result<()>>,
@@ -207,7 +206,6 @@ impl Stack {
       .execute(&pool)
       .await
       .unwrap();
-    let project = app.project(&cookie, &org).await;
     let (location, token) = app.location(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(ferricheck_runner::run(
@@ -233,7 +231,6 @@ impl Stack {
       app,
       cookie,
       org,
-      project,
       location,
       shutdown,
       runner,
@@ -241,7 +238,7 @@ impl Stack {
   }
 
   fn url(&self, rest: &str) -> String {
-    format!("/api/v1/orgs/{}/{rest}", self.org)
+    common::org_path(&self.org, rest)
   }
 
   async fn create(&self, name: &str, config: Value) -> String {
@@ -250,7 +247,7 @@ impl Stack {
       .post(
         &self.url("checks"),
         &self.cookie,
-        json!({ "projectId": self.project, "name": name, "kind": "browser", "intervalSeconds": 3600,
+        json!({ "name": name, "kind": "browser", "intervalSeconds": 3600,
                 "locations": [self.location], "config": config }),
       )
       .await;
@@ -264,7 +261,7 @@ impl Stack {
       .post(
         &self.url("browser-files"),
         &self.cookie,
-        json!({ "projectId": self.project, "kind": kind, "name": name, "content": content.to_string() }),
+        json!({ "kind": kind, "name": name, "content": content.to_string() }),
       )
       .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -776,7 +773,7 @@ async fn deploys_and_agents_set_the_same_options(_: PgPoolOptions, connect: PgCo
       .post(
         &stack.url("deploy"),
         &stack.cookie,
-        json!({ "project": "default", "checks": [{ "key": "deployed", "name": "Deployed", "kind": "browser",
+        json!({ "checks": [{ "key": "deployed", "name": "Deployed", "kind": "browser",
                 "intervalSeconds": 3600, "locations": ["office"], "config": config }] }),
       )
       .await;
@@ -822,7 +819,7 @@ async fn deploys_and_agents_set_the_same_options(_: PgPoolOptions, connect: PgCo
       &stack.app,
       &token,
       json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "list_browser_files",
-              "arguments": { "project_id": stack.project } } }),
+              "arguments": { "project": "default" } } }),
     )
     .await;
     assert_eq!(
@@ -834,7 +831,7 @@ async fn deploys_and_agents_set_the_same_options(_: PgPoolOptions, connect: PgCo
       &stack.app,
       &token,
       json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "create_check", "arguments": {
-        "check": { "projectId": stack.project, "name": "From an agent", "kind": "browser", "intervalSeconds": 3600,
+              "project": "default", "check": { "name": "From an agent", "kind": "browser", "intervalSeconds": 3600,
                    "locations": [stack.location], "config": config } } } }),
     )
     .await;

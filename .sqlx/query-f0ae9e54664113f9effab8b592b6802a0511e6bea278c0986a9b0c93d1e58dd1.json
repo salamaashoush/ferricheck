@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM checks\n       WHERE org_id = $1 AND id = ANY($2) AND ($3::uuid IS NULL OR project_id = $3)\n         AND ($4::uuid[] IS NULL OR project_id = ANY($4))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f0ae9e54664113f9effab8b592b6802a0511e6bea278c0986a9b0c93d1e58dd1"
+}

@@ -85,6 +85,7 @@ use crate::state::AppState;
   // and the messages of the recording socket, which no JSON body carries.
   components(schemas(
     ferricheck_core::CheckKind,
+    projects::ObjectKind,
     ferricheck_core::recording::RecorderCommand,
     ferricheck_core::recording::RecorderUpdate,
   )),

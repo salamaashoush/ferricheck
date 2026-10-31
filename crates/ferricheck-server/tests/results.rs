@@ -29,13 +29,12 @@ struct Setup {
 async fn setup(pool: PgPool) -> Setup {
   let app = TestApp::new(pool);
   let (cookie, slug) = app.signup("salama@example.com", "Acme").await;
-  let project = app.project(&cookie, &slug).await;
   let (location, _) = app.location(&cookie, &slug).await;
   let check = app
     .post(
-      &format!("/api/v1/orgs/{slug}/checks"),
+      &format!("/api/v1/orgs/{slug}/projects/default/checks"),
       &cookie,
-      json!({ "projectId": project, "name": "Shop", "kind": "browser", "intervalSeconds": 3600, "retries": 2,
+      json!({ "name": "Shop", "kind": "browser", "intervalSeconds": 3600, "retries": 2,
               "config": { "script": "import { test } from '@ferridriver/test';" }, "locations": [location] }),
     )
     .await;
@@ -169,7 +168,10 @@ async fn record(setup: &Setup, attempt: Report) -> Uuid {
 async fn get(setup: &Setup, path: &str) -> Value {
   let response = setup
     .app
-    .get(&format!("/api/v1/orgs/{}{path}", setup.slug), &setup.cookie)
+    .get(
+      &common::org_path(&setup.slug, path.trim_start_matches('/')),
+      &setup.cookie,
+    )
     .await;
   assert_eq!(response.status, StatusCode::OK, "{path}: {}", response.body);
   response.body
@@ -393,7 +395,7 @@ async fn a_check_deleted_takes_its_tests_and_results(pool: PgPool) {
     .app
     .request(
       Method::DELETE,
-      &format!("/api/v1/orgs/{}/checks/{}", setup.slug, setup.check),
+      &format!("/api/v1/orgs/{}/projects/default/checks/{}", setup.slug, setup.check),
       Some(&setup.cookie),
       None,
     )

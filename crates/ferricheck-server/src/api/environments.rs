@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::variables::{Scope, changed};
-use crate::auth::OrgAccess;
+use crate::auth::ProjectAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -60,18 +60,17 @@ fn name_of(name: &str) -> ApiResult<String> {
   }
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/environments", tag = "environments", params(("org" = String, Path)),
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/environments", tag = "environments", params(("org" = String, Path), ("project" = String, Path)),
   responses((status = 200, body = Vec<Environment>)))]
-async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Environment>>> {
+async fn list(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Vec<Environment>>> {
   let environments = sqlx::query_as!(
     Environment,
     r#"SELECT e.id, e.project_id, e.name, e.created_at,
               (SELECT count(*) FROM checks c WHERE c.environment_id = e.id) AS "checks!"
        FROM environments e
-       WHERE e.org_id = $1 AND ($2::uuid[] IS NULL OR e.project_id = ANY($2))
-       ORDER BY e.project_id, e.name"#,
-    access.org_id,
-    access.visible(),
+       WHERE e.project_id = $1
+       ORDER BY e.name"#,
+    access.project_id,
   )
   .fetch_all(&state.db)
   .await?;
@@ -81,18 +80,21 @@ async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Jso
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EnvironmentInput {
-  pub project_id: Uuid,
   pub name: String,
 }
 
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/environments", tag = "environments", params(("org" = String, Path)),
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/environments", tag = "environments", params(("org" = String, Path), ("project" = String, Path)),
   request_body = EnvironmentInput, responses((status = 201, body = Environment)))]
 async fn create(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Json(input): Json<EnvironmentInput>,
 ) -> ApiResult<(StatusCode, Json<Environment>)> {
-  let scope = crate::api::variables::scope(&state, &access, Some(input.project_id), None).await?;
+  access.allow(ProjectAction::ValuesEdit)?;
+  let scope = Scope {
+    project: Some(access.project_id),
+    environment: None,
+  };
   let name = name_of(&input.name)?;
   let mut tx = state.db.begin().await?;
   let environment = sqlx::query_as!(
@@ -100,7 +102,7 @@ async fn create(
     r#"INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, $3)
        RETURNING id, project_id, name, created_at, 0::bigint AS "checks!""#,
     access.org_id,
-    input.project_id,
+    access.project_id,
     name,
   )
   .fetch_one(&mut *tx)
@@ -118,21 +120,6 @@ async fn create(
   Ok((StatusCode::CREATED, Json(environment)))
 }
 
-/// The project of an environment of the caller's organization, once the
-/// caller is an admin there.
-async fn environment_project(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Uuid> {
-  let project = sqlx::query_scalar!(
-    "SELECT project_id FROM environments WHERE id = $1 AND org_id = $2",
-    id,
-    access.org_id
-  )
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or(ApiError::NotFound("environment"))?;
-  access.allow(project, ProjectAction::ValuesEdit, "environment")?;
-  Ok(project)
-}
-
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct EnvironmentRename {
   pub name: String,
@@ -140,16 +127,17 @@ pub struct EnvironmentRename {
 
 /// Renames the environment. A declaration that deploys to it by its old
 /// name creates a new one, so rename it there too.
-#[utoipa::path(patch, path = "/api/v1/orgs/{org}/environments/{id}", tag = "environments",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = EnvironmentRename, responses((status = 200, body = Environment)))]
+#[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}/environments/{id}", tag = "environments",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = EnvironmentRename, responses((status = 200, body = Environment)))]
 async fn update(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Json(input): Json<EnvironmentRename>,
 ) -> ApiResult<Json<Environment>> {
-  let (_, id) = path;
-  let project = environment_project(&state, &access, id).await?;
+  let (_, _, id) = path;
+  access.allow(ProjectAction::ValuesEdit)?;
+  let project = access.project_id;
   let name = name_of(&input.name)?;
   let mut tx = state.db.begin().await?;
   let before = sqlx::query_scalar!(
@@ -192,15 +180,16 @@ async fn update(
 
 /// Deletes the environment with its variables and secrets. One that checks
 /// still run in is refused: they would quietly lose its values.
-#[utoipa::path(delete, path = "/api/v1/orgs/{org}/environments/{id}", tag = "environments",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204), (status = 409, description = "Checks still run in it")))]
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/environments/{id}", tag = "environments",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 204), (status = 409, description = "Checks still run in it")))]
 async fn delete(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<StatusCode> {
-  let (_, id) = path;
-  let project = environment_project(&state, &access, id).await?;
+  let (_, _, id) = path;
+  access.allow(ProjectAction::ValuesEdit)?;
+  let project = access.project_id;
   let mut tx = state.db.begin().await?;
   let name = sqlx::query_scalar!(
     "SELECT name FROM environments WHERE id = $1 AND project_id = $2 FOR UPDATE",

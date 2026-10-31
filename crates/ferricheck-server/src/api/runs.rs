@@ -17,10 +17,9 @@ use ferricheck_core::protocol::{Artifact, ArtifactKind, RunDetail};
 use crate::access::ProjectAction;
 use crate::ai::{Diagnosis, DiagnosisInput};
 use crate::api::audit;
-use crate::api::checks::check_project;
 use crate::api::suites::{SuiteTest, chain_tests};
 use crate::api::types::{Cursor, Page};
-use crate::auth::OrgAccess;
+use crate::auth::ProjectAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
 use crate::state::AppState;
@@ -44,6 +43,8 @@ pub struct RunSummary {
   pub id: Uuid,
   pub check_id: Uuid,
   pub check_name: String,
+  pub project_id: Uuid,
+  pub project_slug: String,
   pub location_id: Option<Uuid>,
   pub trigger: String,
   pub status: String,
@@ -80,12 +81,12 @@ fn statuses(filter: &RunFilter) -> Option<Vec<String>> {
   })
 }
 
-/// Recent runs across the organization, newest first.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/runs", tag = "runs", params(("org" = String, Path), Cursor, RunFilter),
+/// The project's recent runs, newest first.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs", tag = "runs", params(("org" = String, Path), ("project" = String, Path), Cursor, RunFilter),
   responses((status = 200, body = Page<RunSummary>)))]
 async fn list_runs(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Query(cursor): Query<Cursor>,
   Query(filter): Query<RunFilter>,
 ) -> ApiResult<Json<Page<RunSummary>>> {
@@ -93,14 +94,13 @@ async fn list_runs(
   let wanted = statuses(&filter);
   let rows = sqlx::query_as!(
     RunSummary,
-    r#"SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,
-              r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.flaky
-       FROM runs r JOIN checks c ON c.id = r.check_id
-       WHERE r.org_id = $1 AND r.id < $2
+    r#"SELECT r.id, r.check_id, c.name AS check_name, c.project_id, p.slug AS project_slug, r.location_id, r.trigger,
+              r.status, r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.flaky
+       FROM runs r JOIN checks c ON c.id = r.check_id JOIN projects p ON p.id = c.project_id
+       WHERE r.org_id = $1 AND c.project_id = $7 AND r.id < $2
          AND ($3::text[] IS NULL OR r.status = ANY($3))
          AND ($4::uuid IS NULL OR r.location_id = $4)
          AND ($6::bool IS NULL OR r.flaky = $6)
-         AND ($7::uuid[] IS NULL OR c.project_id = ANY($7))
          AND ($8::uuid IS NULL OR r.runner_id = $8)
        ORDER BY r.id DESC LIMIT $5"#,
     access.org_id,
@@ -109,7 +109,7 @@ async fn list_runs(
     filter.location,
     limit + 1,
     filter.flaky,
-    access.visible(),
+    access.project_id,
     filter.runner,
   )
   .fetch_all(&state.db)
@@ -117,38 +117,46 @@ async fn list_runs(
   Ok(Json(Page::from_overfetch(rows, limit, |row| row.id)))
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/checks/{id}/runs", tag = "runs",
-  params(("org" = String, Path), ("id" = Uuid, Path), Cursor, RunFilter), responses((status = 200, body = Page<RunSummary>)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/runs", tag = "runs",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), Cursor, RunFilter), responses((status = 200, body = Page<RunSummary>)))]
 async fn check_runs(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Query(cursor): Query<Cursor>,
   Query(filter): Query<RunFilter>,
 ) -> ApiResult<Json<Page<RunSummary>>> {
-  let (_, check) = path;
+  let (_, _, check) = path;
+  let owned = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND project_id = $2) AS "e!""#,
+    check,
+    access.project_id,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if !owned {
+    return Err(ApiError::NotFound("check"));
+  }
   let limit = cursor.limit();
   let wanted = statuses(&filter);
   let rows = sqlx::query_as!(
     RunSummary,
-    r#"SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,
-              r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.flaky
-       FROM runs r JOIN checks c ON c.id = r.check_id
-       WHERE r.check_id = $1 AND c.org_id = $2 AND r.id < $3
+    r#"SELECT r.id, r.check_id, c.name AS check_name, c.project_id, p.slug AS project_slug, r.location_id, r.trigger,
+              r.status, r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.flaky
+       FROM runs r JOIN checks c ON c.id = r.check_id JOIN projects p ON p.id = c.project_id
+       WHERE r.check_id = $1 AND c.project_id = $2 AND r.id < $3
          AND ($4::text[] IS NULL OR r.status = ANY($4))
          AND ($5::uuid IS NULL OR r.location_id = $5)
          AND ($7::bool IS NULL OR r.flaky = $7)
-         AND ($8::uuid[] IS NULL OR c.project_id = ANY($8))
-         AND ($9::uuid IS NULL OR r.runner_id = $9)
+         AND ($8::uuid IS NULL OR r.runner_id = $8)
        ORDER BY r.id DESC LIMIT $6"#,
     check,
-    access.org_id,
+    access.project_id,
     cursor.before(),
     wanted.as_deref(),
     filter.location,
     limit + 1,
     filter.flaky,
-    access.visible(),
     filter.runner,
   )
   .fetch_all(&state.db)
@@ -195,34 +203,35 @@ pub struct RunTrace {
   pub url: Option<String>,
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/runs/{id}", tag = "runs",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Run)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}", tag = "runs",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Run)))]
 async fn get_run(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<Run>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   Ok(Json(load_run(&state, &access, id).await?))
 }
 
-async fn load_run(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Run> {
-  fetch_run(state, access.org_id, access.visible(), id).await
+async fn load_run(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<Run> {
+  fetch_run(state, access.org_id, Some(access.project_id), id).await
 }
 
-/// A run in `org`, in one of `projects` when given.
-async fn fetch_run(state: &AppState, org: Uuid, projects: Option<&[Uuid]>, id: Uuid) -> ApiResult<Run> {
+/// A run in `org`, in `project` when given.
+async fn fetch_run(state: &AppState, org: Uuid, project: Option<Uuid>, id: Uuid) -> ApiResult<Run> {
   let row = sqlx::query!(
-    r#"SELECT r.id, r.check_id, c.name AS check_name, c.kind AS check_kind, r.location_id, r.trigger, r.status,
+    r#"SELECT r.id, r.check_id, c.name AS check_name, c.project_id, p.slug AS project_slug, c.kind AS check_kind,
+              r.location_id, r.trigger, r.status,
               r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.detail, r.artifacts, r.diagnosis,
               r.check_version, r.retry_of, r.flaky, r.runner_id, r.runner_name, r.runner_version,
               r.ferridriver_version, r.browser_name, r.browser_version, r.trace_id, r.span_id,
               (SELECT trace_url_template FROM org_observability WHERE org_id = r.org_id) AS trace_url_template
-       FROM runs r JOIN checks c ON c.id = r.check_id
-       WHERE r.id = $1 AND r.org_id = $2 AND ($3::uuid[] IS NULL OR c.project_id = ANY($3))"#,
+       FROM runs r JOIN checks c ON c.id = r.check_id JOIN projects p ON p.id = c.project_id
+       WHERE r.id = $1 AND r.org_id = $2 AND ($3::uuid IS NULL OR c.project_id = $3)"#,
     id,
     org,
-    projects,
+    project,
   )
   .fetch_optional(&state.db)
   .await?
@@ -232,6 +241,8 @@ async fn fetch_run(state: &AppState, org: Uuid, projects: Option<&[Uuid]>, id: U
       id: row.id,
       check_id: row.check_id,
       check_name: row.check_name,
+      project_id: row.project_id,
+      project_slug: row.project_slug,
       location_id: row.location_id,
       trigger: row.trigger,
       status: row.status,
@@ -272,20 +283,20 @@ async fn fetch_run(state: &AppState, org: Uuid, projects: Option<&[Uuid]>, id: U
 /// A browser check run's tests, each with its attempts across the run's
 /// retry chain and the files kept for each. Empty for other kinds and for
 /// runs recorded before tests were.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/runs/{id}/tests", tag = "runs",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<SuiteTest>)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}/tests", tag = "runs",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<SuiteTest>)))]
 async fn run_tests(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<Vec<SuiteTest>>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let visible = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM runs r JOIN checks c ON c.id = r.check_id
-                      WHERE r.id = $1 AND r.org_id = $2 AND ($3::uuid[] IS NULL OR c.project_id = ANY($3))) AS "e!""#,
+                      WHERE r.id = $1 AND r.org_id = $2 AND c.project_id = $3) AS "e!""#,
     id,
     access.org_id,
-    access.visible(),
+    access.project_id,
   )
   .fetch_one(&state.db)
   .await?;
@@ -295,14 +306,14 @@ async fn run_tests(
   Ok(Json(chain_tests(&state, id).await?))
 }
 
-async fn artifact_row(state: &AppState, access: &OrgAccess, run: Uuid, name: &str) -> ApiResult<Artifact> {
+async fn artifact_row(state: &AppState, access: &ProjectAccess, run: Uuid, name: &str) -> ApiResult<Artifact> {
   let value = sqlx::query_scalar!(
     r#"SELECT a AS "a!" FROM runs r JOIN checks c ON c.id = r.check_id, jsonb_array_elements(r.artifacts) AS a
-       WHERE r.id = $1 AND r.org_id = $2 AND a->>'name' = $3 AND ($4::uuid[] IS NULL OR c.project_id = ANY($4))"#,
+       WHERE r.id = $1 AND r.org_id = $2 AND a->>'name' = $3 AND c.project_id = $4"#,
     run,
     access.org_id,
     name,
-    access.visible(),
+    access.project_id,
   )
   .fetch_optional(&state.db)
   .await?
@@ -334,16 +345,16 @@ fn byte_range(headers: &HeaderMap, size: u64) -> Option<std::ops::Range<u64>> {
 
 /// Streams an artifact (trace, video, screenshot, network log) recorded with
 /// a run. Answers byte ranges, so a video seeks.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/runs/{id}/artifacts/{name}", tag = "runs",
-  params(("org" = String, Path), ("id" = Uuid, Path), ("name" = String, Path)),
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}/artifacts/{name}", tag = "runs",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("name" = String, Path)),
   responses((status = 200, content_type = "application/octet-stream"), (status = 206, content_type = "application/octet-stream")))]
 async fn artifact(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid, String)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid, String)>,
   headers: HeaderMap,
 ) -> ApiResult<Response> {
-  let (_, id, name) = path;
+  let (_, _, id, name) = path;
   let artifact = artifact_row(&state, &access, id, &name).await?;
   serve_artifact(&state, artifact, &headers).await
 }
@@ -384,15 +395,15 @@ pub(crate) async fn serve_artifact(state: &AppState, artifact: Artifact, headers
 }
 
 /// One file inside a run's trace: a film-strip frame or a response body.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/runs/{id}/artifacts/{name}/entries/{entry}", tag = "runs",
-  params(("org" = String, Path), ("id" = Uuid, Path), ("name" = String, Path), ("entry" = String, Path)),
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}/artifacts/{name}/entries/{entry}", tag = "runs",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("name" = String, Path), ("entry" = String, Path)),
   responses((status = 200, content_type = "application/octet-stream")))]
 async fn artifact_entry(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid, String, String)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid, String, String)>,
 ) -> ApiResult<Response> {
-  let (_, id, name, entry) = path;
+  let (_, _, id, name, entry) = path;
   let artifact = artifact_row(&state, &access, id, &name).await?;
   serve_entry(&state, &artifact, &entry).await
 }
@@ -422,18 +433,18 @@ pub(crate) async fn serve_entry(state: &AppState, artifact: &Artifact, entry: &s
 }
 
 /// The run's requests, console and film strip, kept beside the run.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/runs/{id}/network", tag = "runs",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = NetworkLog)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}/network", tag = "runs",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = NetworkLog)))]
 async fn network(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<NetworkLog>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   Ok(Json(read_network(&state, &access, id).await?))
 }
 
-async fn read_network(state: &AppState, access: &OrgAccess, run: Uuid) -> ApiResult<NetworkLog> {
+async fn read_network(state: &AppState, access: &ProjectAccess, run: Uuid) -> ApiResult<NetworkLog> {
   read_network_log(state, &artifact_row(state, access, run, NETWORK_LOG).await?).await
 }
 
@@ -494,14 +505,14 @@ pub struct RunContext {
   pub recent: Vec<RunRef>,
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/runs/{id}/context", tag = "runs",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = RunContext)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}/context", tag = "runs",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = RunContext)))]
 async fn run_context(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<RunContext>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let run = load_run(&state, &access, id).await?;
   let check = sqlx::query!(
     "SELECT version, interval_seconds FROM checks WHERE id = $1",
@@ -691,16 +702,16 @@ async fn attempts(state: &AppState, place: Place, retry_of: Option<Uuid>) -> Api
 }
 
 /// Asks the model what went wrong with a failed run. Cached on the run.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/runs/{id}/diagnose", tag = "runs",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Diagnosis)))]
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}/diagnose", tag = "runs",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Diagnosis)))]
 async fn diagnose(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<Diagnosis>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
+  access.allow(ProjectAction::IncidentsRespond)?;
   let run = load_run(&state, &access, id).await?;
-  check_project(&state, &access, run.summary.check_id, ProjectAction::IncidentsRespond).await?;
   if let Some(diagnosis) = run.diagnosis {
     return Ok(Json(diagnosis));
   }
@@ -746,7 +757,12 @@ async fn failure_frame(state: &AppState, run: &Run) -> Option<Vec<u8>> {
 }
 
 /// `by` is who asked; `None` when ferricheck diagnosed a failure on its own.
-pub async fn diagnose_run(state: &AppState, org: Uuid, run_id: Uuid, by: Option<&OrgAccess>) -> ApiResult<Diagnosis> {
+pub async fn diagnose_run(
+  state: &AppState,
+  org: Uuid,
+  run_id: Uuid,
+  by: Option<&ProjectAccess>,
+) -> ApiResult<Diagnosis> {
   let ai = state
     .ai
     .as_ref()
@@ -808,14 +824,18 @@ pub async fn diagnose_run(state: &AppState, org: Uuid, run_id: Uuid, by: Option<
   publish(
     &mut *tx,
     org,
+    Some(run.summary.project_id),
     "run.diagnosed",
     json!({ "runId": run_id, "checkId": run.summary.check_id }),
   )
   .await?;
   audit::write(
     &mut *tx,
-    audit::Scope::Org(org),
-    by.map_or(audit::Actor::SYSTEM, audit::Actor::from),
+    audit::Scope::Project {
+      org,
+      project: run.summary.project_id,
+    },
+    by.map_or(audit::Actor::SYSTEM, |access| audit::Actor::from(&access.org)),
     "run.diagnosed",
     run_id,
     json!({ "checkId": run.summary.check_id, "category": diagnosis.category }),

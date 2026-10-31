@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::{DefaultAccess, ProjectRole, Role};
@@ -16,7 +16,7 @@ use crate::access::{self, AccessSource, Held, OrgAction, ProjectAction};
 use crate::api::audit;
 use crate::api::keys::{KeyCreated, NewKey};
 use crate::api::types::{non_empty, required, slugify};
-use crate::auth::OrgAccess;
+use crate::auth::{OrgAccess, ProjectAccess};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
 use crate::scopes::Scopes;
@@ -24,6 +24,7 @@ use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
+    .routes(routes!(resolve))
     .routes(routes!(list, create))
     .routes(routes!(get_project, update, delete))
     .routes(routes!(list_members, put_member))
@@ -37,56 +38,96 @@ pub struct Project {
   pub id: Uuid,
   pub slug: String,
   pub name: String,
+  pub description: String,
   pub default_access: DefaultAccess,
   /// The caller's role here.
   pub role: ProjectRole,
   /// What the caller may do here.
   pub can: Vec<ProjectAction>,
-  pub checks: i64,
-  /// Open incidents on the project's checks.
-  pub failing: i64,
+  pub counts: ProjectCounts,
+  /// Its page in the web app.
+  pub url: String,
+  /// Who created it, when that person is still a user.
+  pub created_by: Option<Uuid>,
   pub created_at: DateTime<Utc>,
+  pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectCounts {
+  pub checks: i64,
+  /// Enabled checks whose latest run failed somewhere.
+  pub failing_checks: i64,
+  pub open_incidents: i64,
+  pub environments: i64,
+  pub tunnels: i64,
 }
 
 struct ProjectRow {
   id: Uuid,
   slug: String,
   name: String,
+  description: String,
   default_access: String,
-  checks: i64,
-  failing: i64,
+  created_by: Option<Uuid>,
   created_at: DateTime<Utc>,
+  updated_at: DateTime<Utc>,
+  checks: i64,
+  failing_checks: i64,
+  open_incidents: i64,
+  environments: i64,
+  tunnels: i64,
 }
 
 impl ProjectRow {
-  fn view(self, role: ProjectRole, can: Vec<ProjectAction>) -> ApiResult<Project> {
+  fn view(self, state: &AppState, org: &str, role: ProjectRole, can: Vec<ProjectAction>) -> ApiResult<Project> {
     Ok(Project {
+      url: state.config.link(&format!("/{org}/{}", self.slug)),
       id: self.id,
       slug: self.slug,
       name: self.name,
+      description: self.description,
       default_access: self.default_access.parse()?,
       role,
       can,
-      checks: self.checks,
-      failing: self.failing,
+      counts: ProjectCounts {
+        checks: self.checks,
+        failing_checks: self.failing_checks,
+        open_incidents: self.open_incidents,
+        environments: self.environments,
+        tunnels: self.tunnels,
+      },
+      created_by: self.created_by,
       created_at: self.created_at,
+      updated_at: self.updated_at,
     })
   }
 }
 
-async fn rows(state: &AppState, access: &OrgAccess, only: Option<Uuid>) -> ApiResult<Vec<ProjectRow>> {
+async fn rows(
+  state: &AppState,
+  org: Uuid,
+  reachable: Option<&[Uuid]>,
+  only: Option<Uuid>,
+) -> ApiResult<Vec<ProjectRow>> {
   Ok(
     sqlx::query_as!(
       ProjectRow,
-      r#"SELECT p.id, p.slug, p.name, p.default_access, p.created_at,
+      r#"SELECT p.id, p.slug, p.name, p.description, p.default_access, p.created_by, p.created_at, p.updated_at,
                 (SELECT count(*) FROM checks c WHERE c.project_id = p.id) AS "checks!",
-                (SELECT count(*) FROM incidents i JOIN checks c ON c.id = i.check_id
-                 WHERE c.project_id = p.id AND i.status <> 'resolved') AS "failing!"
+                (SELECT count(*) FROM checks c WHERE c.project_id = p.id AND c.enabled AND EXISTS (
+                   SELECT 1 FROM check_state s WHERE s.check_id = c.id AND s.status IN ('failed', 'error')))
+                  AS "failing_checks!",
+                (SELECT count(*) FROM incidents i WHERE i.project_id = p.id AND i.status <> 'resolved')
+                  AS "open_incidents!",
+                (SELECT count(*) FROM environments e WHERE e.project_id = p.id) AS "environments!",
+                (SELECT count(*) FROM tunnels t WHERE t.project_id = p.id) AS "tunnels!"
          FROM projects p
          WHERE p.org_id = $1 AND ($2::uuid[] IS NULL OR p.id = ANY($2)) AND ($3::uuid IS NULL OR p.id = $3)
          ORDER BY p.name"#,
-      access.org_id,
-      access.visible(),
+      org,
+      reachable,
       only,
     )
     .fetch_all(&state.db)
@@ -94,38 +135,36 @@ async fn rows(state: &AppState, access: &OrgAccess, only: Option<Uuid>) -> ApiRe
   )
 }
 
-async fn fetch(state: &AppState, access: &OrgAccess, only: Option<Uuid>) -> ApiResult<Vec<Project>> {
-  rows(state, access, only)
+/// One project as the caller sees it.
+pub(crate) async fn load(state: &AppState, access: &ProjectAccess) -> ApiResult<Project> {
+  rows(state, access.org_id, None, Some(access.project_id))
     .await?
-    .into_iter()
-    .map(|row| {
-      let (role, can) = (access.read_in(row.id, "project")?, access.can_in(row.id));
-      row.view(role, can)
-    })
-    .collect()
+    .pop()
+    .ok_or(ApiError::NotFound("project"))?
+    .view(state, &access.slug, access.role, access.can())
 }
 
 /// The projects the caller reaches, each with the caller's role and rights.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects", tag = "projects", params(("org" = String, Path)),
   responses((status = 200, body = Vec<Project>)))]
 async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Project>>> {
-  Ok(Json(fetch(&state, &access, None).await?))
+  let projects = rows(&state, access.org_id, access.reachable(), None)
+    .await?
+    .into_iter()
+    .filter_map(|row| {
+      let role = access.role_in(row.id)?;
+      let can = access.can_as(role);
+      Some(row.view(&state, &access.slug, role, can))
+    })
+    .collect::<ApiResult<_>>()?;
+  Ok(Json(projects))
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{id}", tag = "projects",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Project)))]
-async fn get_project(
-  State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
-) -> ApiResult<Json<Project>> {
-  let (_, id) = path;
-  access.read_in(id, "project")?;
-  fetch(&state, &access, Some(id))
-    .await?
-    .pop()
-    .map(Json)
-    .ok_or(ApiError::NotFound("project"))
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}", tag = "projects",
+  params(("org" = String, Path), ("project" = String, Path, description = "The project's slug or id")),
+  responses((status = 200, body = Project)))]
+async fn get_project(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Project>> {
+  Ok(Json(load(&state, &access).await?))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -133,6 +172,8 @@ async fn get_project(
 pub struct ProjectInput {
   pub name: String,
   pub slug: Option<String>,
+  #[serde(default)]
+  pub description: String,
   /// What everyone in the organization gets here; members by default.
   #[serde(default)]
   pub default_access: DefaultAccess,
@@ -148,22 +189,22 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<Project>)> {
   access.require(OrgAction::ProjectsCreate)?;
   let name = non_empty("name", &body.name, 80)?;
-  let slug = slugify(body.slug.as_deref().unwrap_or(&name));
-  if slug.is_empty() {
-    return Err(match body.slug {
-      Some(_) => ApiError::invalid("slug", "the slug needs a letter or digit"),
-      None => ApiError::invalid("name", "the name needs a letter or digit"),
-    });
-  }
+  let description = description(&body.description)?;
+  let slug = project_slug(body.slug.as_deref(), &name)?;
   let mut tx = state.db.begin().await?;
   let row = sqlx::query_as!(
     ProjectRow,
-    r#"INSERT INTO projects (org_id, slug, name, default_access) VALUES ($1, $2, $3, $4)
-       RETURNING id, slug, name, default_access, created_at, 0::bigint AS "checks!", 0::bigint AS "failing!""#,
+    r#"INSERT INTO projects (org_id, slug, name, description, default_access, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, slug, name, description, default_access, created_by, created_at, updated_at,
+                 0::bigint AS "checks!", 0::bigint AS "failing_checks!", 0::bigint AS "open_incidents!",
+                 0::bigint AS "environments!", 0::bigint AS "tunnels!""#,
     access.org_id,
     slug,
     name,
+    description,
     body.default_access.as_str(),
+    access.actor.user_id(),
   )
   .fetch_one(&mut *tx)
   .await
@@ -194,15 +235,19 @@ async fn create(
   publish(
     &mut *tx,
     access.org_id,
+    Some(row.id),
     "project.updated",
-    json!({ "projectId": row.id, "change": "created" }),
+    json!({ "change": "created" }),
   )
   .await?;
   tx.commit().await?;
   // Only a person's credential or an admin's can create one, and either is
   // its admin now; the reach this request resolved predates it.
   let role = ProjectRole::Admin;
-  Ok((StatusCode::CREATED, Json(row.view(role, access.can_as(role))?)))
+  Ok((
+    StatusCode::CREATED,
+    Json(row.view(&state, &access.slug, role, access.can_as(role))?),
+  ))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -210,52 +255,57 @@ async fn create(
 pub struct ProjectPatch {
   pub name: Option<String>,
   pub slug: Option<String>,
+  pub description: Option<String>,
   pub default_access: Option<DefaultAccess>,
 }
 
-#[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{id}", tag = "projects",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = ProjectPatch, responses((status = 200, body = Project)))]
+#[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}", tag = "projects",
+  params(("org" = String, Path), ("project" = String, Path)), request_body = ProjectPatch,
+  responses((status = 200, body = Project)))]
 async fn update(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
   Json(body): Json<ProjectPatch>,
 ) -> ApiResult<Json<Project>> {
-  let (_, id) = path;
-  access.allow(id, ProjectAction::ProjectEdit, "project")?;
+  access.allow(ProjectAction::ProjectEdit)?;
+  let id = access.project_id;
   let name = body
     .name
     .as_deref()
     .map(|name| non_empty("name", name, 80))
     .transpose()?;
-  let slug = body.slug.as_deref().map(slugify);
-  if slug.as_ref().is_some_and(String::is_empty) {
-    return Err(ApiError::invalid("slug", "the slug needs a letter or digit"));
-  }
+  let slug = body
+    .slug
+    .as_deref()
+    .map(|slug| project_slug(Some(slug), slug))
+    .transpose()?;
+  let description = body.description.as_deref().map(description).transpose()?;
   let mut tx = state.db.begin().await?;
   let before = sqlx::query!(
-    "SELECT name, slug, default_access FROM projects WHERE id = $1 AND org_id = $2 FOR UPDATE",
+    "SELECT name, slug, description, default_access FROM projects WHERE id = $1 FOR UPDATE",
     id,
-    access.org_id
   )
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("project"))?;
   let after = sqlx::query!(
-    "UPDATE projects SET name = coalesce($3, name), slug = coalesce($4, slug),
-                         default_access = coalesce($5, default_access)
-     WHERE id = $1 AND org_id = $2 RETURNING name, slug, default_access",
+    "UPDATE projects SET name = coalesce($2, name), slug = coalesce($3, slug),
+                         description = coalesce($4, description),
+                         default_access = coalesce($5, default_access), updated_at = now()
+     WHERE id = $1 RETURNING name, slug, description, default_access",
     id,
-    access.org_id,
     name,
     slug,
+    description,
     body.default_access.map(DefaultAccess::as_str),
   )
   .fetch_one(&mut *tx)
   .await?;
   let changes = audit::diff(
-    &json!({ "name": before.name, "slug": before.slug, "defaultAccess": before.default_access }),
-    &json!({ "name": after.name, "slug": after.slug, "defaultAccess": after.default_access }),
+    &json!({ "name": before.name, "slug": before.slug, "description": before.description,
+             "defaultAccess": before.default_access }),
+    &json!({ "name": after.name, "slug": after.slug, "description": after.description,
+             "defaultAccess": after.default_access }),
   );
   audit::record(
     &mut *tx,
@@ -268,31 +318,24 @@ async fn update(
   publish(
     &mut *tx,
     access.org_id,
+    Some(id),
     "project.updated",
-    json!({ "projectId": id, "change": "updated" }),
+    json!({ "change": "updated", "slug": after.slug }),
   )
   .await?;
   if before.default_access != after.default_access {
-    publish(&mut *tx, access.org_id, "access.updated", json!({ "projectId": id })).await?;
+    publish(&mut *tx, access.org_id, Some(id), "access.updated", json!({})).await?;
   }
   tx.commit().await?;
-  fetch(&state, &access, Some(id))
-    .await?
-    .pop()
-    .map(Json)
-    .ok_or(ApiError::NotFound("project"))
+  Ok(Json(load(&state, &access).await?))
 }
 
 /// Deletes the project's checks with it.
-#[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{id}", tag = "projects",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
-async fn delete(
-  State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
-) -> ApiResult<StatusCode> {
-  let (_, id) = path;
-  access.allow(id, ProjectAction::ProjectDelete, "project")?;
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}", tag = "projects",
+  params(("org" = String, Path), ("project" = String, Path)), responses((status = 204)))]
+async fn delete(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<StatusCode> {
+  access.allow(ProjectAction::ProjectDelete)?;
+  let id = access.project_id;
   let mut tx = state.db.begin().await?;
   let remaining = sqlx::query_scalar!(
     r#"SELECT count(*) AS "n!" FROM projects WHERE org_id = $1"#,
@@ -306,28 +349,193 @@ async fn delete(
     ));
   }
   sqlx::query!(
-    "DELETE FROM runs WHERE check_id IN (SELECT id FROM checks WHERE project_id = $1 AND org_id = $2)",
+    "DELETE FROM runs WHERE check_id IN (SELECT id FROM checks WHERE project_id = $1)",
     id,
-    access.org_id
   )
   .execute(&mut *tx)
   .await?;
-  let deleted = sqlx::query!("DELETE FROM projects WHERE id = $1 AND org_id = $2", id, access.org_id)
+  let deleted = sqlx::query!("DELETE FROM projects WHERE id = $1", id)
     .execute(&mut *tx)
     .await?;
   if deleted.rows_affected() == 0 {
     return Err(ApiError::NotFound("project"));
   }
-  audit::record(&mut *tx, &access, "project.deleted", id, json!({})).await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "project.deleted",
+    id,
+    json!({ "slug": access.project_slug }),
+  )
+  .await?;
   publish(
     &mut *tx,
     access.org_id,
+    Some(id),
     "project.updated",
-    json!({ "projectId": id, "change": "deleted" }),
+    json!({ "change": "deleted" }),
   )
   .await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
+}
+
+/// The slug a project takes: `slug` as given, else made from `name`. The
+/// organization's own pages share the URL segment slugs take, so their
+/// names are refused, as is anything reading as an id.
+pub(crate) fn project_slug(slug: Option<&str>, name: &str) -> ApiResult<String> {
+  let made = slugify(slug.unwrap_or(name));
+  let field = if slug.is_some() { "slug" } else { "name" };
+  if made.is_empty() {
+    return Err(ApiError::invalid(field, format!("the {field} needs a letter or digit")));
+  }
+  if RESERVED_SLUGS.contains(&made.as_str()) || made.parse::<Uuid>().is_ok() {
+    return Err(ApiError::invalid(
+      "slug",
+      format!("{made} is a page of the organization and cannot name a project"),
+    ));
+  }
+  Ok(made)
+}
+
+/// The organization pages beside its projects, whose names slugs cannot
+/// take; `projects_slug_reserved` in the schema holds the same list.
+pub const RESERVED_SLUGS: &[&str] = &[
+  "settings",
+  "incidents",
+  "reports",
+  "status-pages",
+  "maintenance",
+  "projects",
+  "new",
+  "account",
+  "admin",
+  "go",
+];
+
+fn description(text: &str) -> ApiResult<String> {
+  let text = text.trim();
+  if text.chars().count() > 500 {
+    return Err(ApiError::invalid("description", "at most 500 characters"));
+  }
+  Ok(text.to_owned())
+}
+
+/// The kinds of object [`resolve`] finds.
+#[derive(Debug, Clone, Copy, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ObjectKind {
+  Check,
+  Run,
+  Incident,
+  SuiteRun,
+  Test,
+  Session,
+  Recording,
+  Draft,
+  Tunnel,
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ResolveQuery {
+  #[param(value_type = ObjectKind)]
+  pub kind: ObjectKind,
+  pub id: Uuid,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Resolved {
+  pub project_id: Uuid,
+  pub project_slug: String,
+}
+
+/// The project an object of the organization is in now, for a link that
+/// named another (sent before the object moved) or none. One in a project
+/// the caller does not reach is not found.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/resolve", tag = "projects", params(("org" = String, Path), ResolveQuery),
+  responses((status = 200, body = Resolved)))]
+async fn resolve(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Query(query): Query<ResolveQuery>,
+) -> ApiResult<Json<Resolved>> {
+  let org = access.org_id;
+  let id = query.id;
+  let project = match query.kind {
+    ObjectKind::Check => {
+      sqlx::query_scalar!("SELECT project_id FROM checks WHERE id = $1 AND org_id = $2", id, org)
+        .fetch_optional(&state.db)
+        .await?
+    },
+    ObjectKind::Run => {
+      sqlx::query_scalar!(
+        "SELECT c.project_id FROM runs r JOIN checks c ON c.id = r.check_id WHERE r.id = $1 AND r.org_id = $2",
+        id,
+        org
+      )
+      .fetch_optional(&state.db)
+      .await?
+    },
+    ObjectKind::Incident => {
+      sqlx::query_scalar!(
+        "SELECT project_id FROM incidents WHERE id = $1 AND org_id = $2",
+        id,
+        org
+      )
+      .fetch_optional(&state.db)
+      .await?
+    },
+    ObjectKind::SuiteRun => {
+      sqlx::query_scalar!(
+        "SELECT project_id FROM suite_runs WHERE id = $1 AND org_id = $2",
+        id,
+        org
+      )
+      .fetch_optional(&state.db)
+      .await?
+    },
+    ObjectKind::Test => {
+      sqlx::query_scalar!("SELECT project_id FROM tests WHERE id = $1 AND org_id = $2", id, org)
+        .fetch_optional(&state.db)
+        .await?
+    },
+    ObjectKind::Session | ObjectKind::Recording => {
+      sqlx::query_scalar!(
+        "SELECT project_id FROM browser_sessions WHERE id = $1 AND org_id = $2 AND recorder = $3",
+        id,
+        org,
+        matches!(query.kind, ObjectKind::Recording),
+      )
+      .fetch_optional(&state.db)
+      .await?
+    },
+    ObjectKind::Draft => {
+      sqlx::query_scalar!(
+        "SELECT project_id FROM check_drafts WHERE id = $1 AND org_id = $2",
+        id,
+        org
+      )
+      .fetch_optional(&state.db)
+      .await?
+    },
+    ObjectKind::Tunnel => {
+      sqlx::query_scalar!("SELECT project_id FROM tunnels WHERE id = $1 AND org_id = $2", id, org)
+        .fetch_optional(&state.db)
+        .await?
+    },
+  };
+  let project = project
+    .filter(|project| access.role_in(*project).is_some())
+    .ok_or(ApiError::NotFound("object"))?;
+  let slug = sqlx::query_scalar!("SELECT slug FROM projects WHERE id = $1", project)
+    .fetch_one(&state.db)
+    .await?;
+  Ok(Json(Resolved {
+    project_id: project,
+    project_slug: slug,
+  }))
 }
 
 /// A role in one project.
@@ -473,7 +681,7 @@ pub struct KeyAccess {
 /// key, and group names the identity provider has reported.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct ProjectAccess {
+pub struct ProjectMembers {
   pub project_id: Uuid,
   pub default_access: DefaultAccess,
   pub people: Vec<PersonAccess>,
@@ -483,25 +691,16 @@ pub struct ProjectAccess {
   pub known_groups: Vec<String>,
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{id}/members", tag = "projects",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = ProjectAccess)))]
-async fn list_members(
-  State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
-) -> ApiResult<Json<ProjectAccess>> {
-  let (_, id) = path;
-  access.read_in(id, "project")?;
-  let managing = access.may(id, ProjectAction::AccessEdit);
-  let default: DefaultAccess = sqlx::query_scalar!(
-    "SELECT default_access FROM projects WHERE id = $1 AND org_id = $2",
-    id,
-    access.org_id
-  )
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or(ApiError::NotFound("project"))?
-  .parse()?;
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/members", tag = "projects",
+  params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = ProjectMembers)))]
+async fn list_members(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<ProjectMembers>> {
+  let id = access.project_id;
+  let managing = access.allow(ProjectAction::AccessEdit).is_ok();
+  let default: DefaultAccess = sqlx::query_scalar!("SELECT default_access FROM projects WHERE id = $1", id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound("project"))?
+    .parse()?;
   let members = Members::of(&state, id).await?;
   let groups_of = groups_holding(&state, access.org_id, &members).await?;
   let people = people(&state, access.org_id, default, &members, &groups_of, managing).await?;
@@ -526,7 +725,7 @@ async fn list_members(
   } else {
     (Vec::new(), Vec::new())
   };
-  Ok(Json(ProjectAccess {
+  Ok(Json(ProjectMembers {
     project_id: id,
     default_access: default,
     people,
@@ -733,16 +932,15 @@ pub struct MemberInput {
 /// Gives a person, group or key of the organization a role in the project,
 /// replacing the one they held here. Inviting someone new to the
 /// organization is its admins' work.
-#[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{id}/members", tag = "projects",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = MemberInput, responses((status = 204)))]
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/members", tag = "projects",
+  params(("org" = String, Path), ("project" = String, Path)), request_body = MemberInput, responses((status = 204)))]
 async fn put_member(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
   Json(body): Json<MemberInput>,
 ) -> ApiResult<StatusCode> {
-  let (_, id) = path;
-  access.allow(id, ProjectAction::AccessEdit, "project")?;
+  access.allow(ProjectAction::AccessEdit)?;
+  let id = access.project_id;
   let group = body
     .group_name
     .as_deref()
@@ -797,28 +995,29 @@ async fn put_member(
             "role": body.role }),
   )
   .await?;
-  publish(&mut *tx, access.org_id, "access.updated", json!({ "projectId": id })).await?;
+  publish(&mut *tx, access.org_id, Some(id), "access.updated", json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
 
-#[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{id}/members/{member}", tag = "projects",
-  params(("org" = String, Path), ("id" = Uuid, Path), ("member" = Uuid, Path, description = "The membership's id")),
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/members/{member}", tag = "projects",
+  params(("org" = String, Path), ("project" = String, Path),
+         ("member" = Uuid, Path, description = "The membership's id")),
   responses((status = 204)))]
 async fn remove_member(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<StatusCode> {
-  let (_, id, member) = path;
-  access.allow(id, ProjectAction::AccessEdit, "project")?;
+  let member = path.2;
+  access.allow(ProjectAction::AccessEdit)?;
+  let id = access.project_id;
   let mut tx = state.db.begin().await?;
   let removed = sqlx::query!(
-    "DELETE FROM project_members WHERE id = $1 AND project_id = $2 AND org_id = $3
+    "DELETE FROM project_members WHERE id = $1 AND project_id = $2
      RETURNING user_id, group_name, key_id, role",
     member,
     id,
-    access.org_id
   )
   .fetch_optional(&mut *tx)
   .await?
@@ -832,7 +1031,7 @@ async fn remove_member(
             "keyId": removed.key_id, "role": removed.role }),
   )
   .await?;
-  publish(&mut *tx, access.org_id, "access.updated", json!({ "projectId": id })).await?;
+  publish(&mut *tx, access.org_id, Some(id), "access.updated", json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
@@ -848,17 +1047,16 @@ pub struct ProjectKeyInput {
 
 /// Makes an API key for this project alone: a guest of the organization
 /// holding `role` here. Its token is shown once.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{id}/api-keys", tag = "projects",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = ProjectKeyInput,
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/api-keys", tag = "projects",
+  params(("org" = String, Path), ("project" = String, Path)), request_body = ProjectKeyInput,
   responses((status = 201, body = KeyCreated)))]
 async fn create_key(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
   Json(body): Json<ProjectKeyInput>,
 ) -> ApiResult<(StatusCode, Json<KeyCreated>)> {
-  let (_, id) = path;
-  access.allow(id, ProjectAction::AccessEdit, "project")?;
+  access.allow(ProjectAction::AccessEdit)?;
+  let id = access.project_id;
   let grants = [ProjectGrant {
     project_id: id,
     role: body.role,
@@ -878,7 +1076,7 @@ async fn create_key(
   )
   .await?;
   grant(&mut tx, access.org_id, id, Principal::Key(key), body.role).await?;
-  publish(&mut *tx, access.org_id, "access.updated", json!({ "projectId": id })).await?;
+  publish(&mut *tx, access.org_id, Some(id), "access.updated", json!({})).await?;
   tx.commit().await?;
   let key = crate::api::keys::load(&state.db, access.org_id, Some(key))
     .await?

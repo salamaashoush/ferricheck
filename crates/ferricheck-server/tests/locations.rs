@@ -59,7 +59,7 @@ fn capabilities() -> Value {
 
 impl Place {
   fn path(&self, rest: &str) -> String {
-    format!("/api/v1/orgs/{}/{rest}", self.slug)
+    common::org_path(&self.slug, rest)
   }
 
   async fn get(&self, rest: &str) -> common::Response {
@@ -107,7 +107,7 @@ impl Place {
       .post(
         &self.path("checks"),
         &self.cookie,
-        json!({ "projectId": self.project, "name": name, "kind": "http", "intervalSeconds": 60,
+        json!({ "name": name, "kind": "http", "intervalSeconds": 60,
                 "config": { "url": "https://example.com/health" }, "locations": locations }),
       )
       .await;
@@ -426,10 +426,7 @@ async fn a_paused_location_skips_scheduled_runs_and_refuses_work_asked_for_there
     .send(
       Method::POST,
       "checks/test",
-      Some(
-        json!({ "kind": "http", "config": { "url": "https://example.com" }, "locationId": p.location,
-                   "projectId": p.project }),
-      ),
+      Some(json!({ "kind": "http", "config": { "url": "https://example.com" }, "locationId": p.location })),
     )
     .await;
   assert_eq!(test.body["error"]["code"], "location_paused", "{}", test.body);
@@ -689,7 +686,7 @@ async fn runner_and_location_changes_reach_the_web_app_as_events(_: PgPoolOption
   ferricheck_server::engine::spawn_hub(&p.app.state);
   let mut events = p.app.state.hub.subscribe();
   loop {
-    ferricheck_server::events::publish(&p.app.state.db, p.org, "test.ping", json!({}))
+    ferricheck_server::events::publish(&p.app.state.db, p.org, None, "test.ping", json!({}))
       .await
       .unwrap();
     if tokio::time::timeout(Duration::from_millis(200), events.recv())
@@ -1150,7 +1147,7 @@ async fn keys_and_registrations_reach_the_web_app_as_events(_: PgPoolOptions, co
   ferricheck_server::engine::spawn_hub(&p.app.state);
   let mut events = p.app.state.hub.subscribe();
   loop {
-    ferricheck_server::events::publish(&p.app.state.db, p.org, "test.ping", json!({}))
+    ferricheck_server::events::publish(&p.app.state.db, p.org, None, "test.ping", json!({}))
       .await
       .unwrap();
     if tokio::time::timeout(Duration::from_millis(200), events.recv())
@@ -1236,11 +1233,9 @@ async fn checks_require_runner_labels_and_their_jobs_carry_them(pool: PgPool) {
     .send(
       Method::POST,
       "checks",
-      Some(
-        json!({ "projectId": p.project, "name": "API", "kind": "http", "intervalSeconds": 60,
+      Some(json!({ "name": "API", "kind": "http", "intervalSeconds": 60,
                    "config": { "url": "https://example.com/health" }, "locations": [p.location],
-                   "runnerLabels": ["GPU"] }),
-      ),
+                   "runnerLabels": ["GPU"] })),
     )
     .await;
   assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -1250,11 +1245,9 @@ async fn checks_require_runner_labels_and_their_jobs_carry_them(pool: PgPool) {
     .send(
       Method::POST,
       "checks",
-      Some(
-        json!({ "projectId": p.project, "name": "API", "kind": "http", "intervalSeconds": 60,
+      Some(json!({ "name": "API", "kind": "http", "intervalSeconds": 60,
                    "config": { "url": "https://example.com/health" }, "locations": [p.location],
-                   "runnerLabels": [" region:eu ", "gpu", "gpu", ""] }),
-      ),
+                   "runnerLabels": [" region:eu ", "gpu", "gpu", ""] })),
     )
     .await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -1315,7 +1308,7 @@ async fn checks_require_runner_labels_and_their_jobs_carry_them(pool: PgPool) {
       "checks/test",
       Some(
         json!({ "kind": "http", "config": { "url": "https://example.com/health" },
-                   "locationId": p.location, "projectId": p.project, "runnerLabels": ["gpu"] }),
+                   "locationId": p.location, "runnerLabels": ["gpu"] }),
       ),
     )
     .await;
@@ -1341,10 +1334,8 @@ async fn checks_require_runner_labels_and_their_jobs_carry_them(pool: PgPool) {
     .send(
       Method::POST,
       "checks",
-      Some(
-        json!({ "projectId": p.project, "name": "Cron", "kind": "heartbeat", "intervalSeconds": 60,
-                   "config": { "periodSeconds": 300, "graceSeconds": 60 }, "runnerLabels": ["gpu"] }),
-      ),
+      Some(json!({ "name": "Cron", "kind": "heartbeat", "intervalSeconds": 60,
+                   "config": { "periodSeconds": 300, "graceSeconds": 60 }, "runnerLabels": ["gpu"] })),
     )
     .await;
   assert_eq!(heartbeat.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", heartbeat.body);

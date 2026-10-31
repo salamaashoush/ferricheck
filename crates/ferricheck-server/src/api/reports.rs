@@ -37,7 +37,8 @@ pub struct SlaQuery {
   pub timezone: Option<String>,
   /// The availability target in percent; 99.9 when omitted.
   pub target: Option<f64>,
-  pub project: Option<Uuid>,
+  /// One project's checks, by slug or id.
+  pub project: Option<String>,
   /// Only checks carrying this tag.
   pub tag: Option<String>,
 }
@@ -71,6 +72,7 @@ pub struct CheckSla {
   pub kind: String,
   pub project_id: Uuid,
   pub project: String,
+  pub project_slug: String,
   pub tags: Vec<String>,
   #[serde(flatten)]
   pub figures: Figures,
@@ -125,7 +127,7 @@ async fn range(state: &AppState, query: &SlaQuery) -> ApiResult<Range> {
   .fetch_one(&state.db)
   .await?;
   if !known {
-    return Err(ApiError::invalid("timezone", format!("unknown time zone `{timezone}`")));
+    return Err(ApiError::invalid("timezone", format!("unknown time zone {timezone}")));
   }
   match (query.from, query.to) {
     (Some(from), Some(to)) => {
@@ -180,6 +182,7 @@ struct Totals {
   kind: String,
   project_id: Uuid,
   project: String,
+  project_slug: String,
   tags: Vec<String>,
   runs: i64,
   failures: i64,
@@ -247,11 +250,12 @@ async fn build(state: &AppState, access: &OrgAccess, query: &SlaQuery) -> ApiRes
     return Err(ApiError::invalid("target", "a target is a percentage"));
   }
   let range = range(state, query).await?;
+  let project = crate::auth::reached_project(state, access, query.project.as_deref()).await?;
   // Rollups are hourly, so an edge inside an hour (a month in a zone with a
   // half-hour offset) takes in that whole hour.
   let rows = sqlx::query_as!(
     Totals,
-    r#"SELECT c.id AS check_id, c.name, c.kind, c.project_id, p.name AS project, c.tags,
+    r#"SELECT c.id AS check_id, c.name, c.kind, c.project_id, p.name AS project, p.slug AS project_slug, c.tags,
               coalesce(sum(h.runs), 0)::bigint AS "runs!", coalesce(sum(h.failures), 0)::bigint AS "failures!",
               coalesce(sum(h.maintenance_runs), 0)::bigint AS "maintenance_runs!",
               coalesce(sum(h.maintenance_failures), 0)::bigint AS "maintenance_failures!"
@@ -260,14 +264,14 @@ async fn build(state: &AppState, access: &OrgAccess, query: &SlaQuery) -> ApiRes
        LEFT JOIN check_stats_hourly h ON h.check_id = c.id AND h.hour > $2::timestamptz - interval '1 hour' AND h.hour < $3
        WHERE c.org_id = $1 AND ($4::uuid IS NULL OR c.project_id = $4) AND ($5::text IS NULL OR $5 = ANY(c.tags))
          AND ($6::uuid[] IS NULL OR c.project_id = ANY($6))
-       GROUP BY c.id, p.name
+       GROUP BY c.id, p.name, p.slug
        ORDER BY c.name, c.id"#,
     access.org_id,
     range.from,
     range.to,
-    query.project,
+    project,
     query.tag.as_deref().map(|tag| tag.trim().to_lowercase()),
-    access.visible(),
+    access.reachable(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -310,6 +314,7 @@ async fn build(state: &AppState, access: &OrgAccess, query: &SlaQuery) -> ApiRes
       kind: row.kind.clone(),
       project_id: row.project_id,
       project: row.project.clone(),
+      project_slug: row.project_slug.clone(),
       tags: row.tags.clone(),
       figures: figures(
         runs,

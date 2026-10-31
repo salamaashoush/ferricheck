@@ -17,14 +17,17 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::access::OrgAction;
+use crate::access::{OrgAction, ProjectAction};
 use crate::api::types::{Cursor, Page, json_lines};
-use crate::auth::{Client, OrgAccess};
+use crate::auth::{Client, OrgAccess, ProjectAccess};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
-  OpenApiRouter::new().routes(routes!(list)).routes(routes!(export))
+  OpenApiRouter::new()
+    .routes(routes!(list))
+    .routes(routes!(export))
+    .routes(routes!(list_project))
 }
 
 /// Who an entry names, and how they reached the API.
@@ -63,7 +66,39 @@ impl<'a> From<&'a OrgAccess> for Actor<'a> {
 #[derive(Debug, Clone, Copy)]
 pub enum Scope {
   Org(Uuid),
+  /// One organization, about one of its projects.
+  Project {
+    org: Uuid,
+    project: Uuid,
+  },
   MemberOrgs(Uuid),
+}
+
+/// Who records an entry through [`record`]: an organization route's
+/// caller, or a project route's, whose entries are about its project.
+pub trait Recorder {
+  fn org_access(&self) -> &OrgAccess;
+  fn project(&self) -> Option<Uuid>;
+}
+
+impl Recorder for OrgAccess {
+  fn org_access(&self) -> &OrgAccess {
+    self
+  }
+
+  fn project(&self) -> Option<Uuid> {
+    None
+  }
+}
+
+impl Recorder for ProjectAccess {
+  fn org_access(&self) -> &OrgAccess {
+    &self.org
+  }
+
+  fn project(&self) -> Option<Uuid> {
+    Some(self.project_id)
+  }
 }
 
 /// The webhook event a change is, beyond the audit stream itself, and the
@@ -81,7 +116,7 @@ fn event_of(action: &str) -> Option<(&'static str, &'static str)> {
 /// Appends to the organization's audit log, inside the caller's transaction.
 pub async fn record<'e, E>(
   executor: E,
-  access: &OrgAccess,
+  access: &impl Recorder,
   action: &str,
   target: impl std::fmt::Display,
   data: Value,
@@ -89,15 +124,15 @@ pub async fn record<'e, E>(
 where
   E: sqlx::Executor<'e, Database = Postgres>,
 {
-  write(
-    executor,
-    Scope::Org(access.org_id),
-    Actor::from(access),
-    action,
-    target,
-    data,
-  )
-  .await
+  let org = access.org_access();
+  let scope = match access.project() {
+    Some(project) => Scope::Project {
+      org: org.org_id,
+      project,
+    },
+    None => Scope::Org(org.org_id),
+  };
+  write(executor, scope, Actor::from(org), action, target, data).await
 }
 
 /// Appends an entry for `scope`, written as `actor`, and queues it for the
@@ -113,9 +148,10 @@ pub async fn write<'e, E>(
 where
   E: sqlx::Executor<'e, Database = Postgres>,
 {
-  let (org, member) = match scope {
-    Scope::Org(org) => (Some(org), None),
-    Scope::MemberOrgs(user) => (None, Some(user)),
+  let (org, member, project) = match scope {
+    Scope::Org(org) => (Some(org), None, None),
+    Scope::Project { org, project } => (Some(org), None, Some(project)),
+    Scope::MemberOrgs(user) => (None, Some(user), None),
   };
   let (event, target_field) = event_of(action).unzip();
   let client = actor.client;
@@ -127,8 +163,8 @@ where
          WHERE m.user_id = $2 AND o.deletion_requested_at IS NULL
        ), entry AS (
          INSERT INTO audit_log (org_id, actor_user, actor_key, actor_name, actor_email, actor_key_name, auth_method,
-                                mcp_client, user_agent, action, target, data, ip)
-         SELECT orgs.id, $3, $4, u.name, u.email::text, k.name, $5, $6, $7, $8, $9, $10, $11::text::inet
+                                mcp_client, user_agent, action, target, data, ip, project_id)
+         SELECT orgs.id, $3, $4, u.name, u.email::text, k.name, $5, $6, $7, $8, $9, $10, $11::text::inet, $14
          FROM orgs LEFT JOIN users u ON u.id = $3 LEFT JOIN api_keys k ON k.id = $4
          RETURNING org_id, target, data, created_at, audit_entry_json(audit_log) AS entry
        )
@@ -155,6 +191,7 @@ where
     client.and_then(|c| c.ip).map(|ip| ip.to_string()),
     event,
     target_field.unwrap_or("target"),
+    project,
   )
   .execute(executor)
   .await?;
@@ -219,6 +256,9 @@ pub struct AuditEntry {
   pub mcp_client: Option<String>,
   pub ip: Option<String>,
   pub user_agent: Option<String>,
+  /// The project the entry is about, if any.
+  pub project_id: Option<Uuid>,
+  pub project_slug: Option<String>,
   pub created_at: DateTime<Utc>,
 }
 
@@ -256,10 +296,7 @@ impl AuditFilter {
       None => (None, false),
       Some("system") => (None, true),
       Some(id) => (
-        Some(
-          id.parse()
-            .map_err(|_| ApiError::invalid("actor", "an id, or `system`"))?,
-        ),
+        Some(id.parse().map_err(|_| ApiError::invalid("actor", "an id, or system"))?),
         false,
       ),
     };
@@ -294,6 +331,32 @@ async fn list(
   Query(filter): Query<AuditFilter>,
 ) -> ApiResult<Json<Page<AuditEntry>>> {
   access.require(OrgAction::AuditRead)?;
+  Ok(Json(entries(&state, access.org_id, None, &cursor, filter).await?))
+}
+
+/// The organization's log, the entries about this project only.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/audit", tag = "audit",
+  params(("org" = String, Path), ("project" = String, Path), Cursor, AuditFilter),
+  responses((status = 200, body = Page<AuditEntry>)))]
+async fn list_project(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Query(cursor): Query<Cursor>,
+  Query(filter): Query<AuditFilter>,
+) -> ApiResult<Json<Page<AuditEntry>>> {
+  access.allow(ProjectAction::AuditRead)?;
+  Ok(Json(
+    entries(&state, access.org_id, Some(access.project_id), &cursor, filter).await?,
+  ))
+}
+
+async fn entries(
+  state: &AppState,
+  org: Uuid,
+  project: Option<Uuid>,
+  cursor: &Cursor,
+  filter: AuditFilter,
+) -> ApiResult<Page<AuditEntry>> {
   let f = filter.bind()?;
   let limit = cursor.limit();
   let rows = sqlx::query_as!(
@@ -303,8 +366,10 @@ async fn list(
                    ELSE 'system' END AS "actor_kind!",
               coalesce(a.actor_key, a.actor_user) AS actor_id,
               coalesce(a.actor_name, a.actor_key_name) AS actor_name, a.actor_email, a.actor_key_name AS actor_key,
-              a.auth_method, a.mcp_client, host(a.ip) AS ip, a.user_agent, a.created_at
+              a.auth_method, a.mcp_client, host(a.ip) AS ip, a.user_agent, a.project_id,
+              p.slug AS "project_slug?", a.created_at
        FROM audit_log a
+       LEFT JOIN projects p ON p.id = a.project_id
        WHERE a.org_id = $1 AND a.id < $2
          AND ($4::uuid IS NULL OR coalesce(a.actor_user, a.actor_key) = $4)
          AND (NOT $5 OR (a.actor_user IS NULL AND a.actor_key IS NULL))
@@ -313,8 +378,9 @@ async fn list(
          AND ($8::text IS NULL OR a.target = $8)
          AND ($9::timestamptz IS NULL OR (a.id >= uuid_floor($9) AND a.created_at >= $9))
          AND ($10::timestamptz IS NULL OR (a.id < uuid_floor($10 + interval '1 millisecond') AND a.created_at < $10))
+         AND ($11::uuid IS NULL OR a.project_id = $11)
        ORDER BY a.id DESC LIMIT $3"#,
-    access.org_id,
+    org,
     cursor.before(),
     limit + 1,
     f.actor,
@@ -324,10 +390,11 @@ async fn list(
     f.target,
     f.from,
     f.to,
+    project,
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(Page::from_overfetch(rows, limit, |row| row.id)))
+  Ok(Page::from_overfetch(rows, limit, |row| row.id))
 }
 
 /// The log as JSON Lines, oldest first, one entry per line in the shape the

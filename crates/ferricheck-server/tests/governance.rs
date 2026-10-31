@@ -110,12 +110,11 @@ async fn key(app: &TestApp, cookie: &str, org: &str, role: &str) -> (String, Str
 }
 
 async fn http_check(app: &TestApp, auth: &str, org: &str, name: &str) -> String {
-  let project = app.project(auth, org).await;
   let created = app
     .post(
-      &format!("/api/v1/orgs/{org}/checks"),
+      &format!("/api/v1/orgs/{org}/projects/default/checks"),
       auth,
-      json!({ "projectId": project, "name": name, "kind": "heartbeat", "config": { "periodSeconds": 3600 },
+      json!({ "name": name, "kind": "heartbeat", "config": { "periodSeconds": 3600 },
               "intervalSeconds": 60 }),
     )
     .await;
@@ -154,7 +153,7 @@ async fn the_audit_log_keeps_who_did_what_and_filters_and_exports(pool: PgPool) 
   let patched = app
     .request(
       Method::PATCH,
-      &format!("/api/v1/orgs/{org}/checks/{check}"),
+      &format!("/api/v1/orgs/{org}/projects/default/checks/{check}"),
       Some(&cookie),
       Some(json!({ "name": "Nightly backups", "tags": ["db"] })),
     )
@@ -165,7 +164,7 @@ async fn the_audit_log_keeps_who_did_what_and_filters_and_exports(pool: PgPool) 
   let (token, key_id) = key(&app, &cookie, &org, "member").await;
   let paused = app
     .post(
-      &format!("/api/v1/orgs/{org}/checks/{check}/mute"),
+      &format!("/api/v1/orgs/{org}/projects/default/checks/{check}/mute"),
       &token,
       json!({ "until": "2099-01-01T00:00:00Z" }),
     )
@@ -291,7 +290,7 @@ async fn agents_are_audited_with_their_mcp_client(pool: PgPool) {
   .await
   .unwrap();
   let answer = call(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-    "params": { "name": "pause_check", "arguments": { "id": check },
+    "params": { "name": "pause_check", "arguments": { "project": "default", "id": check },
                 "_meta": { "io.modelcontextprotocol/clientInfo": { "name": "claude-code", "version": "2.1" } } } }))
   .await
   .unwrap();
@@ -319,7 +318,7 @@ async fn agents_are_audited_with_their_mcp_client(pool: PgPool) {
   // A client that does not say who it is is recorded as unknown, never as
   // the server library's own name.
   let answer = call(json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call",
-    "params": { "name": "resume_check", "arguments": { "id": check } } }))
+    "params": { "name": "resume_check", "arguments": { "project": "default", "id": check } } }))
   .await
   .unwrap();
   let text = http_body_util::BodyExt::collect(answer.into_body())
@@ -384,7 +383,7 @@ async fn webhooks_are_standard_webhooks_with_rotation_events_and_a_delivery_log(
   let check = http_check(&app, &cookie, &org, "Backups").await;
   let opened = app
     .post(
-      &format!("/api/v1/orgs/{org}/incidents"),
+      &format!("/api/v1/orgs/{org}/projects/default/incidents"),
       &cookie,
       json!({ "title": "Payments are slow" }),
     )
@@ -472,7 +471,7 @@ async fn webhooks_are_standard_webhooks_with_rotation_events_and_a_delivery_log(
   app
     .request(
       Method::DELETE,
-      &format!("/api/v1/orgs/{org}/checks/{check}"),
+      &format!("/api/v1/orgs/{org}/projects/default/checks/{check}"),
       Some(&cookie),
       None,
     )
@@ -570,7 +569,7 @@ async fn incident_integrations_send_each_vendors_payload_under_one_key(pool: PgP
   }
   let opened = app
     .post(
-      &format!("/api/v1/orgs/{org}/incidents"),
+      &format!("/api/v1/orgs/{org}/projects/default/incidents"),
       &cookie,
       json!({ "title": "Checkout is down", "severity": "critical" }),
     )
@@ -580,7 +579,7 @@ async fn incident_integrations_send_each_vendors_payload_under_one_key(pool: PgP
   for action in ["acknowledge", "resolve"] {
     let changed = app
       .post(
-        &format!("/api/v1/orgs/{org}/incidents/{incident}/{action}"),
+        &format!("/api/v1/orgs/{org}/projects/default/incidents/{incident}/{action}"),
         &cookie,
         json!({}),
       )
@@ -712,7 +711,7 @@ async fn rate_limits_are_shared_and_say_so_in_headers(pool: PgPool) {
   let two = TestApp::new(pool);
   let (cookie, org) = one.signup("salama@example.com", "Acme").await;
   let (token, _) = key(&one, &cookie, &org, "viewer").await;
-  let path = format!("/api/v1/orgs/{org}/checks");
+  let path = format!("/api/v1/orgs/{org}/projects/default/checks");
 
   let (status, headers, _) = one.send_raw(Method::GET, &path, &token, None).await;
   assert_eq!(status, StatusCode::OK);
@@ -903,13 +902,12 @@ async fn data_controls_bound_retention_and_capture_by_the_plan(pool: PgPool) {
   );
 
   // Capture the organization turned off is refused for every check.
-  let project = app.project(&cookie, &org).await;
   let (location, _) = app.location(&cookie, &org).await;
   let browser = app
     .post(
-      &format!("/api/v1/orgs/{org}/checks"),
+      &format!("/api/v1/orgs/{org}/projects/default/checks"),
       &cookie,
-      json!({ "projectId": project, "name": "Checkout", "kind": "browser", "intervalSeconds": 600,
+      json!({ "name": "Checkout", "kind": "browser", "intervalSeconds": 600,
               "locations": [location],
               "config": { "script": "test('x', async () => {})", "capture": { "trace": "on_failure", "video": "never" } } }),
     )

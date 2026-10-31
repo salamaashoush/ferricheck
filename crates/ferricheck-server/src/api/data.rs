@@ -235,7 +235,7 @@ async fn export(State(state): State<AppState>, access: OrgAccess) -> ApiResult<R
                    || (to_jsonb(p) - 'org_id'))::text
            FROM escalation_policies p WHERE p.org_id = $1
            UNION ALL
-           SELECT (jsonb_build_object('type', 'maintenance_window') || (to_jsonb(w) - 'org_id'))::text
+           SELECT (jsonb_build_object('type', 'maintenance_window', 'check_ids', maintenance_check_ids(w)) || (to_jsonb(w) - 'org_id'))::text
            FROM maintenance_windows w WHERE w.org_id = $1
            UNION ALL
            SELECT (jsonb_build_object('type', 'status_page',

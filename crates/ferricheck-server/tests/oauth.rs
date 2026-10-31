@@ -397,14 +397,20 @@ async fn an_authorized_agent_calls_tools_as_its_person(pool: PgPool) {
   // A write through the agent is the person's, by way of the client.
   let incident = app
     .post(
-      &format!("/api/v1/orgs/{org}/incidents"),
+      &format!("/api/v1/orgs/{org}/projects/default/incidents"),
       &owner,
       json!({ "title": "Checkout is slow" }),
     )
     .await;
   assert_eq!(incident.status, StatusCode::CREATED, "{}", incident.body);
   let id = incident.body["id"].as_str().unwrap();
-  let acknowledged = call(&app, &agent.access, "acknowledge_incident", json!({ "id": id })).await;
+  let acknowledged = call(
+    &app,
+    &agent.access,
+    "acknowledge_incident",
+    json!({ "project": "default", "id": id }),
+  )
+  .await;
   assert_eq!(acknowledged.body["result"]["isError"], false, "{}", acknowledged.body);
   let entries = audit_actions(&app, &owner, &org).await;
   let ack = entries
@@ -885,7 +891,7 @@ async fn an_agent_stays_in_the_organization_it_was_granted(pool: PgPool) {
   let (other_owner, other) = app.signup("someone@example.com", "Globex").await;
   let incident = app
     .post(
-      &format!("/api/v1/orgs/{other}/incidents"),
+      &format!("/api/v1/orgs/{other}/projects/default/incidents"),
       &other_owner,
       json!({ "title": "Globex is down" }),
     )
@@ -899,13 +905,25 @@ async fn an_agent_stays_in_the_organization_it_was_granted(pool: PgPool) {
   assert_eq!(refused.status, StatusCode::NOT_FOUND);
 
   let agent = connect(&app, &owner, &org, &["incidents:write"]).await;
-  let reached = call(&app, &agent.access, "get_incident", json!({ "id": foreign })).await;
+  let reached = call(
+    &app,
+    &agent.access,
+    "get_incident",
+    json!({ "project": "default", "id": foreign }),
+  )
+  .await;
   assert_eq!(reached.body["result"]["isError"], true, "{}", reached.body);
   assert_eq!(
     reached.body["result"]["structuredContent"]["error"]["code"],
     "not_found"
   );
-  let acknowledged = call(&app, &agent.access, "acknowledge_incident", json!({ "id": foreign })).await;
+  let acknowledged = call(
+    &app,
+    &agent.access,
+    "acknowledge_incident",
+    json!({ "project": "default", "id": foreign }),
+  )
+  .await;
   assert_eq!(acknowledged.body["result"]["isError"], true);
   let state: String = sqlx::query_scalar("SELECT status FROM incidents WHERE id = $1::uuid")
     .bind(foreign)

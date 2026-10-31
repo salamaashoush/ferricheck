@@ -83,38 +83,48 @@ async fn checks_read_each_name_from_the_most_specific_scope(pool: PgPool) {
   let project = app.project(&cookie, &org).await;
   let (location, runner) = app.location(&cookie, &org).await;
   let base = format!("/api/v1/orgs/{org}");
+  let here = format!("{base}/projects/{project}");
   let staging = created(
     &app,
-    &format!("{base}/environments"),
+    &format!("{here}/environments"),
     &cookie,
-    json!({ "projectId": project, "name": "Staging" }),
+    json!({ "name": "Staging" }),
   )
   .await;
-  let environments = app.get(&format!("{base}/environments"), &cookie).await;
+  let environments = app.get(&format!("{here}/environments"), &cookie).await;
   assert_eq!(environments.body[0]["name"], "staging", "names are lowercase");
 
-  for body in [
-    json!({ "name": "BASE_URL", "value": "https://org.example.com" }),
-    json!({ "name": "TEAM", "value": "web" }),
-    json!({ "name": "BASE_URL", "value": "https://project.example.com", "projectId": project }),
-    json!({ "name": "BASE_URL", "value": "https://staging.example.com", "environmentId": staging }),
+  for (at, body) in [
+    (&base, json!({ "name": "BASE_URL", "value": "https://org.example.com" })),
+    (&base, json!({ "name": "TEAM", "value": "web" })),
+    (
+      &here,
+      json!({ "name": "BASE_URL", "value": "https://project.example.com" }),
+    ),
+    (
+      &here,
+      json!({ "name": "BASE_URL", "value": "https://staging.example.com", "environmentId": staging }),
+    ),
   ] {
-    created(&app, &format!("{base}/variables"), &cookie, body).await;
+    created(&app, &format!("{at}/variables"), &cookie, body).await;
   }
-  for body in [
-    json!({ "name": "API_TOKEN", "value": "org-token-value" }),
-    json!({ "name": "API_TOKEN", "value": "staging-token-value", "environmentId": staging }),
+  for (at, body) in [
+    (&base, json!({ "name": "API_TOKEN", "value": "org-token-value" })),
+    (
+      &here,
+      json!({ "name": "API_TOKEN", "value": "staging-token-value", "environmentId": staging }),
+    ),
   ] {
-    created(&app, &format!("{base}/secrets"), &cookie, body).await;
+    created(&app, &format!("{at}/secrets"), &cookie, body).await;
   }
 
   let check = |name: &str, environment: Option<&str>, variables: Value| {
-    json!({ "projectId": project, "environmentId": environment, "name": name, "kind": "http",
+    json!({ "environmentId": environment, "name": name, "kind": "http",
             "intervalSeconds": 300, "locations": [location], "variables": variables,
             "config": { "url": "{{BASE_URL}}/health?team={{TEAM}}",
                         "headers": [{ "name": "Authorization", "value": "Bearer {{API_TOKEN}}" }] } })
   };
-  let checks = format!("{base}/checks");
+  let checks = format!("{here}/checks");
   let plain = created(&app, &checks, &cookie, check("Plain", None, json!({}))).await;
   let in_staging = created(&app, &checks, &cookie, check("Staging", Some(&staging), json!({}))).await;
   let own = created(
@@ -173,7 +183,7 @@ async fn checks_read_each_name_from_the_most_specific_scope(pool: PgPool) {
     .post(
       &format!("{checks}/test"),
       &cookie,
-      json!({ "kind": "http", "locationId": location, "projectId": project, "environmentId": staging,
+      json!({ "kind": "http", "locationId": location, "environmentId": staging,
               "variables": { "TEAM": "checkout" }, "env": [{ "name": "API_TOKEN", "value": "ci-token-value" }],
               "config": { "url": "{{BASE_URL}}/health?team={{TEAM}}",
                           "headers": [{ "name": "Authorization", "value": "Bearer {{API_TOKEN}}" }] } }),
@@ -198,9 +208,9 @@ async fn checks_read_each_name_from_the_most_specific_scope(pool: PgPool) {
     .await;
   let orphan = app
     .post(
-      &format!("{checks}/test"),
+      &format!("{base}/projects/{}/checks/test", other.body["slug"].as_str().unwrap()),
       &cookie,
-      json!({ "kind": "http", "locationId": location, "projectId": other.body["id"], "environmentId": staging,
+      json!({ "kind": "http", "locationId": location, "environmentId": staging,
               "config": { "url": "https://example.com" } }),
     )
     .await;
@@ -214,6 +224,7 @@ async fn a_name_is_a_secret_or_a_variable_at_each_scope(pool: PgPool) {
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let project = app.project(&cookie, &org).await;
   let base = format!("/api/v1/orgs/{org}");
+  let here = format!("{base}/projects/{project}");
   created(
     &app,
     &format!("{base}/secrets"),
@@ -239,24 +250,24 @@ async fn a_name_is_a_secret_or_a_variable_at_each_scope(pool: PgPool) {
   // At another scope the same name may be either.
   let variable = created(
     &app,
-    &format!("{base}/variables"),
+    &format!("{here}/variables"),
     &cookie,
-    json!({ "name": "TOKEN", "value": "plain", "projectId": project }),
+    json!({ "name": "TOKEN", "value": "plain" }),
   )
   .await;
   let clash = app
     .post(
-      &format!("{base}/secrets"),
+      &format!("{here}/secrets"),
       &cookie,
-      json!({ "name": "TOKEN", "value": "x", "projectId": project }),
+      json!({ "name": "TOKEN", "value": "x" }),
     )
     .await;
   assert_eq!(clash.status, StatusCode::CONFLICT, "{}", clash.body);
   let twice = app
     .post(
-      &format!("{base}/variables"),
+      &format!("{here}/variables"),
       &cookie,
-      json!({ "name": "TOKEN", "value": "again", "projectId": project }),
+      json!({ "name": "TOKEN", "value": "again" }),
     )
     .await;
   assert_eq!(twice.status, StatusCode::CONFLICT, "{}", twice.body);
@@ -272,13 +283,13 @@ async fn a_name_is_a_secret_or_a_variable_at_each_scope(pool: PgPool) {
   assert_eq!(lowercase.body["error"]["field"], "name");
 
   // Variables read back in clear; secrets never do.
-  let listed = app.get(&format!("{base}/variables"), &cookie).await;
+  let listed = app.get(&format!("{here}/variables"), &cookie).await;
   assert_eq!(listed.body[0]["value"], "plain");
   let secrets = app.get(&format!("{base}/secrets"), &cookie).await;
   assert!(secrets.body[0].get("value").is_none());
   assert!(!secrets.body.to_string().contains("s3cr3t-value"));
 
-  let path = format!("{base}/variables/{variable}");
+  let path = format!("{here}/variables/{variable}");
   let changed = app
     .request(Method::PUT, &path, Some(&cookie), Some(json!({ "value": "changed" })))
     .await;
@@ -318,17 +329,18 @@ async fn unknown_names_and_secret_pages_are_field_errors(pool: PgPool) {
   let project = app.project(&cookie, &org).await;
   let (location, _) = app.location(&cookie, &org).await;
   let base = format!("/api/v1/orgs/{org}");
-  let checks = format!("{base}/checks");
+  let here = format!("{base}/projects/{project}");
+  let checks = format!("{here}/checks");
   let staging = created(
     &app,
-    &format!("{base}/environments"),
+    &format!("{here}/environments"),
     &cookie,
-    json!({ "projectId": project, "name": "staging" }),
+    json!({ "name": "staging" }),
   )
   .await;
   created(
     &app,
-    &format!("{base}/variables"),
+    &format!("{here}/variables"),
     &cookie,
     json!({ "name": "BASE_URL", "value": "https://staging.example.com", "environmentId": staging }),
   )
@@ -342,7 +354,7 @@ async fn unknown_names_and_secret_pages_are_field_errors(pool: PgPool) {
   .await;
   let post = |body: Value| app.post(&checks, &cookie, body);
   let check = |kind: &str, config: Value, environment: Option<&str>| {
-    json!({ "projectId": project, "environmentId": environment, "name": "Check", "kind": kind,
+    json!({ "environmentId": environment, "name": "Check", "kind": kind,
             "intervalSeconds": 600, "locations": [location], "config": config })
   };
 
@@ -356,7 +368,7 @@ async fn unknown_names_and_secret_pages_are_field_errors(pool: PgPool) {
   assert_eq!(missing.body["error"]["field"], "config.url");
   let message = missing.body["error"]["message"].as_str().unwrap();
   assert!(
-    message.contains("`MISSING`") && !message.contains("BASE_URL"),
+    message.contains("named MISSING;") && !message.contains("BASE_URL"),
     "{message}"
   );
 
@@ -414,7 +426,7 @@ async fn unknown_names_and_secret_pages_are_field_errors(pool: PgPool) {
     .post(
       &format!("{checks}/test"),
       &cookie,
-      json!({ "kind": "performance", "locationId": location, "projectId": project,
+      json!({ "kind": "performance", "locationId": location,
               "env": [{ "name": "BASE_URL", "value": "https://example.com" }],
               "config": { "url": "{{BASE_URL}}/" } }),
     )
@@ -424,55 +436,56 @@ async fn unknown_names_and_secret_pages_are_field_errors(pool: PgPool) {
   let other = app
     .post(&format!("{base}/projects"), &cookie, json!({ "name": "Other" }))
     .await
-    .body["id"]
+    .body["slug"]
     .as_str()
     .unwrap()
     .to_owned();
-  let mut elsewhere = check("http", json!({ "url": "https://example.com" }), Some(&staging));
-  elsewhere["projectId"] = json!(other);
-  let elsewhere = post(elsewhere).await;
+  let elsewhere = app
+    .post(
+      &format!("{base}/projects/{other}/checks"),
+      &cookie,
+      check("http", json!({ "url": "https://example.com" }), Some(&staging)),
+    )
+    .await;
   assert_eq!(elsewhere.status, StatusCode::UNPROCESSABLE_ENTITY);
   assert_eq!(elsewhere.body["error"]["field"], "environmentId");
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn environments_in_use_are_kept_and_moves_leave_them_behind(pool: PgPool) {
+async fn environments_in_use_are_kept_and_other_projects_do_not_see_them(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let project = app.project(&cookie, &org).await;
   let (location, _) = app.location(&cookie, &org).await;
   let base = format!("/api/v1/orgs/{org}");
+  let here = format!("{base}/projects/{project}");
   let staging = created(
     &app,
-    &format!("{base}/environments"),
+    &format!("{here}/environments"),
     &cookie,
-    json!({ "projectId": project, "name": "staging" }),
+    json!({ "name": "staging" }),
   )
   .await;
   let duplicate = app
-    .post(
-      &format!("{base}/environments"),
-      &cookie,
-      json!({ "projectId": project, "name": "staging" }),
-    )
+    .post(&format!("{here}/environments"), &cookie, json!({ "name": "staging" }))
     .await;
   assert_eq!(duplicate.status, StatusCode::CONFLICT);
   created(
     &app,
-    &format!("{base}/variables"),
+    &format!("{here}/variables"),
     &cookie,
     json!({ "name": "BASE_URL", "value": "https://staging.example.com", "environmentId": staging }),
   )
   .await;
   let check = created(
     &app,
-    &format!("{base}/checks"),
+    &format!("{here}/checks"),
     &cookie,
-    json!({ "projectId": project, "environmentId": staging, "name": "Home", "kind": "http",
+    json!({ "environmentId": staging, "name": "Home", "kind": "http",
             "intervalSeconds": 300, "locations": [location], "config": { "url": "{{BASE_URL}}/" } }),
   )
   .await;
-  let environment = format!("{base}/environments/{staging}");
+  let environment = format!("{here}/environments/{staging}");
   let refused = app.request(Method::DELETE, &environment, Some(&cookie), None).await;
   assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
   assert!(
@@ -481,7 +494,7 @@ async fn environments_in_use_are_kept_and_moves_leave_them_behind(pool: PgPool) 
       .unwrap()
       .contains("1 check runs in staging")
   );
-  let listed = app.get(&format!("{base}/environments"), &cookie).await;
+  let listed = app.get(&format!("{here}/environments"), &cookie).await;
   assert_eq!(listed.body[0]["checks"], 1);
 
   let renamed = app
@@ -494,30 +507,35 @@ async fn environments_in_use_are_kept_and_moves_leave_them_behind(pool: PgPool) 
     .await;
   assert_eq!(renamed.body["name"], "preview", "{}", renamed.body);
 
-  // Moving the check to another project leaves the environment behind; its
-  // variable then no longer resolves, so the move is refused.
+  // Another project neither lists the environment nor reaches it.
   let other = app
     .post(&format!("{base}/projects"), &cookie, json!({ "name": "Other" }))
     .await
-    .body["id"]
+    .body["slug"]
     .as_str()
     .unwrap()
     .to_owned();
-  let path = format!("{base}/checks/{check}");
-  let moved = app
-    .request(Method::PATCH, &path, Some(&cookie), Some(json!({ "projectId": other })))
-    .await;
-  assert_eq!(moved.body["error"]["field"], "config.url", "{}", moved.body);
-  let moved = app
+  let there = format!("{base}/projects/{other}");
+  assert_eq!(app.get(&format!("{there}/environments"), &cookie).await.body, json!([]));
+  let elsewhere = app
     .request(
       Method::PATCH,
-      &path,
+      &format!("{there}/environments/{staging}"),
       Some(&cookie),
-      Some(json!({ "projectId": other, "variables": { "BASE_URL": "https://example.com" } })),
+      Some(json!({ "name": "qa" })),
     )
     .await;
-  assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
-  assert!(moved.body["environmentId"].is_null());
+  assert_eq!(elsewhere.status, StatusCode::NOT_FOUND, "{}", elsewhere.body);
+  let off = app
+    .request(
+      Method::PATCH,
+      &format!("{here}/checks/{check}"),
+      Some(&cookie),
+      Some(json!({ "environmentId": null, "variables": { "BASE_URL": "https://example.com" } })),
+    )
+    .await;
+  assert_eq!(off.status, StatusCode::OK, "{}", off.body);
+  assert!(off.body["environmentId"].is_null());
 
   let deleted = app.request(Method::DELETE, &environment, Some(&cookie), None).await;
   assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
@@ -535,18 +553,19 @@ async fn guests_reach_only_their_projects_values(pool: PgPool) {
   let alpha = app.project(&owner, &org).await;
   let base = format!("/api/v1/orgs/{org}");
   let beta = created(&app, &format!("{base}/projects"), &owner, json!({ "name": "Beta" })).await;
+  let (alpha_at, beta_at) = (format!("{base}/projects/{alpha}"), format!("{base}/projects/{beta}"));
   let mut environments = Vec::new();
-  for project in [&alpha, &beta] {
+  for (project, at) in [(&alpha, &alpha_at), (&beta, &beta_at)] {
     let environment = created(
       &app,
-      &format!("{base}/environments"),
+      &format!("{at}/environments"),
       &owner,
-      json!({ "projectId": project, "name": "staging" }),
+      json!({ "name": "staging" }),
     )
     .await;
     created(
       &app,
-      &format!("{base}/variables"),
+      &format!("{at}/variables"),
       &owner,
       json!({ "name": "BASE_URL", "value": format!("https://{project}.example.com"), "environmentId": environment }),
     )
@@ -573,38 +592,50 @@ async fn guests_reach_only_their_projects_values(pool: PgPool) {
   };
   assert_eq!(restrict("member").await.status, StatusCode::NO_CONTENT);
 
-  let variables = app.get(&format!("{base}/variables"), &pat).await;
-  let projects: Vec<&Value> = variables
-    .body
-    .as_array()
-    .unwrap()
-    .iter()
-    .map(|v| &v["projectId"])
-    .collect();
-  assert_eq!(projects, [&json!(alpha), &Value::Null], "{}", variables.body);
-  let listed = app.get(&format!("{base}/environments"), &pat).await;
+  let projects_of = |body: &Value| -> Vec<Value> {
+    body
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|v| v["projectId"].clone())
+      .collect()
+  };
+  let variables = app.get(&format!("{alpha_at}/variables"), &pat).await;
+  assert_eq!(projects_of(&variables.body), [json!(alpha)], "{}", variables.body);
+  let shared = app.get(&format!("{base}/variables"), &pat).await;
+  assert_eq!(projects_of(&shared.body), [Value::Null], "{}", shared.body);
+  let listed = app.get(&format!("{alpha_at}/environments"), &pat).await;
   assert_eq!(listed.body.as_array().unwrap().len(), 1);
   assert_eq!(listed.body[0]["projectId"], json!(alpha));
+  for path in [format!("{beta_at}/variables"), format!("{beta_at}/environments")] {
+    assert_eq!(app.get(&path, &pat).await.status, StatusCode::NOT_FOUND, "{path}");
+  }
 
   // A member of the project reads its values but changes none; another
   // project is unknown; the organization's are for its admins.
-  let variables_path = format!("{base}/variables");
-  let write = |body: Value| app.post(&variables_path, &pat, body);
-  let refused = write(json!({ "name": "X", "value": "1", "projectId": alpha })).await;
+  let write = |at: &str, body: Value| {
+    let (app, pat, path) = (&app, &pat, format!("{at}/variables"));
+    async move { app.post(&path, pat, body).await }
+  };
+  let refused = write(&alpha_at, json!({ "name": "X", "value": "1" })).await;
   assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
   assert_eq!(restrict("admin").await.status, StatusCode::NO_CONTENT);
-  let mine = write(json!({ "name": "X", "value": "1", "projectId": alpha })).await;
+  let mine = write(&alpha_at, json!({ "name": "X", "value": "1" })).await;
   assert_eq!(mine.status, StatusCode::CREATED, "{}", mine.body);
-  let theirs = write(json!({ "name": "X", "value": "1", "projectId": beta })).await;
-  assert_eq!(theirs.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", theirs.body);
-  let their_environment = write(json!({ "name": "X", "value": "1", "environmentId": environments[1] })).await;
+  let theirs = write(&beta_at, json!({ "name": "X", "value": "1" })).await;
+  assert_eq!(theirs.status, StatusCode::NOT_FOUND, "{}", theirs.body);
+  let their_environment = write(
+    &alpha_at,
+    json!({ "name": "X", "value": "1", "environmentId": environments[1] }),
+  )
+  .await;
   assert_eq!(their_environment.status, StatusCode::UNPROCESSABLE_ENTITY);
-  let shared = write(json!({ "name": "X", "value": "1" })).await;
+  let shared = write(&base, json!({ "name": "X", "value": "1" })).await;
   assert_eq!(shared.status, StatusCode::FORBIDDEN, "{}", shared.body);
   let gone = app
     .request(
       Method::DELETE,
-      &format!("{base}/environments/{}", environments[1]),
+      &format!("{alpha_at}/environments/{}", environments[1]),
       Some(&pat),
       None,
     )
@@ -612,15 +643,16 @@ async fn guests_reach_only_their_projects_values(pool: PgPool) {
   assert_eq!(gone.status, StatusCode::NOT_FOUND);
   let theirs = variables_of(&app, environments[1].as_str()).await;
   let removed = app
-    .request(Method::DELETE, &format!("{base}/variables/{theirs}"), Some(&pat), None)
+    .request(
+      Method::DELETE,
+      &format!("{alpha_at}/variables/{theirs}"),
+      Some(&pat),
+      None,
+    )
     .await;
   assert_eq!(removed.status, StatusCode::NOT_FOUND);
   let created_env = app
-    .post(
-      &format!("{base}/environments"),
-      &pat,
-      json!({ "projectId": alpha, "name": "preview" }),
-    )
+    .post(&format!("{alpha_at}/environments"), &pat, json!({ "name": "preview" }))
     .await;
   assert_eq!(created_env.status, StatusCode::CREATED, "{}", created_env.body);
 }
@@ -652,7 +684,6 @@ async fn one_declaration_deploys_to_each_environment_and_exports_back(pool: PgPo
     .unwrap();
   let declaration = |environment: &str| {
     json!({
-      "project": slug,
       "environment": environment,
       "variables": { "BASE_URL": "https://example.com" },
       "environments": {
@@ -664,7 +695,8 @@ async fn one_declaration_deploys_to_each_environment_and_exports_back(pool: PgPo
                    "config": { "url": "{{BASE_URL}}{{HEALTH_PATH}}" } }],
     })
   };
-  let deploy_path = format!("{base}/deploy");
+  let here = format!("{base}/projects/{slug}");
+  let deploy_path = format!("{here}/deploy");
   let deploy = |body: Value| app.post(&deploy_path, &cookie, body);
 
   let staging = deploy(declaration("staging")).await;
@@ -698,11 +730,7 @@ async fn one_declaration_deploys_to_each_environment_and_exports_back(pool: PgPo
   );
 
   let exported = app
-    .post(
-      &format!("{base}/export"),
-      &cookie,
-      json!({ "project": slug, "environment": "staging" }),
-    )
+    .post(&format!("{here}/export"), &cookie, json!({ "environment": "staging" }))
     .await;
   assert_eq!(exported.status, StatusCode::OK, "{}", exported.body);
   assert_eq!(exported.body["environment"], "staging");
@@ -728,9 +756,7 @@ async fn one_declaration_deploys_to_each_environment_and_exports_back(pool: PgPo
     (&json!([]), &json!([]), &json!([])),
     "an export deploys back as it was"
   );
-  let none = app
-    .post(&format!("{base}/export"), &cookie, json!({ "project": slug }))
-    .await;
+  let none = app.post(&format!("{here}/export"), &cookie, json!({})).await;
   assert_eq!(none.body["checks"], json!([]), "no check runs outside an environment");
 
   let mut undeclared = declaration("qa");
@@ -741,9 +767,9 @@ async fn one_declaration_deploys_to_each_environment_and_exports_back(pool: PgPo
 
   created(
     &app,
-    &format!("{base}/secrets"),
+    &format!("{here}/secrets"),
     &cookie,
-    json!({ "name": "HEALTH_TOKEN", "value": "s3cr3t-value", "projectId": project }),
+    json!({ "name": "HEALTH_TOKEN", "value": "s3cr3t-value" }),
   )
   .await;
   let mut clash = declaration("staging");

@@ -498,24 +498,18 @@ pub struct Reviewable {
 
 /// The comparisons `ids` of the organization in `projects` (all when
 /// `None`), locked until the caller's transaction ends.
-pub async fn reviewable(
-  conn: &mut PgConnection,
-  org: Uuid,
-  ids: &[Uuid],
-  projects: Option<&[Uuid]>,
-) -> sqlx::Result<Vec<Reviewable>> {
+pub async fn reviewable(conn: &mut PgConnection, project: Uuid, ids: &[Uuid]) -> sqlx::Result<Vec<Reviewable>> {
   sqlx::query_as!(
     Reviewable,
     r#"SELECT c.id, c.project_id, c.test_id, array_to_string(t.title_path[2:], ' › ') AS "title!", c.name,
               c.browser, c.platform, c.branch, c.status, c.review, c.managed, c.path, c.actual_digest AS actual,
               c.width, c.height, c.suite_run_id AS suite_run, c.check_id AS "check"
        FROM visual_comparisons c JOIN tests t ON t.id = c.test_id
-       WHERE c.org_id = $1 AND c.id = ANY($2) AND ($3::uuid[] IS NULL OR c.project_id = ANY($3))
+       WHERE c.project_id = $1 AND c.id = ANY($2)
        ORDER BY c.id
        FOR UPDATE OF c"#,
-    org,
+    project,
     ids,
-    projects,
   )
   .fetch_all(&mut *conn)
   .await
@@ -533,7 +527,7 @@ pub fn refusal(item: &Reviewable, decision: Decision) -> Option<String> {
   if decision == Decision::Approve && (!item.managed || item.path.is_none()) {
     return Some(format!(
       "{} › {}: this project keeps its baselines in its repository; update them there with \
-       `ferridriver test --update-snapshots` and commit them",
+       ferridriver test --update-snapshots and commit them",
       item.title, item.name
     ));
   }

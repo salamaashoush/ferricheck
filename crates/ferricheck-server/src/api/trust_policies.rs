@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::types::required;
-use crate::auth::{API_KEY_PREFIX, Client, OrgAccess};
+use crate::auth::{API_KEY_PREFIX, Client, ProjectAccess};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
@@ -148,25 +148,6 @@ pub struct TrustPolicies {
   pub grantable_scopes: Vec<Scope>,
 }
 
-/// The project, which the caller reaches and, to change its trust, edits.
-async fn project_of(state: &AppState, access: &OrgAccess, project: Uuid, edit: bool) -> ApiResult<()> {
-  let found = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2) AS "e!""#,
-    project,
-    access.org_id
-  )
-  .fetch_one(&state.db)
-  .await?;
-  if !found {
-    return Err(ApiError::NotFound("project"));
-  }
-  if edit {
-    access.allow(project, ProjectAction::ProjectEdit, "project")
-  } else {
-    access.read_in(project, "project").map(|_| ())
-  }
-}
-
 async fn policies(state: &AppState, project: Uuid, only: Option<Uuid>) -> ApiResult<Vec<TrustPolicy>> {
   let rows = sqlx::query_as!(
     PolicyRow,
@@ -184,15 +165,10 @@ async fn policies(state: &AppState, project: Uuid, only: Option<Uuid>) -> ApiRes
   rows.into_iter().map(TrustPolicy::try_from).collect()
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{id}/trust-policies", tag = "projects",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = TrustPolicies)))]
-async fn list_trust_policies(
-  State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
-) -> ApiResult<Json<TrustPolicies>> {
-  let (_, project) = path;
-  project_of(&state, &access, project, false).await?;
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/trust-policies", tag = "projects",
+  params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = TrustPolicies)))]
+async fn list_trust_policies(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<TrustPolicies>> {
+  let project = access.project_id;
   Ok(Json(TrustPolicies {
     policies: policies(&state, project, None).await?,
     presets: CiProvider::ALL
@@ -320,7 +296,8 @@ fn valid_issuer(state: &AppState, provider: CiProvider, given: Option<&str>) -> 
   Ok(issuer)
 }
 
-async fn validate(state: &AppState, access: &OrgAccess, project: Uuid, input: &TrustPolicyInput) -> ApiResult<Valid> {
+async fn validate(state: &AppState, access: &ProjectAccess, input: &TrustPolicyInput) -> ApiResult<Valid> {
+  let project = access.project_id;
   let name = required("name", &input.name, 80)?;
   let issuer = valid_issuer(state, input.provider, input.issuer.as_deref())?;
   let audience = required("audience", &input.audience, 255)?;
@@ -329,10 +306,10 @@ async fn validate(state: &AppState, access: &OrgAccess, project: Uuid, input: &T
     return Err(ApiError::invalid("scopes", "grant at least one scope"));
   }
   if let Some(scope) = input.scopes.iter().find(|scope| !GRANTABLE.contains(scope)) {
-    return Err(ApiError::invalid("scopes", format!("a CI token cannot hold `{scope}`")));
+    return Err(ApiError::invalid("scopes", format!("a CI token cannot hold {scope}")));
   }
   let held = Scopes::of(&input.scopes);
-  let role = access.role_in(project).map_or(Role::Guest, Role::from);
+  let role = Role::from(access.role);
   if !Scopes::for_role(role).contains(held) {
     return Err(ApiError::Forbidden("a trust policy cannot grant more than you hold"));
   }
@@ -390,18 +367,17 @@ fn described(input: &TrustPolicyInput, valid: &Valid) -> Value {
   })
 }
 
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{id}/trust-policies", tag = "projects",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = TrustPolicyInput,
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/trust-policies", tag = "projects",
+  params(("org" = String, Path), ("project" = String, Path)), request_body = TrustPolicyInput,
   responses((status = 201, body = TrustPolicy)))]
 async fn create_trust_policy(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
   Json(input): Json<TrustPolicyInput>,
 ) -> ApiResult<(StatusCode, Json<TrustPolicy>)> {
-  let (_, project) = path;
-  project_of(&state, &access, project, true).await?;
-  let valid = validate(&state, &access, project, &input).await?;
+  access.allow(ProjectAction::ProjectEdit)?;
+  let project = access.project_id;
+  let valid = validate(&state, &access, &input).await?;
   let mut tx = state.db.begin().await?;
   let id = sqlx::query_scalar!(
     "INSERT INTO trust_policies (org_id, project_id, name, provider, issuer, audience, conditions, scopes,
@@ -424,13 +400,7 @@ async fn create_trust_policy(
   let mut data = described(&input, &valid);
   data["projectId"] = json!(project);
   audit::record(&mut *tx, &access, "trust_policy.created", &valid.name, data).await?;
-  publish(
-    &mut *tx,
-    access.org_id,
-    "config.updated",
-    json!({ "projectId": project }),
-  )
-  .await?;
+  publish(&mut *tx, access.org_id, Some(project), "config.updated", json!({})).await?;
   tx.commit().await?;
   let policy = policies(&state, project, Some(id))
     .await?
@@ -439,18 +409,19 @@ async fn create_trust_policy(
   Ok((StatusCode::CREATED, Json(policy)))
 }
 
-#[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{id}/trust-policies/{policy}", tag = "projects",
-  params(("org" = String, Path), ("id" = Uuid, Path), ("policy" = Uuid, Path)), request_body = TrustPolicyInput,
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/trust-policies/{policy}", tag = "projects",
+  params(("org" = String, Path), ("project" = String, Path), ("policy" = Uuid, Path)), request_body = TrustPolicyInput,
   responses((status = 200, body = TrustPolicy)))]
 async fn update_trust_policy(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Json(input): Json<TrustPolicyInput>,
 ) -> ApiResult<Json<TrustPolicy>> {
-  let (_, project, id) = path;
-  project_of(&state, &access, project, true).await?;
-  let valid = validate(&state, &access, project, &input).await?;
+  let id = path.2;
+  access.allow(ProjectAction::ProjectEdit)?;
+  let project = access.project_id;
+  let valid = validate(&state, &access, &input).await?;
   let mut tx = state.db.begin().await?;
   let before = sqlx::query!(
     "SELECT name, provider, issuer, audience, conditions, scopes, environment_ids, enabled FROM trust_policies
@@ -497,13 +468,7 @@ async fn update_trust_policy(
     json!({ "projectId": project, "changes": audit::diff(&previous, &next) }),
   )
   .await?;
-  publish(
-    &mut *tx,
-    access.org_id,
-    "config.updated",
-    json!({ "projectId": project }),
-  )
-  .await?;
+  publish(&mut *tx, access.org_id, Some(project), "config.updated", json!({})).await?;
   tx.commit().await?;
   let policy = policies(&state, project, Some(id))
     .await?
@@ -513,15 +478,16 @@ async fn update_trust_policy(
 }
 
 /// Deletes the policy and revokes every token exchanged under it.
-#[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{id}/trust-policies/{policy}", tag = "projects",
-  params(("org" = String, Path), ("id" = Uuid, Path), ("policy" = Uuid, Path)), responses((status = 204)))]
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/trust-policies/{policy}", tag = "projects",
+  params(("org" = String, Path), ("project" = String, Path), ("policy" = Uuid, Path)), responses((status = 204)))]
 async fn delete_trust_policy(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<StatusCode> {
-  let (_, project, id) = path;
-  project_of(&state, &access, project, true).await?;
+  let id = path.2;
+  access.allow(ProjectAction::ProjectEdit)?;
+  let project = access.project_id;
   let mut tx = state.db.begin().await?;
   let revoked = sqlx::query_scalar!(
     r#"WITH revoked AS (
@@ -548,13 +514,7 @@ async fn delete_trust_policy(
     json!({ "projectId": project, "revokedTokens": revoked }),
   )
   .await?;
-  publish(
-    &mut *tx,
-    access.org_id,
-    "config.updated",
-    json!({ "projectId": project }),
-  )
-  .await?;
+  publish(&mut *tx, access.org_id, Some(project), "config.updated", json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
@@ -714,7 +674,7 @@ fn choose(candidates: Vec<Candidate>, claims: &Map<String, Value>) -> ApiResult<
   if matched.len() > 1 {
     let names: Vec<&str> = matched.iter().map(|candidate| candidate.name.as_str()).collect();
     return Err(ApiError::Conflict(format!(
-      "the token matches several trust policies ({}); name one with `policy`",
+      "the token matches several trust policies ({}); name one with policy",
       names.join(", ")
     )));
   }
@@ -725,13 +685,13 @@ fn choose(candidates: Vec<Candidate>, claims: &Map<String, Value>) -> ApiResult<
     [] => "no trust policy by that name trusts this issuer and audience".to_owned(),
     [(name, condition)] => {
       let actual = federation::claim_text(claims, &condition.claim)
-        .map_or_else(|| "has none".to_owned(), |value| format!("says `{value}`"));
+        .map_or_else(|| "has none".to_owned(), |value| format!("says {value}"));
       let how = match condition.matching {
         Match::Exact => "to be",
         Match::Glob => "to match",
       };
       format!(
-        "trust policy `{name}` requires `{}` {how} `{}`; the token {actual}",
+        "trust policy {name} requires {} {how} {}; the token {actual}",
         condition.claim, condition.value
       )
     },

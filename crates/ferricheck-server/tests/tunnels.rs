@@ -21,13 +21,11 @@ use tokio_util::sync::CancellationToken;
 struct Org {
   cookie: String,
   slug: String,
-  project: String,
 }
 
 async fn org(app: &TestApp, email: &str, name: &str) -> Org {
   let (cookie, slug) = app.signup(email, name).await;
-  let project = app.project(&cookie, &slug).await;
-  Org { cookie, slug, project }
+  Org { cookie, slug }
 }
 
 async fn key(app: &TestApp, org: &Org, name: &str, scopes: &[&str]) -> String {
@@ -45,9 +43,9 @@ async fn key(app: &TestApp, org: &Org, name: &str, scopes: &[&str]) -> String {
 async fn tunnel(app: &TestApp, org: &Org, name: &str, allowlist: Value) -> (String, String) {
   let created = app
     .post(
-      &format!("/api/v1/orgs/{}/tunnels", org.slug),
+      &format!("/api/v1/orgs/{}/projects/default/tunnels", org.slug),
       &org.cookie,
-      json!({ "projectId": org.project, "name": name, "allowlist": allowlist }),
+      json!({ "name": name, "allowlist": allowlist }),
     )
     .await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -136,12 +134,12 @@ async fn audit_actions(app: &TestApp, org: &Org) -> Vec<String> {
 async fn tunnels_are_made_changed_rotated_and_deleted(pool: PgPool) {
   let app = TestApp::new(pool);
   let acme = org(&app, "salama@example.com", "Acme").await;
-  let tunnels = format!("/api/v1/orgs/{}/tunnels", acme.slug);
+  let tunnels = format!("/api/v1/orgs/{}/projects/default/tunnels", acme.slug);
   let created = app
     .post(
       &tunnels,
       &acme.cookie,
-      json!({ "projectId": acme.project, "name": "Office", "allowlist": ["LocalHost:3000", "10.1.2.3/8:443,80"] }),
+      json!({ "name": "Office", "allowlist": ["LocalHost:3000", "10.1.2.3/8:443,80"] }),
     )
     .await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -156,12 +154,9 @@ async fn tunnels_are_made_changed_rotated_and_deleted(pool: PgPool) {
   assert_eq!(created.body["tunnel"]["connected"], false);
 
   for (body, field) in [
-    (json!({ "projectId": acme.project, "name": "has space" }), "name"),
-    (
-      json!({ "projectId": acme.project, "name": "lab", "allowlist": ["localhost"] }),
-      "allowlist",
-    ),
-    (json!({ "projectId": acme.project, "name": "office" }), "name"),
+    (json!({ "name": "has space" }), "name"),
+    (json!({ "name": "lab", "allowlist": ["localhost"] }), "allowlist"),
+    (json!({ "name": "office" }), "name"),
   ] {
     let refused = app.post(&tunnels, &acme.cookie, body).await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
@@ -193,7 +188,10 @@ async fn tunnels_are_made_changed_rotated_and_deleted(pool: PgPool) {
 
   let other = org(&app, "other@example.com", "Globex").await;
   let hidden = app
-    .get(&format!("/api/v1/orgs/{}/tunnels/{id}", other.slug), &other.cookie)
+    .get(
+      &format!("/api/v1/orgs/{}/projects/default/tunnels/{id}", other.slug),
+      &other.cookie,
+    )
     .await;
   assert_eq!(
     hidden.status,
@@ -223,8 +221,8 @@ async fn tunnels_are_made_changed_rotated_and_deleted(pool: PgPool) {
 async fn keys_need_tunnels_write_and_runs_open_their_own(pool: PgPool) {
   let app = TestApp::new(pool);
   let acme = org(&app, "salama@example.com", "Acme").await;
-  let tunnels = format!("/api/v1/orgs/{}/tunnels", acme.slug);
-  let input = json!({ "projectId": acme.project, "name": "office", "allowlist": ["localhost:3000"] });
+  let tunnels = format!("/api/v1/orgs/{}/projects/default/tunnels", acme.slug);
+  let input = json!({ "name": "office", "allowlist": ["localhost:3000"] });
 
   let checks = key(&app, &acme, "checks", &["checks:write"]).await;
   let refused = app.post(&tunnels, &checks, input.clone()).await;
@@ -242,7 +240,7 @@ async fn keys_need_tunnels_write_and_runs_open_their_own(pool: PgPool) {
     .post(
       &format!("{tunnels}/ephemeral"),
       &ci,
-      json!({ "projectId": acme.project, "allowlist": ["localhost:3000"] }),
+      json!({ "allowlist": ["localhost:3000"] }),
     )
     .await;
   assert_eq!(opened.status, StatusCode::CREATED, "{}", opened.body);
@@ -250,11 +248,7 @@ async fn keys_need_tunnels_write_and_runs_open_their_own(pool: PgPool) {
   assert!(opened.body["tunnel"]["name"].as_str().unwrap().starts_with("run-"));
   let ephemeral = opened.body["tunnel"]["id"].as_str().unwrap().to_owned();
   let empty = app
-    .post(
-      &format!("{tunnels}/ephemeral"),
-      &ci,
-      json!({ "projectId": acme.project, "allowlist": [] }),
-    )
+    .post(&format!("{tunnels}/ephemeral"), &ci, json!({ "allowlist": [] }))
     .await;
   assert_eq!(
     empty.status,
@@ -312,28 +306,28 @@ async fn checks_sessions_and_runs_name_only_their_project_s_tunnels(pool: PgPool
     )
     .await;
   assert_eq!(other_project.status, StatusCode::CREATED, "{}", other_project.body);
-  let lab_project = other_project.body["id"].as_str().unwrap().to_owned();
+  let lab_project = other_project.body["slug"].as_str().unwrap().to_owned();
   let elsewhere = app
     .post(
-      &format!("/api/v1/orgs/{}/tunnels", acme.slug),
+      &format!("/api/v1/orgs/{}/projects/{lab_project}/tunnels", acme.slug),
       &acme.cookie,
-      json!({ "projectId": lab_project, "name": "lab", "allowlist": ["lab.example.com:443"] }),
+      json!({ "name": "lab", "allowlist": ["lab.example.com:443"] }),
     )
     .await;
   let elsewhere = elsewhere.body["tunnel"]["id"].as_str().unwrap().to_owned();
   let ci = key(&app, &acme, "ci", &["suites:run"]).await;
   let ephemeral = app
     .post(
-      &format!("/api/v1/orgs/{}/tunnels/ephemeral", acme.slug),
+      &format!("/api/v1/orgs/{}/projects/default/tunnels/ephemeral", acme.slug),
       &ci,
-      json!({ "projectId": acme.project, "allowlist": ["localhost:3000"] }),
+      json!({ "allowlist": ["localhost:3000"] }),
     )
     .await;
   let ephemeral = ephemeral.body["tunnel"]["id"].as_str().unwrap().to_owned();
 
-  let checks = format!("/api/v1/orgs/{}/checks", acme.slug);
+  let checks = format!("/api/v1/orgs/{}/projects/default/checks", acme.slug);
   let check = |kind: &str, config: Value, tunnel: &str| {
-    json!({ "projectId": acme.project, "name": format!("{kind} check"), "kind": kind, "config": config,
+    json!({ "name": format!("{kind} check"), "kind": kind, "config": config,
             "intervalSeconds": 3600, "locations": [location], "tunnelId": tunnel })
   };
   let http = json!({ "url": "https://intranet.example.com/health" });
@@ -369,15 +363,15 @@ async fn checks_sessions_and_runs_name_only_their_project_s_tunnels(pool: PgPool
 
   let exported = app
     .post(
-      &format!("/api/v1/orgs/{}/export", acme.slug),
+      &format!("/api/v1/orgs/{}/projects/default/export", acme.slug),
       &acme.cookie,
-      json!({ "project": "default" }),
+      json!({}),
     )
     .await;
   assert_eq!(exported.status, StatusCode::OK, "{}", exported.body);
   assert_eq!(exported.body["checks"][0]["tunnel"], "office", "a declaration names it");
 
-  let tunnel_path = format!("/api/v1/orgs/{}/tunnels/{office}", acme.slug);
+  let tunnel_path = format!("/api/v1/orgs/{}/projects/default/tunnels/{office}", acme.slug);
   let held = app
     .request(Method::DELETE, &tunnel_path, Some(&acme.cookie), None)
     .await;
@@ -395,21 +389,21 @@ async fn checks_sessions_and_runs_name_only_their_project_s_tunnels(pool: PgPool
   assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
   assert!(moved.body["tunnelId"].is_null());
 
-  let sessions = format!("/api/v1/orgs/{}/sessions", acme.slug);
+  let sessions = format!("/api/v1/orgs/{}/projects/default/sessions", acme.slug);
   let refused = app
     .post(
       &sessions,
       &acme.cookie,
-      json!({ "projectId": acme.project, "locationId": location, "kind": "cdp", "tunnelId": elsewhere }),
+      json!({ "locationId": location, "kind": "cdp", "tunnelId": elsewhere }),
     )
     .await;
   assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
   assert_eq!(refused.body["error"]["field"], "tunnelId");
   let recording = app
     .post(
-      &format!("/api/v1/orgs/{}/recordings", acme.slug),
+      &format!("/api/v1/orgs/{}/projects/default/recordings", acme.slug),
       &acme.cookie,
-      json!({ "projectId": acme.project, "locationId": location, "url": "https://intranet.example.com/",
+      json!({ "locationId": location, "url": "https://intranet.example.com/",
               "tunnelId": elsewhere }),
     )
     .await;
@@ -426,15 +420,16 @@ async fn checks_sessions_and_runs_name_only_their_project_s_tunnels(pool: PgPool
     .await;
   assert_eq!(
     trial.status,
-    StatusCode::UNPROCESSABLE_ENTITY,
-    "a test names its project with its tunnel"
+    StatusCode::ACCEPTED,
+    "the path names the test's project, whose tunnel carries it: {}",
+    trial.body
   );
 
   let run = app
     .post(
-      &format!("/api/v1/orgs/{}/suite-runs", acme.slug),
+      &format!("/api/v1/orgs/{}/projects/default/suite-runs", acme.slug),
       &ci,
-      json!({ "project": "default", "tunnel": "nowhere" }),
+      json!({ "tunnel": "nowhere" }),
     )
     .await;
   assert_eq!(run.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", run.body);
@@ -475,9 +470,9 @@ async fn the_plan_caps_tunnels_connected_at_once(_: PgPoolOptions, connect: PgCo
     let ci = key(&app, &acme, "ci", &["suites:run"]).await;
     let refused = app
       .post(
-        &format!("/api/v1/orgs/{}/tunnels/ephemeral", acme.slug),
+        &format!("/api/v1/orgs/{}/projects/default/tunnels/ephemeral", acme.slug),
         &ci,
-        json!({ "projectId": acme.project, "allowlist": ["localhost:3000"] }),
+        json!({ "allowlist": ["localhost:3000"] }),
       )
       .await;
     assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS, "{}", refused.body);
@@ -530,7 +525,7 @@ async fn agents_follow_their_tunnel(_: PgPoolOptions, connect: PgConnectOptions)
     let changed = app
       .request(
         Method::PATCH,
-        &format!("/api/v1/orgs/{}/tunnels/{id}", acme.slug),
+        &format!("/api/v1/orgs/{}/projects/default/tunnels/{id}", acme.slug),
         Some(&acme.cookie),
         Some(json!({ "allowlist": [format!("127.0.0.1:{port}")] })),
       )
@@ -558,7 +553,7 @@ async fn agents_follow_their_tunnel(_: PgPoolOptions, connect: PgConnectOptions)
 
     let rotated = app
       .post(
-        &format!("/api/v1/orgs/{}/tunnels/{id}/token", acme.slug),
+        &format!("/api/v1/orgs/{}/projects/default/tunnels/{id}/token", acme.slug),
         &acme.cookie,
         json!({}),
       )

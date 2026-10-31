@@ -265,19 +265,52 @@ pub enum Need {
 #[must_use]
 pub fn for_route(method: &Method, template: &str) -> Option<Need> {
   use Scope::{
-    Admin, AlertingRead, AlertingWrite, ChecksRead, ChecksWrite, IncidentsRead, IncidentsWrite, RunsTrigger,
-    SecretsWrite, SessionsRun, StatusPagesRead, StatusPagesWrite, SuitesRun, TunnelsWrite, VisualApprove,
+    Admin, AlertingRead, AlertingWrite, ChecksRead, IncidentsRead, SecretsWrite, StatusPagesRead, StatusPagesWrite,
+    SuitesRun,
   };
   let rest = template.strip_prefix("/api/v1/orgs/{org}")?;
   let segments: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
   let read = *method == Method::GET || *method == Method::HEAD;
   let pick = |reading: Scope, writing: Scope| Need::Scope(if read { reading } else { writing });
   let need = match segments.as_slice() {
+    ["projects", "{project}", inner @ ..] => return in_project(inner, read),
     [] if read => Need::Nothing,
-    ["checks", "{id}", "run"] | ["batches"] | ["jobs", "{id}", "cancel"] if !read => Need::Scope(RunsTrigger),
-    ["runs", "{id}", "diagnose"] => Need::Scope(IncidentsWrite),
     // Uploading a suite's files is part of running it; nothing reads them back.
     ["blobs" | "manifests", ..] => Need::Scope(SuitesRun),
+    ["overview" | "events" | "resolve"] | ["usage", ..] | ["reports", _] => Need::Scope(ChecksRead),
+    ["incidents"] if read => Need::Scope(IncidentsRead),
+    ["projects"] | ["locations" | "runners", ..] => pick(ChecksRead, Admin),
+    ["secrets" | "variables", ..] => pick(ChecksRead, SecretsWrite),
+    [
+      "channels" | "alert-routes" | "escalation-policies" | "maintenance" | "notifications",
+      ..,
+    ] => pick(AlertingRead, AlertingWrite),
+    ["status-pages" | "notices", ..] => pick(StatusPagesRead, StatusPagesWrite),
+    []
+    | [
+      "members" | "invitations" | "api-keys" | "agents" | "billing" | "sso" | "domains" | "group-roles" | "scim-tokens"
+      | "audit" | "data-controls" | "data-export" | "observability",
+      ..,
+    ] => Need::Scope(Admin),
+    _ => return None,
+  };
+  Some(need)
+}
+
+/// The scope a route under `/api/v1/orgs/{org}/projects/{project}` needs, by
+/// the segments after the project.
+fn in_project(segments: &[&str], read: bool) -> Option<Need> {
+  use Scope::{
+    Admin, AlertingRead, AlertingWrite, ChecksRead, ChecksWrite, IncidentsRead, IncidentsWrite, RunsTrigger,
+    SecretsWrite, SessionsRun, SuitesRun, TunnelsWrite, VisualApprove,
+  };
+  let pick = |reading: Scope, writing: Scope| Need::Scope(if read { reading } else { writing });
+  let need = match segments {
+    // The project itself: its name, access, keys, CI trust and visual settings.
+    [] | ["api-keys"] | ["members" | "trust-policies", ..] | ["visual", "settings"] => pick(ChecksRead, Admin),
+    ["audit"] => Need::Scope(Admin),
+    ["checks", "{id}", "run"] | ["batches"] | ["jobs", "{id}", "cancel"] if !read => Need::Scope(RunsTrigger),
+    ["runs", "{id}", "diagnose"] => Need::Scope(IncidentsWrite),
     ["suite-runs", ..] | ["tests", "{id}"] => pick(ChecksRead, SuitesRun),
     // Deciding on a screenshot rewrites the baseline others compare against.
     ["visual", ..] => pick(ChecksRead, VisualApprove),
@@ -291,23 +324,10 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     ["tunnels", ..] => pick(ChecksRead, TunnelsWrite),
     // Export also marks the project's checks as managed by deploy.
     ["checks" | "drafts" | "recordings", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
-    ["overview" | "runs" | "events"] | ["usage", ..] | ["reports", _] | ["runs" | "batches" | "jobs", "{id}", ..] => {
-      Need::Scope(ChecksRead)
-    },
-    ["projects" | "locations" | "runners", ..] => pick(ChecksRead, Admin),
+    ["runs"] | ["runs" | "batches" | "jobs", "{id}", ..] => Need::Scope(ChecksRead),
     ["secrets" | "variables" | "environments" | "browser-files", ..] => pick(ChecksRead, SecretsWrite),
     ["incidents", ..] => pick(IncidentsRead, IncidentsWrite),
-    [
-      "channels" | "alert-routes" | "escalation-policies" | "maintenance" | "notifications",
-      ..,
-    ] => pick(AlertingRead, AlertingWrite),
-    ["status-pages" | "notices", ..] => pick(StatusPagesRead, StatusPagesWrite),
-    []
-    | [
-      "members" | "invitations" | "api-keys" | "agents" | "billing" | "sso" | "domains" | "group-roles" | "scim-tokens"
-      | "audit" | "data-controls" | "data-export" | "observability",
-      ..,
-    ] => Need::Scope(Admin),
+    ["maintenance", ..] => pick(AlertingRead, AlertingWrite),
     _ => return None,
   };
   Some(need)
@@ -362,19 +382,22 @@ mod tests {
     let need = |method: Method, path: &str| for_route(&method, path);
     assert_eq!(need(Method::GET, "/api/v1/orgs/{org}"), Some(Need::Nothing));
     assert_eq!(
-      need(Method::POST, "/api/v1/orgs/{org}/checks/{id}/run"),
+      need(Method::POST, "/api/v1/orgs/{org}/projects/{project}/checks/{id}/run"),
       Some(Need::Scope(Scope::RunsTrigger))
     );
     assert_eq!(
-      need(Method::PUT, "/api/v1/orgs/{org}/checks/{id}"),
+      need(Method::PUT, "/api/v1/orgs/{org}/projects/{project}/checks/{id}"),
       Some(Need::Scope(Scope::ChecksWrite))
     );
     assert_eq!(
-      need(Method::GET, "/api/v1/orgs/{org}/runs/{id}/network"),
+      need(Method::GET, "/api/v1/orgs/{org}/projects/{project}/runs/{id}/network"),
       Some(Need::Scope(Scope::ChecksRead))
     );
     assert_eq!(
-      need(Method::POST, "/api/v1/orgs/{org}/incidents/{id}/acknowledge"),
+      need(
+        Method::POST,
+        "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/acknowledge"
+      ),
       Some(Need::Scope(Scope::IncidentsWrite))
     );
     assert_eq!(
@@ -382,15 +405,18 @@ mod tests {
       Some(Need::Scope(Scope::Admin))
     );
     assert_eq!(
-      need(Method::GET, "/api/v1/orgs/{org}/recordings/{id}"),
+      need(Method::GET, "/api/v1/orgs/{org}/projects/{project}/recordings/{id}"),
       Some(Need::Scope(Scope::ChecksRead))
     );
     assert_eq!(
-      need(Method::GET, "/api/v1/orgs/{org}/recordings/{id}/socket"),
+      need(
+        Method::GET,
+        "/api/v1/orgs/{org}/projects/{project}/recordings/{id}/socket"
+      ),
       Some(Need::Scope(Scope::ChecksWrite))
     );
     assert_eq!(
-      need(Method::POST, "/api/v1/orgs/{org}/suite-runs"),
+      need(Method::POST, "/api/v1/orgs/{org}/projects/{project}/suite-runs"),
       Some(Need::Scope(Scope::SuitesRun))
     );
     assert_eq!(
@@ -398,36 +424,45 @@ mod tests {
       Some(Need::Scope(Scope::SuitesRun))
     );
     assert_eq!(
-      need(Method::GET, "/api/v1/orgs/{org}/suite-runs/{id}/tests"),
+      need(
+        Method::GET,
+        "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests"
+      ),
       Some(Need::Scope(Scope::ChecksRead))
     );
     assert_eq!(need(Method::GET, "/api/v1/orgs/{org}/something-new"), None);
     assert_eq!(
-      need(Method::GET, "/api/v1/orgs/{org}/visual/comparisons"),
+      need(Method::GET, "/api/v1/orgs/{org}/projects/{project}/visual/comparisons"),
       Some(Need::Scope(Scope::ChecksRead))
     );
-    for path in ["review", "baselines/merge"] {
+    for path in ["review", "merge"] {
       assert_eq!(
-        need(Method::POST, &format!("/api/v1/orgs/{{org}}/visual/{path}")),
+        need(
+          Method::POST,
+          &format!("/api/v1/orgs/{{org}}/projects/{{project}}/visual/{path}")
+        ),
         Some(Need::Scope(Scope::VisualApprove)),
         "{path} changes baselines"
       );
     }
     assert_eq!(
-      need(Method::PUT, "/api/v1/orgs/{org}/projects/{id}/visual"),
+      need(Method::PUT, "/api/v1/orgs/{org}/projects/{project}/visual/settings"),
       Some(Need::Scope(Scope::Admin))
     );
     assert_eq!(
-      need(Method::GET, "/api/v1/orgs/{org}/sessions"),
+      need(Method::GET, "/api/v1/orgs/{org}/projects/{project}/sessions"),
       Some(Need::Scope(Scope::ChecksRead))
     );
     assert_eq!(
-      need(Method::POST, "/api/v1/orgs/{org}/sessions"),
+      need(Method::POST, "/api/v1/orgs/{org}/projects/{project}/sessions"),
       Some(Need::Scope(Scope::SessionsRun))
     );
     for path in ["cdp", "mcp", "socket"] {
       assert_eq!(
-        need(Method::GET, &format!("/api/v1/orgs/{{org}}/sessions/{{id}}/{path}")),
+        need(
+          Method::GET,
+          &format!("/api/v1/orgs/{{org}}/projects/{{project}}/sessions/{{id}}/{path}")
+        ),
         Some(Need::Scope(Scope::SessionsRun)),
         "reading {path} drives the browser"
       );
@@ -438,23 +473,26 @@ mod tests {
   fn tunnels_are_managed_with_their_own_scope_and_opened_for_a_run_with_suites() {
     let need = |method: Method, path: &str| for_route(&method, path);
     assert_eq!(
-      need(Method::GET, "/api/v1/orgs/{org}/tunnels"),
+      need(Method::GET, "/api/v1/orgs/{org}/projects/{project}/tunnels"),
       Some(Need::Scope(Scope::ChecksRead))
     );
     assert_eq!(
-      need(Method::POST, "/api/v1/orgs/{org}/tunnels"),
+      need(Method::POST, "/api/v1/orgs/{org}/projects/{project}/tunnels"),
       Some(Need::Scope(Scope::TunnelsWrite))
     );
     assert_eq!(
-      need(Method::POST, "/api/v1/orgs/{org}/tunnels/{id}/token"),
+      need(Method::POST, "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/token"),
       Some(Need::Scope(Scope::TunnelsWrite))
     );
     assert_eq!(
-      need(Method::POST, "/api/v1/orgs/{org}/tunnels/ephemeral"),
+      need(Method::POST, "/api/v1/orgs/{org}/projects/{project}/tunnels/ephemeral"),
       Some(Need::Scope(Scope::SuitesRun))
     );
     assert_eq!(
-      need(Method::DELETE, "/api/v1/orgs/{org}/tunnels/ephemeral/{id}"),
+      need(
+        Method::DELETE,
+        "/api/v1/orgs/{org}/projects/{project}/tunnels/ephemeral/{id}"
+      ),
       Some(Need::Scope(Scope::SuitesRun))
     );
     let tunnels = Scopes::of(&[Scope::TunnelsWrite]);

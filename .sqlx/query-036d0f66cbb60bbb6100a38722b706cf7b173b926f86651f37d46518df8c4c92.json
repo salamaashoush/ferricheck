@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT ephemeral FROM tunnels WHERE id = $1 AND project_id = $2 AND closed_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ephemeral",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "ephemeral"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "036d0f66cbb60bbb6100a38722b706cf7b173b926f86651f37d46518df8c4c92"
+}

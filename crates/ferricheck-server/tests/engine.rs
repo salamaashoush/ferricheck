@@ -26,7 +26,6 @@ struct Setup {
 async fn setup(pool: PgPool, settings: serde_json::Value) -> Setup {
   let app = TestApp::new(pool);
   let (cookie, slug) = app.signup("salama@example.com", "Acme").await;
-  let project = app.project(&cookie, &slug).await;
   let (first, _) = app.location(&cookie, &slug).await;
   let second = app
     .post(
@@ -37,13 +36,15 @@ async fn setup(pool: PgPool, settings: serde_json::Value) -> Setup {
     .await;
   assert_eq!(second.status, StatusCode::CREATED, "{}", second.body);
   let second = second.body["id"].as_str().unwrap().to_owned();
-  let mut body = json!({ "projectId": project, "name": "Health", "kind": "http", "intervalSeconds": 60,
+  let mut body = json!({ "name": "Health", "kind": "http", "intervalSeconds": 60,
     "config": { "url": "https://example.com/health" }, "locations": [first, second] });
   body
     .as_object_mut()
     .unwrap()
     .extend(settings.as_object().unwrap().clone());
-  let check = app.post(&format!("/api/v1/orgs/{slug}/checks"), &cookie, body).await;
+  let check = app
+    .post(&format!("/api/v1/orgs/{slug}/projects/default/checks"), &cookie, body)
+    .await;
   assert_eq!(check.status, StatusCode::CREATED, "{}", check.body);
   let org: Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
     .bind(&slug)
@@ -623,7 +624,10 @@ async fn incident_post(setup: &Setup, incident: Uuid, action: &str) {
   let response = setup
     .app
     .post(
-      &format!("/api/v1/orgs/{}/incidents/{incident}/{action}", setup.slug),
+      &format!(
+        "/api/v1/orgs/{}/projects/default/incidents/{incident}/{action}",
+        setup.slug
+      ),
       &setup.cookie,
       json!({}),
     )
@@ -655,7 +659,7 @@ async fn an_escalation_pages_each_step_when_it_comes_due(pool: PgPool) {
   let detail = setup
     .app
     .get(
-      &format!("/api/v1/orgs/{}/incidents/{incident}", setup.slug),
+      &format!("/api/v1/orgs/{}/projects/default/incidents/{incident}", setup.slug),
       &setup.cookie,
     )
     .await;
@@ -722,7 +726,10 @@ async fn reminders_repeat_until_someone_acknowledges(pool: PgPool) {
   let muted = setup
     .app
     .post(
-      &format!("/api/v1/orgs/{}/checks/{}/mute", setup.slug, setup.check),
+      &format!(
+        "/api/v1/orgs/{}/projects/default/checks/{}/mute",
+        setup.slug, setup.check
+      ),
       &setup.cookie,
       json!({ "until": Utc::now() + chrono::Duration::hours(1) }),
     )
@@ -770,7 +777,7 @@ async fn an_incident_opened_by_hand_outlasts_a_recovery(pool: PgPool) {
   let opened = setup
     .app
     .post(
-      &format!("/api/v1/orgs/{}/incidents", setup.slug),
+      &format!("/api/v1/orgs/{}/projects/default/incidents", setup.slug),
       &setup.cookie,
       json!({ "title": "Payments are slow for EU customers", "checkId": setup.check }),
     )
@@ -843,7 +850,10 @@ async fn a_pass_on_retry_after_a_failure_is_flaky(pool: PgPool) {
   let runs = setup
     .app
     .get(
-      &format!("/api/v1/orgs/{}/checks/{}/runs?flaky=true", setup.slug, setup.check),
+      &format!(
+        "/api/v1/orgs/{}/projects/default/checks/{}/runs?flaky=true",
+        setup.slug, setup.check
+      ),
       &setup.cookie,
     )
     .await;
@@ -857,7 +867,7 @@ async fn a_pass_on_retry_after_a_failure_is_flaky(pool: PgPool) {
   let steady_run = setup
     .app
     .get(
-      &format!("/api/v1/orgs/{}/runs/{}", setup.slug, steady.run_id),
+      &format!("/api/v1/orgs/{}/projects/default/runs/{}", setup.slug, steady.run_id),
       &setup.cookie,
     )
     .await;
@@ -866,7 +876,10 @@ async fn a_pass_on_retry_after_a_failure_is_flaky(pool: PgPool) {
   let stats = setup
     .app
     .get(
-      &format!("/api/v1/orgs/{}/checks/{}/stats?window=24h", setup.slug, setup.check),
+      &format!(
+        "/api/v1/orgs/{}/projects/default/checks/{}/stats?window=24h",
+        setup.slug, setup.check
+      ),
       &setup.cookie,
     )
     .await;
@@ -879,7 +892,7 @@ async fn a_pass_on_retry_after_a_failure_is_flaky(pool: PgPool) {
   let check = setup
     .app
     .get(
-      &format!("/api/v1/orgs/{}/checks/{}", setup.slug, setup.check),
+      &format!("/api/v1/orgs/{}/projects/default/checks/{}", setup.slug, setup.check),
       &setup.cookie,
     )
     .await;
@@ -925,7 +938,7 @@ async fn runs_in_maintenance_are_rolled_up_apart(pool: PgPool) {
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn a_mute_says_who_and_why(pool: PgPool) {
   let setup = setup(pool, json!({})).await;
-  let url = format!("/api/v1/orgs/{}/checks/{}", setup.slug, setup.check);
+  let url = format!("/api/v1/orgs/{}/projects/default/checks/{}", setup.slug, setup.check);
   let muted = setup
     .app
     .post(

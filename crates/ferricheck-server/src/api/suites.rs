@@ -26,10 +26,9 @@ use uuid::Uuid;
 
 use crate::access::ProjectAction;
 use crate::api::audit;
-use crate::api::blobs::may_ship;
 use crate::api::types::{Cursor, Page};
 use crate::api::wait::{self, Wait};
-use crate::auth::{Actor, OrgAccess};
+use crate::auth::{Actor, ProjectAccess};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::engine::results;
 use crate::engine::suites::{self, DEFAULT_UNIT_MS, RunQueue};
@@ -76,8 +75,6 @@ pub struct SuiteCi {
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SuiteRunRequest {
-  /// The project's id or slug.
-  pub project: String,
   /// One of the project's environments, by name; its secrets and variables
   /// come before the project's.
   pub environment: Option<String>,
@@ -152,7 +149,7 @@ pub struct SuiteCounts {
 pub struct SuiteRunSummary {
   pub id: Uuid,
   pub project_id: Uuid,
-  pub project: String,
+  pub project_slug: String,
   pub environment: Option<String>,
   /// The pool's location slug.
   pub location: String,
@@ -218,22 +215,6 @@ pub struct SuiteUnit {
   pub finished_at: Option<DateTime<Utc>>,
 }
 
-/// A project the caller reaches, by id or slug; one it cannot is missing.
-async fn project_by(state: &AppState, access: &OrgAccess, project: &str) -> ApiResult<(Uuid, String)> {
-  let id = project.parse::<Uuid>().ok();
-  let row = sqlx::query!(
-    "SELECT id, slug FROM projects WHERE org_id = $1 AND (id = $2 OR slug = $3) AND ($4::uuid[] IS NULL OR id = ANY($4))",
-    access.org_id,
-    id,
-    project,
-    access.visible(),
-  )
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or_else(|| ApiError::invalid("project", format!("no project with the slug or ID {project}")))?;
-  Ok((row.id, row.slug))
-}
-
 fn optional_text(field: &'static str, value: Option<String>, max: usize) -> ApiResult<Option<String>> {
   match value
     .map(|value| value.trim().to_owned())
@@ -292,7 +273,7 @@ struct Previous {
   env_names: Vec<String>,
 }
 
-async fn previous_run(state: &AppState, access: &OrgAccess, project: Uuid, id: Uuid) -> ApiResult<Previous> {
+async fn previous_run(state: &AppState, access: &ProjectAccess, project: Uuid, id: Uuid) -> ApiResult<Previous> {
   sqlx::query_as!(
     Previous,
     r#"SELECT r.manifest, r.listing, r.mode, r.workdir, r.config, r.source,
@@ -336,7 +317,7 @@ pub(crate) fn labels_of(field: &str, mut labels: Vec<String>) -> ApiResult<Vec<S
   if let Some(bad) = labels.iter().find(|label| !valid_label(label)) {
     return Err(ApiError::invalid(
       field,
-      format!("`{bad}` is not a valid label: use lowercase letters, digits and `:._-/`"),
+      format!("{bad} is not a valid label: use lowercase letters, digits and the characters : . _ - /"),
     ));
   }
   Ok(labels)
@@ -348,7 +329,7 @@ fn env_names_of(mut env: Vec<String>) -> ApiResult<Vec<String>> {
   if let Some(bad) = env.iter().find(|name| !valid_env_name(name)) {
     return Err(ApiError::invalid(
       "env",
-      format!("`{bad}` is not an UPPER_SNAKE_CASE name"),
+      format!("{bad} is not an UPPER_SNAKE_CASE name"),
     ));
   }
   if let Some(reserved) = env
@@ -357,7 +338,7 @@ fn env_names_of(mut env: Vec<String>) -> ApiResult<Vec<String>> {
   {
     return Err(ApiError::invalid(
       "env",
-      format!("`{reserved}` is a name the runner keeps for itself"),
+      format!("{reserved} is a name the runner keeps for itself"),
     ));
   }
   Ok(env)
@@ -365,7 +346,7 @@ fn env_names_of(mut env: Vec<String>) -> ApiResult<Vec<String>> {
 
 async fn settings(
   state: &AppState,
-  access: &OrgAccess,
+  access: &ProjectAccess,
   project: Uuid,
   request: SuiteRunRequest,
 ) -> ApiResult<Settings> {
@@ -388,7 +369,7 @@ async fn settings(
     .ok_or_else(|| ApiError::invalid("listing", "name the uploaded listing"))?;
   for (field, digest) in [("manifest", &manifest), ("listing", &listing)] {
     if !valid_digest(digest) {
-      return Err(ApiError::invalid(field, format!("`{digest}` is not a SHA-256 digest")));
+      return Err(ApiError::invalid(field, format!("{digest} is not a SHA-256 digest")));
     }
   }
   let mode = match (request.mode, &previous) {
@@ -480,7 +461,7 @@ async fn location_for(state: &AppState, org: Uuid, slug: Option<&str>) -> ApiRes
     let id = found
       .into_values()
       .next()
-      .ok_or_else(|| ApiError::invalid("location", format!("unknown location `{slug}`")))?;
+      .ok_or_else(|| ApiError::invalid("location", format!("unknown location {slug}")))?;
     crate::api::locations::refuse_paused(&state.db, &[id]).await?;
     return Ok(id);
   }
@@ -499,7 +480,7 @@ async fn location_for(state: &AppState, org: Uuid, slug: Option<&str>) -> ApiRes
   .ok_or_else(|| {
     ApiError::invalid(
       "location",
-      "no location has a worker online that runs suites; name one with `location`",
+      "no location has a worker online that runs suites; name one with location",
     )
   })
 }
@@ -557,7 +538,7 @@ async fn check_env(
   if let Some(unknown) = names.iter().find(|name| !known.contains(*name)) {
     return Err(ApiError::invalid(
       "env",
-      format!("no secret or variable `{unknown}` in this project"),
+      format!("no secret or variable {unknown} in this project"),
     ));
   }
   Ok(())
@@ -620,16 +601,16 @@ struct NewRun {
 
 async fn new_run(
   state: &AppState,
-  access: &OrgAccess,
-  project: Uuid,
+  access: &ProjectAccess,
   mut request: SuiteRunRequest,
   ci: SuiteCi,
 ) -> ApiResult<NewRun> {
+  let project = access.project_id;
   let unit_ms = request
     .unit_seconds
     .map_or(DEFAULT_UNIT_MS, |seconds| u64::from(seconds.clamp(1, 3600)) * 1000);
   let tunnel = match request.tunnel.take() {
-    Some(given) => Some(crate::api::tunnels::resolve(state, access.org_id, project, &given).await?),
+    Some(given) => Some(crate::api::tunnels::resolve(state, project, &given).await?),
     None => None,
   };
   let skip_web_server = request.skip_web_server;
@@ -643,7 +624,7 @@ async fn new_run(
       )
       .fetch_optional(&state.db)
       .await?
-      .ok_or_else(|| ApiError::invalid("environment", format!("the project has no environment `{name}`")))?,
+      .ok_or_else(|| ApiError::invalid("environment", format!("the project has no environment {name}")))?,
     ),
     None => None,
   };
@@ -705,7 +686,7 @@ async fn new_run(
 /// `None` when its CI build already has a run, inserted in between.
 async fn queue_run(
   conn: &mut sqlx::PgConnection,
-  access: &OrgAccess,
+  access: &ProjectAccess,
   run: &NewRun,
 ) -> ApiResult<Option<(Uuid, usize)>> {
   let (created_by, api_key) = actor_ids(&access.actor);
@@ -797,17 +778,16 @@ async fn queue_run(
 /// Starts a suite run: its tests are grouped into units that the pool's
 /// workers take as they free up. A CI build and attempt that already has a
 /// run gets it back (`200`), so a retried step does not run the suite twice.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/suite-runs", tag = "suites", params(("org" = String, Path)),
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs", tag = "suites", params(("org" = String, Path), ("project" = String, Path)),
   request_body = SuiteRunRequest,
   responses((status = 201, body = SuiteRun), (status = 200, body = SuiteRun)))]
 async fn create_suite_run(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Json(mut request): Json<SuiteRunRequest>,
 ) -> ApiResult<(StatusCode, Json<SuiteRun>)> {
-  may_ship(&access)?;
-  let (project, _) = project_by(&state, &access, &request.project).await?;
-  access.allow(project, ProjectAction::SuitesRun, "project")?;
+  access.allow(ProjectAction::SuitesRun)?;
+  let project = access.project_id;
   let ci = verified_ci(&access.actor, ci_of(std::mem::take(&mut request.ci))?);
   let attempt = ci.attempt.unwrap_or(1);
   if let Some(build) = &ci.build_id
@@ -815,7 +795,7 @@ async fn create_suite_run(
   {
     return same_build(&state, &access, existing, &request).await;
   }
-  let run = new_run(&state, &access, project, request, ci).await?;
+  let run = new_run(&state, &access, request, ci).await?;
   let mut tx = state.db.begin().await?;
   let Some((id, units)) = queue_run(&mut tx, &access, &run).await? else {
     // Another request for the same build got there first.
@@ -838,8 +818,9 @@ async fn create_suite_run(
   publish(
     &mut *tx,
     access.org_id,
+    Some(project),
     "suite.updated",
-    json!({ "suiteRunId": id, "projectId": project, "status": "running" }),
+    json!({ "suiteRunId": id, "status": "running" }),
   )
   .await?;
   tx.commit().await?;
@@ -873,7 +854,7 @@ async fn existing_build(
 /// build and attempt shipping different files is a mistake to point out.
 async fn same_build(
   state: &AppState,
-  access: &OrgAccess,
+  access: &ProjectAccess,
   existing: (Uuid, String, String),
   request: &SuiteRunRequest,
 ) -> ApiResult<(StatusCode, Json<SuiteRun>)> {
@@ -892,34 +873,29 @@ async fn same_build(
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
 pub struct SuiteRunFilter {
-  /// A project's id.
-  pub project: Option<Uuid>,
   pub branch: Option<String>,
   /// `running`, `passed`, `failed`, `not_judged` or `cancelled`.
   pub status: Option<String>,
 }
 
-/// Recent suite runs, newest first.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/suite-runs", tag = "suites",
-  params(("org" = String, Path), Cursor, SuiteRunFilter), responses((status = 200, body = Page<SuiteRunSummary>)))]
+/// The project's recent suite runs, newest first.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), Cursor, SuiteRunFilter), responses((status = 200, body = Page<SuiteRunSummary>)))]
 async fn list_suite_runs(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Query(cursor): Query<Cursor>,
   Query(filter): Query<SuiteRunFilter>,
 ) -> ApiResult<Json<Page<SuiteRunSummary>>> {
   let limit = cursor.limit();
   let ids = sqlx::query_scalar!(
     "SELECT id FROM suite_runs
-     WHERE org_id = $1 AND id < $2 AND ($3::uuid IS NULL OR project_id = $3) AND ($4::text IS NULL OR branch = $4)
-       AND ($5::text IS NULL OR status = $5) AND ($6::uuid[] IS NULL OR project_id = ANY($6))
-     ORDER BY id DESC LIMIT $7",
-    access.org_id,
+     WHERE project_id = $1 AND id < $2 AND ($3::text IS NULL OR branch = $3) AND ($4::text IS NULL OR status = $4)
+     ORDER BY id DESC LIMIT $5",
+    access.project_id,
     cursor.before(),
-    filter.project,
     filter.branch.as_deref().filter(|b| !b.is_empty()),
     filter.status.as_deref().filter(|s| !s.is_empty()),
-    access.visible(),
     limit + 1,
   )
   .fetch_all(&state.db)
@@ -928,10 +904,10 @@ async fn list_suite_runs(
   Ok(Json(Page::from_overfetch(summaries, limit, |run| run.id)))
 }
 
-/// The runs `ids` the caller can see, in that order.
-async fn summaries(state: &AppState, access: &OrgAccess, ids: &[Uuid]) -> ApiResult<Vec<SuiteRunSummary>> {
+/// The runs `ids` of the caller's project, in that order.
+async fn summaries(state: &AppState, access: &ProjectAccess, ids: &[Uuid]) -> ApiResult<Vec<SuiteRunSummary>> {
   let rows = sqlx::query!(
-    r#"SELECT r.id, r.project_id, p.slug AS project,
+    r#"SELECT r.id, r.project_id, p.slug AS project_slug,
               (SELECT e.name FROM environments e WHERE e.id = r.environment_id) AS environment,
               l.slug AS location, r.mode, r.source,
               r.ci_provider, r.repository, r.branch, r.commit_sha, r.build_id, r.build_attempt, r.build_url, r.status,
@@ -942,11 +918,10 @@ async fn summaries(state: &AppState, access: &OrgAccess, ids: &[Uuid]) -> ApiRes
        JOIN suite_runs r ON r.id = x.id
        JOIN projects p ON p.id = r.project_id
        JOIN locations l ON l.id = r.location_id
-       WHERE r.org_id = $2 AND ($3::uuid[] IS NULL OR r.project_id = ANY($3))
+       WHERE r.project_id = $2
        ORDER BY x.n"#,
     ids,
-    access.org_id,
-    access.visible(),
+    access.project_id,
   )
   .fetch_all(&state.db)
   .await?;
@@ -976,7 +951,6 @@ async fn summaries(state: &AppState, access: &OrgAccess, ids: &[Uuid]) -> ApiRes
     summaries.push(SuiteRunSummary {
       id: row.id,
       project_id: row.project_id,
-      project: row.project,
       environment: row.environment,
       location: row.location,
       mode: row.mode.parse().map_err(anyhow::Error::from)?,
@@ -997,13 +971,16 @@ async fn summaries(state: &AppState, access: &OrgAccess, ids: &[Uuid]) -> ApiRes
       started_at: row.started_at,
       finished_at: row.finished_at,
       created_by: row.created_by,
-      url: state.config.link(&format!("/{}/suites/{}", access.slug, row.id)),
+      url: state
+        .config
+        .link(&format!("/{}/{}/suites/{}", access.slug, row.project_slug, row.id)),
+      project_slug: row.project_slug,
     });
   }
   Ok(summaries)
 }
 
-async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<SuiteRun> {
+async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<SuiteRun> {
   let summary = summaries(state, access, &[id])
     .await?
     .pop()
@@ -1040,9 +1017,11 @@ async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Suite
     finished_at: unit.finished_at,
   })
   .collect();
-  let visual = crate::api::visual::summary(state, access, Some(id), None, None).await?;
+  let visual = crate::api::visual::summary(state, access.project_id, Some(id), None, None).await?;
   Ok(SuiteRun {
-    visual_url: state.config.link(&format!("/{}/suites/{id}/visual", access.slug)),
+    visual_url: state
+      .config
+      .link(&format!("/{}/{}/suites/{id}/visual", access.slug, access.project_slug)),
     visual: (visual.total > 0).then_some(visual),
     summary,
     manifest: run.manifest,
@@ -1064,15 +1043,15 @@ fn about(event: &Event, run: Uuid) -> bool {
 
 /// A suite run with its units. With `waitSeconds` the answer waits until
 /// the run has a verdict.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/suite-runs/{id}", tag = "suites",
-  params(("org" = String, Path), ("id" = Uuid, Path), Wait), responses((status = 200, body = SuiteRun)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), Wait), responses((status = 200, body = SuiteRun)))]
 async fn get_suite_run(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Query(wait): Query<Wait>,
 ) -> ApiResult<Json<SuiteRun>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let run = wait::until(
     &state,
     access.org_id,
@@ -1087,24 +1066,24 @@ async fn get_suite_run(
 
 /// Stops a run: no more units are handed out, and the workers running its
 /// units are told to stop at once.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/suite-runs/{id}/cancel", tag = "suites",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = SuiteRun)))]
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/cancel", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = SuiteRun)))]
 async fn cancel_suite_run(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<SuiteRun>> {
-  let (_, id) = path;
-  let run = sqlx::query!(
-    "SELECT project_id, status FROM suite_runs WHERE id = $1 AND org_id = $2",
+  let (_, _, id) = path;
+  access.allow(ProjectAction::SuitesRun)?;
+  let status = sqlx::query_scalar!(
+    "SELECT status FROM suite_runs WHERE id = $1 AND project_id = $2",
     id,
-    access.org_id
+    access.project_id
   )
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("suite run"))?;
-  access.allow(run.project_id, ProjectAction::SuitesRun, "suite run")?;
-  if run.status == "running" {
+  if status == "running" {
     let who = match &access.actor {
       Actor::ApiKey { .. } => "an API key".to_owned(),
       _ => "a person".to_owned(),
@@ -1114,8 +1093,9 @@ async fn cancel_suite_run(
     publish(
       &mut *tx,
       access.org_id,
+      Some(access.project_id),
       "suite.updated",
-      json!({ "suiteRunId": id, "projectId": run.project_id, "status": "cancelled" }),
+      json!({ "suiteRunId": id, "status": "cancelled" }),
     )
     .await?;
     audit::record(&mut *tx, &access, "suites.cancelled", id, json!({})).await?;
@@ -1195,15 +1175,15 @@ fn artifacts_of(value: Value) -> Vec<ResultArtifact> {
 }
 
 /// Results as they are recorded, oldest first, for following a run live.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/suite-runs/{id}/results", tag = "suites",
-  params(("org" = String, Path), ("id" = Uuid, Path), ResultsQuery), responses((status = 200, body = SuiteResults)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/results", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ResultsQuery), responses((status = 200, body = SuiteResults)))]
 async fn suite_run_results(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Query(query): Query<ResultsQuery>,
 ) -> ApiResult<Json<SuiteResults>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let after = query.after.unwrap_or(0);
   let limit = query.limit.unwrap_or(MAX_RESULTS_PAGE).clamp(1, MAX_RESULTS_PAGE);
   let wait = Wait {
@@ -1391,15 +1371,15 @@ pub(crate) fn fold_tests(
 }
 
 /// Every test of a run with its attempts, folded into how it ended.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/suite-runs/{id}/tests", tag = "suites",
-  params(("org" = String, Path), ("id" = Uuid, Path), TestsQuery), responses((status = 200, body = Vec<SuiteTest>)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), TestsQuery), responses((status = 200, body = Vec<SuiteTest>)))]
 async fn suite_run_tests(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Query(query): Query<TestsQuery>,
 ) -> ApiResult<Json<Vec<SuiteTest>>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   visible_run(&state, &access, id).await?;
   let tests = sqlx::query_as!(
     ListedRow,
@@ -1490,18 +1470,20 @@ pub(crate) async fn chain_tests(state: &AppState, run: Uuid) -> ApiResult<Vec<Su
   .collect();
   Ok(fold_tests(tests, attempts, None))
 }
-/// The run's project, checked against the caller's.
-async fn visible_run(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Uuid> {
-  let project = sqlx::query_scalar!(
-    "SELECT project_id FROM suite_runs WHERE id = $1 AND org_id = $2",
+/// Refuses a run that is not the caller's project's.
+async fn visible_run(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<()> {
+  let found = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM suite_runs WHERE id = $1 AND project_id = $2) AS "e!""#,
     id,
-    access.org_id
+    access.project_id
   )
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or(ApiError::NotFound("suite run"))?;
-  access.read_in(project, "suite run")?;
-  Ok(project)
+  .fetch_one(&state.db)
+  .await?;
+  if found {
+    Ok(())
+  } else {
+    Err(ApiError::NotFound("suite run"))
+  }
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -1516,15 +1498,15 @@ pub struct SuiteResultDetail {
 }
 
 /// One attempt with its steps.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/suite-runs/{id}/results/{result}", tag = "suites",
-  params(("org" = String, Path), ("id" = Uuid, Path), ("result" = Uuid, Path)),
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/results/{result}", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("result" = Uuid, Path)),
   responses((status = 200, body = SuiteResultDetail)))]
 async fn suite_result(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid, Uuid)>,
 ) -> ApiResult<Json<SuiteResultDetail>> {
-  let (_, id, result) = path;
+  let (_, _, id, result) = path;
   visible_run(&state, &access, id).await?;
   let row = sqlx::query!(
     r#"SELECT r.id, r.seq, r.test_id, t.stable_id, t.title_path, t.file, t.line, u.ordinal, r.delivery, r.attempt,
@@ -1565,16 +1547,16 @@ async fn suite_result(
 
 /// A trace, video, screenshot or error context of one attempt. Answers byte
 /// ranges, so a video seeks.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/suite-runs/{id}/results/{result}/artifacts/{name}", tag = "suites",
-  params(("org" = String, Path), ("id" = Uuid, Path), ("result" = Uuid, Path), ("name" = String, Path)),
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/results/{result}/artifacts/{name}", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("result" = Uuid, Path), ("name" = String, Path)),
   responses((status = 200, content_type = "application/octet-stream"), (status = 206, content_type = "application/octet-stream")))]
 async fn result_artifact(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid, Uuid, String)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid, Uuid, String)>,
   headers: HeaderMap,
 ) -> ApiResult<Response> {
-  let (_, id, result, name) = path;
+  let (_, _, id, result, name) = path;
   visible_run(&state, &access, id).await?;
   let artifacts = sqlx::query_scalar!(
     "SELECT artifacts FROM test_results WHERE id = $1 AND suite_run_id = $2",
@@ -1597,15 +1579,15 @@ async fn result_artifact(
 /// A unit's ferridriver events as JSON Lines in the blob schema, step
 /// events left out: `ferridriver merge-reports` reads them to build the
 /// run's `JUnit`, JSON or blob report.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/suite-runs/{id}/units/{unit}/events", tag = "suites",
-  params(("org" = String, Path), ("id" = Uuid, Path), ("unit" = Uuid, Path)),
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/units/{unit}/events", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("unit" = Uuid, Path)),
   responses((status = 200, content_type = "application/x-ndjson")))]
 async fn unit_events(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid, Uuid)>,
 ) -> ApiResult<Response> {
-  let (_, id, unit) = path;
+  let (_, _, id, unit) = path;
   visible_run(&state, &access, id).await?;
   let belongs = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM suite_units WHERE id = $1 AND suite_run_id = $2) AS "e!""#,
@@ -1876,25 +1858,24 @@ async fn monitor_history(state: &AppState, test: Uuid) -> ApiResult<Vec<(TestRun
 /// A test's history across runs: how each ended, how long it took, and how
 /// often it was flaky. A browser check's tests read the same way, each of
 /// its retry chains one run.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/tests/{id}", tag = "suites",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = TestDetail)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tests/{id}", tag = "suites",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = TestDetail)))]
 async fn get_test(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<TestDetail>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let test = sqlx::query!(
     r#"SELECT id, project_id, source, stable_id, title_path, file, line, tags, config_project, check_id,
               (SELECT c.name FROM checks c WHERE c.id = tests.check_id) AS "check_name?"
-       FROM tests WHERE id = $1 AND org_id = $2"#,
+       FROM tests WHERE id = $1 AND project_id = $2"#,
     id,
-    access.org_id
+    access.project_id
   )
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("test"))?;
-  access.read_in(test.project_id, "test")?;
   let runs = if test.check_id.is_some() {
     monitor_history(&state, id).await?
   } else {
@@ -1934,23 +1915,24 @@ pub struct CheckTest {
 
 /// The tests of a browser check's script, each with its flake rate and
 /// duration over the check's latest 50 runs.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/checks/{id}/tests", tag = "checks",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<CheckTest>)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/tests", tag = "checks",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<CheckTest>)))]
 async fn check_tests(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<Vec<CheckTest>>> {
-  let (_, check) = path;
-  let project = sqlx::query_scalar!(
-    "SELECT project_id FROM checks WHERE id = $1 AND org_id = $2",
+  let (_, _, check) = path;
+  let found = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND project_id = $2) AS "e!""#,
     check,
-    access.org_id
+    access.project_id
   )
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or(ApiError::NotFound("check"))?;
-  access.read_in(project, "check")?;
+  .fetch_one(&state.db)
+  .await?;
+  if !found {
+    return Err(ApiError::NotFound("check"));
+  }
   let tests = sqlx::query!(
     "SELECT id, title_path, file, line FROM tests WHERE check_id = $1 ORDER BY file, line NULLS LAST, title_path",
     check,

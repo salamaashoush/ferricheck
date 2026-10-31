@@ -49,6 +49,8 @@ pub struct Mcp {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListChecks {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
   /// `passing`, `degraded`, `failing`, `pending` or `paused`.
   pub status: Option<String>,
   /// Matches check names.
@@ -57,11 +59,21 @@ pub struct ListChecks {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct Id {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
   pub id: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct InProject {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct RunCheck {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
   pub id: String,
   /// Any unique string; send the same one when retrying a call that timed
   /// out, and the check is not run twice.
@@ -74,10 +86,10 @@ pub struct CreateSession {
   /// `connectOverCDP`, `ferridriver test --connect`, any CDP client), or
   /// `mcp` for ferridriver's MCP tools driving the browser.
   pub kind: String,
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
   /// Where the browser runs: a location id from `list_locations`.
   pub location_id: String,
-  /// The project it belongs to, from `list_projects`.
-  pub project_id: String,
   /// The page the browser opens on.
   pub url: Option<String>,
   /// What it is for, shown to people on the sessions page.
@@ -95,19 +107,9 @@ pub struct CreateSession {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct ListTunnels {
-  /// Only this project's, from `list_projects`.
-  pub project_id: Option<String>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct ListBrowserFiles {
-  /// Only this project's, from `list_projects`.
-  pub project_id: Option<String>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListSessions {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
   /// Only sessions still open (queued, starting or active).
   #[serde(default)]
   pub open: bool,
@@ -115,6 +117,8 @@ pub struct ListSessions {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListIncidents {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
   /// `open` or `resolved`; omit for all.
   pub status: Option<String>,
 }
@@ -324,8 +328,9 @@ api_value!(CheckConfigValue = "CheckConfig");
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreateCheck {
-  /// `projectId` comes from `list_projects` and `locations` from
-  /// `list_locations`.
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// `locations` come from `list_locations`.
   pub check: CheckInputValue,
   /// Any unique string; send the same one when retrying a call that timed
   /// out, and the check is not created twice.
@@ -334,7 +339,7 @@ pub struct CreateCheck {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct Deploy {
-  /// The project's slug.
+  /// The project, by slug, from `list_projects`.
   pub project: String,
   /// The environment the checks run in, by name. A deploy manages the
   /// project's checks in that environment only.
@@ -365,9 +370,9 @@ pub struct TestCheck {
   pub definition: CheckConfigValue,
   /// Where it runs: a location id from `list_locations`.
   pub location_id: String,
-  /// The project it belongs to, from `list_projects`; resolves `{{NAME}}`
+  /// The project, by slug, from `list_projects`; resolves `{{NAME}}`
   /// secrets and variables as that project's checks would.
-  pub project_id: String,
+  pub project: String,
   /// And as its checks in this environment would; from `list_environments`.
   pub environment_id: Option<String>,
   pub timeout_ms: Option<u32>,
@@ -382,6 +387,8 @@ pub struct TestCheck {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct UpdateCheck {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
   pub id: String,
   /// An environment of the check's project from `list_environments`; an
   /// empty string runs it with the project's values alone.
@@ -393,7 +400,6 @@ pub struct UpdateCheck {
   /// edit.
   pub version: Option<i32>,
   pub name: Option<String>,
-  pub project_id: Option<String>,
   pub enabled: Option<bool>,
   pub interval_seconds: Option<u32>,
   pub timeout_ms: Option<u32>,
@@ -426,19 +432,29 @@ pub struct UpdateCheck {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListVariables {
+  /// The project, by slug, from `list_projects`: its values and its
+  /// environments'. Without it, the values every project shares.
+  pub project: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct SetVariable {
   /// `UPPER_SNAKE_CASE`.
   pub name: String,
   pub value: String,
-  /// Leave out, with `environment_id`, for a variable every project shares.
-  pub project_id: Option<String>,
-  /// An environment from `list_environments`, whose checks read this value
-  /// over the project's.
+  /// The project, by slug, from `list_projects`; leave out for a variable
+  /// every project shares.
+  pub project: Option<String>,
+  /// With `project`: one of its environments from `list_environments`,
+  /// whose checks read this value over the project's.
   pub environment_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MuteCheck {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
   pub id: String,
   /// How long to stay quiet; omit to unmute.
   pub minutes: Option<u32>,
@@ -449,6 +465,8 @@ pub struct MuteCheck {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ResolveIncident {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
   pub id: String,
   /// Added to the timeline.
   pub note: Option<String>,
@@ -456,13 +474,16 @@ pub struct ResolveIncident {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct TriggerChecks {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
   #[serde(default)]
   pub tags: Vec<String>,
   /// Check ids.
   #[serde(default)]
   pub checks: Vec<String>,
-  /// Only checks in this project, by slug.
-  pub project: Option<String>,
+  /// Every check of the project.
+  #[serde(default)]
+  pub all: bool,
   /// Only from these locations, by slug.
   #[serde(default)]
   pub locations: Vec<String>,
@@ -473,7 +494,7 @@ pub struct TriggerChecks {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct StartSuiteRun {
-  /// The project's slug or id.
+  /// The project, by slug, from `list_projects`.
   pub project: String,
   /// Runs the files and tests of this earlier suite run again. Without it,
   /// `manifest` and `listing` name what `ferricheck run` uploaded.
@@ -511,8 +532,8 @@ pub struct StartSuiteRun {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListSuiteRuns {
-  /// A project's id.
-  pub project: Option<String>,
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
   pub branch: Option<String>,
   /// `running`, `passed`, `failed`, `not_judged` or `cancelled`.
   pub status: Option<String>,
@@ -520,6 +541,8 @@ pub struct ListSuiteRuns {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct FailingTests {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
   /// The suite run's id.
   pub id: String,
   /// Also list tests that failed and then passed on a retry.
@@ -529,6 +552,8 @@ pub struct FailingTests {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct VisualChanges {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
   /// A suite run's id: its screenshots that changed, are new or could not be taken.
   pub suite_run_id: Option<String>,
   /// A browser check's id: its recent screenshot changes, newest first.
@@ -539,6 +564,8 @@ pub struct VisualChanges {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ReviewVisualChanges {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
   /// Comparison ids from `list_visual_changes`.
   pub comparisons: Vec<String>,
   /// `approve` makes each screenshot the baseline for its branch; `reject`
@@ -553,7 +580,7 @@ pub struct ReviewVisualChanges {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MergeVisualBaselines {
-  /// The project's slug or id.
+  /// The project, by slug, from `list_projects`.
   pub project: String,
   /// The branch whose baselines move onto the project's default branch.
   pub branch: String,
@@ -567,6 +594,8 @@ pub struct MergeVisualBaselines {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct WaitFor {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
   pub id: String,
   /// The most seconds to wait, 1 to 120; 30 when left out.
   pub timeout_seconds: Option<u32>,
@@ -626,14 +655,14 @@ impl Failure {
     let message = self.message.trim_end_matches('.');
     match self.code.as_str() {
       "unauthenticated" => "The credentials are missing, revoked or expired. Connect with an organization API key \
-                            sent as `Authorization: Bearer fck_...`, or sign in again over OAuth."
+                            sent as Authorization: Bearer fck_..., or sign in again over OAuth."
         .to_owned(),
       "forbidden" => {
         format!("{message}. These credentials' role does not allow it; a person with a higher role can do it.")
       },
       "not_found" => format!("{message}. Check the id: the list_ tools return the ones that exist."),
       "invalid" => match &self.field {
-        Some(field) => format!("`{field}`: {message}. Correct it and call again."),
+        Some(field) => format!("{field}: {message}. Correct it and call again."),
         None => format!("{message}. Correct the arguments and call again."),
       },
       "confirmation_required" => {
@@ -642,7 +671,7 @@ impl Failure {
         let token = confirmation.and_then(|c| c["token"].as_str()).unwrap_or_default();
         format!(
           "{message}\n\nPlan: {plan}\n\nAsk the user to approve this plan. Once they do, call the tool again with \
-           the same arguments and `confirmation` set to \"{token}\"."
+           the same arguments and confirmation set to \"{token}\"."
         )
       },
       "rate_limited" | "unavailable" | "internal" => {
@@ -694,68 +723,181 @@ fn items(value: Value) -> Value {
 /// that calls several), so `tools/list` can leave out what the key's scopes
 /// would refuse. The scope comes from the API's own route table.
 const TOOL_ROUTES: &[(&str, Method, &str)] = &[
-  ("list_checks", Method::GET, "/api/v1/orgs/{org}/checks"),
-  ("get_check", Method::GET, "/api/v1/orgs/{org}/checks/{id}"),
-  ("run_check", Method::POST, "/api/v1/orgs/{org}/checks/{id}/run"),
-  ("get_run", Method::GET, "/api/v1/orgs/{org}/runs/{id}"),
-  ("diagnose_run", Method::POST, "/api/v1/orgs/{org}/runs/{id}/diagnose"),
-  ("list_incidents", Method::GET, "/api/v1/orgs/{org}/incidents"),
-  ("get_incident", Method::GET, "/api/v1/orgs/{org}/incidents/{id}"),
+  (
+    "list_checks",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/checks",
+  ),
+  (
+    "get_check",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}",
+  ),
+  (
+    "run_check",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/run",
+  ),
+  (
+    "get_run",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/runs/{id}",
+  ),
+  (
+    "diagnose_run",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/runs/{id}/diagnose",
+  ),
+  (
+    "list_incidents",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/incidents",
+  ),
+  (
+    "get_incident",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}",
+  ),
   (
     "acknowledge_incident",
     Method::POST,
-    "/api/v1/orgs/{org}/incidents/{id}/acknowledge",
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/acknowledge",
   ),
   (
     "resolve_incident",
     Method::POST,
-    "/api/v1/orgs/{org}/incidents/{id}/resolve",
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/resolve",
   ),
-  ("create_check", Method::POST, "/api/v1/orgs/{org}/checks"),
-  ("update_check", Method::PUT, "/api/v1/orgs/{org}/checks/{id}"),
-  ("pause_check", Method::PUT, "/api/v1/orgs/{org}/checks/{id}"),
-  ("resume_check", Method::PUT, "/api/v1/orgs/{org}/checks/{id}"),
-  ("mute_check", Method::POST, "/api/v1/orgs/{org}/checks/{id}/mute"),
-  ("test_check", Method::POST, "/api/v1/orgs/{org}/checks/test"),
-  ("get_job", Method::GET, "/api/v1/orgs/{org}/jobs/{id}"),
-  ("wait_for_job", Method::GET, "/api/v1/orgs/{org}/jobs/{id}"),
-  ("trigger_checks", Method::POST, "/api/v1/orgs/{org}/batches"),
-  ("get_batch", Method::GET, "/api/v1/orgs/{org}/batches/{id}"),
-  ("wait_for_batch", Method::GET, "/api/v1/orgs/{org}/batches/{id}"),
+  (
+    "create_check",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/checks",
+  ),
+  (
+    "update_check",
+    Method::PUT,
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}",
+  ),
+  (
+    "pause_check",
+    Method::PUT,
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}",
+  ),
+  (
+    "resume_check",
+    Method::PUT,
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}",
+  ),
+  (
+    "mute_check",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/mute",
+  ),
+  (
+    "test_check",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/checks/test",
+  ),
+  (
+    "get_job",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/jobs/{id}",
+  ),
+  (
+    "wait_for_job",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/jobs/{id}",
+  ),
+  (
+    "trigger_checks",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/batches",
+  ),
+  (
+    "get_batch",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/batches/{id}",
+  ),
+  (
+    "wait_for_batch",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/batches/{id}",
+  ),
   ("list_projects", Method::GET, "/api/v1/orgs/{org}/projects"),
+  ("get_project", Method::GET, "/api/v1/orgs/{org}/projects/{project}"),
   ("list_locations", Method::GET, "/api/v1/orgs/{org}/locations"),
-  ("list_environments", Method::GET, "/api/v1/orgs/{org}/environments"),
+  (
+    "list_environments",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/environments",
+  ),
   ("list_variables", Method::GET, "/api/v1/orgs/{org}/variables"),
   ("set_variable", Method::POST, "/api/v1/orgs/{org}/variables"),
-  ("deploy", Method::POST, "/api/v1/orgs/{org}/deploy"),
-  ("start_suite_run", Method::POST, "/api/v1/orgs/{org}/suite-runs"),
-  ("list_suite_runs", Method::GET, "/api/v1/orgs/{org}/suite-runs"),
-  ("get_suite_run", Method::GET, "/api/v1/orgs/{org}/suite-runs/{id}"),
-  ("wait_for_suite_run", Method::GET, "/api/v1/orgs/{org}/suite-runs/{id}"),
+  ("deploy", Method::POST, "/api/v1/orgs/{org}/projects/{project}/deploy"),
+  (
+    "start_suite_run",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs",
+  ),
+  (
+    "list_suite_runs",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs",
+  ),
+  (
+    "get_suite_run",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}",
+  ),
+  (
+    "wait_for_suite_run",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}",
+  ),
   (
     "list_failing_tests",
     Method::GET,
-    "/api/v1/orgs/{org}/suite-runs/{id}/tests",
+    "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests",
   ),
-  ("create_session", Method::POST, "/api/v1/orgs/{org}/sessions"),
-  ("list_tunnels", Method::GET, "/api/v1/orgs/{org}/tunnels"),
-  ("list_browser_files", Method::GET, "/api/v1/orgs/{org}/browser-files"),
-  ("list_sessions", Method::GET, "/api/v1/orgs/{org}/sessions"),
-  ("end_session", Method::POST, "/api/v1/orgs/{org}/sessions/{id}/end"),
+  (
+    "create_session",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/sessions",
+  ),
+  (
+    "list_tunnels",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/tunnels",
+  ),
+  (
+    "list_browser_files",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/browser-files",
+  ),
+  (
+    "list_sessions",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/sessions",
+  ),
+  (
+    "end_session",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/end",
+  ),
   (
     "list_visual_changes",
     Method::GET,
-    "/api/v1/orgs/{org}/visual/comparisons",
+    "/api/v1/orgs/{org}/projects/{project}/visual/comparisons",
   ),
   (
     "review_visual_changes",
     Method::POST,
-    "/api/v1/orgs/{org}/visual/review",
+    "/api/v1/orgs/{org}/projects/{project}/visual/review",
   ),
   (
     "merge_visual_baselines",
     Method::POST,
-    "/api/v1/orgs/{org}/visual/baselines/merge",
+    "/api/v1/orgs/{org}/projects/{project}/visual/merge",
   ),
 ];
 
@@ -859,6 +1001,33 @@ impl Mcp {
     Some(Scopes::of(&scopes))
   }
 
+  /// The API path of `project`, a slug or an id, in the organization the
+  /// key or token acts in.
+  async fn in_project(&self, parts: &http::request::Parts, project: &str) -> Result<String, Failure> {
+    let named = !project.is_empty()
+      && project.len() <= 63
+      && project
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !named {
+      return Err(Failure {
+        field: Some("project".to_owned()),
+        ..Failure::new("invalid", "project is a project's slug, from list_projects")
+      });
+    }
+    let org = self.org(parts).await?;
+    Ok(format!("/api/v1/orgs/{org}/projects/{project}"))
+  }
+
+  /// Where a project's values live, or with none the organization's
+  /// shared ones.
+  async fn values_of(&self, parts: &http::request::Parts, project: Option<&str>) -> Result<String, Failure> {
+    match project {
+      Some(project) => self.in_project(parts, project).await,
+      None => Ok(format!("/api/v1/orgs/{}", self.org(parts).await?)),
+    }
+  }
+
   /// The organization an API key or agent token acts in.
   async fn org(&self, parts: &http::request::Parts) -> Result<String, Failure> {
     let who = self.call(parts, Method::GET, "/api/v1/whoami", None).await?;
@@ -877,11 +1046,12 @@ impl Mcp {
   async fn update(
     &self,
     parts: &http::request::Parts,
+    project: &str,
     id: &str,
     change: impl FnOnce(&mut Value),
   ) -> Result<Value, Failure> {
-    let org = self.org(parts).await?;
-    let path = format!("/api/v1/orgs/{org}/checks/{id}");
+    let base = self.in_project(parts, project).await?;
+    let path = format!("{base}/checks/{id}");
     let check = self.call(parts, Method::GET, &path, None).await?;
     // Every field the API takes, read from its own schema: a hand-kept
     // list fell behind each new setting, and a field left out of a PUT is
@@ -926,8 +1096,8 @@ impl Mcp {
     }
   }
 
-  /// Gives each artifact under `owner` (`/api/v1/orgs/{org}/runs/{id}` or
-  /// `.../jobs/{id}`) a `url` the agent fetches with its API key, returning
+  /// Gives each artifact under `owner` (`.../projects/{project}/runs/{id}`
+  /// or `.../jobs/{id}`) a `url` the agent fetches with its API key, returning
   /// a link to each; inline text past a few thousand characters is cut.
   fn links(&self, report: &mut Value, owner: &str) -> Vec<ContentBlock> {
     let owner_url = format!("{}{owner}", self.base);
@@ -967,8 +1137,8 @@ impl Mcp {
     links
   }
 
-  fn job_links(&self, org: &str, mut job: Value) -> (Value, Vec<ContentBlock>) {
-    let owner = format!("/api/v1/orgs/{org}/jobs/{}", job["id"].as_str().unwrap_or_default());
+  fn job_links(&self, base: &str, mut job: Value) -> (Value, Vec<ContentBlock>) {
+    let owner = format!("{base}/jobs/{}", job["id"].as_str().unwrap_or_default());
     let links = if job["result"].is_object() {
       self.links(&mut job["result"], &owner)
     } else {
@@ -1000,7 +1170,7 @@ fn query(pairs: &[(&str, Option<&str>)]) -> String {
 #[tool_router]
 impl Mcp {
   #[tool(
-    description = "List the organization's checks with their current status and last-day uptime.",
+    description = "List a project's checks with their current status and last-day uptime.",
     output_schema = check_summaries(),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -1011,9 +1181,9 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
+        let base = self.in_project(&parts, &p.project).await?;
         let path = format!(
-          "/api/v1/orgs/{org}/checks{}",
+          "{base}/checks{}",
           query(&[("status", p.status.as_deref()), ("q", p.q.as_deref())])
         );
         let checks = self.call(&parts, Method::GET, &path, None).await?;
@@ -1041,8 +1211,8 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let base = format!("/api/v1/orgs/{org}/checks/{}", p.id);
+        let base = self.in_project(&parts, &p.project).await?;
+        let base = format!("{base}/checks/{}", p.id);
         let check = self.call(&parts, Method::GET, &base, None).await?;
         let stats = self
           .call(&parts, Method::GET, &format!("{base}/stats?window=24h"), None)
@@ -1068,12 +1238,12 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
+        let base = self.in_project(&parts, &p.project).await?;
         self
           .send(
             &parts,
             Method::POST,
-            &format!("/api/v1/orgs/{org}/checks/{}/run", p.id),
+            &format!("{base}/checks/{}/run", p.id),
             Some(json!({})),
             p.idempotency_key.as_deref(),
           )
@@ -1095,8 +1265,8 @@ impl Mcp {
   ) -> CallToolResult {
     answer(
       async {
-        let org = self.org(&parts).await?;
-        let owner = format!("/api/v1/orgs/{org}/runs/{}", p.id);
+        let base = self.in_project(&parts, &p.project).await?;
+        let owner = format!("{base}/runs/{}", p.id);
         let mut run = self.call(&parts, Method::GET, &owner, None).await?;
         let links = self.links(&mut run, &owner);
         Ok((run, links))
@@ -1117,8 +1287,8 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let path = format!("/api/v1/orgs/{org}/runs/{}/diagnose", p.id);
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = format!("{base}/runs/{}/diagnose", p.id);
         self.call(&parts, Method::POST, &path, None).await
       }
       .await,
@@ -1126,7 +1296,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "List incidents, newest first.",
+    description = "List a project's incidents, newest first.",
     output_schema = output_items("Incident"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -1137,11 +1307,8 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let path = format!(
-          "/api/v1/orgs/{org}/incidents{}",
-          query(&[("status", p.status.as_deref())])
-        );
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = format!("{base}/incidents{}", query(&[("status", p.status.as_deref())]));
         let page = self.call(&parts, Method::GET, &path, None).await?;
         Ok(items(page["items"].clone()))
       }
@@ -1161,8 +1328,8 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let path = format!("/api/v1/orgs/{org}/incidents/{}", p.id);
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = format!("{base}/incidents/{}", p.id);
         self.call(&parts, Method::GET, &path, None).await
       }
       .await,
@@ -1181,8 +1348,8 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let path = format!("/api/v1/orgs/{org}/incidents/{}/acknowledge", p.id);
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = format!("{base}/incidents/{}/acknowledge", p.id);
         self.call(&parts, Method::POST, &path, None).await
       }
       .await,
@@ -1201,8 +1368,8 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let path = format!("/api/v1/orgs/{org}/incidents/{}/resolve", p.id);
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = format!("{base}/incidents/{}/resolve", p.id);
         self
           .call(&parts, Method::POST, &path, Some(json!({ "note": p.note })))
           .await
@@ -1223,12 +1390,12 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
+        let base = self.in_project(&parts, &p.project).await?;
         self
           .send(
             &parts,
             Method::POST,
-            &format!("/api/v1/orgs/{org}/checks"),
+            &format!("{base}/checks"),
             Some(p.check.0),
             p.idempotency_key.as_deref(),
           )
@@ -1251,11 +1418,10 @@ impl Mcp {
     let UpdateCheck { id, config, .. } = &p;
     plain(
       self
-        .update(&parts, id, |input| {
+        .update(&parts, &p.project, id, |input| {
           let fields = [
             ("version", p.version.map(Value::from)),
             ("name", p.name.clone().map(Value::from)),
-            ("projectId", p.project_id.clone().map(Value::from)),
             (
               "environmentId",
               p.environment_id
@@ -1316,7 +1482,7 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       self
-        .update(&parts, &p.id, |input| input["enabled"] = Value::Bool(false))
+        .update(&parts, &p.project, &p.id, |input| input["enabled"] = Value::Bool(false))
         .await,
     )
   }
@@ -1333,7 +1499,7 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       self
-        .update(&parts, &p.id, |input| input["enabled"] = Value::Bool(true))
+        .update(&parts, &p.project, &p.id, |input| input["enabled"] = Value::Bool(true))
         .await,
     )
   }
@@ -1350,7 +1516,7 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
+        let base = self.in_project(&parts, &p.project).await?;
         let until = p
           .minutes
           .filter(|minutes| *minutes > 0)
@@ -1359,7 +1525,7 @@ impl Mcp {
           .call(
             &parts,
             Method::POST,
-            &format!("/api/v1/orgs/{org}/checks/{}/mute", p.id),
+            &format!("{base}/checks/{}/mute", p.id),
             Some(json!({ "until": until, "reason": p.reason })),
           )
           .await?;
@@ -1381,16 +1547,12 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
+        let base = self.in_project(&parts, &p.project).await?;
         let mut body = p.definition.0;
         if !body.is_object() {
-          return Err(Failure::new(
-            "invalid",
-            "`definition` is an object with `kind` and `config`",
-          ));
+          return Err(Failure::new("invalid", "definition is an object with kind and config"));
         }
         body["locationId"] = Value::from(p.location_id);
-        body["projectId"] = Value::from(p.project_id);
         body["environmentId"] = p.environment_id.map_or(Value::Null, Value::from);
         body["timeoutMs"] = p.timeout_ms.map_or(Value::Null, Value::from);
         body["env"] = p
@@ -1402,7 +1564,7 @@ impl Mcp {
           .send(
             &parts,
             Method::POST,
-            &format!("/api/v1/orgs/{org}/checks/test"),
+            &format!("{base}/checks/test"),
             Some(body),
             p.idempotency_key.as_deref(),
           )
@@ -1425,11 +1587,11 @@ impl Mcp {
   ) -> CallToolResult {
     answer(
       async {
-        let org = self.org(&parts).await?;
+        let base = self.in_project(&parts, &p.project).await?;
         let job = self
-          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/jobs/{}", p.id), None)
+          .call(&parts, Method::GET, &format!("{base}/jobs/{}", p.id), None)
           .await?;
-        Ok(self.job_links(&org, job))
+        Ok(self.job_links(&base, job))
       }
       .await,
     )
@@ -1447,21 +1609,21 @@ impl Mcp {
   ) -> CallToolResult {
     answer(
       async {
-        let org = self.org(&parts).await?;
-        let path = format!("/api/v1/orgs/{org}/jobs/{}", p.id);
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = format!("{base}/jobs/{}", p.id);
         let job = self
           .wait(&parts, &path, p.timeout_seconds, |job| {
             matches!(job["status"].as_str(), Some("done" | "cancelled"))
           })
           .await?;
-        Ok(self.job_links(&org, job))
+        Ok(self.job_links(&base, job))
       }
       .await,
     )
   }
 
   #[tool(
-    description = "Run many checks now as one batch, by tags (a check needs all of them), ids, project or locations. Paused checks run only when listed by id. wait_for_batch returns the verdict.",
+    description = "Run many of a project's checks now as one batch, by tags (a check needs all of them) or ids, or all of them, from every location or some. Paused checks run only when listed by id. wait_for_batch returns the verdict.",
     output_schema = output("Batch"),
     annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
   )]
@@ -1472,13 +1634,13 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let body = json!({ "tags": p.tags, "checks": p.checks, "project": p.project, "locations": p.locations });
+        let base = self.in_project(&parts, &p.project).await?;
+        let body = json!({ "tags": p.tags, "checks": p.checks, "all": p.all, "locations": p.locations });
         self
           .send(
             &parts,
             Method::POST,
-            &format!("/api/v1/orgs/{org}/batches"),
+            &format!("{base}/batches"),
             Some(body),
             p.idempotency_key.as_deref(),
           )
@@ -1500,8 +1662,8 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let path = format!("/api/v1/orgs/{org}/batches/{}", p.id);
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = format!("{base}/batches/{}", p.id);
         self.call(&parts, Method::GET, &path, None).await
       }
       .await,
@@ -1520,8 +1682,8 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let path = format!("/api/v1/orgs/{org}/batches/{}", p.id);
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = format!("{base}/batches/{}", p.id);
         self
           .wait(&parts, &path, p.timeout_seconds, |batch| batch["status"] != "pending")
           .await
@@ -1542,8 +1704,8 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let body = json!({ "project": p.project, "rerunOf": p.rerun_of, "onlyFailed": p.only_failed,
+        let base = self.in_project(&parts, &p.project).await?;
+        let body = json!({ "rerunOf": p.rerun_of, "onlyFailed": p.only_failed,
                            "manifest": p.manifest, "listing": p.listing, "mode": p.mode, "workdir": p.workdir,
                            "environment": p.environment, "location": p.location, "labels": p.labels,
                            "maxFailures": p.max_failures, "retries": p.retries, "workers": p.workers, "env": p.env });
@@ -1551,7 +1713,7 @@ impl Mcp {
           .send(
             &parts,
             Method::POST,
-            &format!("/api/v1/orgs/{org}/suite-runs"),
+            &format!("{base}/suite-runs"),
             Some(body),
             p.idempotency_key.as_deref(),
           )
@@ -1562,7 +1724,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Recent suite runs, newest first, with their verdicts and counts; filter by project id, branch or status.",
+    description = "A project's recent suite runs, newest first, with their verdicts and counts; filter by branch or status.",
     output_schema = output_items("SuiteRunSummary"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -1573,14 +1735,10 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
+        let base = self.in_project(&parts, &p.project).await?;
         let path = format!(
-          "/api/v1/orgs/{org}/suite-runs{}",
-          query(&[
-            ("project", p.project.as_deref()),
-            ("branch", p.branch.as_deref()),
-            ("status", p.status.as_deref())
-          ])
+          "{base}/suite-runs{}",
+          query(&[("branch", p.branch.as_deref()), ("status", p.status.as_deref())])
         );
         let page = self.call(&parts, Method::GET, &path, None).await?;
         Ok(items(page["items"].clone()))
@@ -1601,8 +1759,8 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let path = format!("/api/v1/orgs/{org}/suite-runs/{}", p.id);
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = format!("{base}/suite-runs/{}", p.id);
         self.call(&parts, Method::GET, &path, None).await
       }
       .await,
@@ -1621,8 +1779,8 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let path = format!("/api/v1/orgs/{org}/suite-runs/{}", p.id);
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = format!("{base}/suite-runs/{}", p.id);
         self
           .wait(&parts, &path, p.timeout_seconds, |run| run["status"] != "running")
           .await
@@ -1643,9 +1801,9 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
+        let base = self.in_project(&parts, &p.project).await?;
         let outcomes = if p.include_flaky { "failed,flaky" } else { "failed" };
-        let path = format!("/api/v1/orgs/{org}/suite-runs/{}/tests?outcome={outcomes}", p.id);
+        let path = format!("{base}/suite-runs/{}/tests?outcome={outcomes}", p.id);
         let tests = self.call(&parts, Method::GET, &path, None).await?;
         Ok(items(tests))
       }
@@ -1665,7 +1823,7 @@ impl Mcp {
   ) -> CallToolResult {
     answer(
       async {
-        let org = self.org(&parts).await?;
+        let base = self.in_project(&parts, &p.project).await?;
         let id = |field: &str, value: &Option<String>| -> Result<Option<uuid::Uuid>, Failure> {
           value
             .as_deref()
@@ -1694,7 +1852,7 @@ impl Mcp {
             });
           },
         }
-        let path = format!("/api/v1/orgs/{org}/visual/comparisons?{}", query.join("&"));
+        let path = format!("{base}/visual/comparisons?{}", query.join("&"));
         let changes = self.call(&parts, Method::GET, &path, None).await?;
         let links = changes["items"]
           .as_array()
@@ -1706,7 +1864,7 @@ impl Mcp {
             let name = item["name"].as_str().unwrap_or("screenshot");
             Some(ContentBlock::resource_link(
               Resource::new(
-                format!("{}/api/v1/orgs/{org}/visual/comparisons/{id}/images/actual", self.base),
+                format!("{}{base}/visual/comparisons/{id}/images/actual", self.base),
                 format!("{name} (actual)"),
               )
               .with_description("The screenshot taken; fetch it with the same credentials.")
@@ -1733,7 +1891,7 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
+        let base = self.in_project(&parts, &p.project).await?;
         if !matches!(p.decision.as_str(), "approve" | "reject") {
           return Err(Failure {
             field: Some("decision".to_owned()),
@@ -1743,12 +1901,7 @@ impl Mcp {
         let body = json!({ "comparisons": p.comparisons, "decision": p.decision, "comment": p.comment,
                            "confirmation": p.confirmation });
         self
-          .call(
-            &parts,
-            Method::POST,
-            &format!("/api/v1/orgs/{org}/visual/review"),
-            Some(body),
-          )
+          .call(&parts, Method::POST, &format!("{base}/visual/review"), Some(body))
           .await
       }
       .await,
@@ -1767,16 +1920,10 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let body = json!({ "project": p.project, "branch": p.branch, "dryRun": p.dry_run,
-                           "confirmation": p.confirmation });
+        let base = self.in_project(&parts, &p.project).await?;
+        let body = json!({ "branch": p.branch, "dryRun": p.dry_run, "confirmation": p.confirmation });
         self
-          .call(
-            &parts,
-            Method::POST,
-            &format!("/api/v1/orgs/{org}/visual/baselines/merge"),
-            Some(body),
-          )
+          .call(&parts, Method::POST, &format!("{base}/visual/merge"), Some(body))
           .await
       }
       .await,
@@ -1784,7 +1931,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "The organization's projects, with their ids and slugs.",
+    description = "The projects the credentials reach, each with its slug (which every project tool takes as `project`), the caller's role and rights there, and counts of its checks, failing checks, open incidents, environments and tunnels.",
     output_schema = output_items("Project"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -1802,16 +1949,39 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Every project's environments (staging, production), with their ids and how many checks run in each.",
+    description = "One project: its name, description, default access, the caller's role and rights there, and its counts.",
+    output_schema = output("Project"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn get_project(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<InProject>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self.call(&parts, Method::GET, &base, None).await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "A project's environments (staging, production), with their ids and how many checks run in each.",
     output_schema = output_items("Environment"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
-  async fn list_environments(&self, Extension(parts): Extension<http::request::Parts>) -> CallToolResult {
+  async fn list_environments(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<InProject>,
+  ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
+        let base = self.in_project(&parts, &p.project).await?;
         let environments = self
-          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/environments"), None)
+          .call(&parts, Method::GET, &format!("{base}/environments"), None)
           .await?;
         Ok(items(environments))
       }
@@ -1820,16 +1990,20 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Variables checks read as {{NAME}} or process.env.NAME, with their values, for the organization (projectId null), a project, or one of its environments (environmentId set). A check reads each name from its environment first, then its project, then the organization.",
+    description = "Variables checks read as {{NAME}} or process.env.NAME, with their values: a project's and its environments' (environmentId set), or without a project the ones every project shares. A check reads each name from its environment first, then its project, then the organization.",
     output_schema = output_items("Variable"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
-  async fn list_variables(&self, Extension(parts): Extension<http::request::Parts>) -> CallToolResult {
+  async fn list_variables(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ListVariables>,
+  ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
+        let base = self.values_of(&parts, p.project.as_deref()).await?;
         let variables = self
-          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/variables"), None)
+          .call(&parts, Method::GET, &format!("{base}/variables"), None)
           .await?;
         Ok(items(variables))
       }
@@ -1849,14 +2023,10 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let base = format!("/api/v1/orgs/{org}/variables");
+        let base = format!("{}/variables", self.values_of(&parts, p.project.as_deref()).await?);
         let variables = self.call(&parts, Method::GET, &base, None).await?;
-        let holds = |variable: &Value, field: &str, wanted: Option<&str>| variable[field].as_str() == wanted;
         let existing = variables.as_array().into_iter().flatten().find(|variable| {
-          variable["name"] == p.name.as_str()
-            && holds(variable, "environmentId", p.environment_id.as_deref())
-            && (p.environment_id.is_some() || holds(variable, "projectId", p.project_id.as_deref()))
+          variable["name"] == p.name.as_str() && variable["environmentId"].as_str() == p.environment_id.as_deref()
         });
         if let Some(id) = existing.and_then(|variable| variable["id"].as_str()) {
           let body = json!({ "value": p.value });
@@ -1864,8 +2034,7 @@ impl Mcp {
             .call(&parts, Method::PUT, &format!("{base}/{id}"), Some(body))
             .await;
         }
-        let body = json!({ "name": p.name, "value": p.value, "projectId": p.project_id,
-                           "environmentId": p.environment_id });
+        let body = json!({ "name": p.name, "value": p.value, "environmentId": p.environment_id });
         self.call(&parts, Method::POST, &base, Some(body)).await
       }
       .await,
@@ -1873,22 +2042,19 @@ impl Mcp {
   }
 
   #[tool(
-    description = "The organization's tunnels: each reaches the hosts its allowlist names on the network its agent runs in. A session given one with create_session reaches those hosts.",
+    description = "A project's tunnels: each reaches the hosts its allowlist names on the network its agent runs in. A session given one with create_session reaches those hosts.",
     output_schema = output_items("Tunnel"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
   async fn list_tunnels(
     &self,
     Extension(parts): Extension<http::request::Parts>,
-    Parameters(p): Parameters<ListTunnels>,
+    Parameters(p): Parameters<InProject>,
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let path = match &p.project_id {
-          Some(project) => format!("/api/v1/orgs/{org}/tunnels?project={project}"),
-          None => format!("/api/v1/orgs/{org}/tunnels"),
-        };
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = format!("{base}/tunnels");
         Ok(items(self.call(&parts, Method::GET, &path, None).await?))
       }
       .await,
@@ -1903,15 +2069,12 @@ impl Mcp {
   async fn list_browser_files(
     &self,
     Extension(parts): Extension<http::request::Parts>,
-    Parameters(p): Parameters<ListBrowserFiles>,
+    Parameters(p): Parameters<InProject>,
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let path = match &p.project_id {
-          Some(project) => format!("/api/v1/orgs/{org}/browser-files?projectId={project}"),
-          None => format!("/api/v1/orgs/{org}/browser-files"),
-        };
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = format!("{base}/browser-files");
         Ok(items(self.call(&parts, Method::GET, &path, None).await?))
       }
       .await,
@@ -1948,16 +2111,16 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
+        let base = self.in_project(&parts, &p.project).await?;
         let checks: Vec<Value> = p.checks.into_iter().map(|check| check.0).collect();
-        let body = json!({ "project": p.project, "environment": p.environment, "variables": p.variables,
+        let body = json!({ "environment": p.environment, "variables": p.variables,
                            "environments": p.environments, "checks": checks, "dryRun": p.dry_run,
                            "confirmation": p.confirmation });
         self
           .send(
             &parts,
             Method::POST,
-            &format!("/api/v1/orgs/{org}/deploy"),
+            &format!("{base}/deploy"),
             Some(body),
             p.idempotency_key.as_deref(),
           )
@@ -1979,23 +2142,18 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let body = json!({ "kind": p.kind, "locationId": p.location_id, "projectId": p.project_id, "url": p.url,
+        let base = self.in_project(&parts, &p.project).await?;
+        let body = json!({ "kind": p.kind, "locationId": p.location_id, "url": p.url,
                            "name": p.name, "idleSeconds": p.idle_seconds, "maxSeconds": p.max_seconds,
                            "tunnelId": p.tunnel_id });
         let created = self
-          .call(
-            &parts,
-            Method::POST,
-            &format!("/api/v1/orgs/{org}/sessions"),
-            Some(body),
-          )
+          .call(&parts, Method::POST, &format!("{base}/sessions"), Some(body))
           .await?;
         let id = created["id"].as_str().unwrap_or_default().to_owned();
         let mut ready = self
           .wait(
             &parts,
-            &format!("/api/v1/orgs/{org}/sessions/{id}"),
+            &format!("{base}/sessions/{id}"),
             Some(p.timeout_seconds.unwrap_or(30)),
             |session| !matches!(session["status"].as_str(), Some("queued" | "starting")),
           )
@@ -2009,7 +2167,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "The organization's browser sessions, newest first: who started each, its kind, status and why it ended.",
+    description = "A project's browser sessions, newest first: who started each, its kind, status and why it ended.",
     output_schema = output_items("BrowserSession"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -2020,10 +2178,10 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
+        let base = self.in_project(&parts, &p.project).await?;
         let open = if p.open { "?open=true" } else { "" };
         let page = self
-          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/sessions{open}"), None)
+          .call(&parts, Method::GET, &format!("{base}/sessions{open}"), None)
           .await?;
         Ok(items(page["items"].clone()))
       }
@@ -2043,12 +2201,12 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
+        let base = self.in_project(&parts, &p.project).await?;
         self
           .call(
             &parts,
             Method::POST,
-            &format!("/api/v1/orgs/{org}/sessions/{}/end", p.id),
+            &format!("{base}/sessions/{}/end", p.id),
             Some(json!({})),
           )
           .await
@@ -2117,8 +2275,9 @@ impl ServerHandler for Mcp {
 }
 
 pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against websites and APIs. list_checks shows what \
-  is failing; get_check and get_run give detail, and diagnose_run explains a failed run. Acknowledge or resolve \
-  incidents with acknowledge_incident and resolve_incident. To write a check, take ids from list_projects and \
+  is failing; get_check and get_run give detail, and diagnose_run explains a failed run. Everything a project \
+  holds is reached through it: every such tool takes `project`, a slug from list_projects. Acknowledge or resolve \
+  incidents with acknowledge_incident and resolve_incident. To write a check, take location ids from \
   list_locations, try the definition with test_check and wait_for_job, then create_check; change one with \
   update_check. Checks read {{NAME}} and process.env.NAME from secrets and variables (list_variables, \
   set_variable), each name from the check's environment (list_environments) first, then its project, then the \
@@ -2184,7 +2343,7 @@ mod tests {
     let result = || {
       let mut result = CallToolResult::structured(serde_json::json!({ "id": "x" }));
       result.content.push(ContentBlock::resource_link(Resource::new(
-        "https://ferricheck.example.com/api/v1/orgs/acme/runs/x/artifacts/trace.zip",
+        "https://ferricheck.example.com/api/v1/orgs/acme/projects/storefront/runs/x/artifacts/trace.zip",
         "trace.zip",
       )));
       result

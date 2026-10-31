@@ -34,7 +34,7 @@ use uuid::Uuid;
 use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::runner::JobToken;
-use crate::auth::OrgAccess;
+use crate::auth::ProjectAccess;
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
@@ -87,6 +87,7 @@ pub struct TunnelAgent {
 pub struct Tunnel {
   pub id: Uuid,
   pub project_id: Uuid,
+  pub project_slug: String,
   pub name: String,
   /// What it may reach: `host:ports` entries, such as `localhost:3000`,
   /// `*.corp.example.com:443`, `10.0.0.0/8:*` or `[fd00::/8]:443`.
@@ -108,6 +109,7 @@ pub struct Tunnel {
 struct Row {
   id: Uuid,
   project_id: Uuid,
+  project_slug: String,
   name: String,
   allowlist: Vec<String>,
   ephemeral: bool,
@@ -138,6 +140,7 @@ impl From<Row> for Tunnel {
     Self {
       id: row.id,
       project_id: row.project_id,
+      project_slug: row.project_slug,
       name: row.name,
       allowlist: row.allowlist,
       ephemeral: row.ephemeral,
@@ -152,11 +155,11 @@ impl From<Row> for Tunnel {
   }
 }
 
-async fn fetch(state: &AppState, access: &OrgAccess, id: Option<Uuid>, filter: &TunnelQuery) -> ApiResult<Vec<Tunnel>> {
+async fn fetch(state: &AppState, project: Uuid, id: Option<Uuid>, filter: &TunnelQuery) -> ApiResult<Vec<Tunnel>> {
   let rows = sqlx::query_as!(
     Row,
-    r#"SELECT t.id, t.project_id, t.name, t.allowlist, t.ephemeral, t.created_at, t.updated_at, t.token_rotated_at,
-              t.closed_at,
+    r#"SELECT t.id, t.project_id, p.slug AS project_slug, t.name, t.allowlist, t.ephemeral, t.created_at, t.updated_at,
+              t.token_rotated_at, t.closed_at,
               (SELECT count(*) FROM checks c WHERE c.tunnel_id = t.id) AS "checks!",
               coalesce((
                 SELECT jsonb_agg(jsonb_build_object('agentId', a.agent_id, 'hostname', a.hostname, 'version', a.version,
@@ -164,18 +167,15 @@ async fn fetch(state: &AppState, access: &OrgAccess, id: Option<Uuid>, filter: &
                                                     'connectedAt', a.connected_at) ORDER BY a.connected_at)
                 FROM (SELECT agent_id, max(hostname) AS hostname, max(version) AS version, max(address) AS address,
                              count(*) AS connections, min(connected_at) AS connected_at
-                      FROM tunnel_agents WHERE tunnel_id = t.id AND seen_at > now() - $5::text::interval
+                      FROM tunnel_agents WHERE tunnel_id = t.id AND seen_at > now() - $3::text::interval
                       GROUP BY agent_id) a
               ), '[]') AS "agents!"
-       FROM tunnels t
-       WHERE t.org_id = $1 AND ($2::uuid IS NULL OR t.id = $2) AND ($3::uuid IS NULL OR t.project_id = $3)
-         AND ($4::uuid[] IS NULL OR t.project_id = ANY($4))
-         AND ($2::uuid IS NOT NULL OR $6 OR t.closed_at IS NULL)
+       FROM tunnels t JOIN projects p ON p.id = t.project_id
+       WHERE t.project_id = $1 AND ($2::uuid IS NULL OR t.id = $2)
+         AND ($2::uuid IS NOT NULL OR $4 OR t.closed_at IS NULL)
        ORDER BY t.ephemeral, t.name, t.id"#,
-    access.org_id,
+    project,
     id,
-    filter.project,
-    access.visible(),
     LIVE,
     filter.closed,
   )
@@ -184,8 +184,8 @@ async fn fetch(state: &AppState, access: &OrgAccess, id: Option<Uuid>, filter: &
   Ok(rows.into_iter().map(Tunnel::from).collect())
 }
 
-async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Tunnel> {
-  fetch(state, access, Some(id), &TunnelQuery::default())
+async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<Tunnel> {
+  fetch(state, access.project_id, Some(id), &TunnelQuery::default())
     .await?
     .pop()
     .ok_or(ApiError::NotFound("tunnel"))
@@ -195,31 +195,30 @@ async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Tunne
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
 pub struct TunnelQuery {
-  pub project: Option<Uuid>,
   /// Include ephemeral tunnels whose run ended.
   #[serde(default)]
   pub closed: bool,
 }
 
 /// The project's tunnels, with the agents connected to each.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/tunnels", tag = "tunnels", params(("org" = String, Path), TunnelQuery),
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tunnels", tag = "tunnels", params(("org" = String, Path), ("project" = String, Path), TunnelQuery),
   responses((status = 200, body = Vec<Tunnel>)))]
 async fn list(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Query(query): Query<TunnelQuery>,
 ) -> ApiResult<Json<Vec<Tunnel>>> {
-  Ok(Json(fetch(&state, &access, None, &query).await?))
+  Ok(Json(fetch(&state, access.project_id, None, &query).await?))
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/tunnels/{id}", tag = "tunnels",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Tunnel)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}", tag = "tunnels",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Tunnel)))]
 async fn get_tunnel(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<Tunnel>> {
-  Ok(Json(load(&state, &access, path.1).await?))
+  Ok(Json(load(&state, &access, path.2).await?))
 }
 
 /// A name of lowercase letters, digits, `.`, `_` and `-`, as an agent's
@@ -231,7 +230,7 @@ fn tunnel_name(name: &str) -> ApiResult<String> {
   } else {
     Err(ApiError::invalid(
       "name",
-      "a tunnel's name is lowercase letters, digits, `.`, `_` and `-`, at most 64, starting with a letter or digit",
+      "a tunnel's name is lowercase letters, digits, dots, underscores and dashes, at most 64, starting with a letter or digit",
     ))
   }
 }
@@ -243,7 +242,6 @@ fn allowlist(entries: &[String]) -> ApiResult<Allowlist> {
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TunnelInput {
-  pub project_id: Uuid,
   pub name: String,
   #[serde(default)]
   pub allowlist: Vec<String>,
@@ -261,8 +259,7 @@ pub struct TunnelCreated {
 /// Inserts a tunnel with a fresh token. Returns its id and the token.
 async fn insert(
   state: &AppState,
-  access: &OrgAccess,
-  project: Uuid,
+  access: &ProjectAccess,
   name: &str,
   list: &Allowlist,
   ephemeral: bool,
@@ -271,11 +268,11 @@ async fn insert(
   let mut tx = state.db.begin().await?;
   let id = sqlx::query_scalar!(
     "INSERT INTO tunnels (org_id, project_id, name, allowlist, ephemeral, token_hash, created_by, api_key_id)
-     SELECT $1, p.id, $3, $4, $5, $6, $7, $8 FROM projects p WHERE p.id = $2 AND p.org_id = $1
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      ON CONFLICT (project_id, name) WHERE closed_at IS NULL DO NOTHING
      RETURNING id",
     access.org_id,
-    project,
+    access.project_id,
     name,
     &list.entries(),
     ephemeral,
@@ -291,14 +288,15 @@ async fn insert(
     access,
     "tunnel.created",
     id,
-    json!({ "name": name, "projectId": project, "allowlist": list.entries(), "ephemeral": ephemeral }),
+    json!({ "name": name, "projectId": access.project_id, "allowlist": list.entries(), "ephemeral": ephemeral }),
   )
   .await?;
   publish(
     &mut *tx,
     access.org_id,
+    Some(access.project_id),
     "tunnel.updated",
-    json!({ "tunnelId": id, "projectId": project, "change": "created" }),
+    json!({ "tunnelId": id, "change": "created" }),
   )
   .await?;
   tx.commit().await?;
@@ -306,17 +304,17 @@ async fn insert(
 }
 
 /// Creates a tunnel and its token, which is shown once.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/tunnels", tag = "tunnels", params(("org" = String, Path)),
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/tunnels", tag = "tunnels", params(("org" = String, Path), ("project" = String, Path)),
   request_body = TunnelInput, responses((status = 201, body = TunnelCreated)))]
 async fn create(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Json(input): Json<TunnelInput>,
 ) -> ApiResult<(StatusCode, Json<TunnelCreated>)> {
-  access.allow(input.project_id, ProjectAction::TunnelsEdit, "project")?;
+  access.allow(ProjectAction::TunnelsEdit)?;
   let name = tunnel_name(&input.name)?;
   let list = allowlist(&input.allowlist)?;
-  let (id, token) = insert(&state, &access, input.project_id, &name, &list, false).await?;
+  let (id, token) = insert(&state, &access, &name, &list, false).await?;
   let tunnel = load(&state, &access, id).await?;
   Ok((StatusCode::CREATED, Json(TunnelCreated { tunnel, token })))
 }
@@ -324,7 +322,6 @@ async fn create(
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EphemeralInput {
-  pub project_id: Uuid,
   /// What the run's tests reach on the machine opening it, such as
   /// `localhost:3000`.
   pub allowlist: Vec<String>,
@@ -334,14 +331,14 @@ pub struct EphemeralInput {
 /// does: scoped to what the run's tests reach, its token shown once, and
 /// closed when the run ends. Refused with 429 when the plan's tunnels are
 /// all connected.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/tunnels/ephemeral", tag = "tunnels", params(("org" = String, Path)),
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/ephemeral", tag = "tunnels", params(("org" = String, Path), ("project" = String, Path)),
   request_body = EphemeralInput, responses((status = 201, body = TunnelCreated), (status = 429)))]
 async fn create_ephemeral(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Json(input): Json<EphemeralInput>,
 ) -> ApiResult<(StatusCode, Json<TunnelCreated>)> {
-  access.allow(input.project_id, ProjectAction::SuitesRun, "project")?;
+  access.allow(ProjectAction::SuitesRun)?;
   let list = allowlist(&input.allowlist)?;
   if list.is_empty() {
     return Err(ApiError::invalid(
@@ -355,7 +352,7 @@ async fn create_ephemeral(
   }
   let suffix: String = Uuid::now_v7().simple().to_string().chars().rev().take(8).collect();
   let name = format!("run-{suffix}");
-  let (id, token) = insert(&state, &access, input.project_id, &name, &list, true).await?;
+  let (id, token) = insert(&state, &access, &name, &list, true).await?;
   let tunnel = load(&state, &access, id).await?;
   Ok((StatusCode::CREATED, Json(TunnelCreated { tunnel, token })))
 }
@@ -363,14 +360,14 @@ async fn create_ephemeral(
 /// Closes an ephemeral tunnel, as `ferricheck run --tunnel` does when its
 /// run ends: its agents are dropped and its token is gone, and its streams
 /// stay readable. Whoever opened it, or a project admin, may close it.
-#[utoipa::path(delete, path = "/api/v1/orgs/{org}/tunnels/ephemeral/{id}", tag = "tunnels",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/ephemeral/{id}", tag = "tunnels",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
 async fn close_ephemeral(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<StatusCode> {
-  let tunnel = load(&state, &access, path.1).await?;
+  let tunnel = load(&state, &access, path.2).await?;
   if !tunnel.ephemeral {
     return Err(ApiError::NotFound("tunnel"));
   }
@@ -405,9 +402,9 @@ fn over_quota(max: i64) -> ApiError {
 }
 
 /// The tunnel, for a caller about to change it: a project admin.
-async fn manageable(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Tunnel> {
+async fn manageable(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<Tunnel> {
+  access.allow(ProjectAction::TunnelsEdit)?;
   let tunnel = load(state, access, id).await?;
-  access.allow(tunnel.project_id, ProjectAction::TunnelsEdit, "tunnel")?;
   if tunnel.closed_at.is_some() {
     return Err(ApiError::Conflict("the tunnel's run has ended".to_owned()));
   }
@@ -422,15 +419,15 @@ pub struct TunnelPatch {
   pub allowlist: Option<Vec<String>>,
 }
 
-#[utoipa::path(patch, path = "/api/v1/orgs/{org}/tunnels/{id}", tag = "tunnels",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = TunnelPatch, responses((status = 200, body = Tunnel)))]
+#[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}", tag = "tunnels",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = TunnelPatch, responses((status = 200, body = Tunnel)))]
 async fn update(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Json(changes): Json<TunnelPatch>,
 ) -> ApiResult<Json<Tunnel>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let tunnel = manageable(&state, &access, id).await?;
   let name = changes.name.as_deref().map(tunnel_name).transpose()?;
   let entries = changes
@@ -465,9 +462,9 @@ async fn update(
   publish(
     &mut *tx,
     access.org_id,
+    Some(tunnel.project_id),
     "tunnel.updated",
-    json!({ "tunnelId": id, "projectId": tunnel.project_id, "change": "allowlist", "name": updated.name,
-            "allowlist": updated.allowlist }),
+    json!({ "tunnelId": id, "change": "allowlist", "name": updated.name, "allowlist": updated.allowlist }),
   )
   .await?;
   tx.commit().await?;
@@ -483,14 +480,14 @@ pub struct TunnelToken {
 
 /// A new token for the tunnel, shown once. Agents holding the old one are
 /// disconnected and refused.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/tunnels/{id}/token", tag = "tunnels",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = TunnelToken)))]
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/token", tag = "tunnels",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = TunnelToken)))]
 async fn rotate(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<TunnelToken>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let tunnel = manageable(&state, &access, id).await?;
   let token = new_token(TUNNEL_TOKEN_PREFIX);
   let mut tx = state.db.begin().await?;
@@ -505,8 +502,9 @@ async fn rotate(
   publish(
     &mut *tx,
     access.org_id,
+    Some(tunnel.project_id),
     "tunnel.updated",
-    json!({ "tunnelId": id, "projectId": tunnel.project_id, "change": "token" }),
+    json!({ "tunnelId": id, "change": "token" }),
   )
   .await?;
   tx.commit().await?;
@@ -516,19 +514,19 @@ async fn rotate(
 /// Deletes a tunnel; one a check still sends its traffic through is
 /// refused. An ephemeral tunnel is closed instead, keeping its run's
 /// streams; whoever opened it may close it.
-#[utoipa::path(delete, path = "/api/v1/orgs/{org}/tunnels/{id}", tag = "tunnels",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204), (status = 409)))]
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}", tag = "tunnels",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 204), (status = 409)))]
 async fn delete(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<StatusCode> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let tunnel = load(&state, &access, id).await?;
   if tunnel.ephemeral {
     return close(&state, &access, &tunnel).await;
   }
-  access.allow(tunnel.project_id, ProjectAction::TunnelsEdit, "tunnel")?;
+  access.allow(ProjectAction::TunnelsEdit)?;
   if tunnel.checks > 0 {
     return Err(ApiError::Conflict(format!(
       "{} checks send their traffic through this tunnel; move them off it first",
@@ -549,15 +547,16 @@ async fn delete(
   publish(
     &mut *tx,
     access.org_id,
+    Some(tunnel.project_id),
     "tunnel.updated",
-    json!({ "tunnelId": id, "projectId": tunnel.project_id, "change": "deleted" }),
+    json!({ "tunnelId": id, "change": "deleted" }),
   )
   .await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
 
-async fn close(state: &AppState, access: &OrgAccess, tunnel: &Tunnel) -> ApiResult<StatusCode> {
+async fn close(state: &AppState, access: &ProjectAccess, tunnel: &Tunnel) -> ApiResult<StatusCode> {
   let opener = sqlx::query!("SELECT created_by, api_key_id FROM tunnels WHERE id = $1", tunnel.id)
     .fetch_one(&state.db)
     .await?;
@@ -567,7 +566,7 @@ async fn close(state: &AppState, access: &OrgAccess, tunnel: &Tunnel) -> ApiResu
     .is_some_and(|user| opener.created_by == Some(user) && opener.api_key_id.is_none());
   let same_key = access.actor.key_id().is_some_and(|key| opener.api_key_id == Some(key));
   if !(same_person || same_key) {
-    access.allow(tunnel.project_id, ProjectAction::TunnelsEdit, "tunnel")?;
+    access.allow(ProjectAction::TunnelsEdit)?;
   }
   let mut tx = state.db.begin().await?;
   let closed = sqlx::query!(
@@ -589,8 +588,9 @@ async fn close(state: &AppState, access: &OrgAccess, tunnel: &Tunnel) -> ApiResu
     publish(
       &mut *tx,
       access.org_id,
+      Some(tunnel.project_id),
       "tunnel.updated",
-      json!({ "tunnelId": tunnel.id, "projectId": tunnel.project_id, "change": "closed" }),
+      json!({ "tunnelId": tunnel.id, "change": "closed" }),
     )
     .await?;
   }
@@ -627,14 +627,14 @@ pub struct TunnelStream {
 
 /// The tunnel's recent streams, newest first, one per job, target and
 /// outcome.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/tunnels/{id}/streams", tag = "tunnels",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<TunnelStream>)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/streams", tag = "tunnels",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<TunnelStream>)))]
 async fn streams(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<Vec<TunnelStream>>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   load(&state, &access, id).await?;
   let rows = sqlx::query_as!(
     TunnelStream,
@@ -651,13 +651,12 @@ async fn streams(
 
 /// The tunnel a job names, by id or by name in `project`, checked to be
 /// one it may use: not closed, in the same project.
-pub(crate) async fn resolve(state: &AppState, org: Uuid, project: Uuid, given: &str) -> ApiResult<Uuid> {
+pub(crate) async fn resolve(state: &AppState, project: Uuid, given: &str) -> ApiResult<Uuid> {
   let given = given.trim();
   let id = given.parse::<Uuid>().ok();
   sqlx::query_scalar!(
-    "SELECT id FROM tunnels WHERE org_id = $1 AND project_id = $2 AND closed_at IS NULL
-       AND (id = $3 OR ($3::uuid IS NULL AND name = $4))",
-    org,
+    "SELECT id FROM tunnels WHERE project_id = $1 AND closed_at IS NULL
+       AND (id = $2 OR ($2::uuid IS NULL AND name = $3))",
     project,
     id,
     given.to_ascii_lowercase(),
@@ -793,8 +792,9 @@ async fn hold(
   publish(
     &mut *tx,
     tunnel.org_id,
+    Some(tunnel.project_id),
     "tunnel.updated",
-    json!({ "tunnelId": tunnel.id, "projectId": tunnel.project_id, "change": "agents" }),
+    json!({ "tunnelId": tunnel.id, "change": "agents" }),
   )
   .await?;
   tx.commit().await?;
@@ -809,8 +809,9 @@ async fn release(state: &AppState, tunnel: &AgentTunnel, row: Uuid) -> anyhow::R
   publish(
     &mut *tx,
     tunnel.org_id,
+    Some(tunnel.project_id),
     "tunnel.updated",
-    json!({ "tunnelId": tunnel.id, "projectId": tunnel.project_id, "change": "agents" }),
+    json!({ "tunnelId": tunnel.id, "change": "agents" }),
   )
   .await?;
   tx.commit().await?;

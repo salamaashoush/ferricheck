@@ -25,7 +25,6 @@ struct Place {
   cookie: String,
   slug: String,
   org: Uuid,
-  project: String,
   location: Uuid,
   runner: String,
 }
@@ -34,7 +33,6 @@ struct Place {
 async fn place(pool: PgPool) -> Place {
   let app = TestApp::new(pool);
   let (cookie, slug) = app.signup("salama@example.com", "Acme").await;
-  let project = app.project(&cookie, &slug).await;
   let (location, runner) = app.location(&cookie, &slug).await;
   let org = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
     .bind(&slug)
@@ -46,7 +44,6 @@ async fn place(pool: PgPool) -> Place {
     cookie,
     slug,
     org,
-    project,
     location: location.parse().unwrap(),
     runner,
   }
@@ -471,7 +468,7 @@ async fn a_cancel_reaches_the_runner_while_its_heartbeat_waits(_: PgPoolOptions,
   // The listener is up once an event makes the round trip.
   let mut events = app.state.hub.subscribe();
   loop {
-    ferricheck_server::events::publish(&app.state.db, p.org, "test.ping", json!({}))
+    ferricheck_server::events::publish(&app.state.db, p.org, None, "test.ping", json!({}))
       .await
       .unwrap();
     if tokio::time::timeout(Duration::from_millis(200), events.recv())
@@ -483,9 +480,9 @@ async fn a_cancel_reaches_the_runner_while_its_heartbeat_waits(_: PgPoolOptions,
   }
   let check = app
     .post(
-      &format!("/api/v1/orgs/{}/checks", p.slug),
+      &format!("/api/v1/orgs/{}/projects/default/checks", p.slug),
       &p.cookie,
-      json!({ "projectId": p.project, "name": "Health", "kind": "http", "intervalSeconds": 60,
+      json!({ "name": "Health", "kind": "http", "intervalSeconds": 60,
               "config": { "url": "https://example.com/health" }, "locations": [p.location] }),
     )
     .await;
@@ -519,7 +516,7 @@ async fn a_cancel_reaches_the_runner_while_its_heartbeat_waits(_: PgPoolOptions,
     let deleted = app
       .request(
         Method::DELETE,
-        &format!("/api/v1/orgs/{}/checks/{check}", p.slug),
+        &format!("/api/v1/orgs/{}/projects/default/checks/{check}", p.slug),
         Some(&p.cookie),
         None,
       )
@@ -570,9 +567,9 @@ async fn retrying(pool: PgPool) -> Retrying {
     .unwrap();
   let check = app
     .post(
-      &format!("/api/v1/orgs/{}/checks", place.slug),
+      &format!("/api/v1/orgs/{}/projects/default/checks", place.slug),
       &place.cookie,
-      json!({ "projectId": place.project, "name": "Health", "kind": "http", "intervalSeconds": 60, "retries": 1,
+      json!({ "name": "Health", "kind": "http", "intervalSeconds": 60, "retries": 1,
               "config": { "url": "https://example.com/health" }, "locations": [place.location, other] }),
     )
     .await;
@@ -975,9 +972,9 @@ async fn scheduled_runs_that_cannot_start_in_time_are_recorded_as_not_run(pool: 
   let app = &p.app;
   let check = app
     .post(
-      &format!("/api/v1/orgs/{}/checks", p.slug),
+      &format!("/api/v1/orgs/{}/projects/default/checks", p.slug),
       &p.cookie,
-      json!({ "projectId": p.project, "name": "Health", "kind": "http", "intervalSeconds": 60, "retries": 2,
+      json!({ "name": "Health", "kind": "http", "intervalSeconds": 60, "retries": 2,
               "config": { "url": "https://example.com/health" }, "locations": [p.location] }),
     )
     .await;
@@ -1067,9 +1064,9 @@ async fn work_no_runner_can_run_is_settled_with_what_it_needs(pool: PgPool) {
   let firefox = trial(app, p.org, p.location, browser("firefox"), None).await;
   let check = app
     .post(
-      &format!("/api/v1/orgs/{}/checks", p.slug),
+      &format!("/api/v1/orgs/{}/projects/default/checks", p.slug),
       &p.cookie,
-      json!({ "projectId": p.project, "name": "Checkout", "kind": "browser", "intervalSeconds": 600,
+      json!({ "name": "Checkout", "kind": "browser", "intervalSeconds": 600,
               "config": { "script": "test('x', async () => {})", "browser": "webkit" }, "locations": [p.location] }),
     )
     .await;
@@ -1180,9 +1177,9 @@ async fn requirements_and_priority_follow_from_the_work(pool: PgPool) {
 
   let check = app
     .post(
-      &format!("/api/v1/orgs/{}/checks", p.slug),
+      &format!("/api/v1/orgs/{}/projects/default/checks", p.slug),
       &p.cookie,
-      json!({ "projectId": p.project, "name": "Health", "kind": "http", "intervalSeconds": 60,
+      json!({ "name": "Health", "kind": "http", "intervalSeconds": 60,
               "config": { "url": "https://example.com/health" }, "locations": [p.location] }),
     )
     .await;

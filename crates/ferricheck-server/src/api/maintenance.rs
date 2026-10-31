@@ -8,11 +8,11 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::access::OrgAction;
+use crate::access::{OrgAction, ProjectAction};
 use crate::api::audit;
 use crate::api::checks::normalize_tags;
 use crate::api::types::required;
-use crate::auth::OrgAccess;
+use crate::auth::{OrgAccess, ProjectAccess};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -20,6 +20,8 @@ pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(list, create))
     .routes(routes!(get_window, update, delete))
+    .routes(routes!(list_project, create_project))
+    .routes(routes!(get_project_window, update_project, delete_project))
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -48,11 +50,15 @@ impl Recurrence {
 #[serde(rename_all = "camelCase")]
 pub struct Window {
   pub id: Uuid,
+  /// The project whose checks it covers; `null` for the organization's,
+  /// which cover every project's.
+  pub project_id: Option<Uuid>,
   pub name: String,
   /// The first occurrence.
   pub starts_at: DateTime<Utc>,
   pub ends_at: DateTime<Utc>,
-  /// With `tags` empty too: every check.
+  /// Covers every check it reaches, ignoring `checkIds` and `tags`.
+  pub every_check: bool,
   pub check_ids: Vec<Uuid>,
   /// Covers every check carrying any of these.
   pub tags: Vec<String>,
@@ -63,21 +69,92 @@ pub struct Window {
   pub active: bool,
 }
 
+/// Whose windows a request is about: the organization's own, or one
+/// project's.
+#[derive(Clone, Copy)]
+enum Owner<'a> {
+  Org(&'a OrgAccess),
+  Project(&'a ProjectAccess),
+}
+
+impl Owner<'_> {
+  fn org(&self) -> &OrgAccess {
+    match self {
+      Self::Org(access) => access,
+      Self::Project(access) => &access.org,
+    }
+  }
+
+  fn project(&self) -> Option<Uuid> {
+    match self {
+      Self::Org(_) => None,
+      Self::Project(access) => Some(access.project_id),
+    }
+  }
+
+  fn manage(&self) -> ApiResult<()> {
+    match self {
+      Self::Org(access) => access.require(OrgAction::AlertsEdit),
+      Self::Project(access) => access.allow(ProjectAction::AlertsEdit),
+    }
+  }
+
+  async fn record<'e, E>(&self, executor: E, action: &str, target: Uuid, data: serde_json::Value) -> sqlx::Result<()>
+  where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+  {
+    match self {
+      Self::Org(access) => audit::record(executor, *access, action, target, data).await,
+      Self::Project(access) => audit::record(executor, *access, action, target, data).await,
+    }
+  }
+}
+
+/// The windows of the organization, or of a project with the
+/// organization's after them, which cover it too.
+async fn windows(state: &AppState, org: Uuid, project: Option<Uuid>, id: Option<Uuid>) -> ApiResult<Vec<Window>> {
+  Ok(
+    sqlx::query_as!(
+      Window,
+      r#"SELECT w.id, w.project_id, w.name, w.starts_at, w.ends_at, w.every_check,
+                maintenance_check_ids(w) AS "check_ids!", w.tags, w.recurrence, w.timezone, maintenance_active(w, now()) AS "active!"
+         FROM maintenance_windows w
+         WHERE w.org_id = $1 AND (w.project_id IS NULL OR w.project_id = $2)
+           AND ($3::uuid IS NULL OR w.id = $3)
+           AND ($3::uuid IS NOT NULL OR w.recurrence <> 'none' OR w.ends_at > now() - interval '30 days')
+         ORDER BY w.project_id IS NULL, w.starts_at DESC"#,
+      org,
+      project,
+      id,
+    )
+    .fetch_all(&state.db)
+    .await?,
+  )
+}
+
+/// The organization's own windows, covering every project.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/maintenance", tag = "maintenance", params(("org" = String, Path)),
   responses((status = 200, body = Vec<Window>)))]
 async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Window>>> {
-  let windows = sqlx::query_as!(
-    Window,
-    r#"SELECT id, name, starts_at, ends_at, check_ids, tags, recurrence, timezone,
-              maintenance_active(w, now()) AS "active!"
-       FROM maintenance_windows w
-       WHERE org_id = $1 AND (recurrence <> 'none' OR ends_at > now() - interval '30 days')
-       ORDER BY starts_at DESC"#,
-    access.org_id
-  )
-  .fetch_all(&state.db)
-  .await?;
-  Ok(Json(windows))
+  Ok(Json(windows(&state, access.org_id, None, None).await?))
+}
+
+/// The project's windows, then the organization's, which cover it too.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/maintenance", tag = "maintenance",
+  params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Vec<Window>)))]
+async fn list_project(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Vec<Window>>> {
+  Ok(Json(
+    windows(&state, access.org_id, Some(access.project_id), None).await?,
+  ))
+}
+
+/// One of the owner's own windows.
+async fn own(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<Window> {
+  windows(state, owner.org().org_id, owner.project(), Some(id))
+    .await?
+    .pop()
+    .filter(|window| window.project_id == owner.project())
+    .ok_or(ApiError::NotFound("maintenance window"))
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/maintenance/{id}", tag = "maintenance",
@@ -87,19 +164,20 @@ async fn get_window(
   access: OrgAccess,
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<Window>> {
-  let (_, id) = path;
-  let window = sqlx::query_as!(
-    Window,
-    r#"SELECT id, name, starts_at, ends_at, check_ids, tags, recurrence, timezone,
-              maintenance_active(w, now()) AS "active!"
-       FROM maintenance_windows w WHERE id = $1 AND org_id = $2"#,
-    id,
-    access.org_id
-  )
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or(ApiError::NotFound("maintenance window"))?;
-  Ok(Json(window))
+  let id = path.1;
+  Ok(Json(own(&state, Owner::Org(&access), id).await?))
+}
+
+/// One of the project's windows.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/maintenance/{id}", tag = "maintenance",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Window)))]
+async fn get_project_window(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+) -> ApiResult<Json<Window>> {
+  let id = path.2;
+  Ok(Json(own(&state, Owner::Project(&access), id).await?))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -108,6 +186,8 @@ pub struct WindowInput {
   pub name: String,
   pub starts_at: DateTime<Utc>,
   pub ends_at: DateTime<Utc>,
+  /// With `tags` empty too, the window covers every check it reaches: the
+  /// project's, or for the organization's every project's.
   #[serde(default)]
   pub check_ids: Vec<Uuid>,
   #[serde(default)]
@@ -122,9 +202,10 @@ struct Valid {
   name: String,
   tags: Vec<String>,
   timezone: String,
+  checks: Vec<Uuid>,
 }
 
-async fn check_window(state: &AppState, org: Uuid, input: &WindowInput) -> ApiResult<Valid> {
+async fn check_window(state: &AppState, owner: Owner<'_>, input: &WindowInput) -> ApiResult<Valid> {
   let name = required("name", &input.name, 120)?;
   if input.ends_at <= input.starts_at {
     return Err(ApiError::invalid("endsAt", "a window ends after it starts"));
@@ -151,19 +232,45 @@ async fn check_window(state: &AppState, org: Uuid, input: &WindowInput) -> ApiRe
   .fetch_one(&state.db)
   .await?;
   if !known {
-    return Err(ApiError::invalid("timezone", format!("unknown time zone `{timezone}`")));
+    return Err(ApiError::invalid("timezone", format!("unknown time zone {timezone}")));
   }
+  let mut checks = input.check_ids.clone();
+  checks.sort_unstable();
+  checks.dedup();
   let found = sqlx::query_scalar!(
-    r#"SELECT count(*) AS "n!" FROM checks WHERE org_id = $1 AND id = ANY($2)"#,
-    org,
-    &input.check_ids
+    r#"SELECT count(*) AS "n!" FROM checks
+       WHERE org_id = $1 AND id = ANY($2) AND ($3::uuid IS NULL OR project_id = $3)
+         AND ($4::uuid[] IS NULL OR project_id = ANY($4))"#,
+    owner.org().org_id,
+    &checks,
+    owner.project(),
+    owner.org().reachable(),
   )
   .fetch_one(&state.db)
   .await?;
-  if usize::try_from(found).unwrap_or(0) != input.check_ids.len() {
+  if usize::try_from(found).unwrap_or(0) != checks.len() {
     return Err(ApiError::invalid("checkIds", "unknown check"));
   }
-  Ok(Valid { name, tags, timezone })
+  Ok(Valid {
+    name,
+    tags,
+    timezone,
+    checks,
+  })
+}
+
+async fn set_checks(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, window: Uuid, checks: &[Uuid]) -> sqlx::Result<()> {
+  sqlx::query!("DELETE FROM maintenance_window_checks WHERE window_id = $1", window)
+    .execute(&mut **tx)
+    .await?;
+  sqlx::query!(
+    "INSERT INTO maintenance_window_checks (window_id, check_id) SELECT $1, unnest($2::uuid[])",
+    window,
+    checks
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
 }
 
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/maintenance", tag = "maintenance", params(("org" = String, Path)),
@@ -173,36 +280,48 @@ async fn create(
   access: OrgAccess,
   Json(input): Json<WindowInput>,
 ) -> ApiResult<(StatusCode, Json<Window>)> {
-  access.require(OrgAction::AlertsEdit)?;
-  let valid = check_window(&state, access.org_id, &input).await?;
+  create_at(&state, Owner::Org(&access), input).await
+}
+
+/// A window of the project, covering the project's checks it names.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/maintenance", tag = "maintenance",
+  params(("org" = String, Path), ("project" = String, Path)), request_body = WindowInput,
+  responses((status = 201, body = Window)))]
+async fn create_project(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Json(input): Json<WindowInput>,
+) -> ApiResult<(StatusCode, Json<Window>)> {
+  create_at(&state, Owner::Project(&access), input).await
+}
+
+async fn create_at(state: &AppState, owner: Owner<'_>, input: WindowInput) -> ApiResult<(StatusCode, Json<Window>)> {
+  owner.manage()?;
+  let valid = check_window(state, owner, &input).await?;
   let mut tx = state.db.begin().await?;
-  let window = sqlx::query_as!(
-    Window,
-    r#"INSERT INTO maintenance_windows AS w (org_id, name, starts_at, ends_at, check_ids, tags, recurrence, timezone)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       RETURNING id, name, starts_at, ends_at, check_ids, tags, recurrence, timezone,
-                 maintenance_active(w, now()) AS "active!""#,
-    access.org_id,
+  let id = sqlx::query_scalar!(
+    r#"INSERT INTO maintenance_windows (org_id, project_id, name, starts_at, ends_at, every_check, tags, recurrence,
+                                        timezone)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       RETURNING id"#,
+    owner.org().org_id,
+    owner.project(),
     valid.name,
     input.starts_at,
     input.ends_at,
-    &input.check_ids,
+    valid.checks.is_empty() && valid.tags.is_empty(),
     &valid.tags,
     input.recurrence.as_str(),
     valid.timezone,
   )
   .fetch_one(&mut *tx)
   .await?;
-  audit::record(
-    &mut *tx,
-    &access,
-    "maintenance.created",
-    window.id,
-    json!({ "name": window.name }),
-  )
-  .await?;
+  set_checks(&mut tx, id, &valid.checks).await?;
+  owner
+    .record(&mut *tx, "maintenance.created", id, json!({ "name": valid.name }))
+    .await?;
   tx.commit().await?;
-  Ok((StatusCode::CREATED, Json(window)))
+  Ok((StatusCode::CREATED, Json(own(state, owner, id).await?)))
 }
 
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/maintenance/{id}", tag = "maintenance",
@@ -213,23 +332,39 @@ async fn update(
   Path(path): Path<(String, Uuid)>,
   Json(input): Json<WindowInput>,
 ) -> ApiResult<Json<Window>> {
-  let (_, id) = path;
-  access.require(OrgAction::AlertsEdit)?;
-  let valid = check_window(&state, access.org_id, &input).await?;
+  let id = path.1;
+  update_at(&state, Owner::Org(&access), id, input).await
+}
+
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/maintenance/{id}", tag = "maintenance",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = WindowInput,
+  responses((status = 200, body = Window)))]
+async fn update_project(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Json(input): Json<WindowInput>,
+) -> ApiResult<Json<Window>> {
+  let id = path.2;
+  update_at(&state, Owner::Project(&access), id, input).await
+}
+
+async fn update_at(state: &AppState, owner: Owner<'_>, id: Uuid, input: WindowInput) -> ApiResult<Json<Window>> {
+  owner.manage()?;
+  let valid = check_window(state, owner, &input).await?;
   let mut tx = state.db.begin().await?;
-  let window = sqlx::query_as!(
-    Window,
-    r#"UPDATE maintenance_windows w SET name = $3, starts_at = $4, ends_at = $5, check_ids = $6, tags = $7,
-              recurrence = $8, timezone = $9
-       WHERE id = $1 AND org_id = $2
-       RETURNING id, name, starts_at, ends_at, check_ids, tags, recurrence, timezone,
-                 maintenance_active(w, now()) AS "active!""#,
+  sqlx::query_scalar!(
+    "UPDATE maintenance_windows w SET name = $4, starts_at = $5, ends_at = $6, every_check = $7, tags = $8,
+            recurrence = $9, timezone = $10
+     WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $3
+     RETURNING id",
     id,
-    access.org_id,
+    owner.org().org_id,
+    owner.project(),
     valid.name,
     input.starts_at,
     input.ends_at,
-    &input.check_ids,
+    valid.checks.is_empty() && valid.tags.is_empty(),
     &valid.tags,
     input.recurrence.as_str(),
     valid.timezone,
@@ -237,16 +372,12 @@ async fn update(
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("maintenance window"))?;
-  audit::record(
-    &mut *tx,
-    &access,
-    "maintenance.updated",
-    window.id,
-    json!({ "name": window.name }),
-  )
-  .await?;
+  set_checks(&mut tx, id, &valid.checks).await?;
+  owner
+    .record(&mut *tx, "maintenance.updated", id, json!({ "name": valid.name }))
+    .await?;
   tx.commit().await?;
-  Ok(Json(window))
+  Ok(Json(own(state, owner, id).await?))
 }
 
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/maintenance/{id}", tag = "maintenance",
@@ -256,18 +387,34 @@ async fn delete(
   access: OrgAccess,
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
-  let (_, id) = path;
-  access.require(OrgAction::AlertsEdit)?;
+  let id = path.1;
+  delete_at(&state, Owner::Org(&access), id).await
+}
+
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/maintenance/{id}", tag = "maintenance",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
+async fn delete_project(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+) -> ApiResult<StatusCode> {
+  let id = path.2;
+  delete_at(&state, Owner::Project(&access), id).await
+}
+
+async fn delete_at(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<StatusCode> {
+  owner.manage()?;
   let mut tx = state.db.begin().await?;
   let deleted = sqlx::query!(
-    "DELETE FROM maintenance_windows WHERE id = $1 AND org_id = $2",
+    "DELETE FROM maintenance_windows WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $3",
     id,
-    access.org_id
+    owner.org().org_id,
+    owner.project(),
   )
   .execute(&mut *tx)
   .await?;
   if deleted.rows_affected() > 0 {
-    audit::record(&mut *tx, &access, "maintenance.deleted", id, json!({})).await?;
+    owner.record(&mut *tx, "maintenance.deleted", id, json!({})).await?;
   }
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)

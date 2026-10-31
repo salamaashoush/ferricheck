@@ -5,8 +5,10 @@
 //! access token. [`Auth`] resolves each to an [`Actor`]; [`OrgAccess`]
 //! additionally resolves the `{org}` path segment, the caller's role in it and
 //! the projects it reaches by the rule in [`crate::access`], and refuses a key
-//! whose scopes do not cover the route. Every organization route takes an
-//! [`OrgAccess`], so this is where access is decided.
+//! whose scopes do not cover the route, and [`ProjectAccess`] the `{project}`
+//! segment and the caller's role there. Every organization route takes an
+//! [`OrgAccess`] and every project route a [`ProjectAccess`], so this is
+//! where access is decided.
 
 use axum::extract::{FromRequestParts, MatchedPath, RawPathParams};
 use axum::http::request::Parts;
@@ -592,29 +594,24 @@ impl OrgAccess {
     self.reach.role_in(project)
   }
 
-  /// Reading inside one project. A project the caller does not reach is
-  /// reported as `missing` not being found, so its contents stay unknown.
-  pub fn read_in(&self, project: Uuid, missing: &'static str) -> Result<ProjectRole, ApiError> {
-    self.role_in(project).ok_or(ApiError::NotFound(missing))
+  /// Whether the caller may take `action` in `project`, for aggregates
+  /// that cross projects and for the `can` of a project the request did
+  /// not name in its path.
+  #[must_use]
+  pub fn may(&self, project: Uuid, action: ProjectAction) -> bool {
+    self
+      .role_in(project)
+      .is_some_and(|role| self.permits(role, action).is_ok())
   }
 
-  /// An action inside one project, refused as [`Self::read_in`] when the
-  /// project is not reached.
-  pub fn allow(&self, project: Uuid, action: ProjectAction, missing: &'static str) -> Result<(), ApiError> {
-    let held = self.read_in(project, missing)?;
-    if !held.at_least(action.role()) {
+  fn permits(&self, role: ProjectRole, action: ProjectAction) -> Result<(), ApiError> {
+    if !role.at_least(action.role()) {
       return Err(ApiError::Forbidden(action.denial()));
     }
     if !self.scopes.allows(action.scope()) {
       return Err(ApiError::MissingScope(action.scope()));
     }
     Ok(())
-  }
-
-  /// Whether the caller may take `action` in `project`.
-  #[must_use]
-  pub fn may(&self, project: Uuid, action: ProjectAction) -> bool {
-    self.allow(project, action, "project").is_ok()
   }
 
   /// The actions the caller may take in a project it reaches.
@@ -630,43 +627,38 @@ impl OrgAccess {
     ProjectAction::ALL
       .iter()
       .copied()
-      .filter(|action| role.at_least(action.role()) && self.scopes.allows(action.scope()))
+      .filter(|action| self.permits(role, *action).is_ok())
       .collect()
   }
 
-  /// For queries: `($n::uuid[] IS NULL OR project_id = ANY($n))`.
+  /// Refuses a caller who may take `action` in no project, for the
+  /// organization routes that serve project work (shipping a suite's files
+  /// before the run names its project).
+  pub fn allow_somewhere(&self, action: ProjectAction) -> Result<(), ApiError> {
+    let somewhere = match &self.reach {
+      Reach::Every(role) => self.permits(*role, action).is_ok(),
+      Reach::Only { roles, .. } => roles.iter().any(|role| self.permits(*role, action).is_ok()),
+    };
+    if somewhere {
+      Ok(())
+    } else {
+      Err(ApiError::Forbidden(action.denial()))
+    }
+  }
+
+  /// The projects the caller reaches, for the aggregates that cross them:
+  /// `($n::uuid[] IS NULL OR project_id = ANY($n))`.
   #[must_use]
-  pub fn visible(&self) -> Option<&[Uuid]> {
+  pub fn reachable(&self) -> Option<&[Uuid]> {
     self.reach.ids()
   }
 
   /// Whether the caller reaches what belongs to the organization and no
-  /// project (an incident no check raised, a status page): everyone but a
+  /// project (a status page, an organization-wide window): everyone but a
   /// guest, who reaches only the projects it was given.
   #[must_use]
   pub fn org_wide(&self) -> bool {
     self.role.at_least(Role::Viewer)
-  }
-
-  /// Refuses a caller who may take `action` in no project at all, for work
-  /// that starts outside any one project (shipping a suite's files, testing
-  /// a definition with only the organization's values).
-  pub fn allow_somewhere(&self, action: ProjectAction) -> Result<(), ApiError> {
-    match self.allowed_in(action) {
-      Some(projects) if projects.is_empty() => Err(ApiError::Forbidden(action.denial())),
-      _ => Ok(()),
-    }
-  }
-
-  /// The projects in which the caller may take `action`, for queries as
-  /// [`Self::visible`]: `None` when it may in every one.
-  #[must_use]
-  pub fn allowed_in(&self, action: ProjectAction) -> Option<Vec<Uuid>> {
-    match &self.reach {
-      Reach::Every(role) if role.at_least(action.role()) && self.scopes.allows(action.scope()) => None,
-      Reach::Every(_) => Some(Vec::new()),
-      Reach::Only { ids, .. } => Some(ids.iter().copied().filter(|id| self.may(*id, action)).collect()),
-    }
   }
 }
 
@@ -803,6 +795,101 @@ impl FromRequestParts<AppState> for OrgAccess {
       members_create_projects,
     })
   }
+}
+
+/// The caller's access to the project named by the `{project}` path
+/// segment, its slug or its id, inside the organization `{org}` names.
+/// Every project route takes one: a project the caller does not reach is
+/// not found, so its contents stay unknown, and handlers query by
+/// [`Self::project_id`], so an object of another project is not found
+/// either.
+#[derive(Debug, Clone)]
+pub struct ProjectAccess {
+  pub org: OrgAccess,
+  pub project_id: Uuid,
+  pub project_slug: String,
+  /// The caller's role here, by [`access::standing`].
+  pub role: ProjectRole,
+}
+
+impl std::ops::Deref for ProjectAccess {
+  type Target = OrgAccess;
+
+  fn deref(&self) -> &OrgAccess {
+    &self.org
+  }
+}
+
+impl ProjectAccess {
+  /// An action in this project.
+  pub fn allow(&self, action: ProjectAction) -> Result<(), ApiError> {
+    self.org.permits(self.role, action)
+  }
+
+  /// The actions the caller may take here.
+  #[must_use]
+  pub fn can(&self) -> Vec<ProjectAction> {
+    self.org.can_as(self.role)
+  }
+}
+
+impl FromRequestParts<AppState> for ProjectAccess {
+  type Rejection = ApiError;
+
+  async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+    let org = OrgAccess::from_request_parts(parts, state).await?;
+    let params = RawPathParams::from_request_parts(parts, state)
+      .await
+      .map_err(|_| ApiError::BadRequest("missing project".to_owned()))?;
+    let named = params
+      .iter()
+      .find(|(name, _)| *name == "project")
+      .map(|(_, value)| value.to_owned())
+      .ok_or_else(|| ApiError::BadRequest("missing project".to_owned()))?;
+    let (project_id, project_slug) = resolve_project(state, org.org_id, &named)
+      .await?
+      .ok_or(ApiError::NotFound("project"))?;
+    let role = org.role_in(project_id).ok_or(ApiError::NotFound("project"))?;
+    Ok(Self {
+      org,
+      project_id,
+      project_slug,
+      role,
+    })
+  }
+}
+
+/// The project an aggregate's `?project=` names, once the caller is known
+/// to reach it; `None` when it names none.
+pub async fn reached_project(
+  state: &AppState,
+  access: &OrgAccess,
+  named: Option<&str>,
+) -> Result<Option<Uuid>, ApiError> {
+  let Some(named) = named else {
+    return Ok(None);
+  };
+  resolve_project(state, access.org_id, named)
+    .await?
+    .map(|(id, _)| id)
+    .filter(|id| access.role_in(*id).is_some())
+    .map(Some)
+    .ok_or(ApiError::NotFound("project"))
+}
+
+/// The project `named` (a slug, or an id, which no slug can look like) in
+/// `org`: its id and slug.
+pub async fn resolve_project(state: &AppState, org: Uuid, named: &str) -> Result<Option<(Uuid, String)>, ApiError> {
+  let id = named.parse::<Uuid>().ok();
+  let row = sqlx::query!(
+    "SELECT id, slug FROM projects WHERE org_id = $1 AND ($2::uuid IS NULL AND slug = $3 OR id = $2)",
+    org,
+    id,
+    named,
+  )
+  .fetch_optional(&state.db)
+  .await?;
+  Ok(row.map(|row| (row.id, row.slug)))
 }
 
 /// Whether members may create projects in the organization named by

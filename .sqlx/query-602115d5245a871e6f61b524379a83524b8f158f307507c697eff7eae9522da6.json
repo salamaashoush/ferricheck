@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE browser_sessions SET relay_replica = $2, relay_url = $3, status = 'active',\n            started_at = coalesce(started_at, now())\n     WHERE id = $1 AND status IN ('starting', 'active')\n     RETURNING stop_requested_at, project_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "stop_requested_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "stop_requested_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "project_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "602115d5245a871e6f61b524379a83524b8f158f307507c697eff7eae9522da6"
+}

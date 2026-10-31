@@ -24,7 +24,8 @@ use crate::access::OrgAction;
 use crate::api::audit;
 use crate::api::checks::{FirstRun, sync_schedules};
 use crate::api::runner::LOCATION_KEY_PREFIX;
-use crate::api::types::{required, slugify};
+use crate::api::runs::RunSummary;
+use crate::api::types::{Cursor, Page, required, slugify};
 use crate::auth::{Actor, OrgAccess};
 use crate::crypto::{hash_token, new_token};
 use crate::engine::locations::{CONTROL_PLANE_VERSION, CalledOff, call_off, unsupported};
@@ -49,6 +50,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(get_runner, update_runner, remove_runner))
     .routes(routes!(drain_runner))
     .routes(routes!(runner_connections))
+    .routes(routes!(runner_runs))
     .routes(routes!(list_keys, create_key))
     .routes(routes!(revoke_key))
     .routes(routes!(queue))
@@ -532,7 +534,7 @@ async fn create(
   .await
   .map_err(|error| match &error {
     sqlx::Error::Database(db) if db.is_unique_violation() => {
-      ApiError::invalid("slug", format!("another location already has the ID `{slug}`"))
+      ApiError::invalid("slug", format!("another location already has the ID {slug}"))
     },
     _ => error.into(),
   })?;
@@ -547,6 +549,7 @@ async fn create(
   publish(
     &mut *tx,
     access.org_id,
+    None,
     "location.updated",
     json!({ "locationId": id, "change": "created" }),
   )
@@ -720,6 +723,7 @@ async fn update(
   publish(
     &mut *tx,
     access.org_id,
+    None,
     "location.updated",
     json!({ "locationId": id, "change": change }),
   )
@@ -911,7 +915,7 @@ async fn delete(
   refuse_exclusive(&mut tx, id).await?;
   let checks = sqlx::query!(
     r#"DELETE FROM check_locations cl USING checks c
-       WHERE cl.location_id = $1 AND c.id = cl.check_id RETURNING c.id, c.org_id"#,
+       WHERE cl.location_id = $1 AND c.id = cl.check_id RETURNING c.id, c.org_id, c.project_id"#,
     id
   )
   .fetch_all(&mut *tx)
@@ -952,12 +956,20 @@ async fn delete(
   publish(
     &mut *tx,
     access.org_id,
+    None,
     "location.updated",
     json!({ "locationId": id, "change": "deleted" }),
   )
   .await?;
   for check in &checks {
-    publish(&mut *tx, check.org_id, "check.updated", json!({ "checkId": check.id })).await?;
+    publish(
+      &mut *tx,
+      check.org_id,
+      Some(check.project_id),
+      "check.updated",
+      json!({ "checkId": check.id }),
+    )
+    .await?;
   }
   tx.commit().await?;
   called_off.settle(&state).await?;
@@ -971,6 +983,7 @@ pub struct LocationCheck {
   pub id: Uuid,
   pub name: String,
   pub project_id: Uuid,
+  pub project_slug: String,
   pub enabled: bool,
   /// It runs nowhere else.
   pub exclusive: bool,
@@ -990,15 +1003,15 @@ async fn location_checks(
   one(&state, access.org_id, id).await?;
   let checks = sqlx::query_as!(
     LocationCheck,
-    r#"SELECT c.id, c.name, c.project_id, c.enabled,
+    r#"SELECT c.id, c.name, c.project_id, p.slug AS project_slug, c.enabled,
               NOT EXISTS (SELECT 1 FROM check_locations o WHERE o.check_id = c.id AND o.location_id <> $1)
                 AS "exclusive!"
-       FROM check_locations cl JOIN checks c ON c.id = cl.check_id
+       FROM check_locations cl JOIN checks c ON c.id = cl.check_id JOIN projects p ON p.id = c.project_id
        WHERE cl.location_id = $1 AND c.org_id = $2 AND ($3::uuid[] IS NULL OR c.project_id = ANY($3))
-       ORDER BY 5 DESC, c.name"#,
+       ORDER BY 6 DESC, c.name"#,
     id,
     access.org_id,
-    access.visible(),
+    access.reachable(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -1325,6 +1338,7 @@ async fn create_runner(
   publish(
     &mut *tx,
     access.org_id,
+    None,
     "runner.updated",
     json!({ "locationId": location, "runnerId": id, "change": "created" }),
   )
@@ -1402,6 +1416,7 @@ async fn update_runner(
   publish(
     &mut *tx,
     access.org_id,
+    None,
     "runner.updated",
     json!({ "locationId": current.location_id, "runnerId": id, "change": change }),
   )
@@ -1500,6 +1515,7 @@ async fn remove_runners(
       publish(
         &mut **tx,
         org,
+        None,
         "runner.updated",
         json!({ "locationId": runner.location_id, "runnerId": runner.id, "change": "removed" }),
       )
@@ -1551,6 +1567,7 @@ async fn drain_runner(
     publish(
       &mut *tx,
       access.org_id,
+      None,
       "runner.updated",
       json!({ "locationId": current.location_id, "runnerId": id, "change": "draining" }),
     )
@@ -1619,6 +1636,40 @@ async fn runner_connections(
       .map(|share| share.clamp(0.0, 1.0))
       .filter(|_| current.last_seen_at.is_some()),
   }))
+}
+
+/// The runner's recent runs in the projects the caller reaches, newest
+/// first. A runner serves the whole organization, so this is the one list
+/// of runs that crosses projects.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/runners/{id}/runs", tag = "locations",
+  params(("org" = String, Path), ("id" = Uuid, Path), Cursor), responses((status = 200, body = Page<RunSummary>)))]
+async fn runner_runs(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+  Query(cursor): Query<Cursor>,
+) -> ApiResult<Json<Page<RunSummary>>> {
+  let (_, id) = path;
+  access.require(OrgAction::LocationsManage)?;
+  runner(&state, &access, id).await?;
+  let limit = cursor.limit();
+  let rows = sqlx::query_as!(
+    RunSummary,
+    r#"SELECT r.id, r.check_id, c.name AS check_name, c.project_id, p.slug AS project_slug, r.location_id, r.trigger,
+              r.status, r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.flaky
+       FROM runs r JOIN checks c ON c.id = r.check_id JOIN projects p ON p.id = c.project_id
+       WHERE r.org_id = $1 AND r.runner_id = $2 AND r.id < $3
+         AND ($4::uuid[] IS NULL OR c.project_id = ANY($4))
+       ORDER BY r.id DESC LIMIT $5"#,
+    access.org_id,
+    id,
+    cursor.before(),
+    access.reachable(),
+    limit + 1,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(Json(Page::from_overfetch(rows, limit, |row| row.id)))
 }
 
 /// A secret runners join a location with. Any number of processes can
@@ -1718,7 +1769,7 @@ async fn create_key(
   if let Some(bad) = labels.iter().find(|label| !valid_label(label)) {
     return Err(ApiError::invalid(
       "labels",
-      format!("`{bad}` is not a valid label: use lowercase letters, digits and `:._-/`"),
+      format!("{bad} is not a valid label: use lowercase letters, digits and :._-/"),
     ));
   }
   labels.sort();
@@ -1759,6 +1810,7 @@ async fn create_key(
   publish(
     &mut *tx,
     access.org_id,
+    None,
     "location.updated",
     json!({ "locationId": location, "keyId": id, "change": "key_created" }),
   )
@@ -1823,6 +1875,7 @@ async fn revoke_key(
   publish(
     &mut *tx,
     access.org_id,
+    None,
     "location.updated",
     json!({ "locationId": location, "keyId": key, "change": "key_revoked" }),
   )

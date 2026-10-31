@@ -5,7 +5,7 @@
 //! only inside the job of a check that names it.
 
 use axum::Json;
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::CheckConfig;
@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::access::ProjectAction;
 use crate::api::audit;
-use crate::auth::OrgAccess;
+use crate::auth::ProjectAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
 use crate::state::AppState;
@@ -95,21 +95,8 @@ const fn reference_path(kind: BrowserFileKind) -> &'static str {
   }
 }
 
-#[derive(Debug, Deserialize, utoipa::IntoParams)]
-#[serde(rename_all = "camelCase")]
-pub struct ListQuery {
-  /// Only this project's files.
-  pub project_id: Option<Uuid>,
-}
-
-/// The organization's files the caller sees, of one project or one file
-/// when asked, each with the checks naming it.
-async fn rows(
-  state: &AppState,
-  access: &OrgAccess,
-  project: Option<Uuid>,
-  id: Option<Uuid>,
-) -> ApiResult<Vec<BrowserFile>> {
+/// The project's files, or one of them, each with the checks naming it.
+async fn rows(state: &AppState, project: Uuid, id: Option<Uuid>) -> ApiResult<Vec<BrowserFile>> {
   let rows = sqlx::query_as!(
     Row,
     r#"SELECT f.id, f.project_id, f.kind, f.name, f.size, f.summary, f.created_at, f.updated_at,
@@ -120,11 +107,8 @@ async fn rows(
                                                         ELSE '{context,storageState}' END)::text[] = f.name),
                        '[]') AS "used_by!"
        FROM browser_files f
-       WHERE f.org_id = $1 AND ($2::uuid[] IS NULL OR f.project_id = ANY($2))
-         AND ($3::uuid IS NULL OR f.project_id = $3) AND ($4::uuid IS NULL OR f.id = $4)
+       WHERE f.project_id = $1 AND ($2::uuid IS NULL OR f.id = $2)
        ORDER BY f.kind, f.name"#,
-    access.org_id,
-    access.visible(),
     project,
     id,
   )
@@ -133,18 +117,14 @@ async fn rows(
   rows.into_iter().map(BrowserFile::try_from).collect()
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/browser-files", tag = "browser-files",
-  params(("org" = String, Path), ListQuery), responses((status = 200, body = Vec<BrowserFile>)))]
-async fn list(
-  State(state): State<AppState>,
-  access: OrgAccess,
-  Query(query): Query<ListQuery>,
-) -> ApiResult<Json<Vec<BrowserFile>>> {
-  rows(&state, &access, query.project_id, None).await.map(Json)
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/browser-files", tag = "browser-files",
+  params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Vec<BrowserFile>)))]
+async fn list(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Vec<BrowserFile>>> {
+  rows(&state, access.project_id, None).await.map(Json)
 }
 
-async fn one(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<BrowserFile> {
-  rows(state, access, None, Some(id))
+async fn one(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<BrowserFile> {
+  rows(state, access.project_id, Some(id))
     .await?
     .pop()
     .ok_or(ApiError::NotFound("file"))
@@ -153,7 +133,6 @@ async fn one(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Browse
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserFileInput {
-  pub project_id: Uuid,
   pub kind: BrowserFileKind,
   /// Letters, digits, `-`, `_` and `.`.
   pub name: String,
@@ -170,14 +149,14 @@ fn summarize(kind: BrowserFileKind, content: &str) -> ApiResult<BrowserFileSumma
     .map_err(|message| ApiError::invalid("content", message))
 }
 
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/browser-files", tag = "browser-files",
-  params(("org" = String, Path)), request_body = BrowserFileInput, responses((status = 201, body = BrowserFile)))]
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/browser-files", tag = "browser-files",
+  params(("org" = String, Path), ("project" = String, Path)), request_body = BrowserFileInput, responses((status = 201, body = BrowserFile)))]
 async fn create(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Json(input): Json<BrowserFileInput>,
 ) -> ApiResult<(StatusCode, Json<BrowserFile>)> {
-  access.allow(input.project_id, ProjectAction::ValuesEdit, "project")?;
+  access.allow(ProjectAction::ValuesEdit)?;
   let name = input.name.trim().to_owned();
   if !valid_file_name(&name) {
     return Err(ApiError::invalid(
@@ -190,10 +169,10 @@ async fn create(
   let mut tx = state.db.begin().await?;
   let id = sqlx::query_scalar!(
     "INSERT INTO browser_files (org_id, project_id, kind, name, ciphertext, size, summary, created_by)
-     SELECT $1, p.id, $3, $4, $5, $6, $7, $8 FROM projects p WHERE p.id = $2 AND p.org_id = $1
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      RETURNING id",
     access.org_id,
-    input.project_id,
+    access.project_id,
     input.kind.as_str(),
     name,
     sealed,
@@ -201,41 +180,41 @@ async fn create(
     serde_json::to_value(&summary).map_err(anyhow::Error::from)?,
     access.actor.user_id(),
   )
-  .fetch_optional(&mut *tx)
-  .await?
-  .ok_or(ApiError::NotFound("project"))?;
+  .fetch_one(&mut *tx)
+  .await?;
   audit::record(
     &mut *tx,
     &access,
     "browser_file.created",
     &name,
-    json!({ "projectId": input.project_id, "kind": input.kind.as_str() }),
+    json!({ "projectId": access.project_id, "kind": input.kind.as_str() }),
   )
   .await?;
   publish(
     &mut *tx,
     access.org_id,
+    Some(access.project_id),
     "config.updated",
-    json!({ "projectId": input.project_id }),
+    json!({}),
   )
   .await?;
   tx.commit().await?;
   Ok((StatusCode::CREATED, Json(one(&state, &access, id).await?)))
 }
 
-/// The project and kind of one of the organization's files, once the
+/// The project, kind and name of one of the project's files, once the
 /// caller may manage it.
-async fn owned(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<(Uuid, BrowserFileKind, String)> {
+async fn owned(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<(Uuid, BrowserFileKind, String)> {
+  access.allow(ProjectAction::ValuesEdit)?;
   let row = sqlx::query!(
-    "SELECT project_id, kind, name FROM browser_files WHERE id = $1 AND org_id = $2",
+    "SELECT kind, name FROM browser_files WHERE id = $1 AND project_id = $2",
     id,
-    access.org_id
+    access.project_id
   )
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("file"))?;
-  access.allow(row.project_id, ProjectAction::ValuesEdit, "file")?;
-  Ok((row.project_id, row.kind.parse()?, row.name))
+  Ok((access.project_id, row.kind.parse()?, row.name))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -245,16 +224,16 @@ pub struct BrowserFileContent {
 
 /// Replaces a file's content: a storage state signed in again, an archive
 /// recorded afresh. Checks naming it read the new one from their next run.
-#[utoipa::path(put, path = "/api/v1/orgs/{org}/browser-files/{id}", tag = "browser-files",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = BrowserFileContent,
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/browser-files/{id}", tag = "browser-files",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = BrowserFileContent,
   responses((status = 200, body = BrowserFile)))]
 async fn update(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Json(input): Json<BrowserFileContent>,
 ) -> ApiResult<Json<BrowserFile>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let (project, kind, name) = owned(&state, &access, id).await?;
   let summary = summarize(kind, &input.content)?;
   let sealed = state.crypto.seal(input.content.as_bytes())?;
@@ -278,27 +257,21 @@ async fn update(
     json!({ "projectId": project, "kind": kind.as_str() }),
   )
   .await?;
-  publish(
-    &mut *tx,
-    access.org_id,
-    "config.updated",
-    json!({ "projectId": project }),
-  )
-  .await?;
+  publish(&mut *tx, access.org_id, Some(project), "config.updated", json!({})).await?;
   tx.commit().await?;
   Ok(Json(one(&state, &access, id).await?))
 }
 
 /// Refused while a check names the file, as an environment a check targets
 /// is: the check's next run would otherwise start without it.
-#[utoipa::path(delete, path = "/api/v1/orgs/{org}/browser-files/{id}", tag = "browser-files",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204), (status = 409)))]
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/browser-files/{id}", tag = "browser-files",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 204), (status = 409)))]
 async fn delete(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<StatusCode> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let (project, kind, name) = owned(&state, &access, id).await?;
   let mut tx = state.db.begin().await?;
   // The project's row lock orders this against a check saved naming it.
@@ -336,13 +309,7 @@ async fn delete(
     json!({ "projectId": project, "kind": kind.as_str() }),
   )
   .await?;
-  publish(
-    &mut *tx,
-    access.org_id,
-    "config.updated",
-    json!({ "projectId": project }),
-  )
-  .await?;
+  publish(&mut *tx, access.org_id, Some(project), "config.updated", json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
@@ -389,7 +356,7 @@ pub(crate) async fn check_named(state: &AppState, project: Option<Uuid>, config:
       };
       return Err(ApiError::invalid(
         field,
-        format!("the project has no {what} named `{name}`; add it under Settings, Browser files"),
+        format!("the project has no {what} named {name}; add it under Settings, Browser files"),
       ));
     }
   }
@@ -417,7 +384,7 @@ pub(crate) async fn for_job(
     )
     .fetch_optional(&state.db)
     .await?
-    .ok_or_else(|| anyhow::anyhow!("the {} `{name}` it names was deleted", kind.as_str()))?;
+    .ok_or_else(|| anyhow::anyhow!("the {} {name} it names was deleted", kind.as_str()))?;
     files.push(JobFile {
       kind,
       name,

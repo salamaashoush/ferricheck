@@ -130,8 +130,9 @@ async fn sweep_tunnels(state: &AppState) -> anyhow::Result<()> {
     publish(
       &state.db,
       tunnel.org_id,
+      Some(tunnel.project_id),
       "tunnel.updated",
-      serde_json::json!({ "tunnelId": tunnel.id, "projectId": tunnel.project_id, "change": "closed" }),
+      serde_json::json!({ "tunnelId": tunnel.id, "change": "closed" }),
     )
     .await?;
   }

@@ -350,7 +350,14 @@ async fn approve(
     }),
   )
   .await?;
-  crate::events::publish(&mut *tx, consent.org, "agent.updated", json!({ "grantId": grant })).await?;
+  crate::events::publish(
+    &mut *tx,
+    consent.org,
+    None,
+    "agent.updated",
+    json!({ "grantId": grant }),
+  )
+  .await?;
   tx.commit().await?;
   let issuer = state.config.issuer();
   let mut params = vec![("code", code.as_str())];
@@ -489,6 +496,13 @@ pub(crate) async fn revoke_grant(
     json!({ "clientId": row.client_id, "clientName": row.client_name, "reason": reason }),
   )
   .await?;
-  crate::events::publish(&mut **tx, row.org_id, "agent.updated", json!({ "grantId": grant })).await?;
+  crate::events::publish(
+    &mut **tx,
+    row.org_id,
+    None,
+    "agent.updated",
+    json!({ "grantId": grant }),
+  )
+  .await?;
   Ok(true)
 }

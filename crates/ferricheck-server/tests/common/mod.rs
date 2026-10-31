@@ -15,6 +15,37 @@ use tower::ServiceExt;
 
 pub const ORIGIN: &str = "http://localhost:3000";
 
+/// What a project holds, by the first segment of its routes.
+const IN_PROJECT: [&str; 16] = [
+  "checks",
+  "runs",
+  "batches",
+  "jobs",
+  "deploy",
+  "export",
+  "environments",
+  "browser-files",
+  "tunnels",
+  "suite-runs",
+  "tests",
+  "sessions",
+  "recordings",
+  "drafts",
+  "visual",
+  "incidents",
+];
+
+/// `rest` under the organization `org`, inside the project every signup
+/// starts with when it is something a project holds.
+pub fn org_path(org: &str, rest: &str) -> String {
+  let first = rest.split(['/', '?']).next().unwrap_or_default();
+  if IN_PROJECT.contains(&first) {
+    format!("/api/v1/orgs/{org}/projects/default/{rest}")
+  } else {
+    format!("/api/v1/orgs/{org}/{rest}")
+  }
+}
+
 pub fn config(database_url: String) -> ServerConfig {
   ServerConfig {
     database_url,

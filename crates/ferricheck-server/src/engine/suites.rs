@@ -275,12 +275,12 @@ async fn released(conn: &mut PgConnection, run: Uuid, environment: Option<Uuid>,
   };
   if crate::federation::unmet(&conditions, &claims).is_some() {
     anyhow::bail!(
-      "trust policy `{}` no longer admits the CI job that started this run",
+      "trust policy {} no longer admits the CI job that started this run",
       policy.name
     );
   }
   if environment.is_some_and(|environment| !policy.environment_ids.contains(&environment)) {
-    anyhow::bail!("trust policy `{}` does not release this run's environment", policy.name);
+    anyhow::bail!("trust policy {} does not release this run's environment", policy.name);
   }
   Ok(())
 }
@@ -331,8 +331,9 @@ pub async fn task(state: &AppState, unit: Uuid, runner: Option<Uuid>) -> anyhow:
   publish(
     &mut *tx,
     row.org_id,
+    Some(row.project_id),
     "suite.updated",
-    json!({ "suiteRunId": row.suite_run_id, "projectId": row.project_id, "status": "running" }),
+    json!({ "suiteRunId": row.suite_run_id, "status": "running" }),
   )
   .await?;
   tx.commit().await?;
@@ -572,8 +573,9 @@ pub async fn ingest(state: &AppState, job: UnitJob, mut batch: EventBatch) -> Ap
     publish(
       &mut *tx,
       job.org,
+      Some(unit.project_id),
       "suite.updated",
-      json!({ "suiteRunId": job.run, "projectId": unit.project_id, "results": recorded.results.len() }),
+      json!({ "suiteRunId": job.run, "results": recorded.results.len() }),
     )
     .await?;
   }
@@ -891,8 +893,9 @@ async fn settle(conn: &mut PgConnection, run: Uuid) -> sqlx::Result<()> {
   publish(
     &mut *conn,
     row.org_id,
+    Some(row.project_id),
     "suite.updated",
-    json!({ "suiteRunId": run, "projectId": row.project_id, "status": status }),
+    json!({ "suiteRunId": run, "status": status }),
   )
   .await?;
   metrics::counter!("ferricheck_suite_runs_total", "status" => status).increment(1);

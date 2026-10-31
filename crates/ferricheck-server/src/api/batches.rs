@@ -18,7 +18,7 @@ use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::deploy::location_ids;
 use crate::api::wait::{self, Wait};
-use crate::auth::OrgAccess;
+use crate::auth::ProjectAccess;
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
 use crate::events::wake_location;
@@ -30,10 +30,11 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(get_batch))
 }
 
-/// Which checks to run. Tags and ids add up: a check runs when it carries
-/// every listed tag or is listed by id. `project` and `locations` narrow
-/// that down. Checks picked by tag or project skip paused ones; a check
-/// listed by id runs even when paused.
+/// Which of the project's checks to run. Tags and ids add up: a check runs
+/// when it carries every listed tag or is listed by id; `all` runs every
+/// check of the project. `locations` narrows that down. Checks picked by
+/// tag or with `all` skip paused ones; a check listed by id runs even when
+/// paused.
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchRequest {
@@ -41,8 +42,9 @@ pub struct BatchRequest {
   pub tags: Vec<String>,
   #[serde(default)]
   pub checks: Vec<Uuid>,
-  /// A project's slug.
-  pub project: Option<String>,
+  /// Every check of the project, beside any tags and ids.
+  #[serde(default)]
+  pub all: bool,
   /// Location slugs; each check runs from those of its locations that are
   /// listed. Defaults to all of them.
   #[serde(default)]
@@ -102,42 +104,24 @@ fn normalized_tags(tags: &[String]) -> Vec<String> {
 
 /// Queues one run per selected check and location; poll the batch for the
 /// outcome.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/batches", tag = "runs", params(("org" = String, Path)),
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/batches", tag = "runs", params(("org" = String, Path), ("project" = String, Path)),
   request_body = BatchRequest, responses((status = 202, body = Batch)))]
 async fn create_batch(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Json(request): Json<BatchRequest>,
 ) -> ApiResult<(StatusCode, Json<Batch>)> {
-  // A caller runs the checks of the projects it may run checks in and no
-  // others, whatever the tags match.
-  access.allow_somewhere(ProjectAction::ChecksRun)?;
-  let writable = access.allowed_in(ProjectAction::ChecksRun);
+  access.allow(ProjectAction::ChecksRun)?;
   let tags = normalized_tags(&request.tags);
-  if tags.is_empty() && request.checks.is_empty() && request.project.is_none() {
+  if tags.is_empty() && request.checks.is_empty() && !request.all {
     return Err(ApiError::Unprocessable(
-      "pick checks by tag, by id or by project".to_owned(),
+      "pick checks by tag or by id, or all of the project's".to_owned(),
     ));
   }
-  let project = match &request.project {
-    Some(slug) => Some(
-      sqlx::query_scalar!(
-        "SELECT id FROM projects WHERE org_id = $1 AND slug = $2 AND ($3::uuid[] IS NULL OR id = ANY($3))",
-        access.org_id,
-        slug,
-        writable.as_deref(),
-      )
-      .fetch_optional(&state.db)
-      .await?
-      .ok_or_else(|| ApiError::invalid("project", format!("no project with the slug {slug}")))?,
-    ),
-    None => None,
-  };
   let listed = sqlx::query!(
-    "SELECT id, kind FROM checks WHERE org_id = $1 AND id = ANY($2) AND ($3::uuid[] IS NULL OR project_id = ANY($3))",
-    access.org_id,
+    "SELECT id, kind FROM checks WHERE project_id = $1 AND id = ANY($2)",
+    access.project_id,
     &request.checks,
-    writable.as_deref(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -166,24 +150,21 @@ async fn create_batch(
     r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, created_by, batch_id)
        SELECT $1, c.id, cl.location_id, 'run', $2, $3, $4
        FROM checks c JOIN check_locations cl ON cl.check_id = c.id
-       WHERE c.org_id = $1 AND c.kind <> 'heartbeat' AND cl.location_id <> $5
-         AND ($6::uuid IS NULL OR c.project_id = $6)
-         AND (c.id = ANY($7)
-              OR (c.enabled AND (cardinality($8::text[]) > 0 OR cardinality($7) = 0) AND c.tags @> $8))
+       WHERE c.project_id = $6 AND c.kind <> 'heartbeat' AND cl.location_id <> $5
+         AND (c.id = ANY($7) OR (c.enabled AND ($10 OR (cardinality($8::text[]) > 0 AND c.tags @> $8))))
          AND (cardinality($9::uuid[]) = 0 OR cl.location_id = ANY($9))
          AND NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = cl.location_id AND l.paused_at IS NOT NULL)
-         AND ($10::uuid[] IS NULL OR c.project_id = ANY($10))
        RETURNING location_id"#,
     access.org_id,
     Trigger::Api.as_str(),
     access.actor.user_id(),
     id,
     CONTROL_PLANE_LOCATION,
-    project,
+    access.project_id,
     &request.checks,
     &tags,
     &locations,
-    writable.as_deref(),
+    request.all,
   )
   .fetch_all(&mut *tx)
   .await?;
@@ -202,7 +183,7 @@ async fn create_batch(
     &access,
     "checks.triggered",
     id,
-    json!({ "runs": runs, "tags": tags, "checks": request.checks, "project": request.project }),
+    json!({ "runs": runs, "tags": tags, "checks": request.checks, "all": request.all }),
   )
   .await?;
   tx.commit().await?;
@@ -211,15 +192,15 @@ async fn create_batch(
 
 /// The batch's verdict so far. With `waitSeconds` the answer waits until
 /// every run has settled.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/batches/{id}", tag = "runs",
-  params(("org" = String, Path), ("id" = Uuid, Path), Wait), responses((status = 200, body = Batch)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/batches/{id}", tag = "runs",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), Wait), responses((status = 200, body = Batch)))]
 async fn get_batch(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Query(wait): Query<Wait>,
 ) -> ApiResult<Json<Batch>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let batch = wait::until(
     &state,
     access.org_id,
@@ -240,8 +221,8 @@ async fn get_batch(
   Ok(Json(batch))
 }
 
-/// The batch's runs in projects the caller can see.
-pub(crate) async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Batch> {
+/// The batch's runs, all in the caller's project.
+pub(crate) async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<Batch> {
   let rows = sqlx::query!(
     r#"SELECT j.id, j.check_id AS "check_id!", c.name AS check_name, j.location_id, l.slug AS location,
               j.status, j.result->>'error' AS job_error,
@@ -254,11 +235,11 @@ pub(crate) async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiR
          WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id
          ORDER BY r.id LIMIT 1
        ) r ON true
-       WHERE j.batch_id = $1 AND j.org_id = $2 AND ($3::uuid[] IS NULL OR c.project_id = ANY($3))
+       WHERE j.batch_id = $1 AND j.org_id = $2 AND c.project_id = $3
        ORDER BY c.name, l.slug, j.id"#,
     id,
     access.org_id,
-    access.visible(),
+    access.project_id,
   )
   .fetch_all(&state.db)
   .await?;

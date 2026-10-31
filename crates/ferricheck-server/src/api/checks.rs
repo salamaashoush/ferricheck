@@ -19,7 +19,7 @@ use crate::api::audit;
 use crate::api::check_edits::record_version;
 use crate::api::locations::refuse_paused;
 use crate::api::types::non_empty;
-use crate::auth::OrgAccess;
+use crate::auth::ProjectAccess;
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
 use crate::events::{publish, wake_location};
@@ -50,6 +50,7 @@ pub struct CheckState {
 pub struct Check {
   pub id: Uuid,
   pub project_id: Uuid,
+  pub project_slug: String,
   /// The environment of the project it runs in, whose variables and
   /// secrets override the project's.
   pub environment_id: Option<Uuid>,
@@ -103,7 +104,6 @@ pub struct Check {
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
 pub struct CheckFilter {
-  pub project: Option<Uuid>,
   pub environment: Option<Uuid>,
   pub kind: Option<CheckKind>,
   /// `passing`, `degraded`, `failing`, `pending`, `paused`.
@@ -116,6 +116,7 @@ pub struct CheckFilter {
 struct CheckRow {
   id: Uuid,
   project_id: Uuid,
+  project_slug: String,
   environment_id: Option<Uuid>,
   tunnel_id: Option<Uuid>,
   name: String,
@@ -156,13 +157,13 @@ struct CheckRow {
 /// locations, per-location state, open incident and last-day uptime.
 pub(crate) async fn fetch(
   state: &AppState,
-  access: &OrgAccess,
+  project: Uuid,
   id: Option<Uuid>,
   filter: &CheckFilter,
 ) -> ApiResult<Vec<Check>> {
   let rows = sqlx::query_as!(
     CheckRow,
-    r#"SELECT c.id, c.project_id, c.environment_id, c.tunnel_id, c.name, c.kind, c.config, c.variables, c.enabled,
+    r#"SELECT c.id, c.project_id, p.slug AS project_slug, c.environment_id, c.tunnel_id, c.name, c.kind, c.config, c.variables, c.enabled,
               c.interval_seconds, c.timeout_ms, c.retries,
               c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.retry_delay_seconds, c.retry_backoff,
               c.retry_elsewhere, c.location_quorum, c.run_strategy, c.severity, c.tags, c.runner_labels, c.muted_until,
@@ -178,6 +179,7 @@ pub(crate) async fn fetch(
               CASE WHEN h.runs > 0 THEN 100.0 * (h.runs - h.failures) / h.runs END::float8 AS uptime_24h,
               CASE WHEN w.runs > 0 THEN 100.0 * w.flaky / w.runs END::float8 AS flake_rate_7d
        FROM checks c
+       JOIN projects p ON p.id = c.project_id
        LEFT JOIN users mu ON mu.id = c.muted_by_user
        LEFT JOIN api_keys mk ON mk.id = c.muted_by_key
        LEFT JOIN LATERAL (
@@ -188,22 +190,18 @@ pub(crate) async fn fetch(
          SELECT sum(runs)::bigint AS runs, sum(flaky)::bigint AS flaky FROM check_stats_hourly
          WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '7 days')
        ) w ON true
-       WHERE c.org_id = $1
+       WHERE c.project_id = $1
          AND ($2::uuid IS NULL OR c.id = $2)
-         AND ($3::uuid IS NULL OR c.project_id = $3)
-         AND ($4::text IS NULL OR c.kind = $4)
-         AND ($5::text IS NULL OR $5 = ANY(c.tags))
-         AND ($6::text IS NULL OR c.name ILIKE '%' || $6 || '%')
-         AND ($7::uuid[] IS NULL OR c.project_id = ANY($7))
-         AND ($8::uuid IS NULL OR c.environment_id = $8)
+         AND ($3::text IS NULL OR c.kind = $3)
+         AND ($4::text IS NULL OR $4 = ANY(c.tags))
+         AND ($5::text IS NULL OR c.name ILIKE '%' || $5 || '%')
+         AND ($6::uuid IS NULL OR c.environment_id = $6)
        ORDER BY c.name, c.id"#,
-    access.org_id,
+    project,
     id,
-    filter.project,
     filter.kind.map(CheckKind::as_str),
     filter.tag,
     filter.q,
-    access.visible(),
     filter.environment,
   )
   .fetch_all(&state.db)
@@ -235,6 +233,7 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
   Ok(Check {
     id: row.id,
     project_id: row.project_id,
+    project_slug: row.project_slug,
     environment_id: row.environment_id,
     tunnel_id: row.tunnel_id,
     name: row.name,
@@ -278,60 +277,39 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
   })
 }
 
-/// The project of a check in the caller's organization, once the caller is
-/// known to hold `role` in it.
-pub(crate) async fn check_project(
-  state: &AppState,
-  access: &OrgAccess,
-  id: Uuid,
-  action: ProjectAction,
-) -> ApiResult<Uuid> {
-  let project = sqlx::query_scalar!(
-    "SELECT project_id FROM checks WHERE id = $1 AND org_id = $2",
-    id,
-    access.org_id
-  )
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or(ApiError::NotFound("check"))?;
-  access.allow(project, action, "check")?;
-  Ok(project)
-}
-
-/// A check the caller can see.
-pub async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Check> {
-  fetch(state, access, Some(id), &CheckFilter::default())
+/// A check of `project`.
+pub async fn load(state: &AppState, project: Uuid, id: Uuid) -> ApiResult<Check> {
+  fetch(state, project, Some(id), &CheckFilter::default())
     .await?
     .into_iter()
     .next()
     .ok_or(ApiError::NotFound("check"))
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/checks", tag = "checks", params(("org" = String, Path), CheckFilter),
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks", tag = "checks", params(("org" = String, Path), ("project" = String, Path), CheckFilter),
   responses((status = 200, body = Vec<Check>)))]
 async fn list(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Query(filter): Query<CheckFilter>,
 ) -> ApiResult<Json<Vec<Check>>> {
-  Ok(Json(fetch(&state, &access, None, &filter).await?))
+  Ok(Json(fetch(&state, access.project_id, None, &filter).await?))
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/checks/{id}", tag = "checks",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Check)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}", tag = "checks",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Check)))]
 async fn get_check(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<Check>> {
-  let (_, id) = path;
-  Ok(Json(load(&state, &access, id).await?))
+  let (_, _, id) = path;
+  Ok(Json(load(&state, access.project_id, id).await?))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckInput {
-  pub project_id: Uuid,
   /// An environment of the project to run in; `null` runs with the
   /// project's values alone.
   #[serde(default)]
@@ -413,11 +391,19 @@ impl Validated {
 
 pub(crate) async fn validate(
   state: &AppState,
-  org: Uuid,
+  access: &ProjectAccess,
   input: CheckInput,
   existing: Option<Uuid>,
 ) -> ApiResult<Validated> {
-  validate_with(state, org, input, existing, &Declared::default()).await
+  validate_with(
+    state,
+    access.org_id,
+    access.project_id,
+    input,
+    existing,
+    &Declared::default(),
+  )
+  .await
 }
 
 /// What a deploy is about to create in the same transaction as the checks,
@@ -433,6 +419,7 @@ pub(crate) struct Declared {
 pub(crate) async fn validate_with(
   state: &AppState,
   org: Uuid,
+  project: Uuid,
   input: CheckInput,
   existing: Option<Uuid>,
   declared: &Declared,
@@ -444,10 +431,10 @@ pub(crate) async fn validate_with(
   if let Some(environment) = input.environment_id
     && declared.environment != Some(environment)
   {
-    environment_in(state, org, input.project_id, environment).await?;
+    environment_in(state, project, environment).await?;
   }
   let scope = References {
-    project: Some(input.project_id),
+    project: Some(project),
     environment: input.environment_id,
     variables: &input.variables,
     supplied: &[],
@@ -456,7 +443,7 @@ pub(crate) async fn validate_with(
   check_references(state, org, &config, &scope).await?;
   let kind = config.kind();
   if let Some(tunnel) = input.tunnel_id {
-    tunnel_for_config(state, org, input.project_id, tunnel, &config).await?;
+    tunnel_for_config(state, project, tunnel, &config).await?;
   }
   let (plan, controls) = crate::api::data::load(&state.db, org).await?;
   let limits = plans::limits(&plan);
@@ -504,7 +491,7 @@ pub(crate) async fn validate_with(
     return Err(ApiError::invalid("runnerLabels", "a heartbeat runs on no runner"));
   }
   Ok(Validated {
-    project: input.project_id,
+    project,
     environment: input.environment_id,
     tunnel: input.tunnel_id,
     variables: input.variables,
@@ -633,13 +620,7 @@ async fn valid_locations(
 
 /// A tunnel of `project` a check of `kind` can go through, or a field
 /// error naming why not.
-pub(crate) async fn tunnel_in(
-  state: &AppState,
-  org: Uuid,
-  project: Uuid,
-  tunnel: Uuid,
-  kind: CheckKind,
-) -> ApiResult<()> {
+pub(crate) async fn tunnel_in(state: &AppState, project: Uuid, tunnel: Uuid, kind: CheckKind) -> ApiResult<()> {
   if matches!(kind, CheckKind::Dns | CheckKind::Heartbeat) {
     return Err(ApiError::invalid(
       "tunnelId",
@@ -647,16 +628,13 @@ pub(crate) async fn tunnel_in(
     ));
   }
   let found = sqlx::query!(
-    "SELECT project_id, ephemeral FROM tunnels WHERE id = $1 AND org_id = $2 AND closed_at IS NULL",
+    "SELECT ephemeral FROM tunnels WHERE id = $1 AND project_id = $2 AND closed_at IS NULL",
     tunnel,
-    org
+    project
   )
   .fetch_optional(&state.db)
   .await?;
   match found {
-    Some(found) if found.project_id != project => {
-      Err(ApiError::invalid("tunnelId", "the tunnel belongs to another project"))
-    },
     Some(found) if found.ephemeral => Err(ApiError::invalid(
       "tunnelId",
       "an ephemeral tunnel lasts one run; pick a tunnel of the project",
@@ -669,14 +647,8 @@ pub(crate) async fn tunnel_in(
 /// A tunnel the definition can go through: one of its project's that its
 /// kind can use, and none for a browser that names a proxy of its own,
 /// since a browser has one proxy and the tunnel's is it.
-async fn tunnel_for_config(
-  state: &AppState,
-  org: Uuid,
-  project: Uuid,
-  tunnel: Uuid,
-  config: &CheckConfig,
-) -> ApiResult<()> {
-  tunnel_in(state, org, project, tunnel, config.kind()).await?;
+async fn tunnel_for_config(state: &AppState, project: Uuid, tunnel: Uuid, config: &CheckConfig) -> ApiResult<()> {
+  tunnel_in(state, project, tunnel, config.kind()).await?;
   if matches!(config, CheckConfig::Browser(browser) if browser.context.proxy.is_some()) {
     return Err(ApiError::invalid(
       "config.context.proxy",
@@ -687,21 +659,18 @@ async fn tunnel_for_config(
 }
 
 /// An environment of `project`, or a field error naming why not.
-pub(crate) async fn environment_in(state: &AppState, org: Uuid, project: Uuid, environment: Uuid) -> ApiResult<()> {
-  let owner = sqlx::query_scalar!(
-    "SELECT project_id FROM environments WHERE id = $1 AND org_id = $2",
+pub(crate) async fn environment_in(state: &AppState, project: Uuid, environment: Uuid) -> ApiResult<()> {
+  let found = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM environments WHERE id = $1 AND project_id = $2) AS "e!""#,
     environment,
-    org
+    project
   )
-  .fetch_optional(&state.db)
+  .fetch_one(&state.db)
   .await?;
-  match owner {
-    Some(owner) if owner == project => Ok(()),
-    Some(_) => Err(ApiError::invalid(
-      "environmentId",
-      "the environment belongs to another project",
-    )),
-    None => Err(ApiError::invalid("environmentId", "unknown environment")),
+  if found {
+    Ok(())
+  } else {
+    Err(ApiError::invalid("environmentId", "unknown environment"))
   }
 }
 
@@ -733,7 +702,7 @@ pub(crate) async fn check_references(
   {
     return Err(ApiError::invalid(
       "config.context.device",
-      format!("`{device}` is not a device ferridriver can emulate"),
+      format!("{device} is not a device ferridriver can emulate"),
     ));
   }
   if let CheckConfig::Accessibility(audit) = config
@@ -742,7 +711,7 @@ pub(crate) async fn check_references(
   {
     return Err(ApiError::invalid(
       "config.device",
-      format!("`{device}` is not a device ferridriver can emulate"),
+      format!("{device} is not a device ferridriver can emulate"),
     ));
   }
   crate::api::browser_files::check_named(state, scope.project, config).await?;
@@ -754,7 +723,7 @@ pub(crate) async fn check_references(
     ApiError::invalid(
       "config.url",
       format!(
-        "a page audit's URL cannot use secrets or test values, which its trace would show; make `{name}` a variable"
+        "a page audit's URL cannot use secrets or test values, which its trace would show; make {name} a variable"
       ),
     )
   };
@@ -784,11 +753,7 @@ pub(crate) async fn check_references(
   let Some(first) = unknown.first() else {
     return Ok(());
   };
-  let list = unknown
-    .iter()
-    .map(|name| format!("`{name}`"))
-    .collect::<Vec<_>>()
-    .join(", ");
+  let list = unknown.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
   let message = if unknown.len() == 1 {
     format!("there is no secret or variable named {list}; add it under Settings, Variables or Secrets")
   } else {
@@ -993,96 +958,83 @@ async fn insert(
 /// Writes the validated fields over the check's row; false when nothing differs.
 async fn update_fields(
   tx: &mut Transaction<'_, Postgres>,
-  org: Uuid,
   id: Uuid,
   key: Option<&str>,
   valid: &Validated,
 ) -> sqlx::Result<bool> {
-  Ok(sqlx::query_scalar!(
-    r#"UPDATE checks SET project_id = $3, name = $4, config = $5, enabled = $6, interval_seconds = $7, timeout_ms = $8,
-         retries = $9, degraded_ms = $10, failure_threshold = $11, recovery_threshold = $12, tags = $13,
-         key = coalesce($14, key), retry_delay_seconds = $15, retry_backoff = $16, location_quorum = $17,
-         run_strategy = $18, severity = $19, retry_elsewhere = $20, environment_id = $21, variables = $22,
-         tunnel_id = $23, runner_labels = $24, version = version + 1, updated_at = now()
-       WHERE id = $1 AND org_id = $2
-         AND (project_id, name, config, enabled, interval_seconds, timeout_ms, retries, degraded_ms,
+  Ok(
+    sqlx::query_scalar!(
+      r#"UPDATE checks SET name = $3, config = $4, enabled = $5, interval_seconds = $6, timeout_ms = $7,
+         retries = $8, degraded_ms = $9, failure_threshold = $10, recovery_threshold = $11, tags = $12,
+         key = coalesce($13, key), retry_delay_seconds = $14, retry_backoff = $15, location_quorum = $16,
+         run_strategy = $17, severity = $18, retry_elsewhere = $19, environment_id = $20, variables = $21,
+         tunnel_id = $22, runner_labels = $23, version = version + 1, updated_at = now()
+       WHERE id = $1 AND project_id = $2
+         AND (name, config, enabled, interval_seconds, timeout_ms, retries, degraded_ms,
               failure_threshold, recovery_threshold, tags, retry_delay_seconds, retry_backoff, location_quorum,
               run_strategy, severity, retry_elsewhere, environment_id, variables, tunnel_id, runner_labels)
-             IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15, $16, $17, $18, $19, $20, $21, $22,
-                               $23, $24)
+             IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $14, $15, $16, $17, $18, $19, $20, $21,
+                               $22, $23)
        RETURNING id"#,
-    id,
-    org,
-    valid.project,
-    valid.name,
-    valid.config.body(),
-    valid.enabled,
-    valid.interval,
-    valid.timeout,
-    valid.retries,
-    valid.degraded,
-    valid.failure_threshold,
-    valid.recovery_threshold,
-    &valid.tags,
-    key,
-    i32::try_from(valid.policy.retry_delay_seconds).unwrap_or(0),
-    valid.policy.retry_backoff.as_str(),
-    i16::from(valid.policy.location_quorum),
-    valid.policy.run_strategy.as_str(),
-    valid.severity.as_str(),
-    valid.policy.retry_elsewhere,
-    valid.environment,
-    json!(valid.variables),
-    valid.tunnel,
-    &valid.runner_labels,
+      id,
+      valid.project,
+      valid.name,
+      valid.config.body(),
+      valid.enabled,
+      valid.interval,
+      valid.timeout,
+      valid.retries,
+      valid.degraded,
+      valid.failure_threshold,
+      valid.recovery_threshold,
+      &valid.tags,
+      key,
+      i32::try_from(valid.policy.retry_delay_seconds).unwrap_or(0),
+      valid.policy.retry_backoff.as_str(),
+      i16::from(valid.policy.location_quorum),
+      valid.policy.run_strategy.as_str(),
+      valid.severity.as_str(),
+      valid.policy.retry_elsewhere,
+      valid.environment,
+      json!(valid.variables),
+      valid.tunnel,
+      &valid.runner_labels,
+    )
+    .fetch_optional(&mut **tx)
+    .await?
+    .is_some(),
   )
-  .fetch_optional(&mut **tx)
-  .await?
-  .is_some())
 }
 
-/// Inserts a check, or updates one in place. Returns its id and whether
-/// anything changed, so a deploy of an unchanged definition is a no-op that
-/// neither bumps the version nor reschedules. The caller must be able to
-/// change checks in the project the check moves to and, for an update, the
-/// one it is in, read under the row's lock so a concurrent move cannot slip
-/// past.
+/// Inserts a check, or updates one of the caller's project in place.
+/// Returns its id and whether anything changed, so a deploy of an
+/// unchanged definition is a no-op that neither bumps the version nor
+/// reschedules.
 pub(crate) async fn store(
   tx: &mut Transaction<'_, Postgres>,
-  access: &OrgAccess,
+  access: &ProjectAccess,
   existing: Option<Uuid>,
   key: Option<&str>,
   valid: &Validated,
   first_run: FirstRun,
 ) -> ApiResult<(Uuid, bool)> {
   let org = access.org_id;
-  access.allow(valid.project, ProjectAction::ChecksEdit, "project")?;
-  let owned = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2) AS "e!""#,
-    valid.project,
-    org
-  )
-  .fetch_one(&mut **tx)
-  .await?;
-  if !owned {
-    return Err(ApiError::Unprocessable("unknown project".to_owned()));
-  }
+  access.allow(ProjectAction::ChecksEdit)?;
   let kind = valid.config.kind();
   let Some(id) = existing else {
     return Ok((insert(tx, org, key, valid, first_run).await?, true));
   };
 
   let previous = sqlx::query!(
-    r#"SELECT kind, enabled, version, run_strategy, project_id,
+    r#"SELECT kind, enabled, version, run_strategy,
               coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations WHERE check_id = $1), '{}') AS "locations!"
-       FROM checks WHERE id = $1 AND org_id = $2 FOR UPDATE"#,
+       FROM checks WHERE id = $1 AND project_id = $2 FOR UPDATE"#,
     id,
-    org
+    access.project_id
   )
   .fetch_optional(&mut **tx)
   .await?
   .ok_or(ApiError::NotFound("check"))?;
-  access.allow(previous.project_id, ProjectAction::ChecksEdit, "check")?;
   if let Some(expected) = valid.version
     && expected != previous.version
   {
@@ -1096,7 +1048,7 @@ pub(crate) async fn store(
       "a check cannot change kind; create a new one".to_owned(),
     ));
   }
-  let fields_changed = update_fields(tx, org, id, key, valid).await?;
+  let fields_changed = update_fields(tx, id, key, valid).await?;
   let locations_changed = previous.locations != valid.locations;
   if !fields_changed && !locations_changed {
     return Ok((id, false));
@@ -1147,16 +1099,16 @@ pub(crate) async fn store(
   Ok((id, true))
 }
 
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/checks", tag = "checks", params(("org" = String, Path)),
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/checks", tag = "checks", params(("org" = String, Path), ("project" = String, Path)),
   request_body = CheckInput, responses((status = 201, body = Check)))]
 async fn create(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Json(input): Json<CheckInput>,
 ) -> ApiResult<(StatusCode, Json<Check>)> {
-  access.allow(input.project_id, ProjectAction::ChecksEdit, "project")?;
+  access.allow(ProjectAction::ChecksEdit)?;
   access.release_environment(input.environment_id)?;
-  let valid = validate(&state, access.org_id, input, None).await?;
+  let valid = validate(&state, &access, input, None).await?;
   let mut tx = state.db.begin().await?;
   let (id, _) = store(&mut tx, &access, None, None, &valid, FirstRun::Now).await?;
   record_version(&mut tx, id, &access).await?;
@@ -1168,24 +1120,30 @@ async fn create(
     json!({ "name": valid.name, "kind": valid.kind() }),
   )
   .await?;
-  publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": id })).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    "check.updated",
+    json!({ "checkId": id }),
+  )
+  .await?;
   tx.commit().await?;
-  Ok((StatusCode::CREATED, Json(load(&state, &access, id).await?)))
+  Ok((StatusCode::CREATED, Json(load(&state, access.project_id, id).await?)))
 }
 
-#[utoipa::path(put, path = "/api/v1/orgs/{org}/checks/{id}", tag = "checks",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = CheckInput, responses((status = 200, body = Check)))]
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}", tag = "checks",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = CheckInput, responses((status = 200, body = Check)))]
 async fn update(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Json(input): Json<CheckInput>,
 ) -> ApiResult<Json<Check>> {
-  let (_, id) = path;
-  check_project(&state, &access, id, ProjectAction::ChecksEdit).await?;
-  access.allow(input.project_id, ProjectAction::ChecksEdit, "project")?;
+  let (_, _, id) = path;
+  access.allow(ProjectAction::ChecksEdit)?;
   access.release_environment(input.environment_id)?;
-  let valid = validate(&state, access.org_id, input, Some(id)).await?;
+  let valid = validate(&state, &access, input, Some(id)).await?;
   let mut tx = state.db.begin().await?;
   let (_, changed) = store(&mut tx, &access, Some(id), None, &valid, FirstRun::Now).await?;
   if changed {
@@ -1198,28 +1156,33 @@ async fn update(
       json!({ "name": valid.name, "changes": delta }),
     )
     .await?;
-    publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": id })).await?;
+    publish(
+      &mut *tx,
+      access.org_id,
+      Some(access.project_id),
+      "check.updated",
+      json!({ "checkId": id }),
+    )
+    .await?;
   }
   tx.commit().await?;
-  Ok(Json(load(&state, &access, id).await?))
+  Ok(Json(load(&state, access.project_id, id).await?))
 }
 
-#[utoipa::path(delete, path = "/api/v1/orgs/{org}/checks/{id}", tag = "checks",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}", tag = "checks",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
 async fn delete(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<StatusCode> {
-  let (_, id) = path;
-  check_project(&state, &access, id, ProjectAction::ChecksEdit).await?;
-  let writable = access.allowed_in(ProjectAction::ChecksEdit);
+  let (_, _, id) = path;
+  access.allow(ProjectAction::ChecksEdit)?;
   let mut tx = state.db.begin().await?;
   let name = sqlx::query_scalar!(
-    "DELETE FROM checks WHERE id = $1 AND org_id = $2 AND ($3::uuid[] IS NULL OR project_id = ANY($3)) RETURNING name",
+    "DELETE FROM checks WHERE id = $1 AND project_id = $2 RETURNING name",
     id,
-    access.org_id,
-    writable.as_deref(),
+    access.project_id,
   )
   .fetch_optional(&mut *tx)
   .await?
@@ -1231,6 +1194,7 @@ async fn delete(
   publish(
     &mut *tx,
     access.org_id,
+    Some(access.project_id),
     "check.updated",
     json!({ "checkId": id, "deleted": true }),
   )
@@ -1257,24 +1221,22 @@ pub struct Queued {
   pub jobs: Vec<Uuid>,
 }
 
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/checks/{id}/run", tag = "checks",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = RunNow, responses((status = 202, body = Queued)))]
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/run", tag = "checks",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = RunNow, responses((status = 202, body = Queued)))]
 async fn run_now(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   body: Option<Json<RunNow>>,
 ) -> ApiResult<(StatusCode, Json<Queued>)> {
-  let (_, id) = path;
-  check_project(&state, &access, id, ProjectAction::ChecksRun).await?;
+  let (_, _, id) = path;
+  access.allow(ProjectAction::ChecksRun)?;
   let wanted = body.and_then(|Json(body)| body.locations);
-  let writable = access.allowed_in(ProjectAction::ChecksRun);
   let mut tx = state.db.begin().await?;
   let kind = sqlx::query_scalar!(
-    "SELECT kind FROM checks WHERE id = $1 AND org_id = $2 AND ($3::uuid[] IS NULL OR project_id = ANY($3))",
+    "SELECT kind FROM checks WHERE id = $1 AND project_id = $2",
     id,
-    access.org_id,
-    writable.as_deref(),
+    access.project_id,
   )
   .fetch_optional(&mut *tx)
   .await?
@@ -1339,30 +1301,28 @@ pub struct Mute {
 }
 
 /// Silences notifications; the check keeps running and recording.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/checks/{id}/mute", tag = "checks",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = Mute, responses((status = 204)))]
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/mute", tag = "checks",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = Mute, responses((status = 204)))]
 async fn mute(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Json(body): Json<Mute>,
 ) -> ApiResult<StatusCode> {
-  let (_, id) = path;
-  check_project(&state, &access, id, ProjectAction::ChecksEdit).await?;
-  let writable = access.allowed_in(ProjectAction::ChecksEdit);
+  let (_, _, id) = path;
+  access.allow(ProjectAction::ChecksEdit)?;
   let mut tx = state.db.begin().await?;
   let reason = mute_reason(body.reason.as_deref())?;
   let muted = body.until.is_some();
   let updated = sqlx::query!(
     "UPDATE checks SET muted_until = $3, mute_reason = $4, muted_by_user = $5, muted_by_key = $6
-     WHERE id = $1 AND org_id = $2 AND ($7::uuid[] IS NULL OR project_id = ANY($7))",
+     WHERE id = $1 AND project_id = $2",
     id,
-    access.org_id,
+    access.project_id,
     body.until,
     reason.filter(|_| muted),
     access.actor.user_id().filter(|_| muted),
     access.actor.key_id().filter(|_| muted),
-    writable.as_deref(),
   )
   .execute(&mut *tx)
   .await?;
@@ -1377,7 +1337,14 @@ async fn mute(
     json!({ "until": body.until, "reason": reason }),
   )
   .await?;
-  publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": id })).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    "check.updated",
+    json!({ "checkId": id }),
+  )
+  .await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
@@ -1398,10 +1365,8 @@ pub struct TestRequest {
   pub config: CheckConfig,
   pub location_id: Uuid,
   pub timeout_ms: Option<u32>,
-  /// Resolves secrets and variables as this project's checks would, and
-  /// belongs to it like they do.
-  pub project_id: Uuid,
-  /// And as those running in this environment of the project would.
+  /// Resolves secrets and variables as those of the project's checks
+  /// running in this environment would.
   #[serde(default)]
   pub environment_id: Option<Uuid>,
   /// Variable values as a saved check's own, over every scope's. Shown in
@@ -1451,7 +1416,7 @@ fn validate_env(env: &[EnvOverride]) -> ApiResult<()> {
     if !identifier || env[..index].iter().any(|other| other.name == var.name) {
       return Err(ApiError::invalid(
         "env",
-        format!("`{}` must be a name like API_TOKEN, given once", var.name),
+        format!("{} must be a name like API_TOKEN, given once", var.name),
       ));
     }
     if ferricheck_core::protocol::reserved_env_name(&var.name) {
@@ -1460,7 +1425,7 @@ fn validate_env(env: &[EnvOverride]) -> ApiResult<()> {
     if var.value.len() > MAX_ENV_VALUE_BYTES {
       return Err(ApiError::invalid(
         "env",
-        format!("the value of `{}` is larger than {MAX_ENV_VALUE_BYTES} bytes", var.name),
+        format!("the value of {} is larger than {MAX_ENV_VALUE_BYTES} bytes", var.name),
       ));
     }
   }
@@ -1468,26 +1433,26 @@ fn validate_env(env: &[EnvOverride]) -> ApiResult<()> {
 }
 
 /// Runs a definition once without saving it; poll the job for its result.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/checks/test", tag = "checks", params(("org" = String, Path)),
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/checks/test", tag = "checks", params(("org" = String, Path), ("project" = String, Path)),
   request_body = TestRequest, responses((status = 202, body = crate::api::types::Created)))]
 async fn test_config(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Json(mut body): Json<TestRequest>,
 ) -> ApiResult<(StatusCode, Json<crate::api::types::Created>)> {
-  access.allow(body.project_id, ProjectAction::ChecksEdit, "project")?;
+  access.allow(ProjectAction::ChecksEdit)?;
   body.config.validate()?;
   validate_env(&body.env)?;
   crate::api::variables::validate_values("variables", &body.variables)?;
   if let Some(environment) = body.environment_id {
-    environment_in(&state, access.org_id, body.project_id, environment).await?;
+    environment_in(&state, access.project_id, environment).await?;
   }
   access.release_environment(body.environment_id)?;
   if let Some(tunnel) = body.tunnel_id {
-    tunnel_in(&state, access.org_id, body.project_id, tunnel, body.config.kind()).await?;
+    tunnel_in(&state, access.project_id, tunnel, body.config.kind()).await?;
   }
   let scope = References {
-    project: Some(body.project_id),
+    project: Some(access.project_id),
     environment: body.environment_id,
     variables: &body.variables,
     supplied: &body.env,
@@ -1507,7 +1472,7 @@ async fn test_config(
       location: body.location_id,
       config: &body.config,
       timeout_ms: body.timeout_ms,
-      project: Some(body.project_id),
+      project: access.project_id,
       environment: body.environment_id,
       variables: body.variables,
       draft: None,
@@ -1526,14 +1491,14 @@ pub struct Trial<'a> {
   pub location: Uuid,
   pub config: &'a CheckConfig,
   pub timeout_ms: Option<u32>,
-  pub project: Option<Uuid>,
+  pub project: Uuid,
   pub environment: Option<Uuid>,
   pub variables: BTreeMap<String, String>,
   pub draft: Option<Uuid>,
   pub user: Option<Uuid>,
   pub env: Vec<EnvOverride>,
   /// Records the test in the audit log as this caller's.
-  pub audit: Option<&'a OrgAccess>,
+  pub audit: Option<&'a ProjectAccess>,
   /// The tunnel its connections leave through, checked by the caller.
   pub tunnel: Option<Uuid>,
   /// Labels the runner that takes it must carry, checked by the caller.

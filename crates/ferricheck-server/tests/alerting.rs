@@ -29,7 +29,7 @@ impl Org {
   }
 
   fn path(&self, rest: &str) -> String {
-    format!("/api/v1/orgs/{}/{rest}", self.slug)
+    common::org_path(&self.slug, rest)
   }
 
   async fn post(&self, rest: &str, body: Value) -> common::Response {
@@ -59,11 +59,10 @@ impl Org {
   }
 
   async fn check(&self, name: &str, tags: &[&str]) -> String {
-    let project = self.app.project(&self.cookie, &self.slug).await;
     let created = self
       .post(
         "checks",
-        json!({ "projectId": project, "name": name, "kind": "http", "intervalSeconds": 60,
+        json!({ "name": name, "kind": "http", "intervalSeconds": 60,
                 "config": { "url": "https://example.com/" }, "locations": [self.location], "tags": tags }),
       )
       .await;
@@ -423,4 +422,169 @@ async fn sla_reports_leave_out_maintenance_and_group_by_tag(pool: PgPool) {
     lines[1]
   );
   assert!(lines[6].starts_with("overall,"));
+}
+
+/// Windows and incidents from before projects were in the path: a window
+/// naming checks of one project becomes that project's, one naming none
+/// covers everything, and one whose only check was deleted covers nothing
+/// instead of every check; an incident takes its check's project, or the
+/// organization's first project when opened by hand.
+#[sqlx::test(migrations = false)]
+async fn windows_and_incidents_migrate_into_projects(pool: PgPool) {
+  ferricheck_server::MIGRATOR.run_to(38, &pool).await.unwrap();
+  let org: Uuid = sqlx::query_scalar("INSERT INTO organizations (slug, name) VALUES ('acme', 'Acme') RETURNING id")
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  let project = |slug: &'static str, age: &'static str| {
+    let pool = &pool;
+    async move {
+      sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO projects (org_id, slug, name, created_at) VALUES ($1, $2, $2, now() - $3::interval) RETURNING id",
+      )
+      .bind(org)
+      .bind(slug)
+      .bind(age)
+      .fetch_one(pool)
+      .await
+      .unwrap()
+    }
+  };
+  let first = project("default", "2 days").await;
+  let payments = project("payments", "1 day").await;
+  let reserved = project("settings", "1 hour").await;
+  let check = |project: Uuid, name: &'static str| {
+    let pool = &pool;
+    async move {
+      sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO checks (org_id, project_id, name, kind, config, interval_seconds, timeout_ms)
+         VALUES ($1, $2, $3, 'heartbeat', '{}', 60, 10000) RETURNING id",
+      )
+      .bind(org)
+      .bind(project)
+      .bind(name)
+      .fetch_one(pool)
+      .await
+      .unwrap()
+    }
+  };
+  let home = check(first, "Home").await;
+  let refunds = check(payments, "Refunds").await;
+  let removed = check(payments, "Removed").await;
+  let window = |name: &'static str, checks: Vec<Uuid>, tags: Vec<&'static str>| {
+    let pool = &pool;
+    async move {
+      sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO maintenance_windows (org_id, name, starts_at, ends_at, check_ids, tags)
+         VALUES ($1, $2, now(), now() + interval '1 hour', $3, $4) RETURNING id",
+      )
+      .bind(org)
+      .bind(name)
+      .bind(checks)
+      .bind(tags)
+      .fetch_one(pool)
+      .await
+      .unwrap()
+    }
+  };
+  let everything = window("Everything", vec![], vec![]).await;
+  let one = window("Home only", vec![home], vec![]).await;
+  let mixed = window("Both projects", vec![home, refunds], vec![]).await;
+  let tagged = window("Refunds and db", vec![refunds], vec!["db"]).await;
+  let dangling = window("Deleted check", vec![removed], vec![]).await;
+  sqlx::query("DELETE FROM checks WHERE id = $1")
+    .bind(removed)
+    .execute(&pool)
+    .await
+    .unwrap();
+  let incident = |check: Option<Uuid>, title: &'static str| {
+    let pool = &pool;
+    async move {
+      sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO incidents (org_id, check_id, status, title, manual) VALUES ($1, $2, 'open', $3, true) RETURNING id",
+      )
+      .bind(org)
+      .bind(check)
+      .bind(title)
+      .fetch_one(pool)
+      .await
+      .unwrap()
+    }
+  };
+  let about_refunds = incident(Some(refunds), "Refunds failing").await;
+  let by_hand = incident(None, "Card payments fail").await;
+
+  ferricheck_server::MIGRATOR.run(&pool).await.unwrap();
+
+  let slug: String = sqlx::query_scalar("SELECT slug FROM projects WHERE id = $1")
+    .bind(reserved)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  assert_eq!(slug, "settings-project", "a reserved slug moves aside");
+  let windows: Vec<(Uuid, Option<Uuid>, bool, Vec<Uuid>)> = sqlx::query_as(
+    "SELECT w.id, w.project_id, w.every_check, maintenance_check_ids(w) FROM maintenance_windows w ORDER BY w.id",
+  )
+  .fetch_all(&pool)
+  .await
+  .unwrap();
+  let of = |wanted: Uuid| windows.iter().find(|(id, ..)| *id == wanted).cloned().unwrap();
+  assert_eq!(of(everything), (everything, None, true, vec![]));
+  assert_eq!(of(one), (one, Some(first), false, vec![home]));
+  let mut both = vec![home, refunds];
+  both.sort();
+  assert_eq!(
+    of(mixed),
+    (mixed, None, false, both),
+    "checks of two projects stay the organization's"
+  );
+  assert_eq!(
+    of(tagged),
+    (tagged, None, false, vec![refunds]),
+    "a tag reaches every project"
+  );
+  assert_eq!(
+    of(dangling),
+    (dangling, None, false, vec![]),
+    "the deleted check is no id left behind"
+  );
+  let covers = |window: Uuid, project: Uuid, check: Option<Uuid>| {
+    let pool = &pool;
+    async move {
+      sqlx::query_scalar::<_, bool>(
+        "SELECT maintenance_covers(w, $2, $3, '{}') FROM maintenance_windows w WHERE w.id = $1",
+      )
+      .bind(window)
+      .bind(project)
+      .bind(check)
+      .fetch_one(pool)
+      .await
+      .unwrap()
+    }
+  };
+  assert!(covers(everything, payments, Some(refunds)).await);
+  assert!(covers(one, first, Some(home)).await);
+  assert!(
+    !covers(one, payments, Some(refunds)).await,
+    "a project's window covers only its project"
+  );
+  assert!(covers(mixed, payments, Some(refunds)).await);
+  assert!(
+    !covers(dangling, payments, Some(refunds)).await,
+    "a window whose check is gone covers nothing"
+  );
+  assert!(!covers(dangling, payments, None).await);
+
+  let incidents: Vec<(Uuid, Uuid)> = sqlx::query_as("SELECT id, project_id FROM incidents ORDER BY id")
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+  assert!(
+    incidents.contains(&(about_refunds, payments)),
+    "an incident takes its check's project"
+  );
+  assert!(
+    incidents.contains(&(by_hand, first)),
+    "one opened by hand goes to the first project"
+  );
 }

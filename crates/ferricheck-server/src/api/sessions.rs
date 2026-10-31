@@ -48,7 +48,7 @@ use crate::api::audit;
 use crate::api::runner::Caller;
 use crate::api::types::Page;
 use crate::api::wait::{self, Wait};
-use crate::auth::{Actor, AgentAudience, OrgAccess};
+use crate::auth::{Actor, AgentAudience, ProjectAccess};
 use crate::crypto::{Crypto, hash_token, new_token};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
@@ -156,6 +156,7 @@ pub struct ConnectUrl {
 pub struct BrowserSession {
   pub id: Uuid,
   pub project_id: Uuid,
+  pub project_slug: String,
   pub location_id: Uuid,
   /// The project's tunnel the browser's connections leave through.
   pub tunnel_id: Option<Uuid>,
@@ -197,8 +198,8 @@ pub struct BrowserSession {
 }
 
 impl BrowserSession {
-  fn for_caller(mut self, access: &OrgAccess) -> Self {
-    self.drivable = access.may(self.project_id, action(self.recorder)) && may_drive(access, &self);
+  fn for_caller(mut self, access: &ProjectAccess) -> Self {
+    self.drivable = access.allow(action(self.recorder)).is_ok() && may_drive(access, &self);
     self
   }
 }
@@ -206,6 +207,7 @@ impl BrowserSession {
 struct Row {
   id: Uuid,
   project_id: Uuid,
+  project_slug: String,
   location_id: Uuid,
   tunnel_id: Option<Uuid>,
   kind: String,
@@ -237,6 +239,7 @@ impl From<Row> for BrowserSession {
     Self {
       id: row.id,
       project_id: row.project_id,
+      project_slug: row.project_slug,
       location_id: row.location_id,
       tunnel_id: row.tunnel_id,
       kind: row.kind.parse().unwrap_or_default(),
@@ -269,19 +272,18 @@ impl From<Row> for BrowserSession {
   }
 }
 
-pub(crate) async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<BrowserSession> {
+pub(crate) async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<BrowserSession> {
   let row = sqlx::query_as!(
     Row,
-    r#"SELECT s.id, s.project_id, s.location_id, s.tunnel_id, s.kind, s.recorder, s.name, s.url, s.device, s.viewport,
+    r#"SELECT s.id, s.project_id, p.slug AS project_slug, s.location_id, s.tunnel_id, s.kind, s.recorder, s.name, s.url, s.device, s.viewport,
               s.status, s.ended_reason, s.error, s.max_seconds, s.idle_seconds, s.stop_requested_at, s.created_by,
               (SELECT u.name FROM users u WHERE u.id = s.created_by) AS user_name, s.api_key_id,
               (SELECT k.name FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_name,
               s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at
-       FROM browser_sessions s
-       WHERE s.id = $1 AND s.org_id = $2 AND ($3::uuid[] IS NULL OR s.project_id = ANY($3))"#,
+       FROM browser_sessions s JOIN projects p ON p.id = s.project_id
+       WHERE s.id = $1 AND s.project_id = $2"#,
     id,
-    access.org_id,
-    access.visible(),
+    access.project_id,
   )
   .fetch_optional(&state.db)
   .await?
@@ -300,12 +302,12 @@ pub struct SessionQuery {
   pub open: bool,
 }
 
-/// Recent sessions, newest first, recordings among them.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/sessions", tag = "sessions", params(("org" = String, Path), SessionQuery),
+/// The project's recent sessions, newest first, recordings among them.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions", tag = "sessions", params(("org" = String, Path), ("project" = String, Path), SessionQuery),
   responses((status = 200, body = Page<BrowserSession>)))]
 async fn list(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Query(query): Query<SessionQuery>,
 ) -> ApiResult<Json<Page<BrowserSession>>> {
   let cursor = crate::api::types::Cursor {
@@ -315,19 +317,18 @@ async fn list(
   let limit = cursor.limit();
   let rows = sqlx::query_as!(
     Row,
-    r#"SELECT s.id, s.project_id, s.location_id, s.tunnel_id, s.kind, s.recorder, s.name, s.url, s.device, s.viewport,
+    r#"SELECT s.id, s.project_id, p.slug AS project_slug, s.location_id, s.tunnel_id, s.kind, s.recorder, s.name,
+              s.url, s.device, s.viewport,
               s.status, s.ended_reason, s.error, s.max_seconds, s.idle_seconds, s.stop_requested_at, s.created_by,
               (SELECT u.name FROM users u WHERE u.id = s.created_by) AS user_name, s.api_key_id,
               (SELECT k.name FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_name,
               s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at
-       FROM browser_sessions s
-       WHERE s.org_id = $1 AND s.id < $2 AND ($4::uuid[] IS NULL OR s.project_id = ANY($4))
-         AND (NOT $5 OR s.status = ANY($6))
+       FROM browser_sessions s JOIN projects p ON p.id = s.project_id
+       WHERE s.project_id = $1 AND s.id < $2 AND (NOT $4 OR s.status = ANY($5))
        ORDER BY s.id DESC LIMIT $3"#,
-    access.org_id,
+    access.project_id,
     cursor.before(),
     limit + 1,
-    access.visible(),
     query.open,
     &OPEN.map(str::to_owned),
   )
@@ -341,15 +342,15 @@ async fn list(
 }
 
 /// A session; with `waitSeconds`, held until it has started or ended.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/sessions/{id}", tag = "sessions",
-  params(("org" = String, Path), ("id" = Uuid, Path), Wait), responses((status = 200, body = BrowserSession)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), Wait), responses((status = 200, body = BrowserSession)))]
 async fn get_session(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Query(wait): Query<Wait>,
 ) -> ApiResult<Json<BrowserSession>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let session = wait::until(
     &state,
     access.org_id,
@@ -365,7 +366,6 @@ async fn get_session(
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInput {
-  pub project_id: Uuid,
   /// Where the browser runs: a location with a runner online.
   pub location_id: Uuid,
   /// One of the project's tunnels for the browser's connections to leave
@@ -400,7 +400,6 @@ pub struct SessionInput {
 
 /// What opening a session needs, from the sessions or the recordings API.
 pub(crate) struct NewSession {
-  pub project_id: Uuid,
   pub location_id: Uuid,
   pub tunnel_id: Option<Uuid>,
   pub kind: SessionKind,
@@ -586,8 +585,9 @@ async fn admit(state: &AppState, org: Uuid, location: Uuid, max_sessions: i64) -
 
 /// Opens a session: checks it, refuses it when the plan's quota is reached
 /// or no runner can take it soon, and queues its job. Returns its id.
-pub(crate) async fn open(state: &AppState, access: &OrgAccess, new: NewSession) -> ApiResult<Uuid> {
-  access.allow(new.project_id, action(new.recorder), "project")?;
+pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSession) -> ApiResult<Uuid> {
+  access.allow(action(new.recorder))?;
+  let project = access.project_id;
   let (url, device) = validate_page(new.url.as_deref(), new.device.as_deref(), new.viewport, new.recorder)?;
   let name = new
     .name
@@ -595,9 +595,9 @@ pub(crate) async fn open(state: &AppState, access: &OrgAccess, new: NewSession) 
     .map(str::trim)
     .filter(|name| !name.is_empty())
     .map(|name| name.chars().take(200).collect::<String>());
-  let limits = plan_limits(state, access.org_id, new.project_id, new.location_id).await?;
+  let limits = plan_limits(state, access.org_id, project, new.location_id).await?;
   if let Some(tunnel) = new.tunnel_id {
-    tunnel_of(state, new.project_id, tunnel).await?;
+    tunnel_of(state, project, tunnel).await?;
   }
   let (max_seconds, idle_seconds) = lifetime(state, &new, &limits)?;
   admit(state, access.org_id, new.location_id, limits.max_sessions).await?;
@@ -627,7 +627,7 @@ pub(crate) async fn open(state: &AppState, access: &OrgAccess, new: NewSession) 
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
      RETURNING id",
     access.org_id,
-    new.project_id,
+    project,
     new.location_id,
     new.kind.as_str(),
     new.recorder,
@@ -655,7 +655,7 @@ pub(crate) async fn open(state: &AppState, access: &OrgAccess, new: NewSession) 
      VALUES ($1, $2, 'session', 'manual', $3, $4, $5, now() + make_interval(secs => $6))",
     access.org_id,
     new.location_id,
-    json!({ "projectId": new.project_id }),
+    json!({ "projectId": project }),
     id,
     access.actor.user_id(),
     START_DEADLINE_SECONDS,
@@ -666,6 +666,7 @@ pub(crate) async fn open(state: &AppState, access: &OrgAccess, new: NewSession) 
   publish(
     &mut *tx,
     access.org_id,
+    Some(project),
     "session.updated",
     json!({ "sessionId": id, "status": "queued" }),
   )
@@ -687,12 +688,12 @@ pub(crate) async fn open(state: &AppState, access: &OrgAccess, new: NewSession) 
 /// session's endpoint drives it. Refused with 429 when the plan's quota of
 /// open sessions is reached or no runner there can start it within a few
 /// seconds; a `cdp` or `mcp` session comes with a connect URL.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/sessions", tag = "sessions", params(("org" = String, Path)),
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions", tag = "sessions", params(("org" = String, Path), ("project" = String, Path)),
   request_body = SessionInput,
   responses((status = 201, body = BrowserSession), (status = 429, description = "Over the quota, or no runner has room")))]
 async fn create(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Json(input): Json<SessionInput>,
 ) -> ApiResult<(StatusCode, Json<BrowserSession>)> {
   let kind = input.kind;
@@ -700,7 +701,6 @@ async fn create(
     &state,
     &access,
     NewSession {
-      project_id: input.project_id,
       location_id: input.location_id,
       tunnel_id: input.tunnel_id,
       kind,
@@ -724,28 +724,21 @@ async fn create(
 
 /// Who may drive a session: whoever started it (the person, an agent of
 /// theirs, or the same API key) and the project's admins.
-fn may_drive(access: &OrgAccess, session: &BrowserSession) -> bool {
+fn may_drive(access: &ProjectAccess, session: &BrowserSession) -> bool {
   started_by_caller(access, session.started_by.user_id, session.started_by.api_key_id)
-    || access.role_in(session.project_id) == Some(ProjectRole::Admin)
+    || access.role == ProjectRole::Admin
 }
 
-fn started_by_caller(access: &OrgAccess, user: Option<Uuid>, key: Option<Uuid>) -> bool {
+fn started_by_caller(access: &ProjectAccess, user: Option<Uuid>, key: Option<Uuid>) -> bool {
   let same_person = access.actor.user_id().is_some_and(|id| user == Some(id));
   let same_key = access.actor.key_id().is_some_and(|id| key == Some(id));
   same_person || same_key
 }
 
-/// Whether the caller may drive and end a session of `project` that `user`
-/// or `key` started, as [`drivable`] decides it.
-pub(crate) fn may_drive_one(
-  access: &OrgAccess,
-  project: Uuid,
-  recorder: bool,
-  user: Option<Uuid>,
-  key: Option<Uuid>,
-) -> bool {
-  access.may(project, action(recorder))
-    && (started_by_caller(access, user, key) || access.role_in(project) == Some(ProjectRole::Admin))
+/// Whether the caller may drive and end a session of its project that
+/// `user` or `key` started, as [`drivable`] decides it.
+pub(crate) fn may_drive_one(access: &ProjectAccess, recorder: bool, user: Option<Uuid>, key: Option<Uuid>) -> bool {
+  access.allow(action(recorder)).is_ok() && (started_by_caller(access, user, key) || access.role == ProjectRole::Admin)
 }
 
 /// What opening or driving a session takes: a recording is how a check is
@@ -759,9 +752,9 @@ const fn action(recorder: bool) -> ProjectAction {
 }
 
 /// The session, for a caller about to drive or end it.
-pub(crate) async fn drivable(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<BrowserSession> {
+pub(crate) async fn drivable(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<BrowserSession> {
   let session = load(state, access, id).await?;
-  access.allow(session.project_id, action(session.recorder), "session")?;
+  access.allow(action(session.recorder))?;
   if !may_drive(access, &session) {
     return Err(ApiError::Forbidden(
       "only whoever started this session, or a project admin, can drive or end it",
@@ -772,14 +765,14 @@ pub(crate) async fn drivable(state: &AppState, access: &OrgAccess, id: Uuid) -> 
 
 /// Ends a session: the runner closes the browser (a recording reports its
 /// spec first). One no runner has started yet is cancelled instead.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/sessions/{id}/end", tag = "sessions",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = BrowserSession), (status = 409)))]
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/end", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = BrowserSession), (status = 409)))]
 async fn end(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<BrowserSession>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let session = drivable(&state, &access, id).await?;
   stop(&state, &access, &session, "session.ended").await?;
   Ok(Json(load(&state, &access, id).await?))
@@ -788,7 +781,7 @@ async fn end(
 /// Asks the runner to end a session it started, or cancels one it has not.
 pub(crate) async fn stop(
   state: &AppState,
-  access: &OrgAccess,
+  access: &ProjectAccess,
   session: &BrowserSession,
   action: &str,
 ) -> ApiResult<()> {
@@ -807,6 +800,7 @@ pub(crate) async fn stop(
   publish(
     &mut *tx,
     access.org_id,
+    Some(access.project_id),
     "session.updated",
     json!({ "sessionId": session.id, "status": stopped, "stopRequested": true }),
   )
@@ -817,7 +811,7 @@ pub(crate) async fn stop(
 }
 
 /// Ends a session at once, keeping nothing it recorded.
-pub(crate) async fn cancel(state: &AppState, access: &OrgAccess, id: Uuid, action: &str) -> ApiResult<()> {
+pub(crate) async fn cancel(state: &AppState, access: &ProjectAccess, id: Uuid, action: &str) -> ApiResult<()> {
   let mut tx = state.db.begin().await?;
   if !finish_row(&mut tx, id, SessionEnd::Cancelled, None).await? {
     return Err(ApiError::Conflict("the session has already ended".to_owned()));
@@ -825,6 +819,7 @@ pub(crate) async fn cancel(state: &AppState, access: &OrgAccess, id: Uuid, actio
   publish(
     &mut *tx,
     access.org_id,
+    Some(access.project_id),
     "session.updated",
     json!({ "sessionId": id, "status": "cancelled" }),
   )
@@ -837,14 +832,14 @@ pub(crate) async fn cancel(state: &AppState, access: &OrgAccess, id: Uuid, actio
 /// Keeps a session from ending idle while nothing is connected to it, for
 /// a client between connections (`ferricheck session open` does it while it
 /// runs).
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/sessions/{id}/keepalive", tag = "sessions",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = BrowserSession), (status = 409)))]
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/keepalive", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = BrowserSession), (status = 409)))]
 async fn keepalive(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<BrowserSession>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   drivable(&state, &access, id).await?;
   let mut tx = state.db.begin().await?;
   sqlx::query_scalar!(
@@ -858,6 +853,7 @@ async fn keepalive(
   publish(
     &mut *tx,
     access.org_id,
+    Some(access.project_id),
     "session.updated",
     json!({ "sessionId": id, "touched": true }),
   )
@@ -878,16 +874,16 @@ pub struct ConnectInput {
 /// A fresh connect URL for a `cdp` or `mcp` session: its endpoint's address
 /// with a token for that endpoint alone, for clients that cannot send an
 /// `Authorization` header.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/sessions/{id}/connect", tag = "sessions",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = ConnectInput,
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/connect", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = ConnectInput,
   responses((status = 200, body = ConnectUrl), (status = 409)))]
 async fn connect(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Json(input): Json<ConnectInput>,
 ) -> ApiResult<Json<ConnectUrl>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let session = drivable(&state, &access, id).await?;
   Ok(Json(mint(&state, &access, &session, input.ttl_seconds).await?))
 }
@@ -895,7 +891,7 @@ async fn connect(
 /// Mints a connect URL for `session`'s endpoint, stored by its hash.
 async fn mint(
   state: &AppState,
-  access: &OrgAccess,
+  access: &ProjectAccess,
   session: &BrowserSession,
   ttl: Option<u32>,
 ) -> ApiResult<ConnectUrl> {
@@ -936,25 +932,39 @@ async fn mint(
   tx.commit().await?;
   Ok(ConnectUrl {
     endpoint: session.kind,
-    url: connect_url(&state.config.public_url, &access.slug, session.id, session.kind, &token)?,
+    url: connect_url(
+      &state.config.public_url,
+      (&access.slug, &access.project_slug),
+      session.id,
+      session.kind,
+      &token,
+    )?,
     expires_at,
   })
 }
 
 /// Where a client reaches a session's endpoint through the web app: the
 /// CDP socket under `/sockets`, whose relay carries a WebSocket, and MCP
-/// under `/api`.
-fn connect_url(public: &url::Url, org: &str, id: Uuid, kind: SessionKind, token: &str) -> anyhow::Result<String> {
+/// under `/api`, both by the organization's and the project's slugs.
+fn connect_url(
+  public: &url::Url,
+  (org, project): (&str, &str),
+  id: Uuid,
+  kind: SessionKind,
+  token: &str,
+) -> anyhow::Result<String> {
   let mut url = match kind {
     SessionKind::Cdp => {
-      let mut url = public.join(&format!("sockets/sessions/{org}/{id}/cdp"))?;
+      let mut url = public.join(&format!("sockets/sessions/{org}/{project}/{id}/cdp"))?;
       let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
       url
         .set_scheme(scheme)
         .map_err(|()| anyhow::anyhow!("the public URL cannot carry a WebSocket"))?;
       url
     },
-    SessionKind::Mcp | SessionKind::Ferridriver => public.join(&format!("api/v1/orgs/{org}/sessions/{id}/mcp"))?,
+    SessionKind::Mcp | SessionKind::Ferridriver => {
+      public.join(&format!("api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp"))?
+    },
   };
   url.query_pairs_mut().append_pair("token", token);
   Ok(url.into())
@@ -1009,13 +1019,14 @@ pub(crate) async fn end_all(state: &AppState, ended: &[(Uuid, SessionEnd, &str)]
   for (id, how, error) in ended {
     let mut tx = state.db.begin().await?;
     if finish_row(&mut tx, *id, *how, Some(error)).await?
-      && let Some(org) = sqlx::query_scalar!("SELECT org_id FROM browser_sessions WHERE id = $1", id)
+      && let Some(session) = sqlx::query!("SELECT org_id, project_id FROM browser_sessions WHERE id = $1", id)
         .fetch_optional(&mut *tx)
         .await?
     {
       publish(
         &mut *tx,
-        org,
+        session.org_id,
+        Some(session.project_id),
         "session.updated",
         json!({ "sessionId": id, "status": status_for(*how) }),
       )
@@ -1031,7 +1042,7 @@ pub(crate) async fn end_all(state: &AppState, ended: &[(Uuid, SessionEnd, &str)]
 pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTask> {
   let row = sqlx::query!(
     "UPDATE browser_sessions SET status = 'starting' WHERE id = $1 AND status IN ('queued', 'starting')
-     RETURNING org_id, kind, recorder, url, device, viewport, max_seconds, idle_seconds, script_style",
+     RETURNING org_id, project_id, kind, recorder, url, device, viewport, max_seconds, idle_seconds, script_style",
     id,
   )
   .fetch_optional(&state.db)
@@ -1040,6 +1051,7 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
   publish(
     &state.db,
     row.org_id,
+    Some(row.project_id),
     "session.updated",
     json!({ "sessionId": id, "status": "starting" }),
   )
@@ -1114,10 +1126,10 @@ pub async fn finish(
   }
   let keeps = outcome.end.keeps_spec();
   let mut tx = state.db.begin().await?;
-  let status = sqlx::query_scalar!(
+  let ended = sqlx::query!(
     "UPDATE browser_sessions SET status = $2, ended_reason = $3, error = $4, spec = $5, actions = $6,
             ended_at = now(), relay_replica = NULL, relay_url = NULL
-     WHERE id = $1 AND status = ANY($7) RETURNING status",
+     WHERE id = $1 AND status = ANY($7) RETURNING status, project_id",
     id,
     status_for(outcome.end),
     outcome.end.as_str(),
@@ -1135,12 +1147,13 @@ pub async fn finish(
   )
   .execute(&mut *tx)
   .await?;
-  if let Some(status) = status {
+  if let Some(ended) = ended {
     publish(
       &mut *tx,
       org,
+      Some(ended.project_id),
       "session.updated",
-      json!({ "sessionId": id, "status": status }),
+      json!({ "sessionId": id, "status": ended.status }),
     )
     .await?;
   }
@@ -1251,17 +1264,18 @@ async fn hold(state: &AppState, org: Uuid, id: Uuid) -> anyhow::Result<Option<bo
     "UPDATE browser_sessions SET relay_replica = $2, relay_url = $3, status = 'active',
             started_at = coalesce(started_at, now())
      WHERE id = $1 AND status IN ('starting', 'active')
-     RETURNING stop_requested_at",
+     RETURNING stop_requested_at, project_id",
     id,
     state.relay.replica,
     state.config.internal_url.as_ref().map(url::Url::as_str),
   )
   .fetch_optional(&mut *tx)
   .await?;
-  if row.is_some() {
+  if let Some(row) = &row {
     publish(
       &mut *tx,
       org,
+      Some(row.project_id),
       "session.updated",
       json!({ "sessionId": id, "status": "active" }),
     )
@@ -1276,7 +1290,7 @@ async fn release(state: &AppState, org: Uuid, id: Uuid) -> anyhow::Result<()> {
   let mut tx = state.db.begin().await?;
   let left = sqlx::query!(
     "UPDATE browser_sessions SET relay_replica = NULL, relay_url = NULL
-     WHERE id = $1 AND relay_replica = $2 RETURNING status",
+     WHERE id = $1 AND relay_replica = $2 RETURNING status, project_id",
     id,
     state.relay.replica,
   )
@@ -1286,6 +1300,7 @@ async fn release(state: &AppState, org: Uuid, id: Uuid) -> anyhow::Result<()> {
     publish(
       &mut *tx,
       org,
+      Some(left.project_id),
       "session.updated",
       json!({ "sessionId": id, "status": left.status }),
     )
@@ -1446,31 +1461,31 @@ struct Rights {
 /// then a JPEG), text messages are `RecorderUpdate`s. Whoever started the
 /// session, or a project admin, takes control by sending
 /// `RecorderCommand`s as text; anyone else in the project watches.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/sessions/{id}/socket", tag = "sessions",
-  params(("org" = String, Path), ("id" = Uuid, Path)),
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/socket", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
   responses((status = 101, description = "Switches to a WebSocket")))]
 async fn socket(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   headers: HeaderMap,
   upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   live_view(state, access, id, &headers, upgrade).await
 }
 
 /// The live view's socket, for the sessions and the recordings routes.
 pub(crate) async fn live_view(
   state: AppState,
-  access: OrgAccess,
+  access: ProjectAccess,
   id: Uuid,
   headers: &HeaderMap,
   upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
   same_origin(&state, &access, headers)?;
   let session = load(&state, &access, id).await?;
-  access.allow(session.project_id, action(session.recorder), "session")?;
+  access.allow(action(session.recorder))?;
   let rights = Rights {
     drive: may_drive(&access, &session),
     record: session.recorder,
@@ -1484,7 +1499,7 @@ pub(crate) async fn live_view(
 
 /// A browser sends cookies with a cross-site WebSocket too, and the
 /// handshake is a GET, which the cookie check lets through.
-fn same_origin(state: &AppState, access: &OrgAccess, headers: &HeaderMap) -> ApiResult<()> {
+fn same_origin(state: &AppState, access: &ProjectAccess, headers: &HeaderMap) -> ApiResult<()> {
   if matches!(access.actor, Actor::User { .. }) {
     let origin = headers.get(header::ORIGIN).and_then(|value| value.to_str().ok());
     if origin != Some(state.config.public_origin().as_str()) {
@@ -1793,7 +1808,7 @@ async fn internal_socket(
 /// token, or a caller of the API.
 pub enum EndpointCaller {
   Token { session: Uuid, endpoint: SessionKind },
-  Access(Box<OrgAccess>),
+  Access(Box<ProjectAccess>),
 }
 
 fn query_token(parts: &Parts) -> Option<String> {
@@ -1816,7 +1831,7 @@ impl FromRequestParts<AppState> for EndpointCaller {
       .map(str::to_owned);
     let Some(token) = query_token(parts).or(bearer) else {
       return Ok(Self::Access(Box::new(
-        OrgAccess::from_request_parts(parts, state).await?,
+        ProjectAccess::from_request_parts(parts, state).await?,
       )));
     };
     let params = RawPathParams::from_request_parts(parts, state)
@@ -1828,12 +1843,18 @@ impl FromRequestParts<AppState> for EndpointCaller {
         .find(|(key, _)| *key == name)
         .map(|(_, value)| value.to_owned())
     };
-    let (slug, id) = (param("org"), param("id").and_then(|id| id.parse::<Uuid>().ok()));
+    let (slug, project, id) = (
+      param("org"),
+      param("project"),
+      param("id").and_then(|id| id.parse::<Uuid>().ok()),
+    );
     let row = sqlx::query!(
-      "SELECT t.session_id, t.endpoint, o.slug FROM browser_session_tokens t
-       JOIN browser_sessions s ON s.id = t.session_id
-       JOIN organizations o ON o.id = s.org_id AND o.deletion_requested_at IS NULL
-       WHERE t.token_hash = $1 AND t.expires_at > now()",
+      r#"SELECT t.session_id, t.endpoint, o.slug, p.slug AS project_slug, p.id AS project_id
+         FROM browser_session_tokens t
+         JOIN browser_sessions s ON s.id = t.session_id
+         JOIN organizations o ON o.id = s.org_id AND o.deletion_requested_at IS NULL
+         JOIN projects p ON p.id = s.project_id
+         WHERE t.token_hash = $1 AND t.expires_at > now()"#,
       hash_token(&token),
     )
     .fetch_optional(&state.db)
@@ -1841,7 +1862,10 @@ impl FromRequestParts<AppState> for EndpointCaller {
     .ok_or(ApiError::Unauthenticated)?;
     // A token opens its own session's endpoint and nothing else; any other
     // answers as no credential at all.
-    if slug.as_deref() != Some(row.slug.as_str()) || id != Some(row.session_id) {
+    let own_project = project
+      .as_deref()
+      .is_some_and(|named| named == row.project_slug || named == row.project_id.to_string());
+    if slug.as_deref() != Some(row.slug.as_str()) || !own_project || id != Some(row.session_id) {
       return Err(ApiError::Unauthenticated);
     }
     Ok(Self::Token {
@@ -1898,17 +1922,17 @@ async fn authorize(
 /// for message to the browser. Takes the token of a connect URL as
 /// `?token=`, an API key or an MCP client's access token with
 /// `sessions:run`. A session not started yet is waited for.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/sessions/{id}/cdp", tag = "sessions",
-  params(("org" = String, Path), ("id" = Uuid, Path)),
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/cdp", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
   responses((status = 101, description = "Switches to a WebSocket")))]
 async fn cdp(
   State(state): State<AppState>,
   caller: EndpointCaller,
-  Path(path): Path<(String, Uuid)>,
+  Path(path): Path<(String, String, Uuid)>,
   headers: HeaderMap,
   upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   authorize(&state, caller, id, SessionKind::Cdp, &headers).await?;
   tracing::info!(session = %id, "CDP client connected");
   Ok(
@@ -2088,42 +2112,42 @@ async fn internal_cdp(
 /// relayed to ferridriver's MCP server for the session's browser, its
 /// answer streamed back. Takes the token of a connect URL as `?token=`, an
 /// API key or an MCP client's access token with `sessions:run`.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/sessions/{id}/mcp", tag = "sessions",
-  params(("org" = String, Path), ("id" = Uuid, Path)),
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
   responses((status = 200, description = "The MCP server's answer, JSON or an event stream")))]
 async fn mcp_post(
   State(state): State<AppState>,
   caller: EndpointCaller,
-  Path(path): Path<(String, Uuid)>,
+  Path(path): Path<(String, String, Uuid)>,
   request: Request,
 ) -> ApiResult<Response> {
-  mcp(state, caller, path.1, request).await
+  mcp(state, caller, path.2, request).await
 }
 
 /// The MCP endpoint's event stream for messages the server starts.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/sessions/{id}/mcp", tag = "sessions",
-  params(("org" = String, Path), ("id" = Uuid, Path)),
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
   responses((status = 200, description = "An event stream")))]
 async fn mcp_get(
   State(state): State<AppState>,
   caller: EndpointCaller,
-  Path(path): Path<(String, Uuid)>,
+  Path(path): Path<(String, String, Uuid)>,
   request: Request,
 ) -> ApiResult<Response> {
-  mcp(state, caller, path.1, request).await
+  mcp(state, caller, path.2, request).await
 }
 
 /// Ends the client's MCP session on the server; the browser session stays.
-#[utoipa::path(delete, path = "/api/v1/orgs/{org}/sessions/{id}/mcp", tag = "sessions",
-  params(("org" = String, Path), ("id" = Uuid, Path)),
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp", tag = "sessions",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
   responses((status = 200, description = "The MCP server's answer")))]
 async fn mcp_delete(
   State(state): State<AppState>,
   caller: EndpointCaller,
-  Path(path): Path<(String, Uuid)>,
+  Path(path): Path<(String, String, Uuid)>,
   request: Request,
 ) -> ApiResult<Response> {
-  mcp(state, caller, path.1, request).await
+  mcp(state, caller, path.2, request).await
 }
 
 async fn mcp(state: AppState, caller: EndpointCaller, id: Uuid, request: Request) -> ApiResult<Response> {
@@ -2257,6 +2281,7 @@ mod tests {
   fn event(data: serde_json::Value) -> crate::events::Event {
     crate::events::Event {
       org_id: Uuid::nil(),
+      project_id: None,
       kind: "session.updated".to_owned(),
       data,
     }
@@ -2332,19 +2357,20 @@ mod tests {
   fn connect_urls_go_through_the_web_app() {
     let id = Uuid::nil();
     let public: url::Url = "https://app.example.com/".parse().unwrap();
-    let cdp = connect_url(&public, "acme", id, SessionKind::Cdp, "fcb_abc").unwrap();
+    let place = ("acme", "storefront");
+    let cdp = connect_url(&public, place, id, SessionKind::Cdp, "fcb_abc").unwrap();
     assert_eq!(
       cdp,
-      format!("wss://app.example.com/sockets/sessions/acme/{id}/cdp?token=fcb_abc")
+      format!("wss://app.example.com/sockets/sessions/acme/storefront/{id}/cdp?token=fcb_abc")
     );
-    let mcp = connect_url(&public, "acme", id, SessionKind::Mcp, "fcb_abc").unwrap();
+    let mcp = connect_url(&public, place, id, SessionKind::Mcp, "fcb_abc").unwrap();
     assert_eq!(
       mcp,
-      format!("https://app.example.com/api/v1/orgs/acme/sessions/{id}/mcp?token=fcb_abc")
+      format!("https://app.example.com/api/v1/orgs/acme/projects/storefront/sessions/{id}/mcp?token=fcb_abc")
     );
     let local: url::Url = "http://localhost:3000".parse().unwrap();
     assert!(
-      connect_url(&local, "acme", id, SessionKind::Cdp, "t")
+      connect_url(&local, place, id, SessionKind::Cdp, "t")
         .unwrap()
         .starts_with("ws://localhost:3000/")
     );

@@ -129,12 +129,16 @@ async fn ship(place: &Place, tests: &[(&str, Option<&str>)]) -> (String, String)
 async fn start(place: &Place, body: Value) -> common::Response {
   place
     .app
-    .post(&format!("/api/v1/orgs/{}/suite-runs", place.slug), &place.key, body)
+    .post(
+      &format!("/api/v1/orgs/{}/projects/default/suite-runs", place.slug),
+      &place.key,
+      body,
+    )
     .await
 }
 
 fn run_body(manifest: &str, listing: &str, extra: &Value) -> Value {
-  let mut body = json!({ "project": "default", "manifest": manifest, "listing": listing, "location": "office",
+  let mut body = json!({ "manifest": manifest, "listing": listing, "location": "office",
                          "unitSeconds": 1 });
   for (key, value) in extra.as_object().unwrap() {
     body[key] = value.clone();
@@ -240,7 +244,10 @@ fn titles(job: &Value) -> Vec<String> {
 async fn run(place: &Place, id: &str) -> Value {
   let run = place
     .app
-    .get(&format!("/api/v1/orgs/{}/suite-runs/{id}", place.slug), &place.cookie)
+    .get(
+      &format!("/api/v1/orgs/{}/projects/default/suite-runs/{id}", place.slug),
+      &place.cookie,
+    )
     .await;
   assert_eq!(run.status, StatusCode::OK, "{}", run.body);
   run.body
@@ -394,7 +401,7 @@ async fn a_build_gets_one_run(pool: PgPool) {
   );
 
   // Without a build, the idempotency key keeps a retried request to one run.
-  let path = format!("/api/v1/orgs/{}/suite-runs", place.slug);
+  let path = format!("/api/v1/orgs/{}/projects/default/suite-runs", place.slug);
   let body = run_body(&manifest, &listed, &json!({}));
   let keyed = |key: &'static str| {
     let (place, path, body) = (&place, &path, body.clone());
@@ -431,7 +438,7 @@ async fn suite_runs_keep_to_scopes_and_projects(pool: PgPool) {
   let refused = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/suite-runs", place.slug),
+      &format!("/api/v1/orgs/{}/projects/default/suite-runs", place.slug),
       &reader,
       run_body(&manifest, &listed, &json!({})),
     )
@@ -453,7 +460,10 @@ async fn suite_runs_keep_to_scopes_and_projects(pool: PgPool) {
   let id = started.body["id"].as_str().unwrap();
   let read = place
     .app
-    .get(&format!("/api/v1/orgs/{}/suite-runs/{id}", place.slug), &reader)
+    .get(
+      &format!("/api/v1/orgs/{}/projects/default/suite-runs/{id}", place.slug),
+      &reader,
+    )
     .await;
   assert_eq!(read.status, StatusCode::OK, "reading results needs only checks:read");
 
@@ -477,27 +487,33 @@ async fn suite_runs_keep_to_scopes_and_projects(pool: PgPool) {
   .await;
   let hidden = place
     .app
-    .get(&format!("/api/v1/orgs/{}/suite-runs/{id}", place.slug), &limited)
+    .get(
+      &format!("/api/v1/orgs/{}/projects/default/suite-runs/{id}", place.slug),
+      &limited,
+    )
     .await;
   assert_eq!(hidden.status, StatusCode::NOT_FOUND);
   let listed_runs = place
     .app
-    .get(&format!("/api/v1/orgs/{}/suite-runs", place.slug), &limited)
+    .get(
+      &format!("/api/v1/orgs/{}/projects/default/suite-runs", place.slug),
+      &limited,
+    )
     .await;
-  assert_eq!(listed_runs.body["items"], json!([]));
+  assert_eq!(listed_runs.status, StatusCode::NOT_FOUND, "{}", listed_runs.body);
   let elsewhere = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/suite-runs", place.slug),
+      &format!("/api/v1/orgs/{}/projects/default/suite-runs", place.slug),
       &limited,
       run_body(&manifest, &listed, &json!({})),
     )
     .await;
-  assert_eq!(elsewhere.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", elsewhere.body);
+  assert_eq!(elsewhere.status, StatusCode::NOT_FOUND, "{}", elsewhere.body);
   let cancel = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/suite-runs/{id}/cancel", place.slug),
+      &format!("/api/v1/orgs/{}/projects/default/suite-runs/{id}/cancel", place.slug),
       &limited,
       json!({}),
     )
@@ -622,7 +638,10 @@ async fn units_run_and_fold_into_a_verdict(pool: PgPool) {
   let tests = place
     .app
     .get(
-      &format!("/api/v1/orgs/{}/suite-runs/{id}/tests?outcome=failed,flaky", place.slug),
+      &format!(
+        "/api/v1/orgs/{}/projects/default/suite-runs/{id}/tests?outcome=failed,flaky",
+        place.slug
+      ),
       &place.cookie,
     )
     .await;
@@ -649,7 +668,7 @@ async fn units_run_and_fold_into_a_verdict(pool: PgPool) {
       .app
       .get(
         &format!(
-          "/api/v1/orgs/{}/suite-runs/{id}/results?after={after}&limit=3",
+          "/api/v1/orgs/{}/projects/default/suite-runs/{id}/results?after={after}&limit=3",
           place.slug
         ),
         &place.cookie,
@@ -669,7 +688,10 @@ async fn units_run_and_fold_into_a_verdict(pool: PgPool) {
   let (status, _, lines) = place
     .app
     .raw(
-      &format!("/api/v1/orgs/{}/suite-runs/{id}/units/{unit}/events", place.slug),
+      &format!(
+        "/api/v1/orgs/{}/projects/default/suite-runs/{id}/units/{unit}/events",
+        place.slug
+      ),
       &place.cookie,
       None,
     )
@@ -682,7 +704,10 @@ async fn units_run_and_fold_into_a_verdict(pool: PgPool) {
   let flaky = tests.body[0]["testId"].as_str().unwrap();
   let history = place
     .app
-    .get(&format!("/api/v1/orgs/{}/tests/{flaky}", place.slug), &place.cookie)
+    .get(
+      &format!("/api/v1/orgs/{}/projects/default/tests/{flaky}", place.slug),
+      &place.cookie,
+    )
     .await;
   assert_eq!(history.status, StatusCode::OK, "{}", history.body);
   assert_eq!(history.body["stats"]["flaky"], 1);
@@ -869,7 +894,7 @@ async fn failing_fast_stops_the_other_units(pool: PgPool) {
   let cancelled = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/suite-runs/{id}/cancel", place.slug),
+      &format!("/api/v1/orgs/{}/projects/default/suite-runs/{id}/cancel", place.slug),
       &place.key,
       json!({}),
     )

@@ -1,0 +1,216 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = CASE WHEN kind = 'run' THEN 'done' ELSE 'cancelled' END,\n                       payload = payload - $2::text\n       WHERE id IN (\n         SELECT j.id FROM jobs j\n         WHERE j.status = 'queued' AND j.scheduled_at < now() - make_interval(secs => $1)\n           AND EXISTS (SELECT 1 FROM runners r\n                       WHERE r.location_id = j.location_id AND r.revoked_at IS NULL AND r.capabilities IS NOT NULL)\n           AND NOT EXISTS (\n             SELECT 1 FROM runners r\n             WHERE r.location_id = j.location_id AND r.revoked_at IS NULL\n               AND CASE WHEN r.capabilities IS NULL THEN r.last_seen_at > now() - interval '2 minutes'\n                        ELSE job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation,\n                                      true) END)\n         FOR UPDATE OF j SKIP LOCKED\n       )\n       RETURNING id, org_id, kind, check_id, location_id, trigger, attempt, delivery, retry_of, judged_location_id,\n                 draft_id, browser_session_id, suite_unit_id, browser, labels, isolation, job_project(jobs) AS project",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "check_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "check_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "location_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "trigger",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "trigger"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "attempt",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "delivery",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "delivery"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "retry_of",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "retry_of"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "judged_location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "judged_location_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "draft_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "draft_id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "browser_session_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "browser_session_id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "suite_unit_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "suite_unit_id"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "browser",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "browser"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "labels",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "labels"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "isolation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "isolation"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "project",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Float8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "428c228f718faac4b1874b0c283af81f33e466a46f15b068dd739a757f243a24"
+}

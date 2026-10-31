@@ -36,6 +36,10 @@ pub struct Withdrawn {
 pub struct Event {
   #[serde(skip_serializing)]
   pub org_id: Uuid,
+  /// The project the event is about, also in `data` as `projectId`; none
+  /// for an organization's own (locations, channels, runners).
+  #[serde(skip_serializing)]
+  pub project_id: Option<Uuid>,
   /// `run.completed`, `job.completed`, `incident.opened`, `incident.updated`,
   /// `incident.resolved`, `check.updated`, `draft.updated`, `session.updated`,
   /// `location.updated`, `observability.updated`, `config.updated` (secrets,
@@ -53,17 +57,29 @@ pub struct Event {
 #[derive(Serialize, Deserialize)]
 struct Wire {
   org: Uuid,
+  project: Option<Uuid>,
   kind: String,
   data: serde_json::Value,
 }
 
-/// Queues an event for delivery when `tx` commits.
-pub async fn publish<'e, E>(executor: E, org_id: Uuid, kind: &str, data: serde_json::Value) -> sqlx::Result<()>
+/// Queues an event for delivery when `tx` commits. An event about a
+/// project names it, and reaches only those who reach the project.
+pub async fn publish<'e, E>(
+  executor: E,
+  org_id: Uuid,
+  project: Option<Uuid>,
+  kind: &str,
+  mut data: serde_json::Value,
+) -> sqlx::Result<()>
 where
   E: sqlx::Executor<'e, Database = Postgres>,
 {
+  if let (Some(project), Some(fields)) = (project, data.as_object_mut()) {
+    fields.insert("projectId".to_owned(), serde_json::Value::String(project.to_string()));
+  }
   let payload = serde_json::to_string(&Wire {
     org: org_id,
+    project,
     kind: kind.to_owned(),
     data,
   })
@@ -198,6 +214,7 @@ impl EventHub {
             // No subscribers is not an error.
             let _ = self.events.send(Arc::new(Event {
               org_id: wire.org,
+              project_id: wire.project,
               kind: wire.kind,
               data: wire.data,
             }));

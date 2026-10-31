@@ -359,7 +359,7 @@ async fn list_members(State(state): State<AppState>, access: OrgAccess) -> ApiRe
        FROM memberships m JOIN users u ON u.id = m.user_id
        WHERE m.org_id = $1 ORDER BY m.created_at"#,
     access.org_id,
-    access.visible(),
+    access.reachable(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -446,7 +446,14 @@ async fn update_member(
     json!({ "from": current, "to": body.role }),
   )
   .await?;
-  crate::events::publish(&mut *tx, access.org_id, "access.updated", json!({ "userId": user })).await?;
+  crate::events::publish(
+    &mut *tx,
+    access.org_id,
+    None,
+    "access.updated",
+    json!({ "userId": user }),
+  )
+  .await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }

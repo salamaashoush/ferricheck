@@ -80,7 +80,6 @@ struct Stack {
   app: TestApp,
   cookie: String,
   org: String,
-  project: String,
   location: String,
   shutdown: CancellationToken,
   runner: tokio::task::JoinHandle<anyhow::Result<()>>,
@@ -98,7 +97,6 @@ impl Stack {
       .execute(&pool)
       .await
       .unwrap();
-    let project = app.project(&cookie, &org).await;
     let (location, token) = app.location(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(ferricheck_runner::run(
@@ -124,7 +122,6 @@ impl Stack {
       app,
       cookie,
       org,
-      project,
       location,
       shutdown,
       runner,
@@ -132,7 +129,7 @@ impl Stack {
   }
 
   fn url(&self, rest: &str) -> String {
-    format!("/api/v1/orgs/{}/{rest}", self.org)
+    common::org_path(&self.org, rest)
   }
 
   async fn create(&self, name: &str, retries: u8, config: Value) -> String {
@@ -141,7 +138,7 @@ impl Stack {
       .post(
         &self.url("checks"),
         &self.cookie,
-        json!({ "projectId": self.project, "name": name, "kind": "browser", "intervalSeconds": 3600,
+        json!({ "name": name, "kind": "browser", "intervalSeconds": 3600,
                 "retries": retries, "retryDelaySeconds": 0, "locations": [self.location], "config": config }),
       )
       .await;
@@ -417,7 +414,7 @@ test('cart recovers', async ({{ page }}) => {{
       .post(
         &stack.url("suite-runs"),
         &key,
-        json!({ "project": "default", "manifest": suite.0, "listing": suite.1, "location": "office" }),
+        json!({ "manifest": suite.0, "listing": suite.1, "location": "office" }),
       )
       .await;
     assert_eq!(started.status, StatusCode::CREATED, "{}", started.body);

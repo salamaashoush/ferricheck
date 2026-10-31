@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM maintenance_windows WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "059fe853cfd6fd844aca93a4cb6911ca1f2efe21ec4d0166ccfd0a416e04092d"
+}

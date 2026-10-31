@@ -9,9 +9,7 @@ use axum::extract::State;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::get;
 use futures::Stream;
-use rustc_hash::FxHashMap;
 use tokio::sync::broadcast::error::RecvError;
-use uuid::Uuid;
 
 use crate::auth::{Actor, OrgAccess};
 use crate::state::AppState;
@@ -33,7 +31,6 @@ async fn stream(
   let shutdown = state.shutdown.clone();
   let stream = async_stream::stream! {
     yield Ok(Event::default().event("ready").data("{}"));
-    let mut projects = ProjectCache::default();
     let mut recheck = tokio::time::interval(RECHECK);
     recheck.tick().await;
     loop {
@@ -51,21 +48,21 @@ async fn stream(
       };
       match next {
         Ok(event) if event.org_id == org => {
-          // Who reaches what may have changed; the event itself is for
-          // those who reach its project afterwards.
+          let reached = event.project_id.is_some_and(|project| access.role_in(project).is_some());
+          // Who reaches what may have changed. Those who reached the
+          // project before still hear of the change, so their pages learn
+          // they lost it.
           if (event.kind == "access.updated" || event.kind == "project.updated")
             && let Err(error) = access.refresh(&state).await
           {
             tracing::debug!(%error, "refreshing a stream's access failed");
           }
-          if let Some(visible) = access.visible() {
-            let shown = match projects.of(&state, &event.data).await {
-              Some(project) => visible.binary_search(&project).is_ok(),
-              None => access.org_wide(),
-            };
-            if !shown {
-              continue;
-            }
+          let shown = match event.project_id {
+            Some(project) => reached || access.role_in(project).is_some(),
+            None => access.org_wide() || event.kind == "access.updated",
+          };
+          if !shown {
+            continue;
           }
           let data = serde_json::to_string(&event.data).unwrap_or_else(|_| "{}".to_owned());
           yield Ok(Event::default().event(event.kind.as_str()).data(data));
@@ -121,99 +118,4 @@ async fn still_allowed(state: &AppState, access: &OrgAccess) -> bool {
   };
   // A database hiccup is not a revocation; the next check decides.
   result.unwrap_or(true)
-}
-
-/// The project an event is about, for callers limited to some projects.
-/// Checks, incidents, drafts and browser sessions keep their project, so those
-/// answers are kept; jobs come and go and are looked up each time.
-#[derive(Default)]
-struct ProjectCache {
-  known: FxHashMap<Uuid, Option<Uuid>>,
-}
-
-impl ProjectCache {
-  const LIMIT: usize = 10_000;
-
-  async fn of(&mut self, state: &AppState, data: &serde_json::Value) -> Option<Uuid> {
-    let id = |key: &str| data[key].as_str().and_then(|text| text.parse::<Uuid>().ok());
-    if let Some(check) = id("checkId") {
-      return self.cached(check, check_project(state, check)).await;
-    }
-    if let Some(incident) = id("incidentId") {
-      return self.cached(incident, incident_project(state, incident)).await;
-    }
-    if let Some(draft) = id("draftId") {
-      return self.cached(draft, draft_project(state, draft)).await;
-    }
-    if let Some(session) = id("sessionId") {
-      return self.cached(session, session_project(state, session)).await;
-    }
-    if let Some(job) = id("jobId") {
-      return job_project(state, job).await;
-    }
-    id("projectId")
-  }
-
-  async fn cached(&mut self, id: Uuid, lookup: impl Future<Output = Option<Uuid>>) -> Option<Uuid> {
-    if let Some(project) = self.known.get(&id) {
-      return *project;
-    }
-    let project = lookup.await;
-    if self.known.len() >= Self::LIMIT {
-      self.known.clear();
-    }
-    self.known.insert(id, project);
-    project
-  }
-}
-
-async fn check_project(state: &AppState, check: Uuid) -> Option<Uuid> {
-  sqlx::query_scalar!("SELECT project_id FROM checks WHERE id = $1", check)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten()
-}
-
-async fn incident_project(state: &AppState, incident: Uuid) -> Option<Uuid> {
-  sqlx::query_scalar!(
-    "SELECT c.project_id FROM incidents i JOIN checks c ON c.id = i.check_id WHERE i.id = $1",
-    incident
-  )
-  .fetch_optional(&state.db)
-  .await
-  .ok()
-  .flatten()
-}
-
-async fn draft_project(state: &AppState, draft: Uuid) -> Option<Uuid> {
-  sqlx::query_scalar!("SELECT project_id FROM check_drafts WHERE id = $1", draft)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten()
-}
-
-async fn session_project(state: &AppState, session: Uuid) -> Option<Uuid> {
-  sqlx::query_scalar!("SELECT project_id FROM browser_sessions WHERE id = $1", session)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten()
-}
-
-async fn job_project(state: &AppState, job: Uuid) -> Option<Uuid> {
-  sqlx::query_scalar!(
-    r#"SELECT coalesce(c.project_id, (j.payload->>'projectId')::uuid, d.project_id) AS project
-       FROM jobs j
-       LEFT JOIN checks c ON c.id = j.check_id
-       LEFT JOIN check_drafts d ON d.id = j.draft_id
-       WHERE j.id = $1"#,
-    job
-  )
-  .fetch_optional(&state.db)
-  .await
-  .ok()
-  .flatten()
-  .flatten()
 }

@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::api::sessions::{self, NewSession};
 use crate::api::types::{Cursor, Page};
-use crate::auth::OrgAccess;
+use crate::auth::ProjectAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -40,6 +40,7 @@ pub fn sockets() -> OpenApiRouter<AppState> {
 pub struct Recording {
   pub id: Uuid,
   pub project_id: Uuid,
+  pub project_slug: String,
   pub location_id: Uuid,
   pub url: String,
   pub device: Option<String>,
@@ -93,59 +94,50 @@ struct Row {
 }
 
 impl Row {
-  fn for_caller(self, access: &OrgAccess) -> Recording {
+  fn for_caller(self, access: &ProjectAccess) -> Recording {
     Recording {
-      drivable: sessions::may_drive_one(access, self.project_id, true, self.created_by, self.api_key_id),
-      ..Recording::from(self)
-    }
-  }
-}
-
-impl From<Row> for Recording {
-  fn from(row: Row) -> Self {
-    Self {
-      id: row.id,
-      project_id: row.project_id,
-      location_id: row.location_id,
-      url: row.url.unwrap_or_default(),
-      device: row.device,
-      viewport: row.viewport.and_then(|value| serde_json::from_value(value).ok()),
+      drivable: sessions::may_drive_one(access, true, self.created_by, self.api_key_id),
+      id: self.id,
+      project_id: self.project_id,
+      project_slug: access.project_slug.clone(),
+      location_id: self.location_id,
+      url: self.url.unwrap_or_default(),
+      device: self.device,
+      viewport: self.viewport.and_then(|value| serde_json::from_value(value).ok()),
       // A session's `active` is a recording's `recording`.
-      status: if row.status == "active" {
+      status: if self.status == "active" {
         "recording".to_owned()
       } else {
-        row.status
+        self.status
       },
-      ended_reason: row.ended_reason,
-      error: row.error,
-      spec: row.spec,
-      style: if row.script_style == "script" {
+      ended_reason: self.ended_reason,
+      error: self.error,
+      spec: self.spec,
+      style: if self.script_style == "script" {
         ferricheck_core::ScriptStyle::Script
       } else {
         ferricheck_core::ScriptStyle::Test
       },
-      actions: row.actions,
-      max_seconds: row.max_seconds,
-      idle_seconds: row.idle_seconds,
-      stop_requested: row.stop_requested_at.is_some(),
-      created_at: row.created_at,
-      started_at: row.started_at,
-      ended_at: row.ended_at,
-      drivable: false,
+      actions: self.actions,
+      max_seconds: self.max_seconds,
+      idle_seconds: self.idle_seconds,
+      stop_requested: self.stop_requested_at.is_some(),
+      created_at: self.created_at,
+      started_at: self.started_at,
+      ended_at: self.ended_at,
     }
   }
 }
 
-async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Recording> {
+async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<Recording> {
   let row = sqlx::query_as!(
     Row,
     "SELECT id, project_id, location_id, url, device, viewport, status, ended_reason, error, spec, script_style, actions,
             max_seconds, idle_seconds, stop_requested_at, created_by, api_key_id, created_at, started_at, ended_at
      FROM browser_sessions
-     WHERE id = $1 AND org_id = $2 AND recorder AND ($3::uuid[] IS NULL OR project_id = ANY($3))",
+     WHERE id = $1 AND project_id = $2 AND recorder",
     id,
-    access.org_id,
-    access.visible(),
+    access.project_id,
   )
   .fetch_optional(&state.db)
   .await?
@@ -153,12 +145,12 @@ async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Recor
   Ok(row.for_caller(access))
 }
 
-/// Recent recordings, newest first.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/recordings", tag = "recordings", params(("org" = String, Path), Cursor),
+/// The project's recent recordings, newest first.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/recordings", tag = "recordings", params(("org" = String, Path), ("project" = String, Path), Cursor),
   responses((status = 200, body = Page<Recording>)))]
 async fn list(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Query(cursor): Query<Cursor>,
 ) -> ApiResult<Json<Page<Recording>>> {
   let limit = cursor.limit();
@@ -167,12 +159,11 @@ async fn list(
     "SELECT id, project_id, location_id, url, device, viewport, status, ended_reason, error, spec, script_style, actions,
             max_seconds, idle_seconds, stop_requested_at, created_by, api_key_id, created_at, started_at, ended_at
      FROM browser_sessions
-     WHERE org_id = $1 AND recorder AND id < $2 AND ($4::uuid[] IS NULL OR project_id = ANY($4))
+     WHERE project_id = $1 AND recorder AND id < $2
      ORDER BY id DESC LIMIT $3",
-    access.org_id,
+    access.project_id,
     cursor.before(),
     limit + 1,
-    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -180,22 +171,20 @@ async fn list(
   Ok(Json(Page::from_overfetch(rows, limit, |row| row.id)))
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/recordings/{id}", tag = "recordings",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Recording)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/recordings/{id}", tag = "recordings",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Recording)))]
 async fn get_recording(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<Recording>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   Ok(Json(load(&state, &access, id).await?))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordingInput {
-  /// Where the check will live; the recording belongs to it.
-  pub project_id: Uuid,
   /// Where the browser runs: a location with a runner online.
   pub location_id: Uuid,
   /// The page the recording opens on.
@@ -217,19 +206,18 @@ pub struct RecordingInput {
 /// recording's socket shows it and takes input. Refused with 429 when the
 /// plan's quota of open sessions is reached or no runner there can start
 /// it within a few seconds.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/recordings", tag = "recordings", params(("org" = String, Path)),
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/recordings", tag = "recordings", params(("org" = String, Path), ("project" = String, Path)),
   request_body = RecordingInput,
   responses((status = 201, body = Recording), (status = 429, description = "Over the quota, or no runner has room")))]
 async fn create(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Json(input): Json<RecordingInput>,
 ) -> ApiResult<(StatusCode, Json<Recording>)> {
   let id = sessions::open(
     &state,
     &access,
     NewSession {
-      project_id: input.project_id,
       location_id: input.location_id,
       tunnel_id: input.tunnel_id,
       kind: SessionKind::Ferridriver,
@@ -250,14 +238,14 @@ async fn create(
 /// Ends a recording and keeps what it recorded: the runner stops the
 /// recorder and reports the spec, which the recording then holds. One no
 /// runner has started yet is cancelled instead.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/recordings/{id}/stop", tag = "recordings",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Recording), (status = 409)))]
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/recordings/{id}/stop", tag = "recordings",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Recording), (status = 409)))]
 async fn stop(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<Recording>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   load(&state, &access, id).await?;
   let session = sessions::drivable(&state, &access, id).await?;
   let action = if session.status == "queued" {
@@ -270,14 +258,14 @@ async fn stop(
 }
 
 /// Ends a recording and keeps nothing.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/recordings/{id}/cancel", tag = "recordings",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Recording), (status = 409)))]
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/recordings/{id}/cancel", tag = "recordings",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Recording), (status = 409)))]
 async fn cancel(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<Recording>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   load(&state, &access, id).await?;
   sessions::drivable(&state, &access, id).await?;
   sessions::cancel(&state, &access, id, "recording.cancelled").await?;
@@ -288,17 +276,17 @@ async fn cancel(
 /// 8-byte header holding the viewport's width and height as big-endian
 /// `u32`s, then a JPEG), text messages are `RecorderUpdate`s. Send
 /// `RecorderCommand`s as text to drive the page.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/recordings/{id}/socket", tag = "recordings",
-  params(("org" = String, Path), ("id" = Uuid, Path)),
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/recordings/{id}/socket", tag = "recordings",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
   responses((status = 101, description = "Switches to a WebSocket")))]
 async fn socket(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   headers: HeaderMap,
   upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   load(&state, &access, id).await?;
   sessions::live_view(state, access, id, &headers, upgrade).await
 }

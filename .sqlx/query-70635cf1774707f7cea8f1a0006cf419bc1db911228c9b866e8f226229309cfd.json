@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE maintenance_windows w SET name = $4, starts_at = $5, ends_at = $6, every_check = $7, tags = $8,\n            recurrence = $9, timezone = $10\n     WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $3\n     RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Bool",
+        "TextArray",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "70635cf1774707f7cea8f1a0006cf419bc1db911228c9b866e8f226229309cfd"
+}

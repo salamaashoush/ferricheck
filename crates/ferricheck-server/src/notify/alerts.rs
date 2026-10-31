@@ -33,7 +33,7 @@ pub async fn enqueue(tx: &mut Transaction<'_, Postgres>, incident: Uuid, event: 
        LEFT JOIN checks c ON c.id = i.check_id
        WHERE i.id = $1 AND $2 = ANY(r.events)
          AND ((r.project_id IS NULL AND r.check_id IS NULL AND cardinality(r.tags) = 0)
-              OR r.check_id = c.id OR r.project_id = c.project_id OR r.tags && c.tags)"#,
+              OR r.check_id = c.id OR r.project_id = i.project_id OR r.tags && c.tags)"#,
     incident,
     event,
   )
@@ -226,14 +226,13 @@ pub async fn run_escalations(state: AppState) {
 pub async fn escalate_due(state: &AppState) -> anyhow::Result<usize> {
   let mut tx = state.db.begin().await?;
   let due = sqlx::query!(
-    r#"SELECT a.incident_id, a.route_id, i.org_id, i.status, r.remind_minutes,
+    r#"SELECT a.incident_id, a.route_id, i.org_id, i.project_id, i.status, r.remind_minutes,
               coalesce(a.step_at <= now(), false) AS "step_due!",
               coalesce(a.remind_at <= now(), false) AS "remind_due!",
               (coalesce(c.muted_until > now(), false) OR EXISTS (
                  SELECT 1 FROM maintenance_windows w
                  WHERE w.org_id = i.org_id AND w.starts_at <= now() AND maintenance_active(w, now())
-                   AND ((cardinality(w.check_ids) = 0 AND cardinality(w.tags) = 0)
-                        OR c.id = ANY(w.check_ids) OR w.tags && c.tags))) AS "silenced!"
+                   AND maintenance_covers(w, i.project_id, c.id, c.tags))) AS "silenced!"
        FROM incident_alerts a
        JOIN incidents i ON i.id = a.incident_id
        JOIN alert_routes r ON r.id = a.route_id
@@ -291,6 +290,7 @@ pub async fn escalate_due(state: &AppState) -> anyhow::Result<usize> {
       publish(
         &mut *tx,
         row.org_id,
+        Some(row.project_id),
         "incident.updated",
         json!({ "incidentId": row.incident_id }),
       )

@@ -10,7 +10,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::auth::OrgAccess;
+use crate::auth::{OrgAccess, ProjectAccess, reached_project};
 use crate::error::{ApiError, ApiResult};
 use crate::plans::{self, Limits};
 use crate::state::AppState;
@@ -224,20 +224,19 @@ impl MetricAccumulator {
 
 /// What a browser check's script recorded with `check.metric`, every
 /// location together, from the hourly rollup.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/checks/{id}/metrics", tag = "checks",
-  params(("org" = String, Path), ("id" = Uuid, Path), WindowQuery), responses((status = 200, body = Vec<MetricHistory>)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/metrics", tag = "checks",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), WindowQuery), responses((status = 200, body = Vec<MetricHistory>)))]
 async fn check_metrics(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Query(query): Query<WindowQuery>,
 ) -> ApiResult<Json<Vec<MetricHistory>>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let owned = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND org_id = $2 AND ($3::uuid[] IS NULL OR project_id = ANY($3))) AS "e!""#,
+    r#"SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND project_id = $2) AS "e!""#,
     id,
-    access.org_id,
-    access.visible(),
+    access.project_id,
   )
   .fetch_one(&state.db)
   .await?;
@@ -315,20 +314,19 @@ struct Gathered {
   points: Vec<(DateTime<Utc>, MetricAccumulator)>,
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/checks/{id}/stats", tag = "checks",
-  params(("org" = String, Path), ("id" = Uuid, Path), WindowQuery), responses((status = 200, body = CheckStats)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/stats", tag = "checks",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), WindowQuery), responses((status = 200, body = CheckStats)))]
 async fn check_stats(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Query(query): Query<WindowQuery>,
 ) -> ApiResult<Json<CheckStats>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let owned = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND org_id = $2 AND ($3::uuid[] IS NULL OR project_id = ANY($3))) AS "e!""#,
+    r#"SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND project_id = $2) AS "e!""#,
     id,
-    access.org_id,
-    access.visible(),
+    access.project_id,
   )
   .fetch_one(&state.db)
   .await?;
@@ -402,26 +400,34 @@ pub struct VitalsPoint {
 }
 
 /// Web Vitals from each performance run in the window, oldest first.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/checks/{id}/vitals", tag = "checks",
-  params(("org" = String, Path), ("id" = Uuid, Path), WindowQuery), responses((status = 200, body = Vec<VitalsPoint>)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/vitals", tag = "checks",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), WindowQuery), responses((status = 200, body = Vec<VitalsPoint>)))]
 async fn vitals(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Query(query): Query<WindowQuery>,
 ) -> ApiResult<Json<Vec<VitalsPoint>>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
+  let owned = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND project_id = $2) AS "e!""#,
+    id,
+    access.project_id,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if !owned {
+    return Err(ApiError::NotFound("check"));
+  }
   let since = Utc::now() - query.window.span();
   let rows = sqlx::query!(
     r#"SELECT r.id, r.started_at, r.location_id, r.status, r.detail->'webVitals' AS "vitals!"
        FROM runs r JOIN checks c ON c.id = r.check_id
-       WHERE r.check_id = $1 AND c.org_id = $2 AND r.id >= uuid_floor($3) AND r.detail ? 'webVitals'
-         AND ($4::uuid[] IS NULL OR c.project_id = ANY($4))
+       WHERE r.check_id = $1 AND c.project_id = $2 AND r.id >= uuid_floor($3) AND r.detail ? 'webVitals'
        ORDER BY r.id LIMIT 2000"#,
     id,
-    access.org_id,
+    access.project_id,
     since,
-    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -456,6 +462,7 @@ pub struct StatusCounts {
 pub struct IncidentBrief {
   pub id: Uuid,
   pub check_id: Option<Uuid>,
+  pub project_slug: String,
   pub title: String,
   pub status: String,
   pub opened_at: DateTime<Utc>,
@@ -470,13 +477,32 @@ pub struct Overview {
   pub last_24h: Aggregate,
   pub last_7d: Aggregate,
   pub recent_incidents: Vec<IncidentBrief>,
-  /// Runs per hour over the last day, organization-wide.
+  /// Runs per hour over the last day.
   pub series: Vec<Point>,
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/overview", tag = "checks", params(("org" = String, Path)),
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct OverviewQuery {
+  /// One project's, by slug or id; without it, every project the caller
+  /// reaches.
+  pub project: Option<String>,
+}
+
+/// Checks, runs and incidents across the projects the caller reaches, or
+/// in one of them.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/overview", tag = "checks", params(("org" = String, Path), OverviewQuery),
   responses((status = 200, body = Overview)))]
-async fn overview(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Overview>> {
+async fn overview(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Query(query): Query<OverviewQuery>,
+) -> ApiResult<Json<Overview>> {
+  let only = reached_project(&state, &access, query.project.as_deref())
+    .await?
+    .map(|project| vec![project]);
+  let projects = only.as_deref().or(access.reachable());
   let counts = sqlx::query!(
     r#"WITH per_check AS (
          SELECT c.enabled,
@@ -493,7 +519,7 @@ async fn overview(State(state): State<AppState>, access: OrgAccess) -> ApiResult
               count(*) FILTER (WHERE enabled AND states = 0) AS "pending!"
        FROM per_check"#,
     access.org_id,
-    access.visible(),
+    projects,
   )
   .fetch_one(&state.db)
   .await?;
@@ -514,7 +540,7 @@ async fn overview(State(state): State<AppState>, access: OrgAccess) -> ApiResult
          AND ($2::uuid[] IS NULL OR c.project_id = ANY($2))
        GROUP BY h.hour ORDER BY h.hour"#,
     access.org_id,
-    access.visible(),
+    projects,
   )
   .fetch_all(&state.db)
   .await?;
@@ -541,7 +567,7 @@ async fn overview(State(state): State<AppState>, access: OrgAccess) -> ApiResult
       }
     }
   }
-  let (open_incidents, recent_incidents) = incidents_of(&state, &access).await?;
+  let (open_incidents, recent_incidents) = incidents_of(&state, access.org_id, projects).await?;
   Ok(Json(Overview {
     checks,
     open_incidents,
@@ -558,28 +584,25 @@ async fn overview(State(state): State<AppState>, access: OrgAccess) -> ApiResult
   }))
 }
 
-/// Open incidents the caller reaches, and the latest eight of any status.
-async fn incidents_of(state: &AppState, access: &OrgAccess) -> ApiResult<(i64, Vec<IncidentBrief>)> {
+/// Open incidents in `projects` (all when `None`), and the latest eight of
+/// any status.
+async fn incidents_of(state: &AppState, org: Uuid, projects: Option<&[Uuid]>) -> ApiResult<(i64, Vec<IncidentBrief>)> {
   let open_incidents = sqlx::query_scalar!(
     r#"SELECT count(*) AS "n!" FROM incidents i WHERE i.org_id = $1 AND i.status <> 'resolved'
-         AND ($2::uuid[] IS NULL OR EXISTS (SELECT 1 FROM checks c WHERE c.id = i.check_id AND c.project_id = ANY($2))
-              OR (i.check_id IS NULL AND $3))"#,
-    access.org_id,
-    access.visible(),
-    access.org_wide(),
+         AND ($2::uuid[] IS NULL OR i.project_id = ANY($2))"#,
+    org,
+    projects,
   )
   .fetch_one(&state.db)
   .await?;
   let recent_incidents = sqlx::query_as!(
     IncidentBrief,
-    "SELECT i.id, i.check_id, i.title, i.status, i.opened_at, i.resolved_at FROM incidents i
-     WHERE i.org_id = $1
-       AND ($2::uuid[] IS NULL OR EXISTS (SELECT 1 FROM checks c WHERE c.id = i.check_id AND c.project_id = ANY($2))
-            OR (i.check_id IS NULL AND $3))
+    "SELECT i.id, i.check_id, p.slug AS project_slug, i.title, i.status, i.opened_at, i.resolved_at
+     FROM incidents i JOIN projects p ON p.id = i.project_id
+     WHERE i.org_id = $1 AND ($2::uuid[] IS NULL OR i.project_id = ANY($2))
      ORDER BY i.id DESC LIMIT 8",
-    access.org_id,
-    access.visible(),
-    access.org_wide(),
+    org,
+    projects,
   )
   .fetch_all(&state.db)
   .await?;

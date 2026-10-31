@@ -77,7 +77,7 @@ async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Jso
        WHERE pc.page_id = p.id AND c.project_id = ANY($2)))
      ORDER BY p.title",
     access.org_id,
-    access.visible(),
+    access.reachable(),
     access.org_wide(),
   )
   .fetch_all(&state.db)
@@ -214,7 +214,7 @@ async fn visible_page(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResu
            WHERE pc.page_id = p.id AND c.project_id = ANY($3)))) AS "e!""#,
     id,
     access.org_id,
-    access.visible(),
+    access.reachable(),
     access.org_wide(),
   )
   .fetch_one(&state.db)
@@ -249,7 +249,7 @@ async fn get_page(
     "SELECT pc.check_id, pc.name, pc.group_name FROM status_page_components pc JOIN checks c ON c.id = pc.check_id
      WHERE pc.page_id = $1 AND ($2::uuid[] IS NULL OR c.project_id = ANY($2)) ORDER BY pc.position",
     id,
-    access.visible(),
+    access.reachable(),
   )
   .fetch_all(&state.db)
   .await?;

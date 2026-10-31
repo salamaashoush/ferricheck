@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM maintenance_window_checks WHERE window_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "20eee974cfb1d15564ede3188d4d0bff5bed0149496c1215ae9b34ac58839715"
+}

@@ -195,7 +195,7 @@ fn valid_headers(headers: &BTreeMap<String, String>) -> Result<(), ApiError> {
   }
   for (name, value) in headers {
     if axum::http::HeaderName::from_bytes(name.as_bytes()).is_err() {
-      return Err(ApiError::invalid(field, format!("`{name}` is not a header name")));
+      return Err(ApiError::invalid(field, format!("{name} is not a header name")));
     }
     if value.is_empty() || axum::http::HeaderValue::from_str(value).is_err() {
       return Err(ApiError::invalid(
@@ -302,7 +302,7 @@ async fn put_settings(
     }),
   )
   .await?;
-  publish(&mut *tx, access.org_id, "observability.updated", json!({})).await?;
+  publish(&mut *tx, access.org_id, None, "observability.updated", json!({})).await?;
   tx.commit().await?;
   Ok(Json(load(&state, access.org_id).await?))
 }

@@ -31,14 +31,14 @@ pub const REPLAYED: HeaderName = HeaderName::from_static("idempotent-replayed");
 
 /// The `POST` routes that honour a key, as the router names them.
 pub const ROUTES: [&str; 8] = [
-  "/api/v1/orgs/{org}/checks",
-  "/api/v1/orgs/{org}/checks/{id}/run",
-  "/api/v1/orgs/{org}/checks/test",
-  "/api/v1/orgs/{org}/batches",
-  "/api/v1/orgs/{org}/drafts",
-  "/api/v1/orgs/{org}/deploy",
-  "/api/v1/orgs/{org}/incidents",
-  "/api/v1/orgs/{org}/suite-runs",
+  "/api/v1/orgs/{org}/projects/{project}/checks",
+  "/api/v1/orgs/{org}/projects/{project}/checks/{id}/run",
+  "/api/v1/orgs/{org}/projects/{project}/checks/test",
+  "/api/v1/orgs/{org}/projects/{project}/batches",
+  "/api/v1/orgs/{org}/projects/{project}/drafts",
+  "/api/v1/orgs/{org}/projects/{project}/deploy",
+  "/api/v1/orgs/{org}/projects/{project}/incidents",
+  "/api/v1/orgs/{org}/projects/{project}/suite-runs",
 ];
 
 const MAX_KEY_LENGTH: usize = 255;
@@ -387,7 +387,7 @@ mod tests {
 
   #[test]
   fn fingerprints_follow_content_not_layout() {
-    let path = "/api/v1/orgs/acme/deploy";
+    let path = "/api/v1/orgs/acme/projects/web/deploy";
     let plain = fingerprint(&Method::POST, path, br#"{"project":"web","checks":[]}"#);
     let spaced = fingerprint(&Method::POST, path, br#"{ "checks": [], "project": "web" }"#);
     let confirmed = fingerprint(
@@ -399,7 +399,10 @@ mod tests {
     assert_eq!(plain, spaced);
     assert_eq!(plain, confirmed, "a confirmation does not make a new request");
     assert_ne!(plain, other);
-    assert_ne!(plain, fingerprint(&Method::POST, "/api/v1/orgs/acme/batches", b"{}"));
+    assert_ne!(
+      plain,
+      fingerprint(&Method::POST, "/api/v1/orgs/acme/projects/web/batches", b"{}")
+    );
   }
 
   #[test]

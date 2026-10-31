@@ -101,6 +101,7 @@ pub async fn connected(
     publish(
       &mut *tx,
       org,
+      None,
       "runner.updated",
       json!({ "locationId": location, "runnerId": runner, "change": "connected" }),
     )
@@ -131,6 +132,7 @@ async fn disconnected(tx: &mut Tx<'_>) -> anyhow::Result<()> {
       publish(
         &mut **tx,
         org,
+        None,
         "runner.updated",
         json!({ "locationId": runner.location_id, "runnerId": runner.runner_id, "change": "disconnected" }),
       )
@@ -165,6 +167,7 @@ async fn prune(tx: &mut Tx<'_>, days: u32) -> anyhow::Result<()> {
       publish(
         &mut **tx,
         org,
+        None,
         "runner.updated",
         json!({ "locationId": runner.location_id, "runnerId": runner.id, "change": "pruned" }),
       )
@@ -233,6 +236,7 @@ async fn offline(tx: &mut Tx<'_>) -> anyhow::Result<usize> {
     publish(
       &mut **tx,
       location.org_id,
+      None,
       "location.updated",
       json!({ "locationId": location.id, "change": "offline" }),
     )
@@ -286,6 +290,7 @@ async fn recovered(tx: &mut Tx<'_>) -> anyhow::Result<usize> {
     publish(
       &mut **tx,
       location.org_id,
+      None,
       "location.updated",
       json!({ "locationId": location.id, "change": "recovered" }),
     )
@@ -379,7 +384,7 @@ pub async fn call_off(tx: &mut Tx<'_>, location: Uuid, held: bool, reason: &str)
        WHERE id IN (SELECT id FROM jobs
                     WHERE location_id = $1 AND (status = 'queued' OR ($2 AND status IN ('offered', 'leased')))
                     FOR UPDATE SKIP LOCKED)
-       RETURNING id, org_id, draft_id, browser_session_id, suite_unit_id"#,
+       RETURNING id, org_id, draft_id, browser_session_id, suite_unit_id, job_project(jobs) AS project"#,
     location,
     held,
     crate::api::jobs::not_run(reason),
@@ -394,6 +399,7 @@ pub async fn call_off(tx: &mut Tx<'_>, location: Uuid, held: bool, reason: &str)
     publish(
       &mut **tx,
       job.org_id,
+      job.project,
       "job.completed",
       json!({ "jobId": job.id, "status": "cancelled" }),
     )

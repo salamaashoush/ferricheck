@@ -330,7 +330,7 @@ fn validate(capabilities: &Capabilities) -> ApiResult<()> {
     )));
   }
   if let Some(label) = capabilities.labels.iter().find(|label| !valid_label(label)) {
-    return Err(ApiError::Unprocessable(format!("`{label}` is not a valid label")));
+    return Err(ApiError::Unprocessable(format!("{label} is not a valid label")));
   }
   Ok(())
 }
@@ -924,6 +924,7 @@ async fn register(
     publish(
       &mut *tx,
       org,
+      None,
       "runner.updated",
       json!({ "locationId": key.location_id, "runnerId": registered.id, "change": "registered" }),
     )
@@ -979,6 +980,7 @@ async fn goodbye(State(state): State<AppState>, runner: RunnerAuth) -> ApiResult
     publish(
       &mut *tx,
       org,
+      None,
       "runner.updated",
       json!({ "locationId": runner.location, "runnerId": runner.runner, "change": "disconnected" }),
     )
@@ -1831,17 +1833,20 @@ async fn report(
     },
     JobKind::Trial | JobKind::Explore => {
       let mut tx = state.db.begin().await?;
-      sqlx::query!(
-        "UPDATE jobs SET status = 'done', lease_until = NULL, result = $2, payload = payload - $3::text WHERE id = $1",
+      let project = sqlx::query_scalar!(
+        r#"UPDATE jobs SET status = 'done', lease_until = NULL, result = $2, payload = payload - $3::text WHERE id = $1
+           RETURNING coalesce((payload->>'projectId')::uuid,
+                              (SELECT d.project_id FROM check_drafts d WHERE d.id = jobs.draft_id)) AS project"#,
         job,
         serde_json::to_value(&report).map_err(anyhow::Error::from)?,
         TRIAL_ENV,
       )
-      .execute(&mut *tx)
+      .fetch_one(&mut *tx)
       .await?;
       publish(
         &mut *tx,
         leased.org_id,
+        project,
         "job.completed",
         json!({ "jobId": job, "status": report.status }),
       )

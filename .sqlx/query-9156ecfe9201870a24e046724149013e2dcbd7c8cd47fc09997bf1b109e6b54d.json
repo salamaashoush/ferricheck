@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO incidents (org_id, project_id, check_id, status, title, first_run_id, last_run_id, failing_locations,\n                              severity)\n       SELECT $1, c.project_id, $2, 'open', $3, $4, $4, ARRAY[$5::uuid], $6 FROM checks c WHERE c.id = $2\n       ON CONFLICT (check_id) WHERE status <> 'resolved' DO NOTHING\n       RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9156ecfe9201870a24e046724149013e2dcbd7c8cd47fc09997bf1b109e6b54d"
+}

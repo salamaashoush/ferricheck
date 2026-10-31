@@ -191,7 +191,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
       retry_platform_error(&mut tx, &input, run_id).await?;
     }
     export_span(&mut tx, state, &input, &check, run_id, status).await?;
-    publish_run(&mut tx, &input, run_id, status).await?;
+    publish_run(&mut tx, &input, check.project_id, run_id, status).await?;
     tx.commit().await?;
     if platform {
       metrics::counter!("ferricheck_platform_errors_total").increment(1);
@@ -223,11 +223,11 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   {
     outcome.opened_incident = open_or_extend(&mut tx, &input, &check, run_id, silenced).await?;
   } else if !status.is_failure() && passes >= i32::from(check.recovery_threshold) {
-    outcome.resolved_incident = recover(&mut tx, &input, run_id, silenced).await?;
+    outcome.resolved_incident = recover(&mut tx, &input, check.project_id, run_id, silenced).await?;
   }
 
   export_span(&mut tx, state, &input, &check, run_id, status).await?;
-  publish_run(&mut tx, &input, run_id, status).await?;
+  publish_run(&mut tx, &input, check.project_id, run_id, status).await?;
   tx.commit().await?;
   metrics::counter!("ferricheck_runs_total", "status" => status.as_str()).increment(1);
   Ok(outcome)
@@ -449,8 +449,7 @@ async fn insert_run(
     r#"SELECT EXISTS (
          SELECT 1 FROM maintenance_windows w JOIN checks c ON c.id = $2
          WHERE w.org_id = $1 AND w.starts_at <= now() AND maintenance_active(w, now())
-           AND ((cardinality(w.check_ids) = 0 AND cardinality(w.tags) = 0)
-                OR c.id = ANY(w.check_ids) OR w.tags && c.tags)
+           AND maintenance_covers(w, c.project_id, c.id, c.tags)
        ) AS "exists!""#,
     input.org_id,
     input.check_id,
@@ -617,12 +616,14 @@ async fn note_capture(tx: &mut Transaction<'_, Postgres>, input: &RunInput, stat
 async fn publish_run(
   tx: &mut Transaction<'_, Postgres>,
   input: &RunInput,
+  project: Uuid,
   run_id: Uuid,
   status: RunStatus,
 ) -> sqlx::Result<()> {
   publish(
     &mut **tx,
     input.org_id,
+    Some(project),
     "run.completed",
     json!({
       "runId": run_id,
@@ -848,8 +849,9 @@ async fn open_or_extend(
     None => format!("{} is failing", check.name),
   };
   let Some(incident) = sqlx::query_scalar!(
-    r#"INSERT INTO incidents (org_id, check_id, status, title, first_run_id, last_run_id, failing_locations, severity)
-       VALUES ($1, $2, 'open', $3, $4, $4, ARRAY[$5::uuid], $6)
+    r#"INSERT INTO incidents (org_id, project_id, check_id, status, title, first_run_id, last_run_id, failing_locations,
+                              severity)
+       SELECT $1, c.project_id, $2, 'open', $3, $4, $4, ARRAY[$5::uuid], $6 FROM checks c WHERE c.id = $2
        ON CONFLICT (check_id) WHERE status <> 'resolved' DO NOTHING
        RETURNING id"#,
     input.org_id,
@@ -878,6 +880,7 @@ async fn open_or_extend(
   publish(
     &mut **tx,
     input.org_id,
+    Some(check.project_id),
     "incident.opened",
     json!({ "incidentId": incident, "checkId": input.check_id }),
   )
@@ -892,6 +895,7 @@ async fn open_or_extend(
 async fn recover(
   tx: &mut Transaction<'_, Postgres>,
   input: &RunInput,
+  project: Uuid,
   run_id: Uuid,
   silenced: bool,
 ) -> anyhow::Result<Option<Uuid>> {
@@ -931,6 +935,7 @@ async fn recover(
   publish(
     &mut **tx,
     input.org_id,
+    Some(project),
     "incident.resolved",
     json!({ "incidentId": row.id, "checkId": input.check_id }),
   )

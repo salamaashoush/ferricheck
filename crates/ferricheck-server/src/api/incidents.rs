@@ -2,7 +2,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::{Role, Severity};
+use ferricheck_core::Severity;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
@@ -10,11 +10,10 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::access::{OrgAction, ProjectAction};
+use crate::access::ProjectAction;
 use crate::api::audit;
-use crate::api::checks::check_project;
 use crate::api::types::{Cursor, Page, non_empty, required};
-use crate::auth::OrgAccess;
+use crate::auth::{OrgAccess, ProjectAccess, reached_project};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
 use crate::notify::alerts;
@@ -22,6 +21,7 @@ use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
+    .routes(routes!(inbox))
     .routes(routes!(list, create))
     .routes(routes!(get_incident, update))
     .routes(routes!(acknowledge))
@@ -37,7 +37,8 @@ pub struct Incident {
   pub check_id: Option<Uuid>,
   pub check_name: Option<String>,
   pub check_kind: Option<String>,
-  pub project_id: Option<Uuid>,
+  pub project_id: Uuid,
+  pub project_slug: String,
   pub status: String,
   #[schema(value_type = Severity)]
   pub severity: String,
@@ -69,24 +70,66 @@ pub struct IncidentFilter {
   pub assignee: Option<Uuid>,
 }
 
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct InboxFilter {
+  /// One project's, by slug or id.
+  pub project: Option<String>,
+}
+
+/// The incidents of every project the caller reaches, for whoever is on
+/// call across them.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/incidents", tag = "incidents",
-  params(("org" = String, Path), Cursor, IncidentFilter), responses((status = 200, body = Page<Incident>)))]
-async fn list(
+  params(("org" = String, Path), Cursor, IncidentFilter, InboxFilter), responses((status = 200, body = Page<Incident>)))]
+async fn inbox(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
   Query(filter): Query<IncidentFilter>,
+  Query(inbox): Query<InboxFilter>,
 ) -> ApiResult<Json<Page<Incident>>> {
+  let project = reached_project(&state, &access, inbox.project.as_deref()).await?;
+  Ok(Json(
+    page(&state, access.org_id, project, access.reachable(), &cursor, &filter).await?,
+  ))
+}
+
+/// The project's incidents, newest first.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/incidents", tag = "incidents",
+  params(("org" = String, Path), ("project" = String, Path), Cursor, IncidentFilter),
+  responses((status = 200, body = Page<Incident>)))]
+async fn list(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Query(cursor): Query<Cursor>,
+  Query(filter): Query<IncidentFilter>,
+) -> ApiResult<Json<Page<Incident>>> {
+  Ok(Json(
+    page(&state, access.org_id, Some(access.project_id), None, &cursor, &filter).await?,
+  ))
+}
+
+async fn page(
+  state: &AppState,
+  org: Uuid,
+  project: Option<Uuid>,
+  reachable: Option<&[Uuid]>,
+  cursor: &Cursor,
+  filter: &IncidentFilter,
+) -> ApiResult<Page<Incident>> {
   let limit = cursor.limit();
   let open = filter.status.as_deref().map(|status| status != "resolved");
   let rows = sqlx::query_as!(
     Incident,
-    r#"SELECT i.id AS "id!", i.check_id, c.name AS "check_name?", c.kind AS "check_kind?", c.project_id AS "project_id?",
+    r#"SELECT i.id AS "id!", i.check_id, c.name AS "check_name?", c.kind AS "check_kind?",
+              i.project_id AS "project_id!", p.slug AS "project_slug!",
               i.status AS "status!", i.severity AS "severity!", i.title AS "title!", i.cause, i.manual AS "manual!",
               i.assignee_id, assignee.name AS "assignee?", i.opened_at AS "opened_at!", i.acknowledged_at,
               ack.name AS "acknowledged_by?", i.resolved_at, i.first_run_id, i.last_run_id,
               i.failing_locations AS "failing_locations!"
        FROM incidents i
+       JOIN projects p ON p.id = i.project_id
        LEFT JOIN checks c ON c.id = i.check_id
        LEFT JOIN users ack ON ack.id = i.acknowledged_by
        LEFT JOIN users assignee ON assignee.id = i.assignee_id
@@ -95,21 +138,22 @@ async fn list(
          AND ($4::uuid IS NULL OR i.check_id = $4)
          AND ($5::text IS NULL OR i.severity = $5)
          AND ($6::uuid IS NULL OR i.assignee_id = $6)
-         AND ($8::uuid[] IS NULL OR c.project_id = ANY($8) OR (i.check_id IS NULL AND $9))
+         AND ($8::uuid IS NULL OR i.project_id = $8)
+         AND ($9::uuid[] IS NULL OR i.project_id = ANY($9))
        ORDER BY i.id DESC LIMIT $7"#,
-    access.org_id,
+    org,
     cursor.before(),
     open,
     filter.check,
     filter.severity.map(Severity::as_str),
     filter.assignee,
     limit + 1,
-    access.visible(),
-    access.org_wide(),
+    project,
+    reachable,
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(Page::from_overfetch(rows, limit, |row| row.id)))
+  Ok(Page::from_overfetch(rows, limit, |row| row.id))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -134,48 +178,26 @@ pub struct IncidentDetail {
   pub events: Vec<IncidentEvent>,
 }
 
-/// Whether the caller may respond to the incident: in its check's project,
-/// or, for one that names no check, as a member of the organization.
-async fn allowed(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<()> {
-  let row = sqlx::query!(
-    r#"SELECT c.project_id AS "project_id?" FROM incidents i LEFT JOIN checks c ON c.id = i.check_id
-       WHERE i.id = $1 AND i.org_id = $2"#,
-    id,
-    access.org_id,
-  )
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or(ApiError::NotFound("incident"))?;
-  match row.project_id {
-    Some(project) => access.allow(project, ProjectAction::IncidentsRespond, "incident"),
-    // An incident no check raised belongs to no project, so a guest does
-    // not reach it.
-    None if access.role == Role::Guest => Err(ApiError::NotFound("incident")),
-    None => access.require(OrgAction::IncidentsOpen),
-  }
-}
-
-/// An incident the caller can see, with its timeline.
-async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<IncidentDetail> {
+/// An incident of the caller's project, with its timeline.
+async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<IncidentDetail> {
   let incident = sqlx::query_as!(
     Incident,
     // Pinned non-null: with enough users the planner turns the outer joins
     // round, and sqlx then reads the incident's own columns as nullable.
-    r#"SELECT i.id AS "id!", i.check_id, c.name AS "check_name?", c.kind AS "check_kind?", c.project_id AS "project_id?",
+    r#"SELECT i.id AS "id!", i.check_id, c.name AS "check_name?", c.kind AS "check_kind?",
+              i.project_id AS "project_id!", p.slug AS "project_slug!",
               i.status AS "status!", i.severity AS "severity!", i.title AS "title!", i.cause, i.manual AS "manual!",
               i.assignee_id, assignee.name AS "assignee?", i.opened_at AS "opened_at!", i.acknowledged_at,
               ack.name AS "acknowledged_by?", i.resolved_at, i.first_run_id, i.last_run_id,
               i.failing_locations AS "failing_locations!"
        FROM incidents i
+       JOIN projects p ON p.id = i.project_id
        LEFT JOIN checks c ON c.id = i.check_id
        LEFT JOIN users ack ON ack.id = i.acknowledged_by
        LEFT JOIN users assignee ON assignee.id = i.assignee_id
-       WHERE i.id = $1 AND i.org_id = $2
-         AND ($3::uuid[] IS NULL OR c.project_id = ANY($3) OR (i.check_id IS NULL AND $4))"#,
+       WHERE i.id = $1 AND i.project_id = $2"#,
     id,
-    access.org_id,
-    access.visible(),
-    access.org_wide(),
+    access.project_id,
   )
   .fetch_optional(&state.db)
   .await?
@@ -192,15 +214,29 @@ async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Incid
   Ok(IncidentDetail { incident, events })
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/incidents/{id}", tag = "incidents",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = IncidentDetail)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}", tag = "incidents",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = IncidentDetail)))]
 async fn get_incident(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<IncidentDetail>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   Ok(Json(load(&state, &access, id).await?))
+}
+
+/// Locks one of the project's incidents for a change; another project's is
+/// not found.
+async fn lock(tx: &mut Transaction<'_, Postgres>, project: Uuid, id: Uuid) -> ApiResult<()> {
+  sqlx::query_scalar!(
+    "SELECT id FROM incidents WHERE id = $1 AND project_id = $2 FOR UPDATE",
+    id,
+    project
+  )
+  .fetch_optional(&mut **tx)
+  .await?
+  .ok_or(ApiError::NotFound("incident"))?;
+  Ok(())
 }
 
 /// The assignee's name, once they are known to belong to the organization.
@@ -219,7 +255,8 @@ async fn member_name(tx: &mut Transaction<'_, Postgres>, org: Uuid, user: Uuid) 
 #[serde(rename_all = "camelCase")]
 pub struct IncidentInput {
   pub title: String,
-  /// The check it concerns; failures of that check join this incident.
+  /// The project's check it concerns; failures of that check join this
+  /// incident.
   pub check_id: Option<Uuid>,
   /// Defaults to the check's severity, or major without a check.
   pub severity: Option<Severity>,
@@ -230,24 +267,14 @@ pub struct IncidentInput {
 
 /// Opens an incident by hand, for a problem no check caught or one a check
 /// is about to. It alerts like any other and stays open until resolved.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/incidents", tag = "incidents", params(("org" = String, Path)),
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/incidents", tag = "incidents", params(("org" = String, Path), ("project" = String, Path)),
   request_body = IncidentInput, responses((status = 201, body = IncidentDetail)))]
 async fn create(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Json(input): Json<IncidentInput>,
 ) -> ApiResult<(StatusCode, Json<IncidentDetail>)> {
-  match input.check_id {
-    Some(check) => {
-      check_project(&state, &access, check, ProjectAction::IncidentsRespond)
-        .await
-        .map_err(|error| match error {
-          ApiError::NotFound(_) => ApiError::invalid("checkId", "unknown check"),
-          other => other,
-        })?;
-    },
-    None => access.require(OrgAction::IncidentsOpen)?,
-  }
+  access.allow(ProjectAction::IncidentsRespond)?;
   let title = required("title", &input.title, 200)?;
   let note = input.note.as_deref().map(str::trim).unwrap_or_default();
   if note.chars().count() > 5000 {
@@ -257,9 +284,9 @@ async fn create(
   let check_severity = match input.check_id {
     Some(check) => Some(
       sqlx::query_scalar!(
-        "SELECT severity FROM checks WHERE id = $1 AND org_id = $2",
+        "SELECT severity FROM checks WHERE id = $1 AND project_id = $2",
         check,
-        access.org_id
+        access.project_id
       )
       .fetch_optional(&mut *tx)
       .await?
@@ -276,8 +303,8 @@ async fn create(
     None => None,
   };
   let id = sqlx::query_scalar!(
-    r#"INSERT INTO incidents (org_id, check_id, status, title, manual, severity, assignee_id)
-       VALUES ($1, $2, 'open', $3, true, $4, $5)
+    r#"INSERT INTO incidents (org_id, project_id, check_id, status, title, manual, severity, assignee_id)
+       VALUES ($1, $6, $2, 'open', $3, true, $4, $5)
        ON CONFLICT (check_id) WHERE status <> 'resolved' DO NOTHING
        RETURNING id"#,
     access.org_id,
@@ -285,6 +312,7 @@ async fn create(
     title,
     severity,
     input.assignee_id,
+    access.project_id,
   )
   .fetch_optional(&mut *tx)
   .await?
@@ -319,6 +347,7 @@ async fn create(
   publish(
     &mut *tx,
     access.org_id,
+    Some(access.project_id),
     "incident.opened",
     json!({ "incidentId": id, "checkId": input.check_id }),
   )
@@ -354,17 +383,17 @@ pub struct IncidentUpdate {
 }
 
 /// Changes the title, severity or assignee; each change lands on the timeline.
-#[utoipa::path(patch, path = "/api/v1/orgs/{org}/incidents/{id}", tag = "incidents",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = IncidentUpdate,
+#[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}", tag = "incidents",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = IncidentUpdate,
   responses((status = 200, body = IncidentDetail)))]
 async fn update(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Json(change): Json<IncidentUpdate>,
 ) -> ApiResult<Json<IncidentDetail>> {
-  let (_, id) = path;
-  allowed(&state, &access, id).await?;
+  let (_, _, id) = path;
+  access.allow(ProjectAction::IncidentsRespond)?;
   let title = change
     .title
     .as_deref()
@@ -372,9 +401,9 @@ async fn update(
     .transpose()?;
   let mut tx = state.db.begin().await?;
   let current = sqlx::query!(
-    "SELECT title, severity, assignee_id, check_id FROM incidents WHERE id = $1 AND org_id = $2 FOR UPDATE",
+    "SELECT title, severity, assignee_id, check_id FROM incidents WHERE id = $1 AND project_id = $2 FOR UPDATE",
     id,
-    access.org_id
+    access.project_id
   )
   .fetch_optional(&mut *tx)
   .await?
@@ -428,6 +457,7 @@ async fn update(
   publish(
     &mut *tx,
     access.org_id,
+    Some(access.project_id),
     "incident.updated",
     json!({ "incidentId": id, "checkId": current.check_id }),
   )
@@ -438,22 +468,23 @@ async fn update(
 
 /// Tells everyone (and `PagerDuty`) that someone is on it, and stops the
 /// escalation and reminders.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/incidents/{id}/acknowledge", tag = "incidents",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = IncidentDetail)))]
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/acknowledge", tag = "incidents",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = IncidentDetail)))]
 async fn acknowledge(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<IncidentDetail>> {
-  let (_, id) = path;
-  allowed(&state, &access, id).await?;
+  let (_, _, id) = path;
+  access.allow(ProjectAction::IncidentsRespond)?;
   let mut tx = state.db.begin().await?;
+  lock(&mut tx, access.project_id, id).await?;
   let check = sqlx::query_scalar!(
     r#"UPDATE incidents SET status = 'acknowledged', acknowledged_at = now(), acknowledged_by = $3
-       WHERE id = $1 AND org_id = $2 AND status = 'open'
+       WHERE id = $1 AND project_id = $2 AND status = 'open'
        RETURNING check_id"#,
     id,
-    access.org_id,
+    access.project_id,
     access.actor.user_id(),
   )
   .fetch_optional(&mut *tx)
@@ -472,6 +503,7 @@ async fn acknowledge(
   publish(
     &mut *tx,
     access.org_id,
+    Some(access.project_id),
     "incident.updated",
     json!({ "incidentId": id, "checkId": check }),
   )
@@ -488,17 +520,17 @@ pub struct ResolveRequest {
 
 /// Closes the incident by hand. If the check is still failing, its next
 /// failure opens a new one.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/incidents/{id}/resolve", tag = "incidents",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = ResolveRequest,
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/resolve", tag = "incidents",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = ResolveRequest,
   responses((status = 200, body = IncidentDetail)))]
 async fn resolve(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   body: Option<Json<ResolveRequest>>,
 ) -> ApiResult<Json<IncidentDetail>> {
-  let (_, id) = path;
-  allowed(&state, &access, id).await?;
+  let (_, _, id) = path;
+  access.allow(ProjectAction::IncidentsRespond)?;
   let note = body
     .and_then(|Json(body)| body.note)
     .map(|note| note.trim().to_owned())
@@ -507,12 +539,13 @@ async fn resolve(
     return Err(ApiError::invalid("note", "at most 5000 characters"));
   }
   let mut tx = state.db.begin().await?;
+  lock(&mut tx, access.project_id, id).await?;
   let check = sqlx::query_scalar!(
     r#"UPDATE incidents SET status = 'resolved', resolved_at = now(), failing_locations = '{}'
-       WHERE id = $1 AND org_id = $2 AND status <> 'resolved'
+       WHERE id = $1 AND project_id = $2 AND status <> 'resolved'
        RETURNING check_id"#,
     id,
-    access.org_id,
+    access.project_id,
   )
   .fetch_optional(&mut *tx)
   .await?
@@ -543,6 +576,7 @@ async fn resolve(
   publish(
     &mut *tx,
     access.org_id,
+    Some(access.project_id),
     "incident.resolved",
     json!({ "incidentId": id, "checkId": check }),
   )
@@ -556,23 +590,23 @@ pub struct CommentRequest {
   pub body: String,
 }
 
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/incidents/{id}/comments", tag = "incidents",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = CommentRequest,
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/comments", tag = "incidents",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = CommentRequest,
   responses((status = 201, body = IncidentEvent)))]
 async fn comment(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Json(body): Json<CommentRequest>,
 ) -> ApiResult<(StatusCode, Json<IncidentEvent>)> {
-  let (_, id) = path;
-  allowed(&state, &access, id).await?;
+  let (_, _, id) = path;
+  access.allow(ProjectAction::IncidentsRespond)?;
   let text = non_empty("comment", &body.body, 5000)?;
   let mut tx = state.db.begin().await?;
   let exists = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM incidents WHERE id = $1 AND org_id = $2) AS "e!""#,
+    r#"SELECT EXISTS (SELECT 1 FROM incidents WHERE id = $1 AND project_id = $2) AS "e!""#,
     id,
-    access.org_id
+    access.project_id
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -593,7 +627,14 @@ async fn comment(
   )
   .fetch_one(&mut *tx)
   .await?;
-  publish(&mut *tx, access.org_id, "incident.updated", json!({ "incidentId": id })).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(access.project_id),
+    "incident.updated",
+    json!({ "incidentId": id }),
+  )
+  .await?;
   audit::record(
     &mut *tx,
     &access,

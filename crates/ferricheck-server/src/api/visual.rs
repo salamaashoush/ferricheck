@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::access::ProjectAction;
 use crate::api::{audit, confirm};
-use crate::auth::{Actor, OrgAccess};
+use crate::auth::{Actor, OrgAccess, ProjectAccess};
 use crate::engine::visual::{self as engine, Decision, MergedBaseline, ReviewOutcome, Reviewer, VisualSettings};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
@@ -166,7 +166,7 @@ fn statuses(given: Option<&str>) -> ApiResult<Vec<String>> {
       } else {
         Err(ApiError::invalid(
           "status",
-          format!("`{status}` is not passed, changed, new or missing"),
+          format!("{status} is not passed, changed, new or missing"),
         ))
       }
     })
@@ -175,11 +175,11 @@ fn statuses(given: Option<&str>) -> ApiResult<Vec<String>> {
 
 /// The screenshot comparisons of one suite run, one browser check (newest
 /// first) or one monitor run, with counts of all of them.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/visual/comparisons", tag = "visual",
-  params(("org" = String, Path), ComparisonFilter), responses((status = 200, body = VisualComparisons)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/visual/comparisons", tag = "visual",
+  params(("org" = String, Path), ("project" = String, Path), ComparisonFilter), responses((status = 200, body = VisualComparisons)))]
 async fn list_comparisons(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Query(filter): Query<ComparisonFilter>,
 ) -> ApiResult<Json<VisualComparisons>> {
   if filter.suite_run.is_none() && filter.check.is_none() && filter.run.is_none() {
@@ -193,39 +193,38 @@ async fn list_comparisons(
   }
   let ids = sqlx::query_scalar!(
     r#"SELECT c.id FROM visual_comparisons c
-       WHERE c.org_id = $1 AND ($2::uuid IS NULL OR c.suite_run_id = $2) AND ($3::uuid IS NULL OR c.check_id = $3)
+       WHERE c.project_id = $1 AND ($2::uuid IS NULL OR c.suite_run_id = $2) AND ($3::uuid IS NULL OR c.check_id = $3)
          AND ($4::uuid IS NULL OR c.run_id = $4) AND c.status = ANY($5) AND ($6::text IS NULL OR c.review = $6)
-         AND ($7::uuid[] IS NULL OR c.project_id = ANY($7))
-       ORDER BY c.id DESC LIMIT $8"#,
-    access.org_id,
+       ORDER BY c.id DESC LIMIT $7"#,
+    access.project_id,
     filter.suite_run,
     filter.check,
     filter.run,
     &statuses,
     filter.review,
-    access.visible(),
     MAX_LIST,
   )
   .fetch_all(&state.db)
   .await?;
-  let mut items = load(&state, &access, &ids).await?;
+  let mut items = load(&state, access.project_id, &ids).await?;
   // A run reads as its tests do, by file and title; a check's history newest first.
   if filter.check.is_none() {
     items.sort_by(|a, b| (&a.file, &a.title_path, &a.name, a.id).cmp(&(&b.file, &b.title_path, &b.name, b.id)));
   }
-  let summary = summary(&state, &access, filter.suite_run, filter.check, filter.run).await?;
+  let summary = summary(&state, access.project_id, filter.suite_run, filter.check, filter.run).await?;
+  let base = format!("/{}/{}", access.slug, access.project_slug);
   let url = match (filter.suite_run, filter.check) {
-    (Some(run), _) => Some(state.config.link(&format!("/{}/suites/{run}/visual", access.slug))),
-    (None, Some(check)) => Some(state.config.link(&format!("/{}/checks/{check}/visual", access.slug))),
+    (Some(run), _) => Some(state.config.link(&format!("{base}/suites/{run}/visual"))),
+    (None, Some(check)) => Some(state.config.link(&format!("{base}/checks/{check}/visual"))),
     _ => None,
   };
   Ok(Json(VisualComparisons { items, summary, url }))
 }
 
-/// Counts of a scope's comparisons.
+/// Counts of a scope's comparisons in `project`.
 pub async fn summary(
   state: &AppState,
-  access: &OrgAccess,
+  project: Uuid,
   suite_run: Option<Uuid>,
   check: Option<Uuid>,
   run: Option<Uuid>,
@@ -240,13 +239,12 @@ pub async fn summary(
               count(*) FILTER (WHERE review = 'approved') AS "approved!",
               count(*) FILTER (WHERE review = 'rejected') AS "rejected!"
        FROM visual_comparisons
-       WHERE org_id = $1 AND ($2::uuid IS NULL OR suite_run_id = $2) AND ($3::uuid IS NULL OR check_id = $3)
-         AND ($4::uuid IS NULL OR run_id = $4) AND ($5::uuid[] IS NULL OR project_id = ANY($5))"#,
-    access.org_id,
+       WHERE project_id = $1 AND ($2::uuid IS NULL OR suite_run_id = $2) AND ($3::uuid IS NULL OR check_id = $3)
+         AND ($4::uuid IS NULL OR run_id = $4)"#,
+    project,
     suite_run,
     check,
     run,
-    access.visible(),
   )
   .fetch_one(&state.db)
   .await?;
@@ -262,8 +260,8 @@ pub async fn summary(
   })
 }
 
-/// The comparisons `ids` the caller sees, in that order.
-async fn load(state: &AppState, access: &OrgAccess, ids: &[Uuid]) -> ApiResult<Vec<VisualComparison>> {
+/// The comparisons `ids` of `project`, in that order.
+async fn load(state: &AppState, project: Uuid, ids: &[Uuid]) -> ApiResult<Vec<VisualComparison>> {
   let rows = sqlx::query!(
     r#"SELECT c.id, c.project_id, c.test_id, t.title_path, t.file, t.line, t.config_project, c.name, c.browser,
               c.platform, c.branch, c.baseline_branch, c.managed, c.status, c.failed, c.message, c.diff_pixels,
@@ -275,11 +273,10 @@ async fn load(state: &AppState, access: &OrgAccess, ids: &[Uuid]) -> ApiResult<V
        JOIN visual_comparisons c ON c.id = x.id
        JOIN tests t ON t.id = c.test_id
        JOIN test_results r ON r.id = c.test_result_id
-       WHERE c.org_id = $2 AND ($3::uuid[] IS NULL OR c.project_id = ANY($3))
+       WHERE c.project_id = $2
        ORDER BY x.n"#,
     ids,
-    access.org_id,
-    access.visible(),
+    project,
   )
   .fetch_all(&state.db)
   .await?;
@@ -330,15 +327,15 @@ async fn load(state: &AppState, access: &OrgAccess, ids: &[Uuid]) -> ApiResult<V
   )
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/visual/comparisons/{id}", tag = "visual",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = VisualComparison)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/visual/comparisons/{id}", tag = "visual",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = VisualComparison)))]
 async fn get_comparison(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<VisualComparison>> {
-  let (_, id) = path;
-  load(&state, &access, &[id])
+  let (_, _, id) = path;
+  load(&state, access.project_id, &[id])
     .await?
     .pop()
     .map(Json)
@@ -348,22 +345,21 @@ async fn get_comparison(
 /// One of a comparison's images: `actual` (the screenshot taken),
 /// `expected` (the baseline) or `diff`. Named by content, so it never
 /// changes and a browser keeps it.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/visual/comparisons/{id}/images/{kind}", tag = "visual",
-  params(("org" = String, Path), ("id" = Uuid, Path), ("kind" = String, Path)),
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/visual/comparisons/{id}/images/{kind}", tag = "visual",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("kind" = String, Path)),
   responses((status = 200, content_type = "image/png"), (status = 304)))]
 async fn comparison_image(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid, String)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid, String)>,
   headers: HeaderMap,
 ) -> ApiResult<Response> {
-  let (_, id, kind) = path;
+  let (_, _, id, kind) = path;
   let row = sqlx::query!(
     "SELECT actual_digest, expected_digest, diff_digest FROM visual_comparisons
-     WHERE id = $1 AND org_id = $2 AND ($3::uuid[] IS NULL OR project_id = ANY($3))",
+     WHERE id = $1 AND project_id = $2",
     id,
-    access.org_id,
-    access.visible(),
+    access.project_id,
   )
   .fetch_optional(&state.db)
   .await?
@@ -445,7 +441,7 @@ async fn reviewer(state: &AppState, access: &OrgAccess) -> ApiResult<Reviewer> {
 }
 
 /// Whether this caller confirms a decision on `count` comparisons first.
-fn holds(access: &OrgAccess, count: usize) -> bool {
+fn holds(access: &ProjectAccess, count: usize) -> bool {
   match &access.actor {
     Actor::Agent { .. } => true,
     Actor::ApiKey { .. } => access.client.mcp.is_some() || count > WIDE_REVIEW,
@@ -457,7 +453,7 @@ fn holds(access: &OrgAccess, count: usize) -> bool {
 /// the same request comes back with the token its plan carried.
 fn confirm_review(
   state: &AppState,
-  access: &OrgAccess,
+  access: &ProjectAccess,
   items: &[engine::Reviewable],
   request: &ReviewRequest,
   ids: &[Uuid],
@@ -496,11 +492,11 @@ fn confirm_review(
 /// same image take the decision too. An agent always confirms first, an API
 /// key when it decides more than ten at once: the first answer is `428`
 /// with the plan and a token.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/visual/review", tag = "visual", params(("org" = String, Path)),
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/visual/review", tag = "visual", params(("org" = String, Path), ("project" = String, Path)),
   request_body = ReviewRequest, responses((status = 200, body = ReviewOutcome), (status = 428)))]
 async fn review(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Json(request): Json<ReviewRequest>,
 ) -> ApiResult<Json<ReviewOutcome>> {
   let mut ids = request.comparisons.clone();
@@ -518,14 +514,14 @@ async fn review(
     .map(str::trim)
     .filter(|c| !c.is_empty())
     .map(|c| c.chars().take(2000).collect::<String>());
+  access.allow(ProjectAction::VisualReview)?;
   let reviewer = reviewer(&state, &access).await?;
   let mut tx = state.db.begin().await?;
-  let items = engine::reviewable(&mut tx, access.org_id, &ids, access.visible()).await?;
+  let items = engine::reviewable(&mut tx, access.project_id, &ids).await?;
   if items.len() != ids.len() {
     return Err(ApiError::NotFound("comparison"));
   }
   for item in &items {
-    access.allow(item.project_id, ProjectAction::VisualReview, "comparison")?;
     if let Some(reason) = engine::refusal(item, request.decision) {
       return Err(ApiError::Unprocessable(reason));
     }
@@ -576,6 +572,7 @@ async fn review(
   publish(
     &mut *tx,
     access.org_id,
+    Some(access.project_id),
     "visual.updated",
     json!({ "suiteRunIds": runs, "checkIds": checks }),
   )
@@ -607,37 +604,19 @@ pub struct Baseline {
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
 pub struct BaselineFilter {
-  /// A project's id or slug.
-  pub project: String,
   /// Defaults to the project's default branch.
   pub branch: Option<String>,
 }
 
-/// A project the caller reaches, by id or slug.
-async fn project_of(state: &AppState, access: &OrgAccess, project: &str) -> ApiResult<Uuid> {
-  let id = project.parse::<Uuid>().ok();
-  let found = sqlx::query_scalar!(
-    "SELECT id FROM projects WHERE org_id = $1 AND (id = $2 OR slug = $3)",
-    access.org_id,
-    id,
-    project,
-  )
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or(ApiError::NotFound("project"))?;
-  access.read_in(found, "project")?;
-  Ok(found)
-}
-
 /// A project's baselines on one branch.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/visual/baselines", tag = "visual",
-  params(("org" = String, Path), BaselineFilter), responses((status = 200, body = Vec<Baseline>)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/visual/baselines", tag = "visual",
+  params(("org" = String, Path), ("project" = String, Path), BaselineFilter), responses((status = 200, body = Vec<Baseline>)))]
 async fn list_baselines(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Query(filter): Query<BaselineFilter>,
 ) -> ApiResult<Json<Vec<Baseline>>> {
-  let project = project_of(&state, &access, &filter.project).await?;
+  let project = access.project_id;
   let rows = sqlx::query_as!(
     Baseline,
     r#"SELECT b.id, b.test_id, t.title_path, t.file, b.name, b.browser, b.platform, b.branch, b.width, b.height,
@@ -657,8 +636,6 @@ async fn list_baselines(
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeRequest {
-  /// A project's id or slug.
-  pub project: String,
   /// The branch whose baselines move onto the project's default branch.
   pub branch: String,
   /// Answer with what would move and change nothing.
@@ -684,16 +661,16 @@ pub struct MergeOutcome {
 /// Moves a branch's baselines onto the project's default branch, replacing
 /// those of the same screenshots, and leaves the branch with none. CI calls
 /// it once the branch is merged; an agent confirms first.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/visual/baselines/merge", tag = "visual",
-  params(("org" = String, Path)), request_body = MergeRequest,
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/visual/merge", tag = "visual",
+  params(("org" = String, Path), ("project" = String, Path)), request_body = MergeRequest,
   responses((status = 200, body = MergeOutcome), (status = 428)))]
 async fn merge_baselines(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Json(request): Json<MergeRequest>,
 ) -> ApiResult<Json<MergeOutcome>> {
-  let project = project_of(&state, &access, &request.project).await?;
-  access.allow(project, ProjectAction::VisualReview, "project")?;
+  access.allow(ProjectAction::VisualReview)?;
+  let project = access.project_id;
   let branch = request.branch.trim().to_owned();
   if branch.is_empty() || branch.len() > 255 {
     return Err(ApiError::invalid("branch", "the branch to merge"));
@@ -703,7 +680,7 @@ async fn merge_baselines(
   if branch == settings.branch {
     return Err(ApiError::invalid(
       "branch",
-      format!("`{branch}` is the default branch, which others merge into"),
+      format!("{branch} is the default branch, which others merge into"),
     ));
   }
   sqlx::query!("SELECT id FROM projects WHERE id = $1 FOR UPDATE", project)
@@ -752,60 +729,43 @@ async fn merge_baselines(
   publish(
     &mut *tx,
     access.org_id,
+    Some(project),
     "visual.updated",
-    json!({ "projectId": project, "branch": branch }),
+    json!({ "branch": branch }),
   )
   .await?;
   tx.commit().await?;
   Ok(Json(outcome(false, plan)))
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{id}/visual", tag = "projects",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = VisualSettings)))]
-async fn get_settings(
-  State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
-) -> ApiResult<Json<VisualSettings>> {
-  let (_, id) = path;
-  access.read_in(id, "project")?;
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/visual/settings", tag = "visual",
+  params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = VisualSettings)))]
+async fn get_settings(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<VisualSettings>> {
   let mut conn = state.db.acquire().await?;
-  let exists = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2) AS "e!""#,
-    id,
-    access.org_id
-  )
-  .fetch_one(&mut *conn)
-  .await?;
-  if !exists {
-    return Err(ApiError::NotFound("project"));
-  }
-  Ok(Json(engine::settings(&mut conn, id).await?))
+  Ok(Json(engine::settings(&mut conn, access.project_id).await?))
 }
 
 /// Where a project keeps its baselines, its default branch, and what a
 /// screenshot with no baseline does. Switching to managed baselines starts
 /// with none: each screenshot is new until approved.
-#[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{id}/visual", tag = "projects",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = VisualSettings,
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/visual/settings", tag = "visual",
+  params(("org" = String, Path), ("project" = String, Path)), request_body = VisualSettings,
   responses((status = 200, body = VisualSettings)))]
 async fn put_settings(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
   Json(body): Json<VisualSettings>,
 ) -> ApiResult<Json<VisualSettings>> {
-  let (_, id) = path;
-  access.allow(id, ProjectAction::ProjectEdit, "project")?;
+  access.allow(ProjectAction::ProjectEdit)?;
+  let id = access.project_id;
   let branch = body.branch.trim().to_owned();
   if branch.is_empty() || branch.len() > 255 || branch.contains(char::is_whitespace) {
     return Err(ApiError::invalid("branch", "a branch name such as main"));
   }
   let mut tx = state.db.begin().await?;
   let before = sqlx::query!(
-    "SELECT visual_baselines, visual_branch, visual_missing FROM projects WHERE id = $1 AND org_id = $2 FOR UPDATE",
+    "SELECT visual_baselines, visual_branch, visual_missing FROM projects WHERE id = $1 FOR UPDATE",
     id,
-    access.org_id,
   )
   .fetch_optional(&mut *tx)
   .await?
@@ -830,7 +790,14 @@ async fn put_settings(
     }),
   )
   .await?;
-  publish(&mut *tx, access.org_id, "config.updated", json!({ "projectId": id })).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(id),
+    "project.updated",
+    json!({ "change": "visual" }),
+  )
+  .await?;
   tx.commit().await?;
   Ok(Json(VisualSettings {
     baselines: body.baselines,

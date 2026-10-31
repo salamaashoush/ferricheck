@@ -269,7 +269,8 @@ pub enum ProjectAction {
   /// Run checks now, alone or in batches, and cancel their jobs.
   #[serde(rename = "checks.run")]
   ChecksRun,
-  /// Acknowledge, resolve and comment on incidents; diagnose runs.
+  /// Open incidents by hand; acknowledge, resolve and comment on them;
+  /// diagnose runs.
   #[serde(rename = "incidents.respond")]
   IncidentsRespond,
   /// Start, rerun and cancel suite runs.
@@ -287,6 +288,9 @@ pub enum ProjectAction {
   /// Create tunnels, change their allowlists, rotate and delete them.
   #[serde(rename = "tunnels.edit")]
   TunnelsEdit,
+  /// The project's maintenance windows.
+  #[serde(rename = "alerts.edit")]
+  AlertsEdit,
   /// Rename the project; its default access, visual settings and CI trust.
   #[serde(rename = "project.edit")]
   ProjectEdit,
@@ -295,6 +299,9 @@ pub enum ProjectAction {
   AccessEdit,
   #[serde(rename = "project.delete")]
   ProjectDelete,
+  /// The organization's audit log, the entries about this project.
+  #[serde(rename = "audit.read")]
+  AuditRead,
 }
 
 impl ProjectAction {
@@ -307,9 +314,11 @@ impl ProjectAction {
     Self::VisualReview,
     Self::ValuesEdit,
     Self::TunnelsEdit,
+    Self::AlertsEdit,
     Self::ProjectEdit,
     Self::AccessEdit,
     Self::ProjectDelete,
+    Self::AuditRead,
   ];
 
   #[must_use]
@@ -323,9 +332,11 @@ impl ProjectAction {
       Self::VisualReview => "visual.review",
       Self::ValuesEdit => "values.edit",
       Self::TunnelsEdit => "tunnels.edit",
+      Self::AlertsEdit => "alerts.edit",
       Self::ProjectEdit => "project.edit",
       Self::AccessEdit => "access.edit",
       Self::ProjectDelete => "project.delete",
+      Self::AuditRead => "audit.read",
     }
   }
 }
@@ -340,9 +351,13 @@ impl ProjectAction {
       | Self::SuitesRun
       | Self::SessionsRun
       | Self::VisualReview => ProjectRole::Member,
-      Self::ValuesEdit | Self::TunnelsEdit | Self::ProjectEdit | Self::AccessEdit | Self::ProjectDelete => {
-        ProjectRole::Admin
-      },
+      Self::ValuesEdit
+      | Self::TunnelsEdit
+      | Self::AlertsEdit
+      | Self::ProjectEdit
+      | Self::AccessEdit
+      | Self::ProjectDelete
+      | Self::AuditRead => ProjectRole::Admin,
     }
   }
 
@@ -359,7 +374,8 @@ impl ProjectAction {
       Self::VisualReview => Scope::VisualApprove,
       Self::ValuesEdit => Scope::SecretsWrite,
       Self::TunnelsEdit => Scope::TunnelsWrite,
-      Self::ProjectEdit | Self::AccessEdit | Self::ProjectDelete => Scope::Admin,
+      Self::AlertsEdit => Scope::AlertingWrite,
+      Self::ProjectEdit | Self::AccessEdit | Self::ProjectDelete | Self::AuditRead => Scope::Admin,
     }
   }
 
@@ -416,9 +432,6 @@ pub enum OrgAction {
   /// Post and edit notices on status pages.
   #[serde(rename = "notices.post")]
   NoticesPost,
-  /// Open an incident that no check raised.
-  #[serde(rename = "incidents.open")]
-  IncidentsOpen,
   #[serde(rename = "audit.read")]
   AuditRead,
 }
@@ -439,7 +452,6 @@ impl OrgAction {
     Self::AlertsEdit,
     Self::StatusPagesEdit,
     Self::NoticesPost,
-    Self::IncidentsOpen,
     Self::AuditRead,
   ];
 
@@ -460,7 +472,6 @@ impl OrgAction {
       Self::AlertsEdit => "alerts.edit",
       Self::StatusPagesEdit => "status_pages.edit",
       Self::NoticesPost => "notices.post",
-      Self::IncidentsOpen => "incidents.open",
       Self::AuditRead => "audit.read",
     }
   }
@@ -473,7 +484,7 @@ impl OrgAction {
   pub const fn role(self, members_create_projects: bool) -> Role {
     match self {
       Self::ProjectsCreate if members_create_projects => Role::Member,
-      Self::AlertsEdit | Self::NoticesPost | Self::IncidentsOpen => Role::Member,
+      Self::AlertsEdit | Self::NoticesPost => Role::Member,
       Self::OrganizationDelete | Self::OwnersManage | Self::BillingManage => Role::Owner,
       Self::ProjectsCreate
       | Self::OrganizationEdit
@@ -494,7 +505,6 @@ impl OrgAction {
       Self::ValuesEdit => Scope::SecretsWrite,
       Self::ChannelsEdit | Self::AlertsEdit => Scope::AlertingWrite,
       Self::StatusPagesEdit | Self::NoticesPost => Scope::StatusPagesWrite,
-      Self::IncidentsOpen => Scope::IncidentsWrite,
       Self::ProjectsCreate
       | Self::OrganizationEdit
       | Self::OrganizationDelete

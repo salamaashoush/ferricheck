@@ -1,0 +1,257 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.id AS \"id!\", i.check_id, c.name AS \"check_name?\", c.kind AS \"check_kind?\",\n              i.project_id AS \"project_id!\", p.slug AS \"project_slug!\",\n              i.status AS \"status!\", i.severity AS \"severity!\", i.title AS \"title!\", i.cause, i.manual AS \"manual!\",\n              i.assignee_id, assignee.name AS \"assignee?\", i.opened_at AS \"opened_at!\", i.acknowledged_at,\n              ack.name AS \"acknowledged_by?\", i.resolved_at, i.first_run_id, i.last_run_id,\n              i.failing_locations AS \"failing_locations!\"\n       FROM incidents i\n       JOIN projects p ON p.id = i.project_id\n       LEFT JOIN checks c ON c.id = i.check_id\n       LEFT JOIN users ack ON ack.id = i.acknowledged_by\n       LEFT JOIN users assignee ON assignee.id = i.assignee_id\n       WHERE i.id = $1 AND i.project_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "check_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "check_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "check_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "check_kind?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "project_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "project_slug!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "status!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "severity!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "severity"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "title!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "cause",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "cause"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "manual!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "manual"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "assignee_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "assignee_id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "assignee?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "opened_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "opened_at"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "acknowledged_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "acknowledged_at"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "acknowledged_by?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "resolved_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "resolved_at"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "first_run_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "first_run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "last_run_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "last_run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "failing_locations!",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "failing_locations"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "604d29205ed6ac21774b240fc808e5773867b419921efbeb834e4d7fd110f0c0"
+}

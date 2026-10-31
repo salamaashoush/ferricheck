@@ -25,7 +25,7 @@ use crate::api::check_edits::record_version;
 use crate::api::checks::{CheckFilter, CheckInput, Declared, FirstRun, Validated, fetch, store, validate_with};
 use crate::api::variables::{self, Scope};
 use crate::api::{audit, confirm};
-use crate::auth::OrgAccess;
+use crate::auth::ProjectAccess;
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult, ErrorBody};
 use crate::events::publish;
@@ -92,8 +92,6 @@ pub struct EnvironmentOverlay {
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeployRequest {
-  /// The project's slug.
-  pub project: String,
   /// The environment the declared checks run in, by name. The deploy
   /// creates, updates and prunes only the project's checks in it.
   #[serde(default)]
@@ -161,25 +159,9 @@ pub(crate) async fn location_ids(
   .await?;
   let found: BTreeMap<String, Uuid> = rows.into_iter().map(|row| (row.slug, row.id)).collect();
   if let Some(missing) = slugs.iter().find(|slug| !found.contains_key(**slug)) {
-    return Err(ApiError::Unprocessable(format!("unknown location `{missing}`")));
+    return Err(ApiError::Unprocessable(format!("unknown location {missing}")));
   }
   Ok(found)
-}
-
-/// A project the caller may change checks in, by slug. One they cannot see
-/// is reported as missing.
-async fn project_id(state: &AppState, access: &OrgAccess, slug: &str) -> ApiResult<Uuid> {
-  let project = sqlx::query_scalar!(
-    "SELECT id FROM projects WHERE org_id = $1 AND slug = $2 AND ($3::uuid[] IS NULL OR id = ANY($3))",
-    access.org_id,
-    slug,
-    access.visible(),
-  )
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or_else(|| ApiError::Unprocessable(format!("no project with the slug {slug}")))?;
-  access.allow(project, ProjectAction::ChecksEdit, "project")?;
-  Ok(project)
 }
 
 /// The environments and variables a declaration sets, validated, with an id
@@ -194,7 +176,8 @@ struct Configuration {
 }
 
 impl Configuration {
-  async fn read(state: &AppState, project: Uuid, request: &DeployRequest) -> ApiResult<Self> {
+  async fn read(state: &AppState, access: &ProjectAccess, request: &DeployRequest) -> ApiResult<Self> {
+    let project = access.project_id;
     variables::validate_values("variables", &request.variables)?;
     for (name, overlay) in &request.environments {
       if !crate::api::environments::valid_name(name) {
@@ -234,8 +217,8 @@ impl Configuration {
             ApiError::invalid(
               "environment",
               format!(
-                "project `{}` has no environment `{name}`; declare it under [environments.{name}]",
-                request.project
+                "project {} has no environment {name}; declare it under [environments.{name}]",
+                access.project_slug
               ),
             )
           })?,
@@ -272,10 +255,10 @@ impl Configuration {
   async fn apply(
     &self,
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    access: &OrgAccess,
-    project: Uuid,
+    access: &ProjectAccess,
     result: &mut DeployResult,
   ) -> ApiResult<()> {
+    let project = access.project_id;
     for (name, id, new, _) in &self.environments {
       if *new {
         sqlx::query!(
@@ -325,14 +308,12 @@ impl Configuration {
       }
     }
     if !result.environments.is_empty() || !result.variables.is_empty() {
-      access
-        .allow(project, ProjectAction::ValuesEdit, "project")
-        .map_err(|error| match error {
-          ApiError::Forbidden(_) => {
-            ApiError::Forbidden("this deploy changes variables or environments, which only a project admin can")
-          },
-          other => other,
-        })?;
+      access.allow(ProjectAction::ValuesEdit).map_err(|error| match error {
+        ApiError::Forbidden(_) => {
+          ApiError::Forbidden("this deploy changes variables or environments, which only a project admin can")
+        },
+        other => other,
+      })?;
     }
     Ok(())
   }
@@ -355,13 +336,10 @@ async fn prepare(
   let mut keys: BTreeSet<String> = BTreeSet::new();
   for check in &checks {
     if !valid_key(&check.key) {
-      return Err(ApiError::Unprocessable(format!("`{}` is not a valid key", check.key)));
+      return Err(ApiError::Unprocessable(format!("{} is not a valid key", check.key)));
     }
     if !keys.insert(check.key.clone()) {
-      return Err(ApiError::Unprocessable(format!(
-        "key `{}` is declared twice",
-        check.key
-      )));
+      return Err(ApiError::Unprocessable(format!("key {} is declared twice", check.key)));
     }
   }
   let slugs: BTreeSet<&str> = checks
@@ -387,14 +365,13 @@ async fn prepare(
     let current = existing.get(&check.key).copied();
     let tunnel_id = match &check.tunnel {
       Some(name) => Some(
-        crate::api::tunnels::resolve(state, org, project, name)
+        crate::api::tunnels::resolve(state, project, name)
           .await
           .map_err(|error| ApiError::Unprocessable(format!("{}: {error}", check.key)))?,
       ),
       None => None,
     };
     let input = CheckInput {
-      project_id: project,
       environment_id: configuration.environment,
       tunnel_id,
       name: check.name,
@@ -418,7 +395,7 @@ async fn prepare(
         .collect(),
       version: None,
     };
-    let valid = validate_with(state, org, input, current, &declared)
+    let valid = validate_with(state, org, project, input, current, &declared)
       .await
       .map_err(|error| ApiError::Unprocessable(format!("{}: {error}", check.key)))?;
     validated.push((check.key, current, valid));
@@ -454,24 +431,25 @@ async fn within_plan(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, org: Uuid) 
 /// Syncs the project to the declaration. With an API key, a deploy that
 /// would delete checks first answers 428 with the plan and a confirmation
 /// token, and changes nothing.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/deploy", tag = "checks", params(("org" = String, Path)),
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/deploy", tag = "checks", params(("org" = String, Path), ("project" = String, Path)),
   request_body = DeployRequest, responses((status = 200, body = DeployResult),
     (status = 428, body = ErrorBody, description = "The deploy deletes checks; resend it with `confirmation`")))]
 async fn deploy(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Json(request): Json<DeployRequest>,
 ) -> ApiResult<Json<DeployResult>> {
   let declared = json!({
-    "project": request.project,
+    "project": access.project_slug,
     "environment": request.environment,
     "variables": request.variables,
     "environments": serde_json::to_value(&request.environments).map_err(anyhow::Error::from)?,
     "checks": serde_json::to_value(&request.checks).map_err(anyhow::Error::from)?,
     "prune": request.prune,
   });
-  let project = project_id(&state, &access, &request.project).await?;
-  let configuration = Configuration::read(&state, project, &request).await?;
+  access.allow(ProjectAction::ChecksEdit)?;
+  let project = access.project_id;
+  let configuration = Configuration::read(&state, &access, &request).await?;
   access.release_environment(configuration.environment)?;
 
   let Prepared {
@@ -485,7 +463,7 @@ async fn deploy(
     ..DeployResult::default()
   };
   let mut tx = state.db.begin().await?;
-  configuration.apply(&mut tx, &access, project, &mut result).await?;
+  configuration.apply(&mut tx, &access, &mut result).await?;
   let changed = store_all(&mut tx, &access, &validated, &mut result).await?;
   let pruned = if request.prune {
     prune(&mut tx, &access, &existing, &keys, &mut result.deleted).await?
@@ -520,13 +498,20 @@ async fn deploy(
     return Ok(Json(result));
   }
   for id in changed.iter().chain(&pruned) {
-    publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": id })).await?;
+    publish(
+      &mut *tx,
+      access.org_id,
+      Some(project),
+      "check.updated",
+      json!({ "checkId": id }),
+    )
+    .await?;
   }
   audit::record(
     &mut *tx,
     &access,
     "checks.deployed",
-    &request.project,
+    &access.project_slug,
     json!({ "environment": request.environment, "created": result.created, "updated": result.updated,
             "deleted": result.deleted, "environments": result.environments, "variables": result.variables }),
   )
@@ -548,7 +533,7 @@ async fn deploy(
 /// returns the ids of those that changed.
 async fn store_all(
   tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-  access: &OrgAccess,
+  access: &ProjectAccess,
   validated: &[(String, Option<Uuid>, Validated)],
   result: &mut DeployResult,
 ) -> ApiResult<Vec<Uuid>> {
@@ -585,7 +570,7 @@ async fn store_all(
 /// runs, adding each key to `deleted`.
 async fn prune(
   tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-  access: &OrgAccess,
+  access: &ProjectAccess,
   existing: &BTreeMap<String, Uuid>,
   keys: &BTreeSet<String>,
   deleted: &mut Vec<String>,
@@ -616,15 +601,14 @@ async fn prune(
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ExportRequest {
-  /// The project's slug.
-  pub project: String,
   /// The checks of this environment, by name; without it, the checks that
   /// run in none.
   #[serde(default)]
   pub environment: Option<String>,
 }
 
-/// What `deploy` takes, without its options.
+/// What `deploy` takes, without its options, and the project's slug, as a
+/// declaration file names it.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct Declaration {
   pub project: String,
@@ -667,14 +651,15 @@ fn key_from_name(name: &str, taken: &BTreeSet<String>) -> String {
 /// in the web app can move into a repository. Exporting hands those checks
 /// to code: a check without a key gets one derived from its name, and from
 /// then on a deploy that leaves it out deletes it.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/export", tag = "checks", params(("org" = String, Path)),
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/export", tag = "checks", params(("org" = String, Path), ("project" = String, Path)),
   request_body = ExportRequest, responses((status = 200, body = Declaration)))]
 async fn export(
   State(state): State<AppState>,
-  access: OrgAccess,
+  access: ProjectAccess,
   Json(request): Json<ExportRequest>,
 ) -> ApiResult<Json<Declaration>> {
-  let project = project_id(&state, &access, &request.project).await?;
+  access.allow(ProjectAction::ChecksEdit)?;
+  let project = access.project_id;
   let environment = match &request.environment {
     None => None,
     Some(name) => Some(
@@ -688,7 +673,7 @@ async fn export(
       .ok_or_else(|| {
         ApiError::invalid(
           "environment",
-          format!("project `{}` has no environment `{name}`", request.project),
+          format!("project {} has no environment {name}", access.project_slug),
         )
       })?,
     ),
@@ -710,7 +695,14 @@ async fn export(
     sqlx::query!("UPDATE checks SET key = $2 WHERE id = $1", row.id, key)
       .execute(&mut *tx)
       .await?;
-    publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": row.id })).await?;
+    publish(
+      &mut *tx,
+      access.org_id,
+      Some(project),
+      "check.updated",
+      json!({ "checkId": row.id }),
+    )
+    .await?;
     taken.insert(key.clone());
     adopted.push(key);
   }
@@ -719,25 +711,21 @@ async fn export(
       &mut *tx,
       &access,
       "checks.exported",
-      &request.project,
+      &access.project_slug,
       json!({ "environment": request.environment, "adopted": adopted }),
     )
     .await?;
   }
   tx.commit().await?;
 
-  let filter = CheckFilter {
-    project: Some(project),
-    ..CheckFilter::default()
-  };
-  let checks: Vec<_> = fetch(&state, &access, None, &filter)
+  let checks: Vec<_> = fetch(&state, project, None, &CheckFilter::default())
     .await?
     .into_iter()
     .filter(|check| check.environment_id == environment)
     .collect();
   let checks = declarations(&state, project, checks).await?;
   Ok(Json(Declaration {
-    project: request.project,
+    project: access.project_slug.clone(),
     environment: request.environment,
     variables,
     environments,

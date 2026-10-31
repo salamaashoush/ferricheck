@@ -20,7 +20,7 @@ use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::runs::{live, read_network_log, serve_artifact, serve_entry};
 use crate::api::wait::{self, Wait};
-use crate::auth::OrgAccess;
+use crate::auth::ProjectAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
 use crate::state::AppState;
@@ -62,15 +62,15 @@ impl JobView {
 
 /// A job's state. With `waitSeconds` the answer waits until the job is done
 /// or cancelled, so a client waiting on a test need not poll.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/jobs/{id}", tag = "jobs",
-  params(("org" = String, Path), ("id" = Uuid, Path), Wait), responses((status = 200, body = JobView)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/jobs/{id}", tag = "jobs",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), Wait), responses((status = 200, body = JobView)))]
 async fn get_job(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
   Query(wait): Query<Wait>,
 ) -> ApiResult<Json<JobView>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let view = wait::until(
     &state,
     access.org_id,
@@ -83,7 +83,7 @@ async fn get_job(
   Ok(Json(view))
 }
 
-async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<JobView> {
+async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<JobView> {
   // A job belongs to the project of its check, its test or its draft.
   let row = sqlx::query!(
     // No joins: through left joins sqlx infers nullability from the query
@@ -93,13 +93,13 @@ async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<JobVi
                ORDER BY r.id LIMIT 1) AS run_id
        FROM jobs j
        WHERE j.id = $1 AND j.org_id = $2
-         AND ($3::uuid[] IS NULL OR coalesce(
+         AND coalesce(
                (SELECT c.project_id FROM checks c WHERE c.id = j.check_id),
                (j.payload->>'projectId')::uuid,
-               (SELECT d.project_id FROM check_drafts d WHERE d.id = j.draft_id)) = ANY($3))"#,
+               (SELECT d.project_id FROM check_drafts d WHERE d.id = j.draft_id)) = $3"#,
     id,
     access.org_id,
-    access.visible(),
+    access.project_id,
   )
   .fetch_optional(&state.db)
   .await?
@@ -137,26 +137,27 @@ pub fn not_run(reason: &str) -> serde_json::Value {
 
 /// Withdraws a test no runner has picked up yet. One already running
 /// finishes; its result is still recorded.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/jobs/{id}/cancel", tag = "jobs",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204), (status = 409)))]
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/jobs/{id}/cancel", tag = "jobs",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 204), (status = 409)))]
 async fn cancel(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<StatusCode> {
-  let (_, id) = path;
+  let (_, _, id) = path;
+  access.allow(ProjectAction::ChecksRun)?;
   let mut tx = state.db.begin().await?;
-  let project = sqlx::query_scalar!(
-    r#"SELECT (payload->>'projectId')::uuid AS "project" FROM jobs
-       WHERE id = $1 AND org_id = $2 AND kind = 'trial' AND draft_id IS NULL FOR UPDATE"#,
+  sqlx::query_scalar!(
+    r#"SELECT id FROM jobs
+       WHERE id = $1 AND org_id = $2 AND kind = 'trial' AND draft_id IS NULL
+         AND (payload->>'projectId')::uuid = $3 FOR UPDATE"#,
     id,
     access.org_id,
+    access.project_id,
   )
   .fetch_optional(&mut *tx)
   .await?
-  .flatten()
   .ok_or(ApiError::NotFound("job"))?;
-  access.allow(project, ProjectAction::ChecksRun, "job")?;
   let cancelled = sqlx::query_scalar!(
     "UPDATE jobs SET status = 'cancelled', result = $2, payload = payload - $3::text
      WHERE id = $1 AND status = 'queued' RETURNING id",
@@ -174,6 +175,7 @@ async fn cancel(
   publish(
     &mut *tx,
     access.org_id,
+    Some(access.project_id),
     "job.completed",
     json!({ "jobId": id, "status": "cancelled" }),
   )
@@ -183,7 +185,7 @@ async fn cancel(
   Ok(StatusCode::NO_CONTENT)
 }
 
-async fn job_artifact(state: &AppState, access: &OrgAccess, job: Uuid, name: &str) -> ApiResult<Artifact> {
+async fn job_artifact(state: &AppState, access: &ProjectAccess, job: Uuid, name: &str) -> ApiResult<Artifact> {
   let value = sqlx::query_scalar!(
     r#"SELECT a AS "a!"
        FROM jobs j
@@ -191,11 +193,11 @@ async fn job_artifact(state: &AppState, access: &OrgAccess, job: Uuid, name: &st
        LEFT JOIN check_drafts d ON d.id = j.draft_id
        CROSS JOIN jsonb_array_elements(j.result->'artifacts') AS a
        WHERE j.id = $1 AND j.org_id = $2 AND a->>'name' = $3
-         AND ($4::uuid[] IS NULL OR coalesce(c.project_id, (j.payload->>'projectId')::uuid, d.project_id) = ANY($4))"#,
+         AND coalesce(c.project_id, (j.payload->>'projectId')::uuid, d.project_id) = $4"#,
     job,
     access.org_id,
     name,
-    access.visible(),
+    access.project_id,
   )
   .fetch_optional(&state.db)
   .await?
@@ -204,43 +206,43 @@ async fn job_artifact(state: &AppState, access: &OrgAccess, job: Uuid, name: &st
 }
 
 /// A test's requests, console and film strip.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/jobs/{id}/network", tag = "jobs",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = NetworkLog)))]
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/jobs/{id}/network", tag = "jobs",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = NetworkLog)))]
 async fn network(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<NetworkLog>> {
-  let (_, id) = path;
+  let (_, _, id) = path;
   let artifact = job_artifact(&state, &access, id, NETWORK_LOG).await?;
   Ok(Json(read_network_log(&state, &artifact).await?))
 }
 
 /// An artifact a test recorded. Answers byte ranges, so a video seeks.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/jobs/{id}/artifacts/{name}", tag = "jobs",
-  params(("org" = String, Path), ("id" = Uuid, Path), ("name" = String, Path)),
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/jobs/{id}/artifacts/{name}", tag = "jobs",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("name" = String, Path)),
   responses((status = 200, content_type = "application/octet-stream"), (status = 206, content_type = "application/octet-stream")))]
 async fn artifact(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid, String)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid, String)>,
   headers: HeaderMap,
 ) -> ApiResult<Response> {
-  let (_, id, name) = path;
+  let (_, _, id, name) = path;
   let artifact = job_artifact(&state, &access, id, &name).await?;
   serve_artifact(&state, artifact, &headers).await
 }
 
 /// One file inside a test's trace: a film-strip frame or a response body.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/jobs/{id}/artifacts/{name}/entries/{entry}", tag = "jobs",
-  params(("org" = String, Path), ("id" = Uuid, Path), ("name" = String, Path), ("entry" = String, Path)),
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/jobs/{id}/artifacts/{name}/entries/{entry}", tag = "jobs",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("name" = String, Path), ("entry" = String, Path)),
   responses((status = 200, content_type = "application/octet-stream")))]
 async fn artifact_entry(
   State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid, String, String)>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid, String, String)>,
 ) -> ApiResult<Response> {
-  let (_, id, name, entry) = path;
+  let (_, _, id, name, entry) = path;
   let artifact = job_artifact(&state, &access, id, &name).await?;
   serve_entry(&state, &artifact, &entry).await
 }

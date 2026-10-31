@@ -72,7 +72,6 @@ struct Setup {
 async fn setup(pool: PgPool, kind: &str, config: Value, secrets: &[(&str, &str)]) -> Setup {
   let app = TestApp::new(pool);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-  let project = app.project(&cookie, &org).await;
   let (location, runner) = app.location(&cookie, &org).await;
   for (name, value) in secrets {
     let created = app
@@ -86,9 +85,9 @@ async fn setup(pool: PgPool, kind: &str, config: Value, secrets: &[(&str, &str)]
   }
   let created = app
     .post(
-      &format!("/api/v1/orgs/{org}/checks"),
+      &format!("/api/v1/orgs/{org}/projects/default/checks"),
       &cookie,
-      json!({ "projectId": project, "name": "API health", "kind": kind, "config": config,
+      json!({ "name": "API health", "kind": kind, "config": config,
               "intervalSeconds": 300, "locations": [location] }),
     )
     .await;
@@ -110,7 +109,7 @@ impl Setup {
     let batch = self
       .app
       .post(
-        &format!("/api/v1/orgs/{}/batches", self.org),
+        &format!("/api/v1/orgs/{}/projects/default/batches", self.org),
         &self.cookie,
         json!({ "checks": [self.check] }),
       )
@@ -149,7 +148,10 @@ impl Setup {
       .unwrap();
     let run = self
       .app
-      .get(&format!("/api/v1/orgs/{}/runs/{}", self.org, run.0), &self.cookie)
+      .get(
+        &format!("/api/v1/orgs/{}/projects/default/runs/{}", self.org, run.0),
+        &self.cookie,
+      )
       .await;
     assert_eq!(run.status, StatusCode::OK, "{}", run.body);
     run.body
@@ -233,7 +235,11 @@ async fn runs_keep_what_ran_them_and_link_their_trace(pool: PgPool) {
   let again = s
     .app
     .get(
-      &format!("/api/v1/orgs/{}/runs/{}", s.org, run["id"].as_str().unwrap()),
+      &format!(
+        "/api/v1/orgs/{}/projects/default/runs/{}",
+        s.org,
+        run["id"].as_str().unwrap()
+      ),
       &s.cookie,
     )
     .await;
@@ -530,7 +536,6 @@ async fn runs_carry_traces_and_provenance_and_the_runner_reports_health(pool: Pg
   .await;
 
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-  let project = app.project(&cookie, &org).await;
   let (location, token) = app.location(&cookie, &org).await;
   let settings = app
     .request(
@@ -573,16 +578,16 @@ async fn runs_carry_traces_and_provenance_and_the_runner_reports_health(pool: Pg
 
   let check = app
     .post(
-      &format!("/api/v1/orgs/{org}/checks"),
+      &format!("/api/v1/orgs/{org}/projects/default/checks"),
       &cookie,
-      json!({ "projectId": project, "name": "Health", "kind": "http",
+      json!({ "name": "Health", "kind": "http",
               "config": { "url": format!("http://{site}/health") },
               "intervalSeconds": 3600, "locations": [location] }),
     )
     .await;
   assert_eq!(check.status, StatusCode::CREATED, "{}", check.body);
   let id = check.body["id"].as_str().unwrap().to_owned();
-  let runs_url = format!("/api/v1/orgs/{org}/checks/{id}/runs");
+  let runs_url = format!("/api/v1/orgs/{org}/projects/default/checks/{id}/runs");
   let first = eventually("the first run", || async {
     let runs = app.get(&runs_url, &cookie).await;
     runs.body["items"].as_array().and_then(|items| items.first().cloned())
@@ -591,7 +596,10 @@ async fn runs_carry_traces_and_provenance_and_the_runner_reports_health(pool: Pg
   assert_eq!(first["status"], "passed", "{first}");
   let run = app
     .get(
-      &format!("/api/v1/orgs/{org}/runs/{}", first["id"].as_str().unwrap()),
+      &format!(
+        "/api/v1/orgs/{org}/projects/default/runs/{}",
+        first["id"].as_str().unwrap()
+      ),
       &cookie,
     )
     .await
