@@ -18,6 +18,10 @@ pub struct Inner {
   pub crypto: Crypto,
   /// Each organization's data key, which seals its values.
   pub keys: OrgKeys,
+  /// ferricheck's signing key as an OIDC issuer for secret stores.
+  pub issuer: crate::issuer::Issuer,
+  /// Values fetched from secret stores lately.
+  pub stores: crate::stores::StoreCache,
   pub storage: Storage,
   pub hub: EventHub,
   pub mailer: Mailer,
@@ -64,6 +68,8 @@ impl AppState {
       config,
       crypto,
       keys,
+      issuer: crate::issuer::Issuer::default(),
+      stores: crate::stores::StoreCache::default(),
       storage,
       hub: EventHub::new(),
       mailer,

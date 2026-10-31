@@ -33,7 +33,8 @@ enum VariablesCommand {
   #[command(after_help = "Examples:
   ferricheck variables set BASE_URL https://staging.example.com --project web --environment staging
   printf %s \"$TOKEN\" | ferricheck variables set API_TOKEN --secret --project web
-  ferricheck variables set API_TOKEN --secret --from-env CI_API_TOKEN --organization")]
+  ferricheck variables set API_TOKEN --secret --from-env CI_API_TOKEN --organization
+  ferricheck variables set STRIPE_KEY --store vault-prod --reference web/stripe#api_key --project web")]
   Set(SetArgs),
   /// Delete a variable. Refused while checks read it and nothing broader
   /// defines the name; with a broader value, only with --fallback.
@@ -106,6 +107,13 @@ struct SetArgs {
   /// Take the value from this environment variable of the shell.
   #[arg(long, value_name = "NAME", conflicts_with = "value")]
   from_env: Option<String>,
+  /// Make it a secret read from this store of the organization's when a
+  /// run needs it, rather than a value kept here.
+  #[arg(long, value_name = "STORE", requires = "reference", conflicts_with_all = ["value", "from_env"])]
+  store: Option<String>,
+  /// Where in `--store` the value is, such as `web/stripe#api_key`.
+  #[arg(long, requires = "store")]
+  reference: Option<String>,
   /// With a project: one of its environments, whose checks read this over
   /// the project's value.
   #[arg(long)]
@@ -305,8 +313,16 @@ fn value_of(args: &SetArgs) -> anyhow::Result<String> {
 }
 
 async fn set(args: SetArgs, out: Output) -> anyhow::Result<Value> {
-  let value = value_of(&args)?;
-  let kind = if args.secret { "secret" } else { "plain" };
+  let value = if args.store.is_some() {
+    String::new()
+  } else {
+    value_of(&args)?
+  };
+  let kind = if args.secret || args.store.is_some() {
+    "secret"
+  } else {
+    "plain"
+  };
   let (project, existing) = find(&args.scope, args.environment.as_deref(), &args.name).await?;
   let base = ScopeArgs::base(project.as_deref());
   let remote = &args.scope.remote;
@@ -316,7 +332,7 @@ async fn set(args: SetArgs, out: Output) -> anyhow::Result<Value> {
       .send(
         Method::PATCH,
         &format!("{base}variables/{id}"),
-        Some(&json!({ "value": value, "kind": kind })),
+        Some(&json!({ "value": value, "kind": kind, "store": args.store, "reference": args.reference })),
       )
       .await?
   } else {
@@ -328,7 +344,10 @@ async fn set(args: SetArgs, out: Output) -> anyhow::Result<Value> {
       .send(
         Method::POST,
         &format!("{base}variables"),
-        Some(&json!({ "name": args.name, "kind": kind, "value": value, "environmentId": environment })),
+        Some(
+          &json!({ "name": args.name, "kind": kind, "value": value, "store": args.store,
+                      "reference": args.reference, "environmentId": environment }),
+        ),
       )
       .await?
   };

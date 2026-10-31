@@ -44,6 +44,7 @@ pub mod reports;
 pub mod runner;
 pub mod runs;
 pub mod scim;
+pub mod secret_stores;
 pub mod sessions;
 pub mod signals;
 pub mod sso;
@@ -169,6 +170,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(browser_files::router())
     .merge(variables::router())
     .merge(encryption::router())
+    .merge(secret_stores::router())
     .merge(environments::router())
     .merge(locations::router())
     .merge(signals::router())
@@ -263,6 +265,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
     .merge(ping::router())
     .merge(trace_viewer::router())
     .merge(health::router(metrics))
+    .merge(crate::issuer::router())
     .layer(
       ServiceBuilder::new()
         // Video and archives are already compressed, and a byte range of a

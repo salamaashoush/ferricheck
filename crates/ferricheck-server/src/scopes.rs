@@ -286,7 +286,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
       Need::Scope(ChecksRead)
     },
     ["projects"] | ["locations" | "runners", ..] => pick(ChecksRead, Admin),
-    ["variables", ..] => pick(ChecksRead, SecretsWrite),
+    ["variables" | "secret-stores", ..] => pick(ChecksRead, SecretsWrite),
     [
       "channels" | "alert-routes" | "escalation-policies" | "maintenance" | "notifications",
       ..,

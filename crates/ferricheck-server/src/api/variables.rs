@@ -151,6 +151,10 @@ pub struct Variable {
   /// read instead, when there is one.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub hidden_by: Option<Hidden>,
+  /// A secret read from an external store: the store's name.
+  pub store: Option<String>,
+  /// Where in that store, such as `web/stripe#api_key`.
+  pub reference: Option<String>,
   pub can: Vec<VariableAction>,
 }
 
@@ -171,6 +175,8 @@ struct Row {
   updated_at: DateTime<Utc>,
   hidden_level: Option<String>,
   hidden_environment: Option<String>,
+  store: Option<String>,
+  reference: Option<String>,
 }
 
 impl Row {
@@ -199,6 +205,8 @@ impl Row {
         level: Level::parse(&level),
         environment: self.hidden_environment,
       }),
+      store: self.store,
+      reference: self.reference,
       can: if editable {
         vec![VariableAction::Edit]
       } else {
@@ -385,6 +393,10 @@ pub struct Resolved {
   pub environment_id: Option<Uuid>,
   /// When its current version was set.
   pub updated_at: DateTime<Utc>,
+  /// A secret read from an external store, and where in it.
+  pub store_id: Option<Uuid>,
+  pub store_name: Option<String>,
+  pub reference: Option<String>,
 }
 
 impl Resolved {
@@ -407,12 +419,12 @@ where
 {
   sqlx::query_as!(
     Resolved,
-    r#"SELECT DISTINCT ON (name) id, name, kind = 'secret' AS "secret!", value, ciphertext, version, project_id,
-              environment_id, updated_at
-       FROM variables
-       WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2)
-         AND (environment_id IS NULL OR environment_id = $3)
-       ORDER BY name, variable_rank(project_id, environment_id) DESC"#,
+    r#"SELECT DISTINCT ON (v.name) v.id, v.name, v.kind = 'secret' AS "secret!", v.value, v.ciphertext, v.version,
+              v.project_id, v.environment_id, v.updated_at, v.store_id, st.name AS "store_name?", v.reference
+       FROM variables v LEFT JOIN secret_stores st ON st.id = v.store_id
+       WHERE v.org_id = $1 AND (v.project_id IS NULL OR v.project_id = $2)
+         AND (v.environment_id IS NULL OR v.environment_id = $3)
+       ORDER BY v.name, variable_rank(v.project_id, v.environment_id) DESC"#,
     org,
     project,
     environment,
@@ -458,6 +470,8 @@ pub struct Reading {
   pub variable: Option<(Uuid, i32)>,
   /// When that version was set.
   pub set_at: Option<DateTime<Utc>>,
+  /// A secret read from an external store: the store, its name and where in it.
+  pub store: Option<(Uuid, String, String)>,
 }
 
 impl Reading {
@@ -476,6 +490,7 @@ impl Reading {
       version: self.variable.map(|(_, version)| version),
       set_at: self.set_at,
       value: if self.secret { None } else { self.value.clone() },
+      store: self.store.as_ref().map(|(_, name, _)| name.clone()),
     }
   }
 }
@@ -494,6 +509,9 @@ pub struct RunValue {
   pub set_at: Option<DateTime<Utc>>,
   /// A plain value; never a secret's.
   pub value: Option<String>,
+  /// The external store a secret was read from.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub store: Option<String>,
 }
 
 impl RunValue {
@@ -529,6 +547,7 @@ impl RunValues {
       version: None,
       set_at: None,
       value: None,
+      store: None,
     }));
     values.sort_by(|a, b| a.name.cmp(&b.name));
     Self { environment, values }
@@ -611,6 +630,7 @@ where
         ciphertext: None,
         variable: None,
         set_at: None,
+        store: None,
       }
     } else if let Some(value) = own.get(name) {
       Reading {
@@ -621,6 +641,7 @@ where
         ciphertext: None,
         variable: None,
         set_at: None,
+        store: None,
       }
     } else if let Some(row) = stored.remove(name) {
       Reading {
@@ -631,6 +652,11 @@ where
         ciphertext: row.ciphertext,
         variable: Some((row.id, row.version)),
         set_at: Some(row.updated_at),
+        store: row
+          .store_id
+          .zip(row.store_name)
+          .zip(row.reference)
+          .map(|((id, name), reference)| (id, name, reference)),
       }
     } else {
       continue;
@@ -728,7 +754,11 @@ pub(crate) async fn set_plain(
     Some(row) if row.value.as_deref() == Some(value) => return Ok(None),
     Some(row) => {
       let version = row.version + 1;
-      write_version(tx, &access.org, row.id, version, VariableKind::Plain, Some(value), None).await?;
+      let plain = Stored {
+        value: Some(value.to_owned()),
+        ..Stored::default()
+      };
+      write_version(tx, &access.org, row.id, version, VariableKind::Plain, &plain).await?;
       sqlx::query!(
         "UPDATE variables SET value = $2, version = $3, updated_at = now() WHERE id = $1",
         row.id,
@@ -751,7 +781,11 @@ pub(crate) async fn set_plain(
       )
       .fetch_one(&mut **tx)
       .await?;
-      write_version(tx, &access.org, id, 1, VariableKind::Plain, Some(value), None).await?;
+      let plain = Stored {
+        value: Some(value.to_owned()),
+        ..Stored::default()
+      };
+      write_version(tx, &access.org, id, 1, VariableKind::Plain, &plain).await?;
       true
     },
   };
@@ -780,8 +814,7 @@ async fn write_version(
   id: Uuid,
   version: i32,
   kind: VariableKind,
-  value: Option<&str>,
-  ciphertext: Option<&[u8]>,
+  stored: &Stored,
 ) -> sqlx::Result<()> {
   sqlx::query!(
     "UPDATE variable_versions SET superseded_at = now() WHERE variable_id = $1 AND superseded_at IS NULL",
@@ -790,13 +823,16 @@ async fn write_version(
   .execute(&mut **tx)
   .await?;
   sqlx::query!(
-    "INSERT INTO variable_versions (variable_id, version, kind, value, ciphertext, set_by_user, set_by_key)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    "INSERT INTO variable_versions (variable_id, version, kind, value, ciphertext, store_id, reference, set_by_user,
+                                    set_by_key)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     id,
     version,
     kind.as_str(),
-    value,
-    ciphertext,
+    stored.value,
+    stored.ciphertext,
+    stored.store,
+    stored.reference,
     access.actor.user_id(),
     access.actor.key_id(),
   )
@@ -853,10 +889,11 @@ async fn list(
               e.name AS "environment?", v.last_used_at, v.created_at, v.updated_at,
               (SELECT count(*) FROM variable_users(v.id) u JOIN checks c ON c.id = u.check_id
                WHERE $1::uuid[] IS NULL OR c.project_id = ANY($1)) AS "used_by!",
-              NULL::text AS hidden_level, NULL::text AS hidden_environment
+              NULL::text AS hidden_level, NULL::text AS hidden_environment, st.name AS "store?", v.reference
        FROM variables v
        LEFT JOIN projects p ON p.id = v.project_id
        LEFT JOIN environments e ON e.id = v.environment_id
+       LEFT JOIN secret_stores st ON st.id = v.store_id
        WHERE v.org_id = $2
          AND ((v.project_id IS NULL AND $3) OR (p.deleted_at IS NULL AND ($1::uuid[] IS NULL OR v.project_id = ANY($1))))
          AND ($4::text IS NULL OR v.kind = $4)
@@ -929,10 +966,11 @@ async fn project_rows(state: &AppState, access: &ProjectAccess, environment: Opt
               e.name AS "environment?", v.last_used_at, v.created_at, v.updated_at,
               (SELECT count(*) FROM variable_users(v.id) u JOIN checks c ON c.id = u.check_id
                WHERE c.project_id = $2) AS "used_by!",
-              h.level AS "hidden_level?", h.environment AS "hidden_environment?"
+              h.level AS "hidden_level?", h.environment AS "hidden_environment?", st.name AS "store?", v.reference
        FROM variables v
        LEFT JOIN projects p ON p.id = v.project_id
        LEFT JOIN environments e ON e.id = v.environment_id
+       LEFT JOIN secret_stores st ON st.id = v.store_id
        LEFT JOIN LATERAL (
          SELECT CASE WHEN w.environment_id IS NOT NULL THEN 'environment' ELSE 'project' END AS level,
                 we.name AS environment
@@ -973,10 +1011,11 @@ async fn row_of(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<Row> 
               e.name AS "environment?", v.last_used_at, v.created_at, v.updated_at,
               (SELECT count(*) FROM variable_users(v.id) u JOIN checks c ON c.id = u.check_id
                WHERE $4::uuid[] IS NULL OR c.project_id = ANY($4)) AS "used_by!",
-              NULL::text AS hidden_level, NULL::text AS hidden_environment
+              NULL::text AS hidden_level, NULL::text AS hidden_environment, st.name AS "store?", v.reference
        FROM variables v
        LEFT JOIN projects p ON p.id = v.project_id
        LEFT JOIN environments e ON e.id = v.environment_id
+       LEFT JOIN secret_stores st ON st.id = v.store_id
        WHERE v.id = $1 AND v.org_id = $2
          AND (v.project_id IS NOT DISTINCT FROM $3 OR ($3::uuid IS NOT NULL AND v.project_id IS NULL))"#,
     id,
@@ -1173,7 +1212,15 @@ pub struct VariableInput {
   /// `UPPER_SNAKE_CASE`.
   pub name: String,
   pub kind: VariableKind,
+  /// The value; absent for a secret read from a store.
+  #[serde(default)]
   pub value: String,
+  /// For a secret: the external store holding its value, by name.
+  #[serde(default)]
+  pub store: Option<String>,
+  /// Where in `store` the value is, such as `web/stripe#api_key`.
+  #[serde(default)]
+  pub reference: Option<String>,
   /// In a project: one of its environments, whose checks read it over the
   /// project's value.
   #[serde(default)]
@@ -1201,26 +1248,72 @@ async fn create_project(
   create_at(&state, Owner::Project(&access), input).await
 }
 
-/// The stored forms of a value of `kind`: in clear, or sealed with the
-/// organization's data key.
+/// What a version of a variable holds: a plain value, a sealed one, or
+/// where in an external store the value is.
+#[derive(Default)]
+struct Stored {
+  value: Option<String>,
+  ciphertext: Option<Vec<u8>>,
+  store: Option<Uuid>,
+  reference: Option<String>,
+}
+
+/// The stored forms of a new value of `kind`: in clear, sealed with the
+/// organization's data key, or, for a secret naming `store`, a reference.
 async fn stored(
   state: &AppState,
   org: Uuid,
   kind: VariableKind,
   value: &str,
-) -> ApiResult<(Option<String>, Option<Vec<u8>>)> {
-  Ok(match kind {
-    VariableKind::Plain => (Some(value.to_owned()), None),
-    VariableKind::Secret => (
-      None,
-      Some(
-        state
-          .keys
-          .seal(org, crate::crypto::Purpose::Variable, value.as_bytes())
-          .await?,
-      ),
-    ),
-  })
+  store: Option<&str>,
+  reference: Option<&str>,
+) -> ApiResult<Stored> {
+  match (kind, store.map(str::trim).filter(|store| !store.is_empty())) {
+    (VariableKind::Plain, Some(_)) => Err(ApiError::invalid("store", "only a secret reads from a store")),
+    (VariableKind::Plain, None) => {
+      checked_value(value)?;
+      Ok(Stored {
+        value: Some(value.to_owned()),
+        ..Stored::default()
+      })
+    },
+    (VariableKind::Secret, None) => {
+      checked_value(value)?;
+      Ok(Stored {
+        ciphertext: Some(
+          state
+            .keys
+            .seal(org, crate::crypto::Purpose::Variable, value.as_bytes())
+            .await?,
+        ),
+        ..Stored::default()
+      })
+    },
+    (VariableKind::Secret, Some(store)) => {
+      let reference = reference
+        .map(str::trim)
+        .filter(|r| !r.is_empty() && r.len() <= 512)
+        .ok_or_else(|| {
+          ApiError::invalid(
+            "reference",
+            "where in the store the value is, such as web/stripe#api_key",
+          )
+        })?;
+      let id = sqlx::query_scalar!(
+        "SELECT id FROM secret_stores WHERE org_id = $1 AND name = $2",
+        org,
+        store
+      )
+      .fetch_optional(&state.db)
+      .await?
+      .ok_or_else(|| ApiError::invalid("store", format!("the organization has no store named {store}")))?;
+      Ok(Stored {
+        store: Some(id),
+        reference: Some(reference.to_owned()),
+        ..Stored::default()
+      })
+    },
+  }
 }
 
 /// What the audit log keeps of a value: a plain one, never a secret's.
@@ -1240,32 +1333,33 @@ async fn create_at(
   let scope = owner.scope(state, input.environment_id).await?;
   let org = owner.org().org_id;
   let name = checked_name(&input.name)?;
-  checked_value(&input.value)?;
-  let (value, ciphertext) = stored(state, org, input.kind, &input.value).await?;
+  let new = stored(
+    state,
+    org,
+    input.kind,
+    &input.value,
+    input.store.as_deref(),
+    input.reference.as_deref(),
+  )
+  .await?;
+  let value = new.value.clone();
   let mut tx = state.db.begin().await?;
   let id = sqlx::query_scalar!(
-    "INSERT INTO variables (org_id, project_id, environment_id, name, kind, value, ciphertext)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+    "INSERT INTO variables (org_id, project_id, environment_id, name, kind, value, ciphertext, store_id, reference)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
     org,
     scope.project,
     scope.environment,
     name,
     input.kind.as_str(),
-    value,
-    ciphertext,
+    new.value,
+    new.ciphertext,
+    new.store,
+    new.reference,
   )
   .fetch_one(&mut *tx)
   .await?;
-  write_version(
-    &mut tx,
-    owner.org(),
-    id,
-    1,
-    input.kind,
-    value.as_deref(),
-    ciphertext.as_deref(),
-  )
-  .await?;
+  write_version(&mut tx, owner.org(), id, 1, input.kind, &new).await?;
   owner
     .record(
       &mut *tx,
@@ -1289,8 +1383,15 @@ async fn create_at(
 #[serde(rename_all = "camelCase")]
 pub struct VariableChange {
   /// The new value. A secret's is never shown, so changing a secret to
-  /// plain takes its value typed again.
+  /// plain takes its value typed again. Absent for a secret read from a
+  /// store.
+  #[serde(default)]
   pub value: String,
+  /// For a secret: read its value from this store instead.
+  #[serde(default)]
+  pub store: Option<String>,
+  #[serde(default)]
+  pub reference: Option<String>,
   /// Plain or secret; unchanged when absent.
   #[serde(default)]
   pub kind: Option<VariableKind>,
@@ -1327,7 +1428,6 @@ async fn update_project(
 async fn update_at(state: &AppState, owner: Owner<'_>, id: Uuid, input: VariableChange) -> ApiResult<Json<Variable>> {
   owner.manage()?;
   let org = owner.org().org_id;
-  checked_value(&input.value)?;
   let mut tx = state.db.begin().await?;
   let before = sqlx::query!(
     "SELECT name, kind, value, version, project_id, environment_id FROM variables
@@ -1345,27 +1445,33 @@ async fn update_at(state: &AppState, owner: Owner<'_>, id: Uuid, input: Variable
     project: before.project_id,
     environment: before.environment_id,
   };
-  let unchanged =
-    kind == VariableKind::Plain && was == VariableKind::Plain && before.value.as_deref() == Some(input.value.as_str());
+  let unchanged = kind == VariableKind::Plain
+    && was == VariableKind::Plain
+    && input.store.is_none()
+    && before.value.as_deref() == Some(input.value.as_str());
   if !unchanged {
-    let (value, ciphertext) = stored(state, org, kind, &input.value).await?;
-    let version = before.version + 1;
-    write_version(
-      &mut tx,
-      owner.org(),
-      id,
-      version,
+    let new = stored(
+      state,
+      org,
       kind,
-      value.as_deref(),
-      ciphertext.as_deref(),
+      &input.value,
+      input.store.as_deref(),
+      input.reference.as_deref(),
     )
     .await?;
+    let value = new.value.clone();
+    let version = before.version + 1;
+    write_version(&mut tx, owner.org(), id, version, kind, &new).await?;
     sqlx::query!(
-      "UPDATE variables SET kind = $2, value = $3, ciphertext = $4, version = $5, updated_at = now() WHERE id = $1",
+      "UPDATE variables SET kind = $2, value = $3, ciphertext = $4, store_id = $5, reference = $6, version = $7,
+         updated_at = now()
+       WHERE id = $1",
       id,
       kind.as_str(),
-      value,
-      ciphertext,
+      new.value,
+      new.ciphertext,
+      new.store,
+      new.reference,
       version,
     )
     .execute(&mut *tx)
@@ -1435,7 +1541,7 @@ async fn restore_at(state: &AppState, owner: Owner<'_>, id: Uuid, version: i32) 
   .await?
   .ok_or(ApiError::NotFound("variable"))?;
   let earlier = sqlx::query!(
-    "SELECT kind, value, ciphertext FROM variable_versions WHERE variable_id = $1 AND version = $2",
+    "SELECT kind, value, ciphertext, store_id, reference FROM variable_versions WHERE variable_id = $1 AND version = $2",
     id,
     version
   )
@@ -1447,29 +1553,30 @@ async fn restore_at(state: &AppState, owner: Owner<'_>, id: Uuid, version: i32) 
     return Ok(Json(row_of(state, owner, id).await?.into_variable(owner.org())));
   }
   let kind = VariableKind::of(&earlier.kind);
-  if kind == VariableKind::Secret && earlier.ciphertext.is_none() {
+  if kind == VariableKind::Secret && earlier.ciphertext.is_none() && earlier.store_id.is_none() {
     return Err(ApiError::Conflict(format!(
       "version {version} of {} is no longer kept: a replaced secret's value is kept 30 days",
       current.name
     )));
   }
   let next = current.version + 1;
-  write_version(
-    &mut tx,
-    owner.org(),
-    id,
-    next,
-    kind,
-    earlier.value.as_deref(),
-    earlier.ciphertext.as_deref(),
-  )
-  .await?;
+  let again = Stored {
+    value: earlier.value,
+    ciphertext: earlier.ciphertext,
+    store: earlier.store_id,
+    reference: earlier.reference,
+  };
+  write_version(&mut tx, owner.org(), id, next, kind, &again).await?;
   sqlx::query!(
-    "UPDATE variables SET kind = $2, value = $3, ciphertext = $4, version = $5, updated_at = now() WHERE id = $1",
+    "UPDATE variables SET kind = $2, value = $3, ciphertext = $4, store_id = $5, reference = $6, version = $7,
+       updated_at = now()
+     WHERE id = $1",
     id,
     kind.as_str(),
-    earlier.value,
-    earlier.ciphertext,
+    again.value,
+    again.ciphertext,
+    again.store,
+    again.reference,
     next,
   )
   .execute(&mut *tx)

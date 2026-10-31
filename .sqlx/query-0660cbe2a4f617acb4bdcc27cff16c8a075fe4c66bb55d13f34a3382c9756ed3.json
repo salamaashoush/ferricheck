@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT config, credential, cache_seconds FROM secret_stores WHERE id = $1 AND org_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "config",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "secret_stores",
+            "name": "config"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "credential",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "secret_stores",
+            "name": "credential"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "cache_seconds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "secret_stores",
+            "name": "cache_seconds"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "0660cbe2a4f617acb4bdcc27cff16c8a075fe4c66bb55d13f34a3382c9756ed3"
+}

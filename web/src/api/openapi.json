@@ -13188,6 +13188,243 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/secret-stores": {
+      "get": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "The organization's secret stores.",
+        "operationId": "variables_list_stores",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SecretStore"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Adds a store. A Vault with a JWT role, or an AWS role, trusts\nferricheck's tokens; the answer says what to configure there.",
+        "operationId": "variables_create_store",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretStoreInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretStore"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/secret-stores/{id}": {
+      "get": {
+        "tags": [
+          "variables"
+        ],
+        "operationId": "variables_get_store",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretStore"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Deletes a store. Refused while a secret variable reads from it.",
+        "operationId": "variables_delete_store",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "409": {
+            "description": "Variables read from it"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Changes where a store is or how ferricheck signs in; values it gave are\nfetched afresh.",
+        "operationId": "variables_update_store",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretStoreChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretStore"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/secret-stores/{id}/test": {
+      "post": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Signs in to the store and, with a reference, reads it, without keeping\nor showing the value.",
+        "operationId": "variables_test_store",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreTestResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/sessions": {
       "get": {
         "tags": [
@@ -25230,6 +25467,20 @@
                     }
                   ]
                 },
+                "store": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "A secret read from an external store: the store's name."
+                },
+                "reference": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Where in that store, such as `web/stripe#api_key`."
+                },
                 "can": {
                   "type": "array",
                   "items": {
@@ -28523,6 +28774,13 @@
               "null"
             ],
             "description": "A plain value; never a secret's."
+          },
+          "store": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The external store a secret was read from."
           }
         }
       },
@@ -29006,6 +29264,149 @@
           "test",
           "script"
         ]
+      },
+      "SecretStore": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "config",
+          "cacheSeconds",
+          "hasToken",
+          "usedBy",
+          "issuer",
+          "subject",
+          "audience",
+          "createdAt",
+          "can"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "Lowercase, as a variable or a declaration names it."
+          },
+          "config": {
+            "$ref": "#/components/schemas/StoreConfig"
+          },
+          "cacheSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long a value it gave is reused, in seconds."
+          },
+          "hasToken": {
+            "type": "boolean",
+            "description": "A Vault token is kept, sealed, rather than a role trusting ferricheck."
+          },
+          "usedBy": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Secret variables that read from it."
+          },
+          "lastFetchAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The store's words when the last fetch failed, until one succeeds."
+          },
+          "lastErrorAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "issuer": {
+            "type": "string",
+            "description": "What the store's trust setup accepts: ferricheck's issuer URL, the\nsubject its tokens for this store carry, and their audience."
+          },
+          "subject": {
+            "type": "string"
+          },
+          "audience": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "can": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VariableAction"
+            }
+          }
+        }
+      },
+      "SecretStoreChange": {
+        "type": "object",
+        "properties": {
+          "config": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StoreConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new Vault token; an empty one keeps none."
+          },
+          "cacheSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "SecretStoreInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "config"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Lowercase letters, digits, dashes and underscores."
+          },
+          "config": {
+            "$ref": "#/components/schemas/StoreConfig"
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A Vault token to keep, sealed, for a Vault that does not trust\nferricheck's tokens."
+          },
+          "cacheSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
       },
       "SessionAction": {
         "type": "string",
@@ -29909,6 +30310,119 @@
           "failed",
           "interrupted"
         ]
+      },
+      "StoreConfig": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Vault's KV secrets engine, version 2. A reference is\n`path/to/secret#key` under `mount`.",
+            "required": [
+              "address",
+              "provider"
+            ],
+            "properties": {
+              "address": {
+                "type": "string",
+                "description": "`https://vault.example.com:8200`."
+              },
+              "mount": {
+                "type": "string",
+                "description": "The KV engine's mount, `secret` by default."
+              },
+              "role": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The JWT auth method's role that trusts ferricheck's tokens; absent\nwhen a token is kept instead."
+              },
+              "authPath": {
+                "type": "string",
+                "description": "Where the JWT auth method is mounted, `jwt` by default."
+              },
+              "namespace": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "A Vault Enterprise namespace."
+              },
+              "provider": {
+                "type": "string",
+                "enum": [
+                  "vault"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "AWS Secrets Manager. A reference is a secret's name or ARN, and\n`#key` for one field of a JSON secret.",
+            "required": [
+              "region",
+              "roleArn",
+              "provider"
+            ],
+            "properties": {
+              "region": {
+                "type": "string"
+              },
+              "roleArn": {
+                "type": "string",
+                "description": "The role ferricheck's tokens assume, through an IAM OIDC\nidentity provider for ferricheck's public URL."
+              },
+              "endpoint": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Another Secrets Manager endpoint, such as a VPC endpoint."
+              },
+              "stsEndpoint": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Another STS endpoint."
+              },
+              "provider": {
+                "type": "string",
+                "enum": [
+                  "aws"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Where a store is and how ferricheck signs in to it. Nothing secret."
+      },
+      "StoreTest": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A reference to read as well as signing in, such as `web/stripe#api_key`."
+          }
+        }
+      },
+      "StoreTestResult": {
+        "type": "object",
+        "required": [
+          "ok",
+          "message"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string",
+            "description": "What happened, in the store's words when it refused."
+          }
+        }
       },
       "SuiteAttempt": {
         "type": "object",
@@ -32808,6 +33322,20 @@
               }
             ]
           },
+          "store": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A secret read from an external store: the store's name."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where in that store, such as `web/stripe#api_key`."
+          },
           "can": {
             "type": "array",
             "items": {
@@ -32824,13 +33352,23 @@
       },
       "VariableChange": {
         "type": "object",
-        "required": [
-          "value"
-        ],
         "properties": {
           "value": {
             "type": "string",
-            "description": "The new value. A secret's is never shown, so changing a secret to\nplain takes its value typed again."
+            "description": "The new value. A secret's is never shown, so changing a secret to\nplain takes its value typed again. Absent for a secret read from a\nstore."
+          },
+          "store": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a secret: read its value from this store instead."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "kind": {
             "oneOf": [
@@ -32949,8 +33487,7 @@
         "type": "object",
         "required": [
           "name",
-          "kind",
-          "value"
+          "kind"
         ],
         "properties": {
           "name": {
@@ -32961,7 +33498,22 @@
             "$ref": "#/components/schemas/VariableKind"
           },
           "value": {
-            "type": "string"
+            "type": "string",
+            "description": "The value; absent for a secret read from a store."
+          },
+          "store": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a secret: the external store holding its value, by name."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where in `store` the value is, such as `web/stripe#api_key`."
           },
           "environmentId": {
             "type": [

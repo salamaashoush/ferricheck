@@ -56,6 +56,7 @@ pub enum Purpose {
   Confirmation,
   OauthState,
   Relay,
+  IssuerKey,
 }
 
 impl Purpose {
@@ -72,6 +73,7 @@ impl Purpose {
       Self::Confirmation => "confirmation",
       Self::OauthState => "oauth_state",
       Self::Relay => "relay",
+      Self::IssuerKey => "issuer_key",
     }
   }
 }

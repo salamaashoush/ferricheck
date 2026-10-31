@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT DISTINCT ON (name) id, name, kind = 'secret' AS \"secret!\", value, ciphertext, version, project_id,\n              environment_id, updated_at\n       FROM variables\n       WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2)\n         AND (environment_id IS NULL OR environment_id = $3)\n       ORDER BY name, variable_rank(project_id, environment_id) DESC",
+  "query": "SELECT DISTINCT ON (v.name) v.id, v.name, v.kind = 'secret' AS \"secret!\", v.value, v.ciphertext, v.version,\n              v.project_id, v.environment_id, v.updated_at, v.store_id, st.name AS \"store_name?\", v.reference\n       FROM variables v LEFT JOIN secret_stores st ON st.id = v.store_id\n       WHERE v.org_id = $1 AND (v.project_id IS NULL OR v.project_id = $2)\n         AND (v.environment_id IS NULL OR v.environment_id = $3)\n       ORDER BY v.name, variable_rank(v.project_id, v.environment_id) DESC",
   "describe": {
     "columns": [
       {
@@ -96,6 +96,39 @@
             "name": "updated_at"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "store_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "variables",
+            "name": "store_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "store_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "secret_stores",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "reference",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "variables",
+            "name": "reference"
+          }
+        }
       }
     ],
     "parameters": {
@@ -114,8 +147,11 @@
       false,
       true,
       true,
-      false
+      false,
+      true,
+      false,
+      true
     ]
   },
-  "hash": "2e61f14011eda60e15ddc659d2ebdb5bbf824bcc910e3e700df50f017833c90e"
+  "hash": "7e4cbb11c8c6ffc412337389fdcc80b57b291d4023c2347039f01ee2538087f8"
 }

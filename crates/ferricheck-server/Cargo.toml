@@ -36,6 +36,8 @@ qrcode.workspace = true
 rand.workspace = true
 reqwest.workspace = true
 rmcp.workspace = true
+# The key ferricheck signs secret stores' tokens with, as an OpenID Connect issuer.
+rsa = { workspace = true, features = ["getrandom", "sha2"] }
 schemars.workspace = true
 http.workspace = true
 http-body-util.workspace = true
@@ -68,8 +70,6 @@ sha2.workspace = true
 ferricheck-runner.workspace = true
 http-body-util.workspace = true
 jsonschema.workspace = true
-# The stand-in identity provider's signing keys, made fresh for each run.
-rsa = { workspace = true, features = ["getrandom"] }
 # A self-signed HTTPS site, for the browser option that ignores certificate errors.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 rustls.workspace = true

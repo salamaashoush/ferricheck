@@ -1433,6 +1433,9 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
     };
     return Err(crate::api::variables::Unconfigured::missing(&received.missing, whose).into());
   }
+  if !received.unread.is_empty() {
+    return Err(crate::api::variables::Unconfigured(received.unread.join("; ")).into());
+  }
   let env = received.env;
   let attempt = u16::try_from(row.attempt).unwrap_or(0);
   let capture = capture_for(kind, &task, row, attempt);
@@ -1546,10 +1549,25 @@ async fn values_for(state: &AppState, org: Uuid, task: &Task, values: Values) ->
   let record = crate::api::variables::RunValues::of(environment, &readings, &missing);
   let mut env = Vec::new();
   let mut used = Vec::new();
+  let mut unread = Vec::new();
   for reading in readings {
     // A name the runner reserves never goes, whatever was saved before it
     // was reserved.
     if (reading.secret && !secrets) || ferricheck_core::protocol::reserved_env_name(&reading.name) {
+      continue;
+    }
+    if let Some((store, name, reference)) = &reading.store {
+      match crate::stores::fetch(state, org, *store, reference).await {
+        Ok(value) => {
+          used.extend(reading.variable.map(|(id, _)| id));
+          env.push(EnvVar {
+            name: reading.name,
+            value,
+            secret: true,
+          });
+        },
+        Err(why) => unread.push(format!("{} could not be read from {name}: {why}", reading.name)),
+      }
       continue;
     }
     let value = match (reading.value, reading.ciphertext) {
@@ -1567,7 +1585,12 @@ async fn values_for(state: &AppState, org: Uuid, task: &Task, values: Values) ->
     });
   }
   crate::api::variables::mark_used(&state.db, &used).await?;
-  Ok(Received { env, record, missing })
+  Ok(Received {
+    env,
+    record,
+    missing,
+    unread,
+  })
 }
 
 /// What a job reads: its environment for the runner, the record its run
@@ -1577,6 +1600,8 @@ struct Received {
   env: Vec<EnvVar>,
   record: crate::api::variables::RunValues,
   missing: Vec<String>,
+  /// Secrets their store would not give, each as a sentence.
+  unread: Vec<String>,
 }
 
 struct LeasedJob {

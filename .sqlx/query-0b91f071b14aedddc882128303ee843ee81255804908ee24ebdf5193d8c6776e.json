@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT v.name || CASE WHEN p.name IS NULL THEN '' ELSE ' in ' || p.name END AS \"reader!\"\n       FROM variables v LEFT JOIN projects p ON p.id = v.project_id\n       WHERE v.store_id = $1 ORDER BY v.name, p.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "reader!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "0b91f071b14aedddc882128303ee843ee81255804908ee24ebdf5193d8c6776e"
+}
