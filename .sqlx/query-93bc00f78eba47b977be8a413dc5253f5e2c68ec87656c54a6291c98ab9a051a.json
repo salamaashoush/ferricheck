@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT reason FROM tunnel_agent_sessions WHERE tunnel_id = $1 AND agent_id = $2\n       AND reason IN ('kicked', 'key_revoked')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agent_sessions",
+            "name": "reason"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "93bc00f78eba47b977be8a413dc5253f5e2c68ec87656c54a6291c98ab9a051a"
+}

@@ -908,7 +908,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Patch<T> {
 }
 
 impl<T: Copy> Patch<T> {
-  fn value(self) -> Option<T> {
+  pub(crate) fn value(self) -> Option<T> {
     match self {
       Self::Set(value) => Some(value),
       Self::Keep | Self::Clear => None,

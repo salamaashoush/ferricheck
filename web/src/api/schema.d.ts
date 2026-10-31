@@ -2730,6 +2730,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/runs/{id}/traffic": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the run sent through its tunnel, per target and outcome. */
+        get: operations["runs_run_traffic"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/secrets": {
         parameters: {
             query?: never;
@@ -3170,10 +3187,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The project's tunnels, with the agents connected to each. */
+        /** The project's tunnels, each with its status. */
         get: operations["tunnels_list"];
         put?: never;
-        /** Creates a tunnel and its token, which is shown once. */
+        /** Creates a tunnel and its first key, which is shown once. */
         post: operations["tunnels_create"];
         delete?: never;
         options?: never;
@@ -3192,7 +3209,7 @@ export interface paths {
         put?: never;
         /**
          * Opens an ephemeral tunnel for one run, as `ferricheck run --tunnel`
-         *     does: scoped to what the run's tests reach, its token shown once, and
+         *     does: scoped to what the run's tests reach, its key shown once, and
          *     closed when the run ends. Refused with 429 when the plan's tunnels are
          *     all connected.
          */
@@ -3215,7 +3232,7 @@ export interface paths {
         post?: never;
         /**
          * Closes an ephemeral tunnel, as `ferricheck run --tunnel` does when its
-         *     run ends: its agents are dropped and its token is gone, and its streams
+         *     run ends: its agents are dropped and its keys revoked, and its streams
          *     stay readable. Whoever opened it, or a project admin, may close it.
          */
         delete: operations["tunnels_close_ephemeral"];
@@ -3236,13 +3253,111 @@ export interface paths {
         post?: never;
         /**
          * Deletes a tunnel; one a check still sends its traffic through is
-         *     refused. An ephemeral tunnel is closed instead, keeping its run's
-         *     streams; whoever opened it may close it.
+         *     refused, naming those checks. An ephemeral tunnel is closed instead,
+         *     keeping its run's streams; whoever opened it may close it.
          */
         delete: operations["tunnels_delete"];
         options?: never;
         head?: never;
         patch: operations["tunnels_update"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tunnel's agents: the ones connected, then those that left in the
+         *     last 30 days, newest first.
+         */
+        get: operations["tunnels_list_agents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/agents/{agent}/disconnect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Drops one agent: each replica holding its sockets tells it to stop and
+         *     closes them, and the same process is refused if it tries again. A
+         *     process started again with a key that works connects as a new agent;
+         *     revoke the key to keep a host out.
+         */
+        post: operations["tunnels_disconnect_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tunnels_install"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tunnels_list_keys"];
+        put?: never;
+        /**
+         * A new key for the tunnel, shown once. The others keep working, so agents
+         *     can be moved onto it before the old one is revoked.
+         */
+        post: operations["tunnels_create_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/keys/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revokes the key: no agent can connect with it again. With `disconnect`,
+         *     the agents connected with it are told to stop.
+         */
+        delete: operations["tunnels_revoke_key"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/streams": {
@@ -3253,32 +3368,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The tunnel's recent streams, newest first, one per job, target and
-         *     outcome.
+         * What jobs sent through the tunnel, newest first, one row per job,
+         *     target and outcome, with totals over everything the filter matches.
+         *     Kept 7 days.
          */
         get: operations["tunnels_streams"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/token": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * A new token for the tunnel, shown once. Agents holding the old one are
-         *     disconnected and refused.
-         */
-        post: operations["tunnels_rotate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4014,6 +4110,11 @@ export interface components {
             nodeCount: number;
             nodes: components["schemas"]["AccessibilityNode"][];
         };
+        /**
+         * @description How an agent stands.
+         * @enum {string}
+         */
+        AgentStatus: "online" | "disconnected" | "lost" | "removed";
         AgentUser: {
             /** Format: uuid */
             id: string;
@@ -4446,11 +4547,7 @@ export interface components {
             projectSlug: string;
             /** Format: uuid */
             locationId: string;
-            /**
-             * Format: uuid
-             * @description The project's tunnel the browser's connections leave through.
-             */
-            tunnelId?: string | null;
+            tunnel?: components["schemas"]["TunnelRef"] | null;
             /**
              * @description What the session offers: `ferridriver` (the live view, and the
              *     recorder for a recording), `cdp` or `mcp`.
@@ -4560,11 +4657,6 @@ export interface components {
             /** @description What the runner's operator says about it (`gpu`, `region:eu`). */
             labels?: string[];
             isolation?: components["schemas"]["Isolation"];
-            /**
-             * @description Whether it sends a job's traffic through the tunnel the job names.
-             *     A runner from before tunnels is never handed a job that names one.
-             */
-            tunnels?: boolean;
             /**
              * @description Whether it runs a browser check written as a plain script and asks
              *     the recorder for one. A runner from before plain scripts runs every
@@ -5692,10 +5784,13 @@ export interface components {
          *     no tests, one that does not compile) counts against it like a failure;
          *     the platform (a runner lost, a job that could not be prepared,
          *     ferridriver unable to start) says nothing about the target, so it is
-         *     retried elsewhere and kept out of incidents and uptime.
+         *     retried elsewhere and kept out of incidents and uptime. A tunnel
+         *     with no agent for a connection the run tried (`tunnel_offline`) is
+         *     not judged either, and not retried elsewhere, since every location
+         *     goes through the same tunnel.
          * @enum {string}
          */
-        ErrorCause: "check" | "platform";
+        ErrorCause: "check" | "platform" | "tunnel_offline";
         ErrorDetail: {
             /** @description Stable machine-readable code. */
             code: string;
@@ -7129,6 +7224,11 @@ export interface components {
             headerNames: string[];
             lastExport?: components["schemas"]["Export"] | null;
         };
+        OutcomeTotal: {
+            outcome: string;
+            /** Format: int64 */
+            connections: number;
+        };
         Overview: {
             checks: components["schemas"]["StatusCounts"];
             /** Format: int64 */
@@ -7255,11 +7355,7 @@ export interface components {
                 projectSlug: string;
                 /** Format: uuid */
                 locationId: string;
-                /**
-                 * Format: uuid
-                 * @description The project's tunnel the browser's connections leave through.
-                 */
-                tunnelId?: string | null;
+                tunnel?: components["schemas"]["TunnelRef"] | null;
                 /**
                  * @description What the session offers: `ferridriver` (the live view, and the
                  *     recorder for a recording), `cdp` or `mcp`.
@@ -8388,6 +8484,7 @@ export interface components {
              */
             provenance: components["schemas"]["RunProvenance"];
             trace?: components["schemas"]["RunTrace"] | null;
+            tunnel?: components["schemas"]["RunTunnel"] | null;
         };
         /**
          * @description Where this run sits: what came before it at its location, what else ran
@@ -8578,6 +8675,15 @@ export interface components {
             spanId: string;
             /** @description The organization's tracing backend, when it set a link template. */
             url?: string | null;
+        };
+        RunTunnel: {
+            /**
+             * Format: uuid
+             * @description Absent once the tunnel was deleted.
+             */
+            id?: string | null;
+            name: string;
+            ephemeral: boolean;
         };
         Runner: {
             /** Format: uuid */
@@ -9192,6 +9298,7 @@ export interface components {
             workers: number;
             env: string[];
             units: components["schemas"]["SuiteUnit"][];
+            tunnel?: components["schemas"]["TunnelRef"] | null;
             visual?: components["schemas"]["VisualSummary"] | null;
             /** @description The page reviewing them in the web app. */
             visualUrl: string;
@@ -9615,6 +9722,21 @@ export interface components {
             /** @description Sent as `tracestate` when set. */
             state?: string | null;
         };
+        /** @description What matched a traffic filter, by outcome. */
+        TrafficTotals: {
+            /** Format: int64 */
+            connections: number;
+            /**
+             * Format: int64
+             * @description Connections that did not reach their target.
+             */
+            failed: number;
+            /** Format: int64 */
+            bytesUp: number;
+            /** Format: int64 */
+            bytesDown: number;
+            byOutcome: components["schemas"]["OutcomeTotal"][];
+        };
         TrustPolicies: {
             policies: components["schemas"]["TrustPolicy"][];
             presets: components["schemas"]["ProviderPreset"][];
@@ -9678,6 +9800,7 @@ export interface components {
             projectId: string;
             projectSlug: string;
             name: string;
+            description: string;
             /**
              * @description What it may reach: `host:ports` entries, such as `localhost:3000`,
              *     `*.corp.example.com:443`, `10.0.0.0/8:*` or `[fd00::/8]:443`.
@@ -9685,68 +9808,291 @@ export interface components {
             allowlist: string[];
             /** @description Opened by `ferricheck run --tunnel` for one run. */
             ephemeral: boolean;
-            /** @description An agent is connected. */
-            connected: boolean;
-            agents: components["schemas"]["TunnelAgent"][];
+            status: components["schemas"]["TunnelStatus"];
+            /**
+             * @description Checks go through it, so being offline matters: an unused tunnel's
+             *     status is shown calmly and never alerts.
+             */
+            attention: boolean;
+            /**
+             * Format: int64
+             * @description Agents holding a socket now.
+             */
+            agentsOnline: number;
+            /**
+             * Format: int64
+             * @description Sockets those agents hold, and the sum of the sockets they asked for.
+             */
+            sockets: number;
+            /** Format: int64 */
+            socketsWanted: number;
+            /**
+             * Format: int64
+             * @description Online agents, connected for 30 seconds, holding fewer sockets than
+             *     they asked for.
+             */
+            shortAgents: number;
+            /**
+             * Format: int64
+             * @description Online agents older than the control plane.
+             */
+            outdatedAgents: number;
+            /**
+             * Format: int64
+             * @description Connections in the last 15 minutes, and the share that ended
+             *     unreachable or timed out, which [`TunnelStatus::Degraded`] reads.
+             */
+            windowConnections: number;
+            /** Format: double */
+            failureShare: number;
+            recent: components["schemas"]["TunnelRecent"];
             /**
              * Format: int64
              * @description Checks that send their traffic through it.
              */
             checks: number;
+            /**
+             * Format: int64
+             * @description Keys that were not revoked.
+             */
+            keys: number;
+            /**
+             * Format: int32
+             * @description Minutes without an agent, while checks use it, before admins are
+             *     told; absent when the alert is off.
+             */
+            offlineAlertMinutes?: number | null;
+            /**
+             * Format: date-time
+             * @description When the offline alert went out, until an agent returns.
+             */
+            offlineAlertedAt?: string | null;
+            /**
+             * Format: date-time
+             * @description When an agent last connected.
+             */
+            lastConnectedAt?: string | null;
+            /**
+             * Format: date-time
+             * @description When the last agent left, while none is connected.
+             */
+            offlineSince?: string | null;
+            /**
+             * @description The oldest agent version the operator lets connect
+             *     (`FERRICHECK_MIN_TUNNEL_VERSION`), when set.
+             */
+            minAgentVersion?: string | null;
+            suiteRun?: components["schemas"]["TunnelSuiteRun"] | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
-            /** Format: date-time */
-            tokenRotatedAt: string;
             /**
              * Format: date-time
              * @description An ephemeral tunnel whose run ended.
              */
             closedAt?: string | null;
         };
-        /** @description An agent with connections open, one per connection it keeps. */
+        /** @description One `ferricheck tunnel` process, from its first socket to its last. */
         TunnelAgent: {
             /** Format: uuid */
             agentId: string;
+            status: components["schemas"]["AgentStatus"];
             hostname?: string | null;
             version?: string | null;
+            /**
+             * @description `current`, `outdated` (older than the control plane) or
+             *     `unsupported` (older than `FERRICHECK_MIN_TUNNEL_VERSION`).
+             */
+            versionStatus: components["schemas"]["VersionStatus"];
             /** @description Where it connects from. */
             address?: string | null;
-            /** Format: int64 */
-            connections: number;
-            /** Format: date-time */
+            /**
+             * Format: int64
+             * @description Sockets it holds now, and how many it keeps when all is well.
+             */
+            sockets: number;
+            /** Format: int32 */
+            socketsWanted: number;
+            /** @description Its own `--allow` list, which narrows the tunnel's; absent when none. */
+            allowlist?: string[] | null;
+            /**
+             * @description The `--name` it was started with, when it gave one. The key decides
+             *     the tunnel, so this differs from the tunnel's name after a rename.
+             */
+            nameGiven?: string | null;
+            /**
+             * Format: uuid
+             * @description The key it connected with, while the key exists.
+             */
+            keyId?: string | null;
+            keyName?: string | null;
+            /** Format: int32 */
+            protocol: number;
+            /**
+             * Format: date-time
+             * @description When its current stretch of being connected began.
+             */
             connectedAt: string;
+            /** Format: date-time */
+            lastSeenAt: string;
+            /** Format: date-time */
+            disconnectedAt?: string | null;
+            /** @description `goodbye`, `lost`, `kicked` or `key_revoked`, once it is gone. */
+            reason?: string | null;
         };
         TunnelCreated: {
             tunnel: components["schemas"]["Tunnel"];
-            /**
-             * @description Shown once. Start an agent with
-             *     `FERRICHECK_TUNNEL_TOKEN=<token> ferricheck tunnel --name <name>`.
-             */
-            token: string;
+            /** @description The tunnel's first key, named `default`. */
+            key: components["schemas"]["TunnelKeyCreated"];
         };
         TunnelInput: {
             name: string;
             allowlist?: string[];
+            description?: string;
+            /**
+             * Format: int32
+             * @description Minutes without an agent, while checks use the tunnel, before admins
+             *     are told: 5 unless given, `null` for no alert.
+             */
+            offlineAlertMinutes?: number | null;
+        };
+        /** @description What the commands that start an agent need from this server. */
+        TunnelInstall: {
+            /**
+             * @description The ferricheck image agents start from (`FERRICHECK_RUNNER_IMAGE` on
+             *     the control plane); absent when the operator named none.
+             */
+            image?: string | null;
+            /** @description The control plane's version; agents older than it are outdated. */
+            version: string;
+            /** @description The oldest agent version allowed to connect, when the operator set one. */
+            minAgentVersion?: string | null;
+        };
+        /**
+         * @description A secret agents start with. Any number of agents can use one; each
+         *     appears by itself when it connects.
+         */
+        TunnelKey: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            tunnelId: string;
+            name: string;
+            /**
+             * @description The key's last four characters, to tell it apart once it is no
+             *     longer shown.
+             */
+            lastFour: string;
+            /**
+             * Format: int64
+             * @description Agents connected with it now.
+             */
+            agents: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description Who made it, while that account exists. */
+            createdBy?: string | null;
+            /**
+             * Format: date-time
+             * @description When an agent last connected with it.
+             */
+            lastUsedAt?: string | null;
+            /**
+             * Format: date-time
+             * @description After this no agent can connect with it.
+             */
+            expiresAt?: string | null;
+        };
+        TunnelKeyCreated: {
+            key: components["schemas"]["TunnelKey"];
+            /** @description Shown once. Start agents with `FERRICHECK_TUNNEL_KEY=<token>`. */
+            token: string;
+        };
+        TunnelKeyInput: {
+            name: string;
+            /**
+             * Format: date-time
+             * @description Fixed at creation; absent for a key that never expires.
+             */
+            expiresAt?: string | null;
         };
         TunnelPatch: {
+            /**
+             * @description Agents keep working: their key pins the tunnel, and the name they were
+             *     started with is shown beside them.
+             */
             name?: string | null;
+            description?: string | null;
             /** @description Replaces the allowlist; connected agents are told at once. */
             allowlist?: string[] | null;
+            /**
+             * Format: int32
+             * @description 1 to 1440 minutes; `null` turns the alert off.
+             */
+            offlineAlertMinutes?: number | null;
         };
+        /** @description What went through the tunnel in the last hour. */
+        TunnelRecent: {
+            /** Format: int64 */
+            connections: number;
+            /**
+             * Format: int64
+             * @description Connections that did not reach their target, refused ones included.
+             */
+            failed: number;
+            /**
+             * Format: int64
+             * @description Refused because the allowlist does not cover the target.
+             */
+            refused: number;
+            /**
+             * Format: int64
+             * @description Asked for while no agent was connected.
+             */
+            noAgent: number;
+            /** Format: int64 */
+            bytesUp: number;
+            /** Format: int64 */
+            bytesDown: number;
+        };
+        /**
+         * @description A tunnel as something else names it: a check, a run, a suite run or a
+         *     session.
+         */
+        TunnelRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            ephemeral: boolean;
+        };
+        /**
+         * @description How a tunnel stands, from its agents' sockets and its recent traffic.
+         * @enum {string}
+         */
+        TunnelStatus: "online" | "degraded" | "offline" | "never_connected" | "closed";
         /** @description What a job sent through a tunnel to one target, ending one way. */
         TunnelStream: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            tunnelId: string;
             /** Format: uuid */
             jobId: string;
             /** @description `run`, `trial`, `suite` or `session`. */
             jobKind: string;
             /** Format: uuid */
             checkId?: string | null;
+            checkName?: string | null;
             /** Format: uuid */
             suiteRunId?: string | null;
             /** Format: uuid */
             sessionId?: string | null;
+            /**
+             * Format: uuid
+             * @description The check run the job recorded, when it was one.
+             */
+            runId?: string | null;
             host: string;
             /** Format: int32 */
             port: number;
@@ -9775,9 +10121,19 @@ export interface components {
             /** Format: date-time */
             lastAt: string;
         };
-        TunnelToken: {
-            /** @description Shown once; agents using the previous token are disconnected. */
-            token: string;
+        /** @description The suite run an ephemeral tunnel was opened for. */
+        TunnelSuiteRun: {
+            /** Format: uuid */
+            id: string;
+            branch?: string | null;
+            commit?: string | null;
+        };
+        TunnelTraffic: {
+            items: components["schemas"]["TunnelStream"][];
+            /** Format: uuid */
+            nextCursor?: string | null;
+            /** @description Over everything the filter matches, not just this page. */
+            totals: components["schemas"]["TrafficTotals"];
         };
         TypesFile: {
             /**
@@ -13535,6 +13891,8 @@ export interface operations {
                 tag?: string;
                 /** @description Matches the name, case-insensitively. */
                 q?: string;
+                /** @description The checks going through this tunnel. */
+                tunnel?: string;
             };
             header?: never;
             path: {
@@ -15200,6 +15558,29 @@ export interface operations {
             };
         };
     };
+    runs_run_traffic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TunnelTraffic"];
+                };
+            };
+        };
+    };
     secrets_list_project: {
         parameters: {
             query?: never;
@@ -16161,9 +16542,15 @@ export interface operations {
             };
         };
     };
-    tunnels_streams: {
+    tunnels_list_agents: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Include agents an admin disconnected or whose key was revoked with
+                 *     them.
+                 */
+                removed?: boolean;
+            };
             header?: never;
             path: {
                 org: string;
@@ -16179,12 +16566,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TunnelStream"][];
+                    "application/json": components["schemas"]["TunnelAgent"][];
                 };
             };
         };
     };
-    tunnels_rotate: {
+    tunnels_disconnect_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tunnels_install: {
         parameters: {
             query?: never;
             header?: never;
@@ -16202,7 +16617,125 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TunnelToken"];
+                    "application/json": components["schemas"]["TunnelInstall"];
+                };
+            };
+        };
+    };
+    tunnels_list_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TunnelKey"][];
+                };
+            };
+        };
+    };
+    tunnels_create_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TunnelKeyInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TunnelKeyCreated"];
+                };
+            };
+        };
+    };
+    tunnels_revoke_key: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Also drop the agents connected with the key, as after a leak. Without
+                 *     it they keep their sockets, which makes rotation painless; a socket
+                 *     they open again is refused.
+                 */
+                disconnect?: boolean;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tunnels_streams: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Outcomes to include, comma-separated: `ok`, `refused`, `unreachable`,
+                 *     `no_agent`, `timeout`.
+                 */
+                outcome?: string;
+                /** @description The job kind: `run`, `trial`, `suite` or `session`. */
+                kind?: string;
+                /** @description Part of the target's host. */
+                host?: string;
+                /** @description Only what was last seen after this. */
+                since?: string;
+                /** @description One job's traffic. */
+                job?: string;
+                before?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TunnelTraffic"];
                 };
             };
         };

@@ -281,7 +281,7 @@ pub async fn deliver(out: Outbound<'_>, config: &ChannelConfig, envelope: &Envel
     ChannelConfig::Webhook { .. } => webhook(out, config, envelope, &incident_body(message)).await,
     ChannelConfig::Pagerduty { routing_key } => {
       let action = match message.event.as_str() {
-        "resolved" | "location.recovered" => "resolve",
+        "resolved" | "location.recovered" | "tunnel.recovered" => "resolve",
         "acknowledged" => "acknowledge",
         _ => "trigger",
       };
@@ -370,7 +370,7 @@ async fn jsm(out: Outbound<'_>, api_key: &str, message: &Message) -> Result<Rece
       .http
       .post(format!("{base}/{alias}/acknowledge?identifierType=alias"))
       .json(&json!({ "source": "ferricheck", "user": "ferricheck", "note": "Acknowledged in ferricheck" })),
-    "resolved" | "location.recovered" => {
+    "resolved" | "location.recovered" | "tunnel.recovered" => {
       let note = match message.minutes_down() {
         Some(minutes) => format!("Resolved in ferricheck after {minutes} min"),
         None => "Resolved in ferricheck".to_owned(),
@@ -419,7 +419,7 @@ async fn jsm(out: Outbound<'_>, api_key: &str, message: &Message) -> Result<Rece
 /// the incident id as the deduplication key. It has no acknowledged state.
 async fn incident_io(out: Outbound<'_>, config_id: &str, token: &str, message: &Message) -> Result<Receipt, Failure> {
   let status = match message.event.as_str() {
-    "resolved" | "location.recovered" => "resolved",
+    "resolved" | "location.recovered" | "tunnel.recovered" => "resolved",
     "acknowledged" => return Ok(Receipt::skipped("incident.io alerts have no acknowledged state")),
     _ => "firing",
   };
@@ -458,7 +458,7 @@ async fn servicenow(
 ) -> Result<Receipt, Failure> {
   let severity = match (message.event.as_str(), message.severity.as_str()) {
     ("acknowledged", _) => return Ok(Receipt::skipped("ServiceNow alerts are acknowledged in ServiceNow")),
-    ("resolved" | "location.recovered", _) => "0",
+    ("resolved" | "location.recovered" | "tunnel.recovered", _) => "0",
     (_, "critical") => "1",
     (_, "minor") => "3",
     _ => "2",
@@ -576,7 +576,7 @@ async fn jira(
       let body = json!({ "body": adf(&["Acknowledged in ferricheck.".to_owned()]) });
       send(request(reqwest::Method::POST, format!("/issue/{key}/comment")).json(&body)).await
     },
-    ("resolved" | "location.recovered", Some(key)) => {
+    ("resolved" | "location.recovered" | "tunnel.recovered", Some(key)) => {
       let note = match message.minutes_down() {
         Some(minutes) => format!("Resolved in ferricheck after {minutes} min."),
         None => "Resolved in ferricheck.".to_owned(),

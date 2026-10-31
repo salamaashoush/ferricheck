@@ -2,12 +2,17 @@
 //! connects out to the control plane, and jobs naming the tunnel reach
 //! hosts on that network through it (see `crate::tunnel`).
 //!
-//! A tunnel belongs to a project. Its token, shown once and stored hashed,
-//! is what its agents present; several agents with one token form a pool.
-//! Its allowlist says what it may reach: the control plane refuses anything
-//! else before routing, and the agent checks again on the addresses it
-//! resolves. How many tunnels may have an agent connected at once is the
-//! plan's.
+//! A tunnel belongs to a project. Its agents start with one of its keys,
+//! each shown once and stored hashed; a key pins the tunnel, so several
+//! agents with any of its keys form a pool, and a second key lets the
+//! first be rotated without an outage. Its allowlist says what it may
+//! reach: the control plane refuses anything else before routing, and the
+//! agent checks again on the addresses it resolves. How many tunnels may
+//! have an agent connected at once is the plan's.
+//!
+//! Status is computed here from the agents' live sockets and the last
+//! quarter hour's traffic, so every screen, the CLI and the offline alert
+//! (`engine::tunnels`) say the same thing.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,8 +24,10 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use ferricheck_core::mux::{Control, Handlers, Streams, drive, splice};
+use ferricheck_core::protocol::is_outdated;
 use ferricheck_core::tunnel::{
-  AgentMessage, Allowlist, Halves, JOB_STREAMS, MAX_MESSAGE, Opened, Refusal, answer, refuse_open, unless_abandoned,
+  AGENT_PROTOCOL, AgentMessage, Allowlist, Halves, JOB_STREAMS, MAX_MESSAGE, Opened, Refusal, answer, refuse_open,
+  unless_abandoned,
 };
 use parking_lot::Mutex;
 use rustc_hash::FxHashSet;
@@ -33,20 +40,38 @@ use uuid::Uuid;
 
 use crate::access::ProjectAction;
 use crate::api::audit;
+use crate::api::locations::{Patch, VersionStatus};
 use crate::api::runner::JobToken;
+use crate::api::types::{Cursor, Page, required};
 use crate::auth::ProjectAccess;
 use crate::crypto::{hash_token, new_token};
+use crate::engine::locations::CONTROL_PLANE_VERSION;
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
 use crate::state::AppState;
 use crate::tunnel::{Axum, Crossed, JobMeta, MAX_TARGETS, SOCKET_QUEUE, StreamKey};
 
-pub const TUNNEL_TOKEN_PREFIX: &str = "fct";
-/// An agent's connections renew their rows this often; older rows belong
-/// to a replica that went away.
-const LIVE: &str = "90 seconds";
-const MAX_CONNECTIONS: i16 = 8;
-const RECENT_STREAMS: i64 = 200;
+pub const TUNNEL_KEY_PREFIX: &str = "fct";
+/// An agent's sockets renew their rows this often; older rows belong to a
+/// replica that went away.
+pub const LIVE: &str = "90 seconds";
+const MAX_SOCKETS: i16 = 8;
+/// A tunnel whose connections fail this often over the last quarter hour,
+/// out of at least [`DEGRADED_MIN_CONNECTIONS`], reads degraded.
+pub const DEGRADED_SHARE: f64 = 0.2;
+pub const DEGRADED_MIN_CONNECTIONS: i64 = 5;
+/// An agent opens its sockets one after another when it starts or comes
+/// back, so it is short of them only once it has been connected this long.
+const RAMP: &str = "30 seconds";
+/// Checks a refusal to delete a tunnel names.
+const NAMED_IN_REFUSAL: usize = 5;
+
+/// How to bring an agent up to date, wherever it runs.
+pub const AGENT_UPGRADE: &str = concat!(
+  "Upgrade it to ferricheck ",
+  env!("CARGO_PKG_VERSION"),
+  ": pull the new image or install the new binary, and start it again with a tunnel key in FERRICHECK_TUNNEL_KEY."
+);
 
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
@@ -54,32 +79,67 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(create_ephemeral))
     .routes(routes!(close_ephemeral))
     .routes(routes!(get_tunnel, update, delete))
-    .routes(routes!(rotate))
+    .routes(routes!(install))
+    .routes(routes!(list_agents))
+    .routes(routes!(disconnect_agent))
+    .routes(routes!(list_keys, create_key))
+    .routes(routes!(revoke_key))
     .routes(routes!(streams))
 }
 
-/// The agents' sockets, the runners' job sockets and the links between
-/// replicas, outside the request timeout.
+/// The agents' sockets and goodbyes, the runners' job sockets and the
+/// links between replicas, outside the request timeout.
 pub fn sockets() -> axum::Router<AppState> {
   axum::Router::new()
     .route("/tunnel/v1/socket", axum::routing::get(agent_socket))
+    .route("/tunnel/v1/goodbye", axum::routing::post(agent_goodbye))
     .route("/runner/v1/jobs/{job}/tunnel", axum::routing::get(job_socket))
     .route("/internal/v1/tunnels/link", axum::routing::get(link_socket))
 }
 
 // ── the API ──
 
-/// An agent with connections open, one per connection it keeps.
+/// How a tunnel stands, from its agents' sockets and its recent traffic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TunnelStatus {
+  /// An agent holds a socket, and every agent holds the sockets it asked
+  /// for.
+  Online,
+  /// Connected, but an agent connected for 30 seconds holds fewer sockets
+  /// than it asked for, or over a fifth of the last 15 minutes' connections
+  /// (at least 5) ended unreachable or timed out.
+  Degraded,
+  /// Had an agent, has none now.
+  Offline,
+  /// No agent ever connected.
+  NeverConnected,
+  /// An ephemeral tunnel whose run ended.
+  Closed,
+}
+
+/// What went through the tunnel in the last hour.
+#[derive(Debug, Default, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelRecent {
+  pub connections: i64,
+  /// Connections that did not reach their target, refused ones included.
+  pub failed: i64,
+  /// Refused because the allowlist does not cover the target.
+  pub refused: i64,
+  /// Asked for while no agent was connected.
+  pub no_agent: i64,
+  pub bytes_up: i64,
+  pub bytes_down: i64,
+}
+
+/// The suite run an ephemeral tunnel was opened for.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct TunnelAgent {
-  pub agent_id: Uuid,
-  pub hostname: Option<String>,
-  pub version: Option<String>,
-  /// Where it connects from.
-  pub address: Option<String>,
-  pub connections: i64,
-  pub connected_at: DateTime<Utc>,
+pub struct TunnelSuiteRun {
+  pub id: Uuid,
+  pub branch: Option<String>,
+  pub commit: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -89,19 +149,51 @@ pub struct Tunnel {
   pub project_id: Uuid,
   pub project_slug: String,
   pub name: String,
+  pub description: String,
   /// What it may reach: `host:ports` entries, such as `localhost:3000`,
   /// `*.corp.example.com:443`, `10.0.0.0/8:*` or `[fd00::/8]:443`.
   pub allowlist: Vec<String>,
   /// Opened by `ferricheck run --tunnel` for one run.
   pub ephemeral: bool,
-  /// An agent is connected.
-  pub connected: bool,
-  pub agents: Vec<TunnelAgent>,
+  pub status: TunnelStatus,
+  /// Checks go through it, so being offline matters: an unused tunnel's
+  /// status is shown calmly and never alerts.
+  pub attention: bool,
+  /// Agents holding a socket now.
+  pub agents_online: i64,
+  /// Sockets those agents hold, and the sum of the sockets they asked for.
+  pub sockets: i64,
+  pub sockets_wanted: i64,
+  /// Online agents, connected for 30 seconds, holding fewer sockets than
+  /// they asked for.
+  pub short_agents: i64,
+  /// Online agents older than the control plane.
+  pub outdated_agents: i64,
+  /// Connections in the last 15 minutes, and the share that ended
+  /// unreachable or timed out, which [`TunnelStatus::Degraded`] reads.
+  pub window_connections: i64,
+  pub failure_share: f64,
+  pub recent: TunnelRecent,
   /// Checks that send their traffic through it.
   pub checks: i64,
+  /// Keys that were not revoked.
+  pub keys: i64,
+  /// Minutes without an agent, while checks use it, before admins are
+  /// told; absent when the alert is off.
+  pub offline_alert_minutes: Option<i32>,
+  /// When the offline alert went out, until an agent returns.
+  pub offline_alerted_at: Option<DateTime<Utc>>,
+  /// When an agent last connected.
+  pub last_connected_at: Option<DateTime<Utc>>,
+  /// When the last agent left, while none is connected.
+  pub offline_since: Option<DateTime<Utc>>,
+  /// The oldest agent version the operator lets connect
+  /// (`FERRICHECK_MIN_TUNNEL_VERSION`), when set.
+  pub min_agent_version: Option<String>,
+  /// The suite run an ephemeral tunnel carried.
+  pub suite_run: Option<TunnelSuiteRun>,
   pub created_at: DateTime<Utc>,
   pub updated_at: DateTime<Utc>,
-  pub token_rotated_at: DateTime<Utc>,
   /// An ephemeral tunnel whose run ended.
   pub closed_at: Option<DateTime<Utc>>,
 }
@@ -111,66 +203,175 @@ struct Row {
   project_id: Uuid,
   project_slug: String,
   name: String,
+  description: String,
   allowlist: Vec<String>,
   ephemeral: bool,
   created_at: DateTime<Utc>,
   updated_at: DateTime<Utc>,
-  token_rotated_at: DateTime<Utc>,
   closed_at: Option<DateTime<Utc>>,
+  offline_alert_minutes: Option<i32>,
+  offline_alerted_at: Option<DateTime<Utc>>,
+  last_connected_at: Option<DateTime<Utc>>,
+  last_left_at: Option<DateTime<Utc>>,
   checks: i64,
-  agents: serde_json::Value,
+  keys: i64,
+  agents_online: i64,
+  sockets: i64,
+  sockets_wanted: i64,
+  short_agents: i64,
+  versions: Vec<String>,
+  window_connections: i64,
+  window_failed: i64,
+  hour_connections: i64,
+  hour_failed: i64,
+  hour_refused: i64,
+  hour_no_agent: i64,
+  hour_up: i64,
+  hour_down: i64,
+  suite_run_id: Option<Uuid>,
+  suite_branch: Option<String>,
+  suite_commit: Option<String>,
 }
 
-impl From<Row> for Tunnel {
-  fn from(row: Row) -> Self {
-    let agents: Vec<TunnelAgent> = serde_json::from_value::<Vec<serde_json::Value>>(row.agents)
-      .unwrap_or_default()
-      .into_iter()
-      .filter_map(|agent| {
-        Some(TunnelAgent {
-          agent_id: agent["agentId"].as_str()?.parse().ok()?,
-          hostname: agent["hostname"].as_str().map(str::to_owned),
-          version: agent["version"].as_str().map(str::to_owned),
-          address: agent["address"].as_str().map(str::to_owned),
-          connections: agent["connections"].as_i64().unwrap_or(0),
-          connected_at: serde_json::from_value(agent["connectedAt"].clone()).ok()?,
-        })
-      })
-      .collect();
-    Self {
-      id: row.id,
-      project_id: row.project_id,
-      project_slug: row.project_slug,
-      name: row.name,
-      allowlist: row.allowlist,
-      ephemeral: row.ephemeral,
-      connected: !agents.is_empty(),
-      agents,
-      checks: row.checks,
-      created_at: row.created_at,
-      updated_at: row.updated_at,
-      token_rotated_at: row.token_rotated_at,
-      closed_at: row.closed_at,
+/// How a tunnel stands, by the rules [`TunnelStatus`] documents.
+#[must_use]
+pub fn status_of(
+  closed: bool,
+  agents_online: i64,
+  short_agents: i64,
+  window_connections: i64,
+  failure_share: f64,
+  ever_connected: bool,
+) -> TunnelStatus {
+  if closed {
+    TunnelStatus::Closed
+  } else if agents_online > 0 {
+    let failing = window_connections >= DEGRADED_MIN_CONNECTIONS && failure_share > DEGRADED_SHARE;
+    if short_agents > 0 || failing {
+      TunnelStatus::Degraded
+    } else {
+      TunnelStatus::Online
     }
+  } else if ever_connected {
+    TunnelStatus::Offline
+  } else {
+    TunnelStatus::NeverConnected
+  }
+}
+
+fn share(part: i64, whole: i64) -> f64 {
+  let as_float = |count: i64| f64::from(i32::try_from(count).unwrap_or(i32::MAX));
+  if whole <= 0 {
+    return 0.0;
+  }
+  as_float(part) / as_float(whole)
+}
+
+fn to_tunnel(state: &AppState, row: Row) -> Tunnel {
+  let failure_share = share(row.window_failed, row.window_connections);
+  let ever = row.last_connected_at.is_some() || row.last_left_at.is_some();
+  let status = status_of(
+    row.closed_at.is_some(),
+    row.agents_online,
+    row.short_agents,
+    row.window_connections,
+    failure_share,
+    ever,
+  );
+  let outdated = row
+    .versions
+    .iter()
+    .filter(|version| is_outdated(version, CONTROL_PLANE_VERSION))
+    .count();
+  Tunnel {
+    id: row.id,
+    project_id: row.project_id,
+    project_slug: row.project_slug,
+    name: row.name,
+    description: row.description,
+    allowlist: row.allowlist,
+    ephemeral: row.ephemeral,
+    status,
+    attention: !row.ephemeral && row.checks > 0,
+    agents_online: row.agents_online,
+    sockets: row.sockets,
+    sockets_wanted: row.sockets_wanted,
+    short_agents: row.short_agents,
+    outdated_agents: i64::try_from(outdated).unwrap_or(i64::MAX),
+    window_connections: row.window_connections,
+    failure_share,
+    recent: TunnelRecent {
+      connections: row.hour_connections,
+      failed: row.hour_failed,
+      refused: row.hour_refused,
+      no_agent: row.hour_no_agent,
+      bytes_up: row.hour_up,
+      bytes_down: row.hour_down,
+    },
+    checks: row.checks,
+    keys: row.keys,
+    offline_alert_minutes: row.offline_alert_minutes,
+    offline_alerted_at: row.offline_alerted_at,
+    last_connected_at: row.last_connected_at,
+    offline_since: matches!(status, TunnelStatus::Offline)
+      .then(|| row.last_left_at.or(row.last_connected_at))
+      .flatten(),
+    min_agent_version: state.config.min_tunnel_version.clone(),
+    suite_run: row.suite_run_id.map(|id| TunnelSuiteRun {
+      id,
+      branch: row.suite_branch,
+      commit: row.suite_commit,
+    }),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    closed_at: row.closed_at,
   }
 }
 
 async fn fetch(state: &AppState, project: Uuid, id: Option<Uuid>, filter: &TunnelQuery) -> ApiResult<Vec<Tunnel>> {
   let rows = sqlx::query_as!(
     Row,
-    r#"SELECT t.id, t.project_id, p.slug AS project_slug, t.name, t.allowlist, t.ephemeral, t.created_at, t.updated_at,
-              t.token_rotated_at, t.closed_at,
+    r#"SELECT t.id, t.project_id, p.slug AS project_slug, t.name, t.description, t.allowlist, t.ephemeral,
+              t.created_at, t.updated_at, t.closed_at, t.offline_alert_minutes, t.offline_alerted_at,
+              t.last_connected_at,
+              (SELECT max(coalesce(s.disconnected_at, s.last_seen_at)) FROM tunnel_agent_sessions s
+               WHERE s.tunnel_id = t.id) AS last_left_at,
               (SELECT count(*) FROM checks c WHERE c.tunnel_id = t.id) AS "checks!",
-              coalesce((
-                SELECT jsonb_agg(jsonb_build_object('agentId', a.agent_id, 'hostname', a.hostname, 'version', a.version,
-                                                    'address', a.address, 'connections', a.connections,
-                                                    'connectedAt', a.connected_at) ORDER BY a.connected_at)
-                FROM (SELECT agent_id, max(hostname) AS hostname, max(version) AS version, max(address) AS address,
-                             count(*) AS connections, min(connected_at) AS connected_at
-                      FROM tunnel_agents WHERE tunnel_id = t.id AND seen_at > now() - $3::text::interval
-                      GROUP BY agent_id) a
-              ), '[]') AS "agents!"
+              (SELECT count(*) FROM tunnel_keys k WHERE k.tunnel_id = t.id AND k.revoked_at IS NULL) AS "keys!",
+              live.agents AS "agents_online!", live.sockets AS "sockets!", live.wanted AS "sockets_wanted!",
+              live.short AS "short_agents!", live.versions AS "versions!",
+              win.total AS "window_connections!", win.failed AS "window_failed!",
+              hour.total AS "hour_connections!", hour.failed AS "hour_failed!", hour.refused AS "hour_refused!",
+              hour.no_agent AS "hour_no_agent!", hour.up AS "hour_up!", hour.down AS "hour_down!",
+              sr.id AS "suite_run_id?", sr.branch AS suite_branch, sr.commit_sha AS suite_commit
        FROM tunnels t JOIN projects p ON p.id = t.project_id
+       CROSS JOIN LATERAL (
+         SELECT count(*) AS agents, coalesce(sum(a.sockets), 0)::bigint AS sockets,
+                coalesce(sum(s.sockets_wanted), 0)::bigint AS wanted,
+                count(*) FILTER (WHERE a.sockets < s.sockets_wanted
+                                   AND s.connected_at < now() - $5::text::interval) AS short,
+                coalesce(array_agg(s.version) FILTER (WHERE s.version IS NOT NULL), '{}') AS versions
+         FROM (SELECT agent_id, count(*) AS sockets FROM tunnel_agents
+               WHERE tunnel_id = t.id AND seen_at > now() - $3::text::interval GROUP BY agent_id) a
+         JOIN tunnel_agent_sessions s ON s.tunnel_id = t.id AND s.agent_id = a.agent_id
+       ) live
+       CROSS JOIN LATERAL (
+         SELECT coalesce(sum(streams), 0)::bigint AS total,
+                coalesce(sum(streams) FILTER (WHERE outcome IN ('unreachable', 'timeout')), 0)::bigint AS failed
+         FROM tunnel_streams WHERE tunnel_id = t.id AND last_at > now() - interval '15 minutes'
+       ) win
+       CROSS JOIN LATERAL (
+         SELECT coalesce(sum(streams), 0)::bigint AS total,
+                coalesce(sum(streams) FILTER (WHERE outcome <> 'ok'), 0)::bigint AS failed,
+                coalesce(sum(streams) FILTER (WHERE outcome = 'refused'), 0)::bigint AS refused,
+                coalesce(sum(streams) FILTER (WHERE outcome = 'no_agent'), 0)::bigint AS no_agent,
+                coalesce(sum(bytes_up), 0)::bigint AS up, coalesce(sum(bytes_down), 0)::bigint AS down
+         FROM tunnel_streams WHERE tunnel_id = t.id AND last_at > now() - interval '1 hour'
+       ) hour
+       LEFT JOIN LATERAL (
+         SELECT r.id, r.branch, r.commit_sha FROM suite_runs r WHERE r.tunnel_id = t.id AND t.ephemeral
+         ORDER BY r.created_at LIMIT 1
+       ) sr ON true
        WHERE t.project_id = $1 AND ($2::uuid IS NULL OR t.id = $2)
          AND ($2::uuid IS NOT NULL OR $4 OR t.closed_at IS NULL)
        ORDER BY t.ephemeral, t.name, t.id"#,
@@ -178,10 +379,11 @@ async fn fetch(state: &AppState, project: Uuid, id: Option<Uuid>, filter: &Tunne
     id,
     LIVE,
     filter.closed,
+    RAMP,
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(rows.into_iter().map(Tunnel::from).collect())
+  Ok(rows.into_iter().map(|row| to_tunnel(state, row)).collect())
 }
 
 async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<Tunnel> {
@@ -200,7 +402,7 @@ pub struct TunnelQuery {
   pub closed: bool,
 }
 
-/// The project's tunnels, with the agents connected to each.
+/// The project's tunnels, each with its status.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tunnels", tag = "tunnels", params(("org" = String, Path), ("project" = String, Path), TunnelQuery),
   responses((status = 200, body = Vec<Tunnel>)))]
 async fn list(
@@ -221,8 +423,8 @@ async fn get_tunnel(
   Ok(Json(load(&state, &access, path.2).await?))
 }
 
-/// A name of lowercase letters, digits, `.`, `_` and `-`, as an agent's
-/// `--name` takes it.
+/// A name of lowercase letters, digits, `.`, `_` and `-`, as the CLI and
+/// `deploy` files name it.
 fn tunnel_name(name: &str) -> ApiResult<String> {
   let name = name.trim().to_ascii_lowercase();
   if ferricheck_core::protocol::valid_label(&name) && !name.contains([':', '/']) {
@@ -239,36 +441,76 @@ fn allowlist(entries: &[String]) -> ApiResult<Allowlist> {
   Allowlist::parse(entries).map_err(|error| ApiError::invalid("allowlist", error.to_string()))
 }
 
+fn description(text: &str) -> ApiResult<String> {
+  let text = text.trim();
+  if text.chars().count() > 500 {
+    return Err(ApiError::invalid(
+      "description",
+      "a description is at most 500 characters",
+    ));
+  }
+  Ok(text.to_owned())
+}
+
+fn alert_minutes(minutes: Option<i32>) -> ApiResult<Option<i32>> {
+  match minutes {
+    Some(minutes) if !(1..=1440).contains(&minutes) => Err(ApiError::invalid(
+      "offlineAlertMinutes",
+      "the offline alert waits 1 to 1440 minutes",
+    )),
+    other => Ok(other),
+  }
+}
+
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TunnelInput {
   pub name: String,
   #[serde(default)]
   pub allowlist: Vec<String>,
+  #[serde(default)]
+  pub description: String,
+  /// Minutes without an agent, while checks use the tunnel, before admins
+  /// are told: 5 unless given, `null` for no alert.
+  #[serde(default)]
+  #[schema(value_type = Option<i32>)]
+  pub offline_alert_minutes: Patch<i32>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TunnelCreated {
   pub tunnel: Tunnel,
-  /// Shown once. Start an agent with
-  /// `FERRICHECK_TUNNEL_TOKEN=<token> ferricheck tunnel --name <name>`.
-  pub token: String,
+  /// The tunnel's first key, named `default`.
+  pub key: TunnelKeyCreated,
 }
 
-/// Inserts a tunnel with a fresh token. Returns its id and the token.
+struct Inserted {
+  id: Uuid,
+  key: Uuid,
+  token: String,
+}
+
+/// Inserts a tunnel with its first key, `default`.
 async fn insert(
   state: &AppState,
   access: &ProjectAccess,
+  input: &TunnelInput,
   name: &str,
   list: &Allowlist,
   ephemeral: bool,
-) -> ApiResult<(Uuid, String)> {
-  let token = new_token(TUNNEL_TOKEN_PREFIX);
+) -> ApiResult<Inserted> {
+  let description = description(&input.description)?;
+  let minutes = match input.offline_alert_minutes {
+    Patch::Keep => Some(5),
+    Patch::Clear => None,
+    Patch::Set(minutes) => alert_minutes(Some(minutes))?,
+  };
   let mut tx = state.db.begin().await?;
   let id = sqlx::query_scalar!(
-    "INSERT INTO tunnels (org_id, project_id, name, allowlist, ephemeral, token_hash, created_by, api_key_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    "INSERT INTO tunnels (org_id, project_id, name, allowlist, ephemeral, description, offline_alert_minutes,
+                          created_by, api_key_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      ON CONFLICT (project_id, name) WHERE closed_at IS NULL DO NOTHING
      RETURNING id",
     access.org_id,
@@ -276,7 +518,8 @@ async fn insert(
     name,
     &list.entries(),
     ephemeral,
-    hash_token(&token),
+    description,
+    minutes.filter(|_| !ephemeral),
     access.actor.user_id(),
     access.actor.key_id(),
   )
@@ -291,6 +534,7 @@ async fn insert(
     json!({ "name": name, "projectId": access.project_id, "allowlist": list.entries(), "ephemeral": ephemeral }),
   )
   .await?;
+  let (key, token) = insert_key(&mut tx, access, id, "default", None).await?;
   publish(
     &mut *tx,
     access.org_id,
@@ -300,10 +544,25 @@ async fn insert(
   )
   .await?;
   tx.commit().await?;
-  Ok((id, token))
+  Ok(Inserted { id, key, token })
 }
 
-/// Creates a tunnel and its token, which is shown once.
+async fn created(state: &AppState, access: &ProjectAccess, inserted: Inserted) -> ApiResult<TunnelCreated> {
+  let tunnel = load(state, access, inserted.id).await?;
+  let key = keys(state, inserted.id, Some(inserted.key))
+    .await?
+    .pop()
+    .ok_or(ApiError::NotFound("tunnel key"))?;
+  Ok(TunnelCreated {
+    tunnel,
+    key: TunnelKeyCreated {
+      key,
+      token: inserted.token,
+    },
+  })
+}
+
+/// Creates a tunnel and its first key, which is shown once.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/tunnels", tag = "tunnels", params(("org" = String, Path), ("project" = String, Path)),
   request_body = TunnelInput, responses((status = 201, body = TunnelCreated)))]
 async fn create(
@@ -314,9 +573,8 @@ async fn create(
   access.allow(ProjectAction::TunnelsEdit)?;
   let name = tunnel_name(&input.name)?;
   let list = allowlist(&input.allowlist)?;
-  let (id, token) = insert(&state, &access, &name, &list, false).await?;
-  let tunnel = load(&state, &access, id).await?;
-  Ok((StatusCode::CREATED, Json(TunnelCreated { tunnel, token })))
+  let inserted = insert(&state, &access, &input, &name, &list, false).await?;
+  Ok((StatusCode::CREATED, Json(created(&state, &access, inserted).await?)))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -328,7 +586,7 @@ pub struct EphemeralInput {
 }
 
 /// Opens an ephemeral tunnel for one run, as `ferricheck run --tunnel`
-/// does: scoped to what the run's tests reach, its token shown once, and
+/// does: scoped to what the run's tests reach, its key shown once, and
 /// closed when the run ends. Refused with 429 when the plan's tunnels are
 /// all connected.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/ephemeral", tag = "tunnels", params(("org" = String, Path), ("project" = String, Path)),
@@ -352,13 +610,18 @@ async fn create_ephemeral(
   }
   let suffix: String = Uuid::now_v7().simple().to_string().chars().rev().take(8).collect();
   let name = format!("run-{suffix}");
-  let (id, token) = insert(&state, &access, &name, &list, true).await?;
-  let tunnel = load(&state, &access, id).await?;
-  Ok((StatusCode::CREATED, Json(TunnelCreated { tunnel, token })))
+  let input = TunnelInput {
+    name: name.clone(),
+    allowlist: input.allowlist,
+    description: String::new(),
+    offline_alert_minutes: Patch::Clear,
+  };
+  let inserted = insert(&state, &access, &input, &name, &list, true).await?;
+  Ok((StatusCode::CREATED, Json(created(&state, &access, inserted).await?)))
 }
 
 /// Closes an ephemeral tunnel, as `ferricheck run --tunnel` does when its
-/// run ends: its agents are dropped and its token is gone, and its streams
+/// run ends: its agents are dropped and its keys revoked, and its streams
 /// stay readable. Whoever opened it, or a project admin, may close it.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/ephemeral/{id}", tag = "tunnels",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
@@ -414,9 +677,16 @@ async fn manageable(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiRe
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TunnelPatch {
+  /// Agents keep working: their key pins the tunnel, and the name they were
+  /// started with is shown beside them.
   pub name: Option<String>,
+  pub description: Option<String>,
   /// Replaces the allowlist; connected agents are told at once.
   pub allowlist: Option<Vec<String>>,
+  /// 1 to 1440 minutes; `null` turns the alert off.
+  #[serde(default)]
+  #[schema(value_type = Option<i32>)]
+  pub offline_alert_minutes: Patch<i32>,
 }
 
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}", tag = "tunnels",
@@ -429,7 +699,15 @@ async fn update(
 ) -> ApiResult<Json<Tunnel>> {
   let (_, _, id) = path;
   let tunnel = manageable(&state, &access, id).await?;
+  if tunnel.ephemeral && changes.offline_alert_minutes != Patch::Keep {
+    return Err(ApiError::invalid(
+      "offlineAlertMinutes",
+      "a run's tunnel lasts the run, so it has no offline alert",
+    ));
+  }
   let name = changes.name.as_deref().map(tunnel_name).transpose()?;
+  let description = changes.description.as_deref().map(description).transpose()?;
+  let minutes = alert_minutes(changes.offline_alert_minutes.value())?;
   let entries = changes
     .allowlist
     .as_deref()
@@ -438,14 +716,20 @@ async fn update(
     .map(|list| list.entries());
   let mut tx = state.db.begin().await?;
   let updated = sqlx::query!(
-    "UPDATE tunnels SET name = coalesce($2, name), allowlist = coalesce($3, allowlist), updated_at = now()
+    "UPDATE tunnels SET name = coalesce($2, name), allowlist = coalesce($3, allowlist),
+                        description = coalesce($4, description),
+                        offline_alert_minutes = CASE WHEN $5 THEN $6 ELSE offline_alert_minutes END,
+                        updated_at = now()
      WHERE id = $1 AND closed_at IS NULL
        AND NOT EXISTS (SELECT 1 FROM tunnels o WHERE o.project_id = tunnels.project_id AND o.name = $2
                         AND o.id <> $1 AND o.closed_at IS NULL)
-     RETURNING name, allowlist",
+     RETURNING name, allowlist, description, offline_alert_minutes",
     id,
     name,
     entries.as_deref(),
+    description,
+    changes.offline_alert_minutes != Patch::Keep,
+    minutes,
   )
   .fetch_optional(&mut *tx)
   .await?
@@ -455,8 +739,10 @@ async fn update(
     &access,
     "tunnel.updated",
     id,
-    json!({ "before": { "name": tunnel.name, "allowlist": tunnel.allowlist },
-            "after": { "name": updated.name, "allowlist": updated.allowlist } }),
+    json!({ "before": { "name": tunnel.name, "allowlist": tunnel.allowlist, "description": tunnel.description,
+                        "offlineAlertMinutes": tunnel.offline_alert_minutes },
+            "after": { "name": updated.name, "allowlist": updated.allowlist, "description": updated.description,
+                       "offlineAlertMinutes": updated.offline_alert_minutes } }),
   )
   .await?;
   publish(
@@ -471,49 +757,9 @@ async fn update(
   Ok(Json(load(&state, &access, id).await?))
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct TunnelToken {
-  /// Shown once; agents using the previous token are disconnected.
-  pub token: String,
-}
-
-/// A new token for the tunnel, shown once. Agents holding the old one are
-/// disconnected and refused.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/token", tag = "tunnels",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = TunnelToken)))]
-async fn rotate(
-  State(state): State<AppState>,
-  access: ProjectAccess,
-  Path(path): Path<(String, String, Uuid)>,
-) -> ApiResult<Json<TunnelToken>> {
-  let (_, _, id) = path;
-  let tunnel = manageable(&state, &access, id).await?;
-  let token = new_token(TUNNEL_TOKEN_PREFIX);
-  let mut tx = state.db.begin().await?;
-  sqlx::query!(
-    "UPDATE tunnels SET token_hash = $2, token_rotated_at = now(), updated_at = now() WHERE id = $1",
-    id,
-    hash_token(&token),
-  )
-  .execute(&mut *tx)
-  .await?;
-  audit::record(&mut *tx, &access, "tunnel.token_rotated", id, json!({})).await?;
-  publish(
-    &mut *tx,
-    access.org_id,
-    Some(tunnel.project_id),
-    "tunnel.updated",
-    json!({ "tunnelId": id, "change": "token" }),
-  )
-  .await?;
-  tx.commit().await?;
-  Ok(Json(TunnelToken { token }))
-}
-
 /// Deletes a tunnel; one a check still sends its traffic through is
-/// refused. An ephemeral tunnel is closed instead, keeping its run's
-/// streams; whoever opened it may close it.
+/// refused, naming those checks. An ephemeral tunnel is closed instead,
+/// keeping its run's streams; whoever opened it may close it.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}", tag = "tunnels",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 204), (status = 409)))]
 async fn delete(
@@ -527,13 +773,8 @@ async fn delete(
     return close(&state, &access, &tunnel).await;
   }
   access.allow(ProjectAction::TunnelsEdit)?;
-  if tunnel.checks > 0 {
-    return Err(ApiError::Conflict(format!(
-      "{} checks send their traffic through this tunnel; move them off it first",
-      tunnel.checks
-    )));
-  }
   let mut tx = state.db.begin().await?;
+  refuse_in_use(&mut tx, id).await?;
   sqlx::query!("DELETE FROM tunnels WHERE id = $1", id)
     .execute(&mut *tx)
     .await
@@ -556,6 +797,35 @@ async fn delete(
   Ok(StatusCode::NO_CONTENT)
 }
 
+/// Refuses deleting a tunnel checks go through, naming the first of them.
+async fn refuse_in_use(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: Uuid) -> ApiResult<()> {
+  let names = sqlx::query_scalar!(
+    "SELECT name FROM checks WHERE tunnel_id = $1 ORDER BY name, id FOR SHARE",
+    id
+  )
+  .fetch_all(&mut **tx)
+  .await?;
+  if names.is_empty() {
+    return Ok(());
+  }
+  let shown: Vec<&str> = names.iter().take(NAMED_IN_REFUSAL).map(String::as_str).collect();
+  let more = names.len().saturating_sub(shown.len());
+  let listed = if more > 0 {
+    format!("{} and {more} more", shown.join(", "))
+  } else {
+    shown.join(", ")
+  };
+  let (subject, pronoun) = if names.len() == 1 {
+    ("check sends its traffic", "it")
+  } else {
+    ("checks send their traffic", "them")
+  };
+  Err(ApiError::Conflict(format!(
+    "{} {subject} through this tunnel ({listed}); move {pronoun} off it first",
+    names.len()
+  )))
+}
+
 async fn close(state: &AppState, access: &ProjectAccess, tunnel: &Tunnel) -> ApiResult<StatusCode> {
   let opener = sqlx::query!("SELECT created_by, api_key_id FROM tunnels WHERE id = $1", tunnel.id)
     .fetch_one(&state.db)
@@ -570,13 +840,19 @@ async fn close(state: &AppState, access: &ProjectAccess, tunnel: &Tunnel) -> Api
   }
   let mut tx = state.db.begin().await?;
   let closed = sqlx::query!(
-    "UPDATE tunnels SET closed_at = now(), token_hash = NULL WHERE id = $1 AND closed_at IS NULL",
+    "UPDATE tunnels SET closed_at = now() WHERE id = $1 AND closed_at IS NULL",
     tunnel.id
   )
   .execute(&mut *tx)
   .await?
   .rows_affected();
   if closed > 0 {
+    sqlx::query!(
+      "UPDATE tunnel_keys SET revoked_at = now() WHERE tunnel_id = $1 AND revoked_at IS NULL",
+      tunnel.id
+    )
+    .execute(&mut *tx)
+    .await?;
     audit::record(
       &mut *tx,
       access,
@@ -598,16 +874,468 @@ async fn close(state: &AppState, access: &ProjectAccess, tunnel: &Tunnel) -> Api
   Ok(StatusCode::NO_CONTENT)
 }
 
+/// What the commands that start an agent need from this server.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelInstall {
+  /// The ferricheck image agents start from (`FERRICHECK_RUNNER_IMAGE` on
+  /// the control plane); absent when the operator named none.
+  pub image: Option<String>,
+  /// The control plane's version; agents older than it are outdated.
+  pub version: String,
+  /// The oldest agent version allowed to connect, when the operator set one.
+  pub min_agent_version: Option<String>,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/install", tag = "tunnels",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = TunnelInstall)))]
+async fn install(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+) -> ApiResult<Json<TunnelInstall>> {
+  load(&state, &access, path.2).await?;
+  Ok(Json(TunnelInstall {
+    image: state.config.runner_image.clone(),
+    version: CONTROL_PLANE_VERSION.to_owned(),
+    min_agent_version: state.config.min_tunnel_version.clone(),
+  }))
+}
+
+// ── agents ──
+
+/// How an agent stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentStatus {
+  /// Holds a socket now.
+  Online,
+  /// Said goodbye when it stopped.
+  Disconnected,
+  /// Its sockets went away without a goodbye.
+  Lost,
+  /// An admin disconnected it, or revoked its key with its agents.
+  Removed,
+}
+
+/// One `ferricheck tunnel` process, from its first socket to its last.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelAgent {
+  pub agent_id: Uuid,
+  pub status: AgentStatus,
+  pub hostname: Option<String>,
+  pub version: Option<String>,
+  /// `current`, `outdated` (older than the control plane) or
+  /// `unsupported` (older than `FERRICHECK_MIN_TUNNEL_VERSION`).
+  pub version_status: VersionStatus,
+  /// Where it connects from.
+  pub address: Option<String>,
+  /// Sockets it holds now, and how many it keeps when all is well.
+  pub sockets: i64,
+  pub sockets_wanted: i16,
+  /// Its own `--allow` list, which narrows the tunnel's; absent when none.
+  pub allowlist: Option<Vec<String>>,
+  /// The `--name` it was started with, when it gave one. The key decides
+  /// the tunnel, so this differs from the tunnel's name after a rename.
+  pub name_given: Option<String>,
+  /// The key it connected with, while the key exists.
+  pub key_id: Option<Uuid>,
+  pub key_name: Option<String>,
+  pub protocol: i16,
+  /// When its current stretch of being connected began.
+  pub connected_at: DateTime<Utc>,
+  pub last_seen_at: DateTime<Utc>,
+  pub disconnected_at: Option<DateTime<Utc>>,
+  /// `goodbye`, `lost`, `kicked` or `key_revoked`, once it is gone.
+  pub reason: Option<String>,
+}
+
+struct AgentRow {
+  agent_id: Uuid,
+  hostname: Option<String>,
+  version: Option<String>,
+  address: Option<String>,
+  sockets: i64,
+  sockets_wanted: i16,
+  allowlist: Option<Vec<String>>,
+  name_given: Option<String>,
+  key_id: Option<Uuid>,
+  key_name: Option<String>,
+  protocol: i16,
+  connected_at: DateTime<Utc>,
+  last_seen_at: DateTime<Utc>,
+  disconnected_at: Option<DateTime<Utc>>,
+  reason: Option<String>,
+}
+
+/// How an agent reporting `version` stands against the control plane and
+/// the operator's minimum.
+#[must_use]
+pub fn version_status(version: Option<&str>, minimum: Option<&str>) -> VersionStatus {
+  match version {
+    Some(version) if unsupported(version, minimum).is_some() => VersionStatus::Unsupported,
+    Some(version) if is_outdated(version, CONTROL_PLANE_VERSION) => VersionStatus::Outdated,
+    _ => VersionStatus::Current,
+  }
+}
+
+/// Why an agent reporting `version` is refused, when the operator set a
+/// minimum (`FERRICHECK_MIN_TUNNEL_VERSION`) it is older than.
+#[must_use]
+pub fn unsupported(version: &str, minimum: Option<&str>) -> Option<String> {
+  let minimum = minimum.filter(|minimum| is_outdated(version, minimum))?;
+  Some(format!(
+    "this control plane accepts tunnel agents from ferricheck {minimum}, and this one runs {version}. {AGENT_UPGRADE}"
+  ))
+}
+
+fn to_agent(state: &AppState, row: AgentRow) -> TunnelAgent {
+  let status = match row.reason.as_deref() {
+    Some("kicked" | "key_revoked") => AgentStatus::Removed,
+    _ if row.sockets > 0 => AgentStatus::Online,
+    Some("goodbye") => AgentStatus::Disconnected,
+    _ => AgentStatus::Lost,
+  };
+  TunnelAgent {
+    agent_id: row.agent_id,
+    status,
+    version_status: version_status(row.version.as_deref(), state.config.min_tunnel_version.as_deref()),
+    hostname: row.hostname,
+    version: row.version,
+    address: row.address,
+    sockets: row.sockets,
+    sockets_wanted: row.sockets_wanted,
+    allowlist: row.allowlist,
+    name_given: row.name_given,
+    key_id: row.key_id,
+    key_name: row.key_name,
+    protocol: row.protocol,
+    connected_at: row.connected_at,
+    last_seen_at: row.last_seen_at,
+    disconnected_at: row.disconnected_at,
+    reason: row.reason,
+  }
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct AgentQuery {
+  /// Include agents an admin disconnected or whose key was revoked with
+  /// them.
+  #[serde(default)]
+  pub removed: bool,
+}
+
+/// The tunnel's agents: the ones connected, then those that left in the
+/// last 30 days, newest first.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/agents", tag = "tunnels",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), AgentQuery),
+  responses((status = 200, body = Vec<TunnelAgent>)))]
+async fn list_agents(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Query(query): Query<AgentQuery>,
+) -> ApiResult<Json<Vec<TunnelAgent>>> {
+  let (_, _, id) = path;
+  load(&state, &access, id).await?;
+  Ok(Json(agents(&state, id, query.removed).await?))
+}
+
+pub async fn agents(state: &AppState, tunnel: Uuid, removed: bool) -> sqlx::Result<Vec<TunnelAgent>> {
+  let rows = sqlx::query_as!(
+    AgentRow,
+    r#"SELECT s.agent_id, s.hostname, s.version, s.address, s.sockets_wanted, s.allowlist, s.name_given, s.key_id,
+              k.name AS "key_name?", s.protocol, s.connected_at, s.last_seen_at, s.disconnected_at, s.reason,
+              (SELECT count(*) FROM tunnel_agents a WHERE a.tunnel_id = s.tunnel_id AND a.agent_id = s.agent_id
+                 AND a.seen_at > now() - $2::text::interval) AS "sockets!"
+       FROM tunnel_agent_sessions s LEFT JOIN tunnel_keys k ON k.id = s.key_id
+       WHERE s.tunnel_id = $1 AND ($3 OR s.reason IS NULL OR s.reason NOT IN ('kicked', 'key_revoked'))
+       ORDER BY s.disconnected_at IS NOT NULL, s.reason IN ('kicked', 'key_revoked') NULLS FIRST,
+                coalesce(s.disconnected_at, s.connected_at) DESC, s.agent_id"#,
+    tunnel,
+    LIVE,
+    removed,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(rows.into_iter().map(|row| to_agent(state, row)).collect())
+}
+
+/// Drops one agent: each replica holding its sockets tells it to stop and
+/// closes them, and the same process is refused if it tries again. A
+/// process started again with a key that works connects as a new agent;
+/// revoke the key to keep a host out.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/agents/{agent}/disconnect", tag = "tunnels",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("agent" = Uuid, Path)),
+  responses((status = 204), (status = 404)))]
+async fn disconnect_agent(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid, Uuid)>,
+) -> ApiResult<StatusCode> {
+  let (_, _, id, agent) = path;
+  let tunnel = manageable(&state, &access, id).await?;
+  let mut tx = state.db.begin().await?;
+  let hostname = sqlx::query_scalar!(
+    "UPDATE tunnel_agent_sessions SET reason = 'kicked', disconnected_at = coalesce(disconnected_at, now())
+     WHERE tunnel_id = $1 AND agent_id = $2 AND (reason IS NULL OR reason NOT IN ('kicked', 'key_revoked'))
+     RETURNING hostname",
+    id,
+    agent,
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("agent"))?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "tunnel.agent_disconnected",
+    id,
+    json!({ "name": tunnel.name, "agentId": agent, "hostname": hostname }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(tunnel.project_id),
+    "tunnel.updated",
+    json!({ "tunnelId": id, "change": "agent_disconnected", "agentId": agent }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(StatusCode::NO_CONTENT)
+}
+
+// ── keys ──
+
+/// A secret agents start with. Any number of agents can use one; each
+/// appears by itself when it connects.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelKey {
+  pub id: Uuid,
+  pub tunnel_id: Uuid,
+  pub name: String,
+  /// The key's last four characters, to tell it apart once it is no
+  /// longer shown.
+  pub last_four: String,
+  /// Agents connected with it now.
+  pub agents: i64,
+  pub created_at: DateTime<Utc>,
+  /// Who made it, while that account exists.
+  pub created_by: Option<String>,
+  /// When an agent last connected with it.
+  pub last_used_at: Option<DateTime<Utc>>,
+  /// After this no agent can connect with it.
+  pub expires_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct TunnelKeyCreated {
+  pub key: TunnelKey,
+  /// Shown once. Start agents with `FERRICHECK_TUNNEL_KEY=<token>`.
+  pub token: String,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/keys", tag = "tunnels",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<TunnelKey>)))]
+async fn list_keys(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+) -> ApiResult<Json<Vec<TunnelKey>>> {
+  let (_, _, id) = path;
+  load(&state, &access, id).await?;
+  Ok(Json(keys(&state, id, None).await?))
+}
+
+/// The tunnel's keys that were not revoked, oldest first, or the one named.
+async fn keys(state: &AppState, tunnel: Uuid, only: Option<Uuid>) -> ApiResult<Vec<TunnelKey>> {
+  Ok(
+    sqlx::query_as!(
+      TunnelKey,
+      r#"SELECT k.id, k.tunnel_id, k.name, k.last_four, k.created_at, u.name AS "created_by?", k.last_used_at,
+                k.expires_at,
+                (SELECT count(DISTINCT a.agent_id) FROM tunnel_agents a
+                 WHERE a.key_id = k.id AND a.seen_at > now() - $3::text::interval) AS "agents!"
+         FROM tunnel_keys k LEFT JOIN users u ON u.id = k.created_by
+         WHERE k.tunnel_id = $1 AND k.revoked_at IS NULL AND ($2::uuid IS NULL OR k.id = $2)
+         ORDER BY k.created_at, k.id"#,
+      tunnel,
+      only,
+      LIVE,
+    )
+    .fetch_all(&state.db)
+    .await?,
+  )
+}
+
+async fn insert_key(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  access: &ProjectAccess,
+  tunnel: Uuid,
+  name: &str,
+  expires_at: Option<DateTime<Utc>>,
+) -> ApiResult<(Uuid, String)> {
+  let token = new_token(TUNNEL_KEY_PREFIX);
+  let last_four: String = token.chars().skip(token.chars().count().saturating_sub(4)).collect();
+  let id = sqlx::query_scalar!(
+    "INSERT INTO tunnel_keys (tunnel_id, name, token_hash, last_four, created_by, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+    tunnel,
+    name,
+    hash_token(&token),
+    last_four,
+    access.actor.user_id(),
+    expires_at,
+  )
+  .fetch_one(&mut **tx)
+  .await?;
+  audit::record(
+    &mut **tx,
+    access,
+    "tunnel_key.created",
+    id,
+    json!({ "name": name, "tunnel": tunnel, "expiresAt": expires_at }),
+  )
+  .await?;
+  Ok((id, token))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelKeyInput {
+  pub name: String,
+  /// Fixed at creation; absent for a key that never expires.
+  pub expires_at: Option<DateTime<Utc>>,
+}
+
+/// A new key for the tunnel, shown once. The others keep working, so agents
+/// can be moved onto it before the old one is revoked.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/keys", tag = "tunnels",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = TunnelKeyInput,
+  responses((status = 201, body = TunnelKeyCreated)))]
+async fn create_key(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+  Json(input): Json<TunnelKeyInput>,
+) -> ApiResult<(StatusCode, Json<TunnelKeyCreated>)> {
+  let (_, _, id) = path;
+  let tunnel = manageable(&state, &access, id).await?;
+  if tunnel.ephemeral {
+    return Err(ApiError::Conflict(
+      "a run's tunnel keeps the one key it was opened with".to_owned(),
+    ));
+  }
+  let name = required("name", &input.name, 60)?;
+  if input.expires_at.is_some_and(|at| at <= Utc::now()) {
+    return Err(ApiError::invalid("expiresAt", "the expiry is in the past"));
+  }
+  let mut tx = state.db.begin().await?;
+  let (key, token) = insert_key(&mut tx, &access, id, &name, input.expires_at).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(tunnel.project_id),
+    "tunnel.updated",
+    json!({ "tunnelId": id, "keyId": key, "change": "key_created" }),
+  )
+  .await?;
+  tx.commit().await?;
+  let key = keys(&state, id, Some(key))
+    .await?
+    .pop()
+    .ok_or(ApiError::NotFound("tunnel key"))?;
+  Ok((StatusCode::CREATED, Json(TunnelKeyCreated { key, token })))
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct RevokeTunnelKeyQuery {
+  /// Also drop the agents connected with the key, as after a leak. Without
+  /// it they keep their sockets, which makes rotation painless; a socket
+  /// they open again is refused.
+  #[serde(default)]
+  pub disconnect: bool,
+}
+
+/// Revokes the key: no agent can connect with it again. With `disconnect`,
+/// the agents connected with it are told to stop.
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/keys/{key}", tag = "tunnels",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("key" = Uuid, Path), RevokeTunnelKeyQuery),
+  responses((status = 204)))]
+async fn revoke_key(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid, Uuid)>,
+  Query(query): Query<RevokeTunnelKeyQuery>,
+) -> ApiResult<StatusCode> {
+  let (_, _, id, key) = path;
+  let tunnel = manageable(&state, &access, id).await?;
+  let mut tx = state.db.begin().await?;
+  let name = sqlx::query_scalar!(
+    "UPDATE tunnel_keys SET revoked_at = now() WHERE id = $1 AND tunnel_id = $2 AND revoked_at IS NULL
+     RETURNING name",
+    key,
+    id,
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("tunnel key"))?;
+  let removed = if query.disconnect {
+    sqlx::query!(
+      "UPDATE tunnel_agent_sessions SET reason = 'key_revoked', disconnected_at = coalesce(disconnected_at, now())
+       WHERE key_id = $1 AND (reason IS NULL OR reason = 'lost')",
+      key
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+  } else {
+    0
+  };
+  audit::record(
+    &mut *tx,
+    &access,
+    "tunnel_key.revoked",
+    key,
+    json!({ "name": name, "tunnel": id, "agentsDisconnected": removed }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(tunnel.project_id),
+    "tunnel.updated",
+    json!({ "tunnelId": id, "keyId": key, "change": "key_revoked", "disconnect": query.disconnect }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(StatusCode::NO_CONTENT)
+}
+
+// ── traffic ──
+
 /// What a job sent through a tunnel to one target, ending one way.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TunnelStream {
+  pub id: Uuid,
+  pub tunnel_id: Uuid,
   pub job_id: Uuid,
   /// `run`, `trial`, `suite` or `session`.
   pub job_kind: String,
   pub check_id: Option<Uuid>,
+  pub check_name: Option<String>,
   pub suite_run_id: Option<Uuid>,
   pub session_id: Option<Uuid>,
+  /// The check run the job recorded, when it was one.
+  pub run_id: Option<Uuid>,
   pub host: String,
   pub port: i32,
   /// `ok`, `refused` (outside the allowlist), `unreachable`, `no_agent`
@@ -625,28 +1353,161 @@ pub struct TunnelStream {
   pub last_at: DateTime<Utc>,
 }
 
-/// The tunnel's recent streams, newest first, one per job, target and
-/// outcome.
+/// What matched a traffic filter, by outcome.
+#[derive(Debug, Default, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TrafficTotals {
+  pub connections: i64,
+  /// Connections that did not reach their target.
+  pub failed: i64,
+  pub bytes_up: i64,
+  pub bytes_down: i64,
+  pub by_outcome: Vec<OutcomeTotal>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OutcomeTotal {
+  pub outcome: String,
+  pub connections: i64,
+}
+
+#[derive(Debug, Default, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelTraffic {
+  pub items: Vec<TunnelStream>,
+  pub next_cursor: Option<Uuid>,
+  /// Over everything the filter matches, not just this page.
+  pub totals: TrafficTotals,
+}
+
+const OUTCOMES: [&str; 5] = ["ok", "refused", "unreachable", "no_agent", "timeout"];
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct TrafficQuery {
+  /// Outcomes to include, comma-separated: `ok`, `refused`, `unreachable`,
+  /// `no_agent`, `timeout`.
+  pub outcome: Option<String>,
+  /// The job kind: `run`, `trial`, `suite` or `session`.
+  pub kind: Option<String>,
+  /// Part of the target's host.
+  pub host: Option<String>,
+  /// Only what was last seen after this.
+  pub since: Option<DateTime<Utc>>,
+  /// One job's traffic.
+  pub job: Option<Uuid>,
+  pub before: Option<Uuid>,
+  pub limit: Option<u32>,
+}
+
+fn outcomes(given: Option<&str>) -> ApiResult<Option<Vec<String>>> {
+  let Some(given) = given.map(str::trim).filter(|given| !given.is_empty()) else {
+    return Ok(None);
+  };
+  let picked: Vec<String> = given.split(',').map(|one| one.trim().to_owned()).collect();
+  if let Some(bad) = picked.iter().find(|one| !OUTCOMES.contains(&one.as_str())) {
+    return Err(ApiError::invalid(
+      "outcome",
+      format!("{bad} is not an outcome: use {}", OUTCOMES.join(", ")),
+    ));
+  }
+  Ok(Some(picked))
+}
+
+/// What jobs sent through the tunnel, newest first, one row per job,
+/// target and outcome, with totals over everything the filter matches.
+/// Kept 7 days.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/streams", tag = "tunnels",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<TunnelStream>)))]
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), TrafficQuery),
+  responses((status = 200, body = TunnelTraffic)))]
 async fn streams(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
-) -> ApiResult<Json<Vec<TunnelStream>>> {
+  Query(query): Query<TrafficQuery>,
+) -> ApiResult<Json<TunnelTraffic>> {
   let (_, _, id) = path;
   load(&state, &access, id).await?;
+  Ok(Json(traffic(&state, Some(id), &query).await?))
+}
+
+/// One tunnel's traffic, or with no tunnel, one job's wherever it went.
+pub async fn traffic(state: &AppState, tunnel: Option<Uuid>, query: &TrafficQuery) -> ApiResult<TunnelTraffic> {
+  let picked = outcomes(query.outcome.as_deref())?;
+  let kind = query.kind.as_deref().map(str::trim).filter(|kind| !kind.is_empty());
+  let host = query
+    .host
+    .as_deref()
+    .map(str::trim)
+    .filter(|host| !host.is_empty())
+    .map(str::to_ascii_lowercase);
+  let cursor = Cursor {
+    before: query.before,
+    limit: query.limit,
+  };
+  let limit = cursor.limit();
   let rows = sqlx::query_as!(
     TunnelStream,
-    "SELECT job_id, job_kind, check_id, suite_run_id, session_id, host, port, outcome, streams, bytes_up, bytes_down,
-            duration_ms, max_duration_ms, error, first_at, last_at
-     FROM tunnel_streams WHERE tunnel_id = $1 ORDER BY last_at DESC LIMIT $2",
-    id,
-    RECENT_STREAMS,
+    r#"SELECT s.id, s.tunnel_id, s.job_id, s.job_kind, s.check_id, c.name AS "check_name?", s.suite_run_id,
+              s.session_id, (SELECT r.id FROM runs r WHERE r.job_id = s.job_id LIMIT 1) AS run_id, s.host, s.port,
+              s.outcome, s.streams, s.bytes_up, s.bytes_down, s.duration_ms, s.max_duration_ms, s.error, s.first_at,
+              s.last_at
+       FROM tunnel_streams s LEFT JOIN checks c ON c.id = s.check_id
+       WHERE ($1::uuid IS NULL OR s.tunnel_id = $1) AND s.id < $2
+         AND ($3::text[] IS NULL OR s.outcome = ANY($3)) AND ($4::text IS NULL OR s.job_kind = $4)
+         AND ($5::text IS NULL OR strpos(s.host, $5) > 0) AND ($6::timestamptz IS NULL OR s.last_at > $6)
+         AND ($7::uuid IS NULL OR s.job_id = $7)
+       ORDER BY s.id DESC LIMIT $8"#,
+    tunnel,
+    cursor.before(),
+    picked.as_deref(),
+    kind,
+    host.as_deref(),
+    query.since,
+    query.job,
+    limit + 1,
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(rows))
+  let page = Page::from_overfetch(rows, limit, |row| row.id);
+  let by_outcome = sqlx::query!(
+    r#"SELECT s.outcome, coalesce(sum(s.streams), 0)::bigint AS "connections!",
+              coalesce(sum(s.bytes_up), 0)::bigint AS "up!", coalesce(sum(s.bytes_down), 0)::bigint AS "down!"
+       FROM tunnel_streams s
+       WHERE ($1::uuid IS NULL OR s.tunnel_id = $1)
+         AND ($2::text[] IS NULL OR s.outcome = ANY($2)) AND ($3::text IS NULL OR s.job_kind = $3)
+         AND ($4::text IS NULL OR strpos(s.host, $4) > 0) AND ($5::timestamptz IS NULL OR s.last_at > $5)
+         AND ($6::uuid IS NULL OR s.job_id = $6)
+       GROUP BY s.outcome ORDER BY s.outcome"#,
+    tunnel,
+    picked.as_deref(),
+    kind,
+    host.as_deref(),
+    query.since,
+    query.job,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let mut totals = TrafficTotals::default();
+  for row in by_outcome {
+    totals.connections += row.connections;
+    if row.outcome != "ok" {
+      totals.failed += row.connections;
+    }
+    totals.bytes_up += row.up;
+    totals.bytes_down += row.down;
+    totals.by_outcome.push(OutcomeTotal {
+      outcome: row.outcome,
+      connections: row.connections,
+    });
+  }
+  Ok(TunnelTraffic {
+    items: page.items,
+    next_cursor: page.next_cursor,
+    totals,
+  })
 }
 
 /// The tunnel a job names, by id or by name in `project`, checked to be
@@ -666,25 +1527,42 @@ pub(crate) async fn resolve(state: &AppState, project: Uuid, given: &str) -> Api
   .ok_or_else(|| ApiError::invalid("tunnel", format!("the project has no tunnel {given}")))
 }
 
+/// A tunnel as something else names it: a check, a run, a suite run or a
+/// session.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelRef {
+  pub id: Uuid,
+  pub name: String,
+  pub ephemeral: bool,
+}
+
 // ── the agent's sockets ──
 
 #[derive(Debug, Deserialize)]
 pub struct AgentParams {
-  name: String,
   agent: Uuid,
   #[serde(default)]
   connection: i16,
+  /// The sockets the agent keeps.
+  sockets: Option<i16>,
+  /// The name it was started with, recorded only.
+  name: Option<String>,
   hostname: Option<String>,
   version: Option<String>,
+  protocol: Option<u32>,
+  /// Its own allowlist, space-separated.
+  allow: Option<String>,
 }
 
-struct AgentTunnel {
-  id: Uuid,
-  org_id: Uuid,
-  project_id: Uuid,
-  name: String,
-  allowlist: Vec<String>,
-  plan: String,
+pub(crate) struct AgentTunnel {
+  pub id: Uuid,
+  pub org_id: Uuid,
+  pub project_id: Uuid,
+  pub name: String,
+  pub allowlist: Vec<String>,
+  pub plan: String,
+  pub key_id: Uuid,
 }
 
 fn client_address(headers: &HeaderMap, state: &AppState, peer: std::net::SocketAddr) -> String {
@@ -699,9 +1577,49 @@ fn client_address(headers: &HeaderMap, state: &AppState, peer: std::net::SocketA
   peer.ip().to_string()
 }
 
-/// An agent's connection, named by its tunnel's token. The agent says
-/// which tunnel it means, so a token pasted into the wrong agent is
-/// refused rather than serving another tunnel's jobs.
+fn bearer(headers: &HeaderMap) -> ApiResult<&str> {
+  headers
+    .get(header::AUTHORIZATION)
+    .and_then(|value| value.to_str().ok())
+    .and_then(|value| value.strip_prefix("Bearer "))
+    .map(str::trim)
+    .filter(|token| token.starts_with(&format!("{TUNNEL_KEY_PREFIX}_")))
+    .ok_or(ApiError::Unauthenticated)
+}
+
+/// Refuses an agent of a protocol before this one, or older than the
+/// operator's minimum, with `426` and how to upgrade, so it stops rather
+/// than retrying.
+fn supported(state: &AppState, params: &AgentParams) -> ApiResult<()> {
+  let protocol = params.protocol.unwrap_or(1);
+  if protocol < AGENT_PROTOCOL {
+    return Err(ApiError::UpgradeRequired(format!(
+      "this control plane speaks tunnel agent protocol {AGENT_PROTOCOL}, and this agent speaks {protocol}. {AGENT_UPGRADE}"
+    )));
+  }
+  if let Some(reason) = params
+    .version
+    .as_deref()
+    .and_then(|version| unsupported(version, state.config.min_tunnel_version.as_deref()))
+  {
+    return Err(ApiError::UpgradeRequired(reason));
+  }
+  Ok(())
+}
+
+/// The agent's own allowlist, as it reported it.
+fn own_allowlist(params: &AgentParams) -> ApiResult<Option<Vec<String>>> {
+  let Some(given) = params.allow.as_deref().map(str::trim).filter(|given| !given.is_empty()) else {
+    return Ok(None);
+  };
+  let entries: Vec<String> = given.split_whitespace().map(str::to_owned).collect();
+  let list = Allowlist::parse(&entries).map_err(|error| ApiError::BadRequest(format!("allow: {error}")))?;
+  Ok(Some(list.entries()))
+}
+
+/// An agent's socket, named by one of its tunnel's keys. The key decides
+/// the tunnel; the name the agent was started with is recorded, so a
+/// renamed tunnel keeps its agents.
 async fn agent_socket(
   State(state): State<AppState>,
   headers: HeaderMap,
@@ -709,19 +1627,16 @@ async fn agent_socket(
   Query(params): Query<AgentParams>,
   upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
-  let token = headers
-    .get(header::AUTHORIZATION)
-    .and_then(|value| value.to_str().ok())
-    .and_then(|value| value.strip_prefix("Bearer "))
-    .map(str::trim)
-    .filter(|token| token.starts_with(&format!("{TUNNEL_TOKEN_PREFIX}_")))
-    .ok_or(ApiError::Unauthenticated)?;
+  supported(&state, &params)?;
+  let token = bearer(&headers)?;
   let tunnel = sqlx::query_as!(
     AgentTunnel,
-    "SELECT t.id, t.org_id, t.project_id, t.name, t.allowlist, o.plan FROM tunnels t
+    "SELECT t.id, t.org_id, t.project_id, t.name, t.allowlist, o.plan, k.id AS key_id
+     FROM tunnel_keys k JOIN tunnels t ON t.id = k.tunnel_id
      JOIN organizations o ON o.id = t.org_id AND o.deletion_requested_at IS NULL
      JOIN projects p ON p.id = t.project_id AND p.deleted_at IS NULL
-     WHERE t.token_hash = $1 AND t.closed_at IS NULL",
+     WHERE k.token_hash = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
+       AND t.closed_at IS NULL",
     hash_token(token),
   )
   .fetch_optional(&state.db)
@@ -736,17 +1651,21 @@ async fn agent_socket(
   {
     return Err(crate::auth::archived(&slug));
   }
-  if params.name.trim().to_ascii_lowercase() != tunnel.name {
-    return Err(ApiError::Conflict(format!(
-      "this token is for the tunnel {}, not {}",
-      tunnel.name, params.name
-    )));
+  if let Some(reason) = removed_reason(&state, tunnel.id, params.agent).await? {
+    return Err(ApiError::Gone(reason));
   }
-  if !(0..MAX_CONNECTIONS).contains(&params.connection) {
+  if !(0..MAX_SOCKETS).contains(&params.connection) {
     return Err(ApiError::BadRequest(format!(
-      "an agent keeps at most {MAX_CONNECTIONS} connections"
+      "an agent keeps at most {MAX_SOCKETS} sockets"
     )));
   }
+  let wanted = params.sockets.unwrap_or(1);
+  if !(1..=MAX_SOCKETS).contains(&wanted) {
+    return Err(ApiError::BadRequest(format!(
+      "sockets: an agent keeps 1 to {MAX_SOCKETS}"
+    )));
+  }
+  let own = own_allowlist(&params)?;
   let max = crate::plans::limits(&tunnel.plan).max_tunnels;
   if connected_tunnels(&state.db, tunnel.org_id, Some(tunnel.id)).await? >= max {
     return Err(over_quota(max));
@@ -756,21 +1675,58 @@ async fn agent_socket(
     upgrade
       .max_message_size(MAX_MESSAGE + 64)
       .on_upgrade(move |socket| async move {
-        if let Err(error) = serve_agent(&state, &tunnel, &params, &address, socket).await {
+        let hello = Hello {
+          params: &params,
+          own: own.as_deref(),
+          wanted,
+          address: &address,
+        };
+        if let Err(error) = serve_agent(&state, &tunnel, &hello, socket).await {
           tracing::warn!(tunnel = %tunnel.id, error = %format!("{error:#}"), "tunnel agent connection failed");
         }
       }),
   )
 }
 
-/// Records the connection under the organization's lock, so two agents of
-/// different tunnels cannot both take the plan's last place.
-async fn hold(
-  state: &AppState,
-  tunnel: &AgentTunnel,
-  params: &AgentParams,
-  address: &str,
-) -> anyhow::Result<Option<Uuid>> {
+/// Why an agent process may not connect again: an admin dropped it, or
+/// revoked its key with it.
+async fn removed_reason(state: &AppState, tunnel: Uuid, agent: Uuid) -> sqlx::Result<Option<String>> {
+  let reason = sqlx::query_scalar!(
+    "SELECT reason FROM tunnel_agent_sessions WHERE tunnel_id = $1 AND agent_id = $2
+       AND reason IN ('kicked', 'key_revoked')",
+    tunnel,
+    agent,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .flatten();
+  Ok(reason.map(|reason| stop_reason(&reason).to_owned()))
+}
+
+/// What an agent is told when it is stopped for `reason`.
+#[must_use]
+pub fn stop_reason(reason: &str) -> &'static str {
+  match reason {
+    "key_revoked" => "the key this agent started with was revoked, and its agents with it",
+    "deleted" => "the tunnel was deleted",
+    "closed" => "the tunnel's run ended",
+    _ => "an admin disconnected this agent; start it again to connect as a new agent",
+  }
+}
+
+struct Hello<'a> {
+  params: &'a AgentParams,
+  own: Option<&'a [String]>,
+  wanted: i16,
+  address: &'a str,
+}
+
+/// Records the socket, and the agent when it is new or back, under the
+/// organization's lock, so two agents of different tunnels cannot both
+/// take the plan's last place.
+async fn hold(state: &AppState, tunnel: &AgentTunnel, hello: &Hello<'_>) -> anyhow::Result<Option<Uuid>> {
+  let params = hello.params;
+  let clip = |text: Option<&str>, max: usize| text.map(|text| text.chars().take(max).collect::<String>());
   let mut tx = state.db.begin().await?;
   sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", tunnel.org_id)
     .fetch_one(&mut *tx)
@@ -779,41 +1735,61 @@ async fn hold(
   if connected_tunnels(&mut *tx, tunnel.org_id, Some(tunnel.id)).await? >= max {
     return Ok(None);
   }
+  let hostname = clip(params.hostname.as_deref(), 200);
+  let version = clip(params.version.as_deref(), 60);
+  let opened = sqlx::query_scalar!(
+    r#"INSERT INTO tunnel_agent_sessions (tunnel_id, agent_id, key_id, hostname, version, address, name_given,
+                                          sockets_wanted, allowlist, protocol)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       ON CONFLICT (tunnel_id, agent_id) DO UPDATE SET
+         key_id = EXCLUDED.key_id, hostname = EXCLUDED.hostname, version = EXCLUDED.version,
+         address = EXCLUDED.address, name_given = EXCLUDED.name_given, sockets_wanted = EXCLUDED.sockets_wanted,
+         allowlist = EXCLUDED.allowlist, protocol = EXCLUDED.protocol, last_seen_at = now(),
+         connected_at = CASE WHEN tunnel_agent_sessions.disconnected_at IS NULL
+                             THEN tunnel_agent_sessions.connected_at ELSE now() END,
+         disconnected_at = NULL, reason = NULL
+       WHERE tunnel_agent_sessions.reason IS NULL OR tunnel_agent_sessions.reason IN ('goodbye', 'lost')
+       RETURNING old.disconnected_at IS NOT NULL OR old.agent_id IS NULL AS "opened!""#,
+    tunnel.id,
+    params.agent,
+    tunnel.key_id,
+    hostname,
+    version,
+    hello.address,
+    clip(params.name.as_deref(), 64),
+    hello.wanted,
+    hello.own,
+    i16::try_from(params.protocol.unwrap_or(AGENT_PROTOCOL)).unwrap_or(i16::MAX),
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+  let Some(opened) = opened else {
+    // Removed between the check and now.
+    return Ok(None);
+  };
   let row = sqlx::query_scalar!(
-    "INSERT INTO tunnel_agents (tunnel_id, agent_id, connection, hostname, version, address, replica, relay_url)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+    "INSERT INTO tunnel_agents (tunnel_id, agent_id, connection, hostname, version, address, replica, relay_url,
+                                key_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
     tunnel.id,
     params.agent,
     params.connection,
-    params
-      .hostname
-      .as_deref()
-      .map(|name| name.chars().take(200).collect::<String>()),
-    params
-      .version
-      .as_deref()
-      .map(|version| version.chars().take(60).collect::<String>()),
-    address,
+    hostname,
+    version,
+    hello.address,
     state.relay.replica,
     state.config.internal_url.as_ref().map(url::Url::as_str),
+    tunnel.key_id,
   )
   .fetch_one(&mut *tx)
   .await?;
-  publish(
-    &mut *tx,
-    tunnel.org_id,
-    Some(tunnel.project_id),
-    "tunnel.updated",
-    json!({ "tunnelId": tunnel.id, "change": "agents" }),
+  sqlx::query!(
+    "UPDATE tunnel_keys SET last_used_at = now() WHERE id = $1",
+    tunnel.key_id
   )
+  .execute(&mut *tx)
   .await?;
-  tx.commit().await?;
-  Ok(Some(row))
-}
-
-async fn release(state: &AppState, tunnel: &AgentTunnel, row: Uuid) -> anyhow::Result<()> {
-  let mut tx = state.db.begin().await?;
-  sqlx::query!("DELETE FROM tunnel_agents WHERE id = $1", row)
+  sqlx::query!("UPDATE tunnels SET last_connected_at = now() WHERE id = $1", tunnel.id)
     .execute(&mut *tx)
     .await?;
   publish(
@@ -821,7 +1797,39 @@ async fn release(state: &AppState, tunnel: &AgentTunnel, row: Uuid) -> anyhow::R
     tunnel.org_id,
     Some(tunnel.project_id),
     "tunnel.updated",
-    json!({ "tunnelId": tunnel.id, "change": "agents" }),
+    json!({ "tunnelId": tunnel.id, "agentId": params.agent,
+            "change": if opened { "agent_connected" } else { "agents" } }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(Some(row))
+}
+
+/// Forgets a socket; the agent's last one gone without a goodbye leaves it
+/// lost.
+async fn release(state: &AppState, tunnel: &AgentTunnel, agent: Uuid, row: Uuid) -> anyhow::Result<()> {
+  let mut tx = state.db.begin().await?;
+  sqlx::query!("DELETE FROM tunnel_agents WHERE id = $1", row)
+    .execute(&mut *tx)
+    .await?;
+  let lost = sqlx::query!(
+    "UPDATE tunnel_agent_sessions s SET disconnected_at = now(), reason = 'lost', last_seen_at = now()
+     WHERE s.tunnel_id = $1 AND s.agent_id = $2 AND s.disconnected_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM tunnel_agents a WHERE a.tunnel_id = $1 AND a.agent_id = $2
+                       AND a.seen_at > now() - $3::text::interval)",
+    tunnel.id,
+    agent,
+    LIVE,
+  )
+  .execute(&mut *tx)
+  .await?
+  .rows_affected();
+  publish(
+    &mut *tx,
+    tunnel.org_id,
+    Some(tunnel.project_id),
+    "tunnel.updated",
+    json!({ "tunnelId": tunnel.id, "agentId": agent, "change": if lost > 0 { "agent_lost" } else { "agents" } }),
   )
   .await?;
   tx.commit().await?;
@@ -840,15 +1848,15 @@ async fn close_with(mut socket: WebSocket, code: u16, reason: &str) {
 async fn serve_agent(
   state: &AppState,
   tunnel: &AgentTunnel,
-  params: &AgentParams,
-  address: &str,
+  hello: &Hello<'_>,
   socket: WebSocket,
 ) -> anyhow::Result<()> {
-  let Some(row) = hold(state, tunnel, params, address).await? else {
+  let params = hello.params;
+  let Some(row) = hold(state, tunnel, hello).await? else {
     close_with(socket, 1013, "the plan's tunnels are all connected").await;
     return Ok(());
   };
-  let (agent, outbox) = state.tunnels.attach(row, tunnel.id);
+  let (agent, outbox) = state.tunnels.attach(row, tunnel.id, params.agent, Some(tunnel.key_id));
   state.tunnels.forget(tunnel.id);
   let config = AgentMessage::Config {
     tunnel: tunnel.id,
@@ -869,7 +1877,47 @@ async fn serve_agent(
   state.tunnels.detach(&agent);
   state.tunnels.forget(tunnel.id);
   tracing::info!(tunnel = %tunnel.id, agent = %params.agent, connection = params.connection, "tunnel agent left");
-  release(state, tunnel, row).await
+  release(state, tunnel, params.agent, row).await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Goodbye {
+  agent: Uuid,
+}
+
+/// An agent stopping on purpose, so its silence reads as disconnected
+/// rather than lost. It may come before or after its sockets close.
+async fn agent_goodbye(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Json(goodbye): Json<Goodbye>,
+) -> ApiResult<StatusCode> {
+  let token = bearer(&headers)?;
+  let mut tx = state.db.begin().await?;
+  let said = sqlx::query!(
+    "UPDATE tunnel_agent_sessions s SET disconnected_at = now(), reason = 'goodbye', last_seen_at = now()
+     FROM tunnel_keys k JOIN tunnels t ON t.id = k.tunnel_id
+     WHERE k.token_hash = $1 AND s.tunnel_id = k.tunnel_id AND s.agent_id = $2
+       AND (s.reason IS NULL OR s.reason = 'lost')
+     RETURNING t.id, t.org_id, t.project_id",
+    hash_token(token),
+    goodbye.agent,
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+  if let Some(tunnel) = said {
+    publish(
+      &mut *tx,
+      tunnel.org_id,
+      Some(tunnel.project_id),
+      "tunnel.updated",
+      json!({ "tunnelId": tunnel.id, "agentId": goodbye.agent, "change": "agent_goodbye" }),
+    )
+    .await?;
+  }
+  tx.commit().await?;
+  Ok(StatusCode::NO_CONTENT)
 }
 
 // ── the job's socket ──
@@ -1137,7 +2185,7 @@ mod tests {
   use super::*;
 
   #[test]
-  fn names_are_what_an_agent_s_flag_takes() {
+  fn names_are_what_the_cli_takes() {
     assert_eq!(tunnel_name(" Office ").unwrap(), "office");
     assert_eq!(tunnel_name("eu-west.lab_2").unwrap(), "eu-west.lab_2");
     for bad in ["", "-office", "has space", "a/b", "a:b", &"x".repeat(65)] {
@@ -1152,5 +2200,38 @@ mod tests {
     };
     assert_eq!(code, "quota_exceeded");
     assert!(message.contains("at most 2"));
+  }
+
+  #[test]
+  fn status_follows_sockets_and_failures() {
+    assert_eq!(status_of(true, 2, 0, 0, 0.0, true), TunnelStatus::Closed);
+    assert_eq!(status_of(false, 0, 0, 0, 0.0, false), TunnelStatus::NeverConnected);
+    assert_eq!(status_of(false, 0, 0, 0, 0.0, true), TunnelStatus::Offline);
+    assert_eq!(status_of(false, 1, 0, 0, 0.0, true), TunnelStatus::Online);
+    assert_eq!(
+      status_of(false, 2, 1, 0, 0.0, true),
+      TunnelStatus::Degraded,
+      "a socket short"
+    );
+    assert_eq!(
+      status_of(false, 1, 0, 4, 1.0, true),
+      TunnelStatus::Online,
+      "too few connections to judge by"
+    );
+    assert_eq!(
+      status_of(false, 1, 0, 10, 0.2, true),
+      TunnelStatus::Online,
+      "a fifth exactly"
+    );
+    assert_eq!(status_of(false, 1, 0, 10, 0.3, true), TunnelStatus::Degraded);
+  }
+
+  #[test]
+  fn an_old_agent_is_told_how_to_upgrade() {
+    let reason = unsupported("0.1.0", Some("0.2.0")).unwrap();
+    assert!(reason.contains("from ferricheck 0.2.0"), "{reason}");
+    assert!(reason.contains("FERRICHECK_TUNNEL_KEY"), "{reason}");
+    assert!(unsupported("0.2.0", Some("0.2.0")).is_none());
+    assert_eq!(version_status(Some("0.0.1"), Some("0.0.2")), VersionStatus::Unsupported);
   }
 }

@@ -485,7 +485,7 @@ async fn handshake(plane: std::net::SocketAddr, name: &str, token: &str) -> (u16
     .build()
     .unwrap()
     .get(format!(
-      "http://{plane}/tunnel/v1/socket?name={name}&agent={}&connection=0",
+      "http://{plane}/tunnel/v1/socket?name={name}&agent={}&connection=0&protocol=2",
       Uuid::now_v7()
     ))
     .bearer_auth(token);
@@ -513,7 +513,7 @@ async fn deploys_and_tunnel_keys_are_refused_while_archived(pool: PgPool) {
     )
     .await;
   assert_eq!(tunnel.status, StatusCode::CREATED, "{}", tunnel.body);
-  let token = tunnel.body["token"].as_str().unwrap().to_owned();
+  let token = tunnel.body["key"]["token"].as_str().unwrap().to_owned();
   let plane = serve(&app).await;
   let deploy = json!({ "checks": [{ "key": "nightly", "name": "Nightly", "kind": "heartbeat",
                                      "config": { "periodSeconds": 3600 }, "intervalSeconds": 60 }] });

@@ -332,7 +332,8 @@ pub enum ProjectAction {
   /// The project's environments, variables, secrets and browser files.
   #[serde(rename = "values.edit")]
   ValuesEdit,
-  /// Create tunnels, change their allowlists, rotate and delete them.
+  /// Create tunnels, change them, manage their keys and agents, and delete
+  /// them.
   #[serde(rename = "tunnels.edit")]
   TunnelsEdit,
   /// The project's alert routes and maintenance windows.

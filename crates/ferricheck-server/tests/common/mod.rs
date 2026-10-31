@@ -90,6 +90,7 @@ pub fn config(database_url: String) -> ServerConfig {
     runner_image: None,
     runner_prune_days: 7,
     min_runner_version: None,
+    min_tunnel_version: None,
     sandbox_image: None,
   }
 }

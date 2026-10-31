@@ -1,0 +1,114 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.id, t.org_id, t.project_id, t.name, t.offline_alert_minutes AS \"minutes!\", p.slug AS project,\n              p.name AS project_name,\n              t.last_connected_at IS NULL\n                AND NOT EXISTS (SELECT 1 FROM tunnel_agent_sessions s WHERE s.tunnel_id = t.id) AS \"never!\",\n              (SELECT count(*) FROM checks c WHERE c.tunnel_id = t.id) AS \"checks!\"\n       FROM tunnels t JOIN projects p ON p.id = t.project_id AND p.deleted_at IS NULL AND p.archived_at IS NULL\n       WHERE NOT t.ephemeral AND t.closed_at IS NULL AND t.offline_alert_minutes IS NOT NULL\n         AND t.offline_alerted_at IS NULL\n         AND EXISTS (SELECT 1 FROM checks c WHERE c.tunnel_id = t.id)\n         AND NOT EXISTS (SELECT 1 FROM tunnel_agents a WHERE a.tunnel_id = t.id\n                         AND a.seen_at > now() - $1::text::interval)\n         AND coalesce((SELECT max(coalesce(s.disconnected_at, s.last_seen_at)) FROM tunnel_agent_sessions s\n                       WHERE s.tunnel_id = t.id), t.last_connected_at, t.created_at)\n             < now() - make_interval(mins => t.offline_alert_minutes)\n       FOR UPDATE OF t SKIP LOCKED",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "minutes!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "offline_alert_minutes"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "project",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "project_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "never!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "checks!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "765a0e38b2761769b059b24ca9c1aca13f5069aef6313a765819281f62a0f820"
+}

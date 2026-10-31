@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH gone AS (\n         SELECT s.id FROM tunnel_agent_sessions s\n         WHERE s.disconnected_at IS NULL AND s.last_seen_at < now() - $1::text::interval\n           AND NOT EXISTS (SELECT 1 FROM tunnel_agents a WHERE a.tunnel_id = s.tunnel_id AND a.agent_id = s.agent_id\n                           AND a.seen_at > now() - $1::text::interval)\n         FOR UPDATE OF s SKIP LOCKED\n       )\n       UPDATE tunnel_agent_sessions s SET disconnected_at = s.last_seen_at, reason = 'lost'\n       FROM gone, tunnels t\n       WHERE s.id = gone.id AND t.id = s.tunnel_id\n       RETURNING s.tunnel_id, s.agent_id, t.org_id, t.project_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tunnel_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agent_sessions",
+            "name": "tunnel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "agent_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agent_sessions",
+            "name": "agent_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "project_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2400971683379e123e805f016ff40a4e5dedad0ab604e4605eba3770fb628ba8"
+}

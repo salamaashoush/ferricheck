@@ -290,6 +290,17 @@ fn output_items(name: &str) -> Arc<JsonObject> {
   }))
 }
 
+fn tunnel_detail() -> Arc<JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["tunnel", "agents"],
+    "properties": {
+      "tunnel": { "$ref": "#/components/schemas/Tunnel" },
+      "agents": { "type": "array", "items": { "$ref": "#/components/schemas/TunnelAgent" } },
+    },
+  }))
+}
+
 fn check_summaries() -> Arc<JsonObject> {
   output_shape(json!({
     "type": "object",
@@ -970,6 +981,11 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "list_tunnels",
     Method::GET,
     "/api/v1/orgs/{org}/projects/{project}/tunnels",
+  ),
+  (
+    "get_tunnel",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}",
   ),
   (
     "list_browser_files",
@@ -2247,6 +2263,46 @@ impl Mcp {
   }
 
   #[tool(
+    description = "One of a project's tunnels, by id or name, with its agents: `status` is `online`, `degraded` (an agent short of sockets, or many recent connections failing), `offline`, `never_connected` or `closed`; `recent` counts the last hour's connections and failures. A check run that failed because its tunnel had no agent reads `error` with cause `tunnel_offline` and is not judged, so look here before blaming the target.",
+    output_schema = tunnel_detail(),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn get_tunnel(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let id = if p.id.parse::<uuid::Uuid>().is_ok() {
+          p.id.clone()
+        } else {
+          let tunnels = self.call(&parts, Method::GET, &format!("{base}/tunnels"), None).await?;
+          tunnels
+            .as_array()
+            .and_then(|all| {
+              all
+                .iter()
+                .find(|tunnel| tunnel["name"] == p.id.trim().to_ascii_lowercase().as_str())
+            })
+            .and_then(|tunnel| tunnel["id"].as_str())
+            .map(str::to_owned)
+            .ok_or_else(|| Failure::new("not_found", format!("the project has no tunnel {}", p.id)))?
+        };
+        let tunnel = self
+          .call(&parts, Method::GET, &format!("{base}/tunnels/{id}"), None)
+          .await?;
+        let agents = self
+          .call(&parts, Method::GET, &format!("{base}/tunnels/{id}/agents"), None)
+          .await?;
+        Ok(json!({ "tunnel": tunnel, "agents": agents }))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
     description = "A project's browser files: storage states a browser check starts signed in with (`config.context.storageState`) and HAR archives it answers requests from (`config.context.har.archive`), by name, with what each holds and the checks using it. Their content never leaves the server; to add one, ask the user to upload it in the web app.",
     output_schema = output_items("BrowserFile"),
     annotations(read_only_hint = true, open_world_hint = false)
@@ -2918,5 +2974,15 @@ mod tests {
     assert!(tool_allowed("list_sessions", agent));
     assert!(!tool_allowed("create_session", Scopes::of(&[Scope::ChecksWrite])));
     assert!(tool_allowed("list_sessions", Scopes::of(&[Scope::ChecksRead])));
+  }
+
+  /// An agent debugging a failed check reads its tunnel with the scope it
+  /// reads checks with.
+  #[test]
+  fn reading_a_tunnel_needs_checks_read() {
+    let reader = Scopes::of(&[Scope::ChecksRead]);
+    assert!(tool_allowed("get_tunnel", reader));
+    assert!(tool_allowed("list_tunnels", reader));
+    assert!(!tool_allowed("get_tunnel", Scopes::of(&[Scope::IncidentsWrite])));
   }
 }

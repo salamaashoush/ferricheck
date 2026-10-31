@@ -145,6 +145,13 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_MIN_RUNNER_VERSION", value_parser = runner_version)]
   pub min_runner_version: Option<String>,
 
+  /// The oldest `ferricheck tunnel` version, `major.minor.patch`, whose
+  /// agents may connect. Older agents are refused with `426` and stop.
+  /// Unset, none is refused: agents older than the control plane are only
+  /// marked outdated.
+  #[arg(long, env = "FERRICHECK_MIN_TUNNEL_VERSION", value_parser = runner_version)]
+  pub min_tunnel_version: Option<String>,
+
   /// The job image sandboxed runners use, filled into the same commands.
   /// `serve` sets it from its own `FERRICHECK_SANDBOX_IMAGE`.
   #[arg(skip)]

@@ -356,6 +356,7 @@ async fn test(
     resolved_at: None,
     url: state.config.link(&format!("/{slug}/settings/alerts")),
     location: None,
+    tunnel: None,
     dedup_key: None,
   };
   let record = serde_json::to_value(&message).map_err(anyhow::Error::from)?;

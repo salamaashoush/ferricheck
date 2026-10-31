@@ -2128,9 +2128,9 @@ const ROWS: &[Row] = &[
   (
     Some("tunnels.edit"),
     "POST",
-    "/projects/{project}/tunnels/{id}/token",
-    "/projects/{project}/tunnels/{tunnel}/token",
-    None,
+    "/projects/{project}/tunnels/{id}/keys",
+    "/projects/{project}/tunnels/{tunnel}/keys",
+    Some(r#"{"name": "rotated"}"#),
   ),
   (
     Some("project.edit"),
@@ -2356,8 +2356,20 @@ fn fill(text: &str, fx: &Fixture, opened: &Opened) -> String {
 /// Routes no row above takes, and the row that shows the same check: they
 /// differ only in a body this test cannot send as JSON or in creating the
 /// session or recording the rows then act on.
-const ALSO: [(&str, &str, &str); 4] = [
+const ALSO: [(&str, &str, &str); 6] = [
   ("POST", "/blobs", "/blobs/missing"),
+  // Revoking a key and dropping an agent ask for the right making a key
+  // does, and each works once, so the key row shows them.
+  (
+    "DELETE",
+    "/projects/{project}/tunnels/{id}/keys/{key}",
+    "/projects/{project}/tunnels/{id}/keys",
+  ),
+  (
+    "POST",
+    "/projects/{project}/tunnels/{id}/agents/{agent}/disconnect",
+    "/projects/{project}/tunnels/{id}/keys",
+  ),
   (
     "POST",
     "/projects/{project}/sessions",

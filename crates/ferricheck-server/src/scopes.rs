@@ -49,9 +49,9 @@ pub enum Scope {
   /// Secrets, variables and environments.
   #[serde(rename = "secrets:write")]
   SecretsWrite,
-  /// Create tunnels, change their allowlists, rotate their tokens and
-  /// delete them: a tunnel's token reaches into the network its agent
-  /// runs in.
+  /// Create tunnels, change their allowlists, create and revoke their keys,
+  /// disconnect their agents and delete them: a tunnel's key reaches into
+  /// the network its agent runs in.
   #[serde(rename = "tunnels:write")]
   TunnelsWrite,
   /// Approve and reject screenshot comparisons, which makes approved
@@ -484,8 +484,19 @@ mod tests {
       Some(Need::Scope(Scope::TunnelsWrite))
     );
     assert_eq!(
-      need(Method::POST, "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/token"),
+      need(Method::POST, "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/keys"),
       Some(Need::Scope(Scope::TunnelsWrite))
+    );
+    assert_eq!(
+      need(
+        Method::POST,
+        "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/agents/{agent}/disconnect"
+      ),
+      Some(Need::Scope(Scope::TunnelsWrite))
+    );
+    assert_eq!(
+      need(Method::GET, "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/agents"),
+      Some(Need::Scope(Scope::ChecksRead))
     );
     assert_eq!(
       need(Method::POST, "/api/v1/orgs/{org}/projects/{project}/tunnels/ephemeral"),

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tunnel_agent_sessions s SET last_seen_at = now()\n     FROM (SELECT DISTINCT tunnel_id, agent_id FROM tunnel_agents WHERE replica = $1) a\n     WHERE s.tunnel_id = a.tunnel_id AND s.agent_id = a.agent_id AND s.disconnected_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c346f6bb5e3f38638939b61ff6d6fb1768db59012471269322eba38cca36be9c"
+}

@@ -1,0 +1,193 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.agent_id, s.hostname, s.version, s.address, s.sockets_wanted, s.allowlist, s.name_given, s.key_id,\n              k.name AS \"key_name?\", s.protocol, s.connected_at, s.last_seen_at, s.disconnected_at, s.reason,\n              (SELECT count(*) FROM tunnel_agents a WHERE a.tunnel_id = s.tunnel_id AND a.agent_id = s.agent_id\n                 AND a.seen_at > now() - $2::text::interval) AS \"sockets!\"\n       FROM tunnel_agent_sessions s LEFT JOIN tunnel_keys k ON k.id = s.key_id\n       WHERE s.tunnel_id = $1 AND ($3 OR s.reason IS NULL OR s.reason NOT IN ('kicked', 'key_revoked'))\n       ORDER BY s.disconnected_at IS NOT NULL, s.reason IN ('kicked', 'key_revoked') NULLS FIRST,\n                coalesce(s.disconnected_at, s.connected_at) DESC, s.agent_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "agent_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agent_sessions",
+            "name": "agent_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "hostname",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agent_sessions",
+            "name": "hostname"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agent_sessions",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "address",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agent_sessions",
+            "name": "address"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "sockets_wanted",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agent_sessions",
+            "name": "sockets_wanted"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "allowlist",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agent_sessions",
+            "name": "allowlist"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "name_given",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agent_sessions",
+            "name": "name_given"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "key_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agent_sessions",
+            "name": "key_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "key_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnel_keys",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "protocol",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agent_sessions",
+            "name": "protocol"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "connected_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agent_sessions",
+            "name": "connected_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "last_seen_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agent_sessions",
+            "name": "last_seen_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "disconnected_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agent_sessions",
+            "name": "disconnected_at"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agent_sessions",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "sockets!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "29ebfeb064e52791824935944ac39f5b1dd74bf18a56f12726fd66df84576a04"
+}

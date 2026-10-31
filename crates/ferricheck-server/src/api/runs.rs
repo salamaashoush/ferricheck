@@ -31,6 +31,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(get_run))
     .routes(routes!(run_context))
     .routes(routes!(run_tests))
+    .routes(routes!(run_traffic))
     .routes(routes!(network))
     .routes(routes!(artifact))
     .routes(routes!(artifact_entry))
@@ -181,6 +182,17 @@ pub struct Run {
   pub provenance: RunProvenance,
   /// The trace the run's requests carried.
   pub trace: Option<RunTrace>,
+  /// The tunnel its connections went through, by the name it had then.
+  pub tunnel: Option<RunTunnel>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunTunnel {
+  /// Absent once the tunnel was deleted.
+  pub id: Option<Uuid>,
+  pub name: String,
+  pub ephemeral: bool,
 }
 
 #[derive(Debug, Default, Serialize, utoipa::ToSchema)]
@@ -226,8 +238,10 @@ async fn fetch_run(state: &AppState, org: Uuid, project: Option<Uuid>, id: Uuid)
               r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.detail, r.artifacts, r.diagnosis,
               r.check_version, r.retry_of, r.flaky, r.runner_id, r.runner_name, r.runner_version,
               r.ferridriver_version, r.browser_name, r.browser_version, r.trace_id, r.span_id,
-              (SELECT trace_url_template FROM org_observability WHERE org_id = r.org_id) AS trace_url_template
+              (SELECT trace_url_template FROM org_observability WHERE org_id = r.org_id) AS trace_url_template,
+              r.tunnel_name, t.id AS "tunnel_id?", coalesce(t.ephemeral, false) AS "tunnel_ephemeral!"
        FROM runs r JOIN checks c ON c.id = r.check_id JOIN projects p ON p.id = c.project_id
+       LEFT JOIN tunnels t ON t.id = r.tunnel_id
        WHERE r.id = $1 AND r.org_id = $2 AND ($3::uuid IS NULL OR c.project_id = $3)"#,
     id,
     org,
@@ -269,6 +283,11 @@ async fn fetch_run(state: &AppState, org: Uuid, project: Option<Uuid>, id: Uuid)
       browser_name: row.browser_name,
       browser_version: row.browser_version,
     },
+    tunnel: row.tunnel_name.map(|name| RunTunnel {
+      id: row.tunnel_id,
+      name,
+      ephemeral: row.tunnel_ephemeral,
+    }),
     trace: row.trace_id.zip(row.span_id).map(|(trace_id, span_id)| RunTrace {
       url: row
         .trace_url_template
@@ -278,6 +297,37 @@ async fn fetch_run(state: &AppState, org: Uuid, project: Option<Uuid>, id: Uuid)
       span_id,
     }),
   })
+}
+
+/// What the run sent through its tunnel, per target and outcome.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}/traffic", tag = "runs",
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  responses((status = 200, body = crate::api::tunnels::TunnelTraffic)))]
+async fn run_traffic(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Path(path): Path<(String, String, Uuid)>,
+) -> ApiResult<Json<crate::api::tunnels::TunnelTraffic>> {
+  let (_, _, id) = path;
+  let job = sqlx::query_scalar!(
+    "SELECT r.job_id FROM runs r JOIN checks c ON c.id = r.check_id
+     WHERE r.id = $1 AND r.org_id = $2 AND c.project_id = $3",
+    id,
+    access.org_id,
+    access.project_id,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("run"))?;
+  let Some(job) = job else {
+    return Ok(Json(crate::api::tunnels::TunnelTraffic::default()));
+  };
+  let query = crate::api::tunnels::TrafficQuery {
+    job: Some(job),
+    limit: Some(crate::api::types::MAX_LIMIT),
+    ..crate::api::tunnels::TrafficQuery::default()
+  };
+  Ok(Json(crate::api::tunnels::traffic(&state, None, &query).await?))
 }
 
 /// A browser check run's tests, each with its attempts across the run's
@@ -618,7 +668,7 @@ async fn history(state: &AppState, place: Place) -> ApiResult<History> {
   // streak nor adds to one.
   let streak: Vec<&RunRef> = earlier
     .iter()
-    .filter(|r| r.error_cause.as_deref() != Some("platform"))
+    .filter(|r| !matches!(r.error_cause.as_deref(), Some("platform" | "tunnel_offline")))
     .take_while(|r| failed(&r.status))
     .collect();
   let consecutive_failures = u32::try_from(streak.len()).unwrap_or(u32::MAX);

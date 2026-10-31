@@ -5256,6 +5256,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "tunnel",
+            "in": "query",
+            "description": "The checks going through this tunnel.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ],
         "responses": {
@@ -8546,6 +8556,53 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/runs/{id}/traffic": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "What the run sent through its tunnel, per target and outcome.",
+        "operationId": "runs_run_traffic",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelTraffic"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/secrets": {
       "get": {
         "tags": [
@@ -10062,7 +10119,7 @@
         "tags": [
           "tunnels"
         ],
-        "summary": "The project's tunnels, with the agents connected to each.",
+        "summary": "The project's tunnels, each with its status.",
         "operationId": "tunnels_list",
         "parameters": [
           {
@@ -10110,7 +10167,7 @@
         "tags": [
           "tunnels"
         ],
-        "summary": "Creates a tunnel and its token, which is shown once.",
+        "summary": "Creates a tunnel and its first key, which is shown once.",
         "operationId": "tunnels_create",
         "parameters": [
           {
@@ -10158,7 +10215,7 @@
         "tags": [
           "tunnels"
         ],
-        "summary": "Opens an ephemeral tunnel for one run, as `ferricheck run --tunnel`\ndoes: scoped to what the run's tests reach, its token shown once, and\nclosed when the run ends. Refused with 429 when the plan's tunnels are\nall connected.",
+        "summary": "Opens an ephemeral tunnel for one run, as `ferricheck run --tunnel`\ndoes: scoped to what the run's tests reach, its key shown once, and\nclosed when the run ends. Refused with 429 when the plan's tunnels are\nall connected.",
         "operationId": "tunnels_create_ephemeral",
         "parameters": [
           {
@@ -10207,7 +10264,7 @@
         "tags": [
           "tunnels"
         ],
-        "summary": "Closes an ephemeral tunnel, as `ferricheck run --tunnel` does when its\nrun ends: its agents are dropped and its token is gone, and its streams\nstay readable. Whoever opened it, or a project admin, may close it.",
+        "summary": "Closes an ephemeral tunnel, as `ferricheck run --tunnel` does when its\nrun ends: its agents are dropped and its keys revoked, and its streams\nstay readable. Whoever opened it, or a project admin, may close it.",
         "operationId": "tunnels_close_ephemeral",
         "parameters": [
           {
@@ -10290,7 +10347,7 @@
         "tags": [
           "tunnels"
         ],
-        "summary": "Deletes a tunnel; one a check still sends its traffic through is\nrefused. An ephemeral tunnel is closed instead, keeping its run's\nstreams; whoever opened it may close it.",
+        "summary": "Deletes a tunnel; one a check still sends its traffic through is\nrefused, naming those checks. An ephemeral tunnel is closed instead,\nkeeping its run's streams; whoever opened it may close it.",
         "operationId": "tunnels_delete",
         "parameters": [
           {
@@ -10379,13 +10436,166 @@
         }
       }
     },
-    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/streams": {
+    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/agents": {
       "get": {
         "tags": [
           "tunnels"
         ],
-        "summary": "The tunnel's recent streams, newest first, one per job, target and\noutcome.",
-        "operationId": "tunnels_streams",
+        "summary": "The tunnel's agents: the ones connected, then those that left in the\nlast 30 days, newest first.",
+        "operationId": "tunnels_list_agents",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "removed",
+            "in": "query",
+            "description": "Include agents an admin disconnected or whose key was revoked with\nthem.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TunnelAgent"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/agents/{agent}/disconnect": {
+      "post": {
+        "tags": [
+          "tunnels"
+        ],
+        "summary": "Drops one agent: each replica holding its sockets tells it to stop and\ncloses them, and the same process is refused if it tries again. A\nprocess started again with a key that works connects as a new agent;\nrevoke the key to keep a host out.",
+        "operationId": "tunnels_disconnect_agent",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "agent",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/install": {
+      "get": {
+        "tags": [
+          "tunnels"
+        ],
+        "operationId": "tunnels_install",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelInstall"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/keys": {
+      "get": {
+        "tags": [
+          "tunnels"
+        ],
+        "operationId": "tunnels_list_keys",
         "parameters": [
           {
             "name": "org",
@@ -10420,22 +10630,20 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/TunnelStream"
+                    "$ref": "#/components/schemas/TunnelKey"
                   }
                 }
               }
             }
           }
         }
-      }
-    },
-    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/token": {
+      },
       "post": {
         "tags": [
           "tunnels"
         ],
-        "summary": "A new token for the tunnel, shown once. Agents holding the old one are\ndisconnected and refused.",
-        "operationId": "tunnels_rotate",
+        "summary": "A new key for the tunnel, shown once. The others keep working, so agents\ncan be moved onto it before the old one is revoked.",
+        "operationId": "tunnels_create_key",
         "parameters": [
           {
             "name": "org",
@@ -10463,12 +10671,192 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TunnelKeyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelKeyCreated"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/keys/{key}": {
+      "delete": {
+        "tags": [
+          "tunnels"
+        ],
+        "summary": "Revokes the key: no agent can connect with it again. With `disconnect`,\nthe agents connected with it are told to stop.",
+        "operationId": "tunnels_revoke_key",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "disconnect",
+            "in": "query",
+            "description": "Also drop the agents connected with the key, as after a leak. Without\nit they keep their sockets, which makes rotation painless; a socket\nthey open again is refused.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/streams": {
+      "get": {
+        "tags": [
+          "tunnels"
+        ],
+        "summary": "What jobs sent through the tunnel, newest first, one row per job,\ntarget and outcome, with totals over everything the filter matches.\nKept 7 days.",
+        "operationId": "tunnels_streams",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "description": "Outcomes to include, comma-separated: `ok`, `refused`, `unreachable`,\n`no_agent`, `timeout`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "The job kind: `run`, `trial`, `suite` or `session`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "host",
+            "in": "query",
+            "description": "Part of the target's host.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Only what was last seen after this.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "job",
+            "in": "query",
+            "description": "One job's traffic.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TunnelToken"
+                  "$ref": "#/components/schemas/TunnelTraffic"
                 }
               }
             }
@@ -12901,6 +13289,16 @@
           }
         }
       },
+      "AgentStatus": {
+        "type": "string",
+        "description": "How an agent stands.",
+        "enum": [
+          "online",
+          "disconnected",
+          "lost",
+          "removed"
+        ]
+      },
       "AgentUser": {
         "type": "object",
         "required": [
@@ -14068,13 +14466,16 @@
             "type": "string",
             "format": "uuid"
           },
-          "tunnelId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "The project's tunnel the browser's connections leave through."
+          "tunnel": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TunnelRef",
+                "description": "The project's tunnel the browser's connections leave through."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "kind": {
             "$ref": "#/components/schemas/SessionKind",
@@ -14348,10 +14749,6 @@
           },
           "isolation": {
             "$ref": "#/components/schemas/Isolation"
-          },
-          "tunnels": {
-            "type": "boolean",
-            "description": "Whether it sends a job's traffic through the tunnel the job names.\nA runner from before tunnels is never handed a job that names one."
           },
           "plainScripts": {
             "type": "boolean",
@@ -17852,10 +18249,11 @@
       },
       "ErrorCause": {
         "type": "string",
-        "description": "Why a run ended in `error`. The check's own definition (a script with\nno tests, one that does not compile) counts against it like a failure;\nthe platform (a runner lost, a job that could not be prepared,\nferridriver unable to start) says nothing about the target, so it is\nretried elsewhere and kept out of incidents and uptime.",
+        "description": "Why a run ended in `error`. The check's own definition (a script with\nno tests, one that does not compile) counts against it like a failure;\nthe platform (a runner lost, a job that could not be prepared,\nferridriver unable to start) says nothing about the target, so it is\nretried elsewhere and kept out of incidents and uptime. A tunnel\nwith no agent for a connection the run tried (`tunnel_offline`) is\nnot judged either, and not retried elsewhere, since every location\ngoes through the same tunnel.",
         "enum": [
           "check",
-          "platform"
+          "platform",
+          "tunnel_offline"
         ]
       },
       "ErrorDetail": {
@@ -21648,6 +22046,22 @@
           }
         }
       },
+      "OutcomeTotal": {
+        "type": "object",
+        "required": [
+          "outcome",
+          "connections"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string"
+          },
+          "connections": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "Overview": {
         "type": "object",
         "required": [
@@ -22029,13 +22443,16 @@
                   "type": "string",
                   "format": "uuid"
                 },
-                "tunnelId": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "format": "uuid",
-                  "description": "The project's tunnel the browser's connections leave through."
+                "tunnel": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/TunnelRef",
+                      "description": "The project's tunnel the browser's connections leave through."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "kind": {
                   "$ref": "#/components/schemas/SessionKind",
@@ -25139,6 +25556,17 @@
                     "type": "null"
                   }
                 ]
+              },
+              "tunnel": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RunTunnel",
+                    "description": "The tunnel its connections went through, by the name it had then."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }
@@ -25833,6 +26261,29 @@
               "null"
             ],
             "description": "The organization's tracing backend, when it set a link template."
+          }
+        }
+      },
+      "RunTunnel": {
+        "type": "object",
+        "required": [
+          "name",
+          "ephemeral"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Absent once the tunnel was deleted."
+          },
+          "name": {
+            "type": "string"
+          },
+          "ephemeral": {
+            "type": "boolean"
           }
         }
       },
@@ -27493,6 +27944,17 @@
                   "$ref": "#/components/schemas/SuiteUnit"
                 }
               },
+              "tunnel": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/TunnelRef",
+                    "description": "The project's tunnel its tests' connections went through: a named one,\nor the one `ferricheck run --tunnel` opened for it."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "visual": {
                 "oneOf": [
                   {
@@ -28541,6 +29003,42 @@
           }
         }
       },
+      "TrafficTotals": {
+        "type": "object",
+        "description": "What matched a traffic filter, by outcome.",
+        "required": [
+          "connections",
+          "failed",
+          "bytesUp",
+          "bytesDown",
+          "byOutcome"
+        ],
+        "properties": {
+          "connections": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Connections that did not reach their target."
+          },
+          "bytesUp": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytesDown": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "byOutcome": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OutcomeTotal"
+            }
+          }
+        }
+      },
       "TrustPolicies": {
         "type": "object",
         "required": [
@@ -28716,14 +29214,23 @@
           "projectId",
           "projectSlug",
           "name",
+          "description",
           "allowlist",
           "ephemeral",
-          "connected",
-          "agents",
+          "status",
+          "attention",
+          "agentsOnline",
+          "sockets",
+          "socketsWanted",
+          "shortAgents",
+          "outdatedAgents",
+          "windowConnections",
+          "failureShare",
+          "recent",
           "checks",
+          "keys",
           "createdAt",
-          "updatedAt",
-          "tokenRotatedAt"
+          "updatedAt"
         ],
         "properties": {
           "id": {
@@ -28740,6 +29247,9 @@
           "name": {
             "type": "string"
           },
+          "description": {
+            "type": "string"
+          },
           "allowlist": {
             "type": "array",
             "items": {
@@ -28751,30 +29261,114 @@
             "type": "boolean",
             "description": "Opened by `ferricheck run --tunnel` for one run."
           },
-          "connected": {
-            "type": "boolean",
-            "description": "An agent is connected."
+          "status": {
+            "$ref": "#/components/schemas/TunnelStatus"
           },
-          "agents": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TunnelAgent"
-            }
+          "attention": {
+            "type": "boolean",
+            "description": "Checks go through it, so being offline matters: an unused tunnel's\nstatus is shown calmly and never alerts."
+          },
+          "agentsOnline": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Agents holding a socket now."
+          },
+          "sockets": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sockets those agents hold, and the sum of the sockets they asked for."
+          },
+          "socketsWanted": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "shortAgents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Online agents, connected for 30 seconds, holding fewer sockets than\nthey asked for."
+          },
+          "outdatedAgents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Online agents older than the control plane."
+          },
+          "windowConnections": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Connections in the last 15 minutes, and the share that ended\nunreachable or timed out, which [`TunnelStatus::Degraded`] reads."
+          },
+          "failureShare": {
+            "type": "number",
+            "format": "double"
+          },
+          "recent": {
+            "$ref": "#/components/schemas/TunnelRecent"
           },
           "checks": {
             "type": "integer",
             "format": "int64",
             "description": "Checks that send their traffic through it."
           },
+          "keys": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Keys that were not revoked."
+          },
+          "offlineAlertMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes without an agent, while checks use it, before admins are\ntold; absent when the alert is off."
+          },
+          "offlineAlertedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the offline alert went out, until an agent returns."
+          },
+          "lastConnectedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When an agent last connected."
+          },
+          "offlineSince": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the last agent left, while none is connected."
+          },
+          "minAgentVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The oldest agent version the operator lets connect\n(`FERRICHECK_MIN_TUNNEL_VERSION`), when set."
+          },
+          "suiteRun": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TunnelSuiteRun",
+                "description": "The suite run an ephemeral tunnel carried."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
           },
           "updatedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "tokenRotatedAt": {
             "type": "string",
             "format": "date-time"
           },
@@ -28790,16 +29384,24 @@
       },
       "TunnelAgent": {
         "type": "object",
-        "description": "An agent with connections open, one per connection it keeps.",
+        "description": "One `ferricheck tunnel` process, from its first socket to its last.",
         "required": [
           "agentId",
-          "connections",
-          "connectedAt"
+          "status",
+          "versionStatus",
+          "sockets",
+          "socketsWanted",
+          "protocol",
+          "connectedAt",
+          "lastSeenAt"
         ],
         "properties": {
           "agentId": {
             "type": "string",
             "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AgentStatus"
           },
           "hostname": {
             "type": [
@@ -28813,6 +29415,10 @@
               "null"
             ]
           },
+          "versionStatus": {
+            "$ref": "#/components/schemas/VersionStatus",
+            "description": "`current`, `outdated` (older than the control plane) or\n`unsupported` (older than `FERRICHECK_MIN_TUNNEL_VERSION`)."
+          },
           "address": {
             "type": [
               "string",
@@ -28820,13 +29426,72 @@
             ],
             "description": "Where it connects from."
           },
-          "connections": {
+          "sockets": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "Sockets it holds now, and how many it keeps when all is well."
+          },
+          "socketsWanted": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "allowlist": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Its own `--allow` list, which narrows the tunnel's; absent when none."
+          },
+          "nameGiven": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `--name` it was started with, when it gave one. The key decides\nthe tunnel, so this differs from the tunnel's name after a rename."
+          },
+          "keyId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The key it connected with, while the key exists."
+          },
+          "keyName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "protocol": {
+            "type": "integer",
+            "format": "int32"
           },
           "connectedAt": {
             "type": "string",
+            "format": "date-time",
+            "description": "When its current stretch of being connected began."
+          },
+          "lastSeenAt": {
+            "type": "string",
             "format": "date-time"
+          },
+          "disconnectedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`goodbye`, `lost`, `kicked` or `key_revoked`, once it is gone."
           }
         }
       },
@@ -28834,15 +29499,15 @@
         "type": "object",
         "required": [
           "tunnel",
-          "token"
+          "key"
         ],
         "properties": {
           "tunnel": {
             "$ref": "#/components/schemas/Tunnel"
           },
-          "token": {
-            "type": "string",
-            "description": "Shown once. Start an agent with\n`FERRICHECK_TUNNEL_TOKEN=<token> ferricheck tunnel --name <name>`."
+          "key": {
+            "$ref": "#/components/schemas/TunnelKeyCreated",
+            "description": "The tunnel's first key, named `default`."
           }
         }
       },
@@ -28860,6 +29525,140 @@
             "items": {
               "type": "string"
             }
+          },
+          "description": {
+            "type": "string"
+          },
+          "offlineAlertMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes without an agent, while checks use the tunnel, before admins\nare told: 5 unless given, `null` for no alert."
+          }
+        }
+      },
+      "TunnelInstall": {
+        "type": "object",
+        "description": "What the commands that start an agent need from this server.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "image": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The ferricheck image agents start from (`FERRICHECK_RUNNER_IMAGE` on\nthe control plane); absent when the operator named none."
+          },
+          "version": {
+            "type": "string",
+            "description": "The control plane's version; agents older than it are outdated."
+          },
+          "minAgentVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The oldest agent version allowed to connect, when the operator set one."
+          }
+        }
+      },
+      "TunnelKey": {
+        "type": "object",
+        "description": "A secret agents start with. Any number of agents can use one; each\nappears by itself when it connects.",
+        "required": [
+          "id",
+          "tunnelId",
+          "name",
+          "lastFour",
+          "agents",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tunnelId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "lastFour": {
+            "type": "string",
+            "description": "The key's last four characters, to tell it apart once it is no\nlonger shown."
+          },
+          "agents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Agents connected with it now."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who made it, while that account exists."
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When an agent last connected with it."
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "After this no agent can connect with it."
+          }
+        }
+      },
+      "TunnelKeyCreated": {
+        "type": "object",
+        "required": [
+          "key",
+          "token"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/TunnelKey"
+          },
+          "token": {
+            "type": "string",
+            "description": "Shown once. Start agents with `FERRICHECK_TUNNEL_KEY=<token>`."
+          }
+        }
+      },
+      "TunnelKeyInput": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Fixed at creation; absent for a key that never expires."
           }
         }
       },
@@ -28867,6 +29666,13 @@
         "type": "object",
         "properties": {
           "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Agents keep working: their key pins the tunnel, and the name they were\nstarted with is shown beside them."
+          },
+          "description": {
             "type": [
               "string",
               "null"
@@ -28881,13 +29687,96 @@
               "type": "string"
             },
             "description": "Replaces the allowlist; connected agents are told at once."
+          },
+          "offlineAlertMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "1 to 1440 minutes; `null` turns the alert off."
           }
         }
+      },
+      "TunnelRecent": {
+        "type": "object",
+        "description": "What went through the tunnel in the last hour.",
+        "required": [
+          "connections",
+          "failed",
+          "refused",
+          "noAgent",
+          "bytesUp",
+          "bytesDown"
+        ],
+        "properties": {
+          "connections": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Connections that did not reach their target, refused ones included."
+          },
+          "refused": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Refused because the allowlist does not cover the target."
+          },
+          "noAgent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Asked for while no agent was connected."
+          },
+          "bytesUp": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytesDown": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "TunnelRef": {
+        "type": "object",
+        "description": "A tunnel as something else names it: a check, a run, a suite run or a\nsession.",
+        "required": [
+          "id",
+          "name",
+          "ephemeral"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "ephemeral": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TunnelStatus": {
+        "type": "string",
+        "description": "How a tunnel stands, from its agents' sockets and its recent traffic.",
+        "enum": [
+          "online",
+          "degraded",
+          "offline",
+          "never_connected",
+          "closed"
+        ]
       },
       "TunnelStream": {
         "type": "object",
         "description": "What a job sent through a tunnel to one target, ending one way.",
         "required": [
+          "id",
+          "tunnelId",
           "jobId",
           "jobKind",
           "host",
@@ -28902,6 +29791,14 @@
           "lastAt"
         ],
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tunnelId": {
+            "type": "string",
+            "format": "uuid"
+          },
           "jobId": {
             "type": "string",
             "format": "uuid"
@@ -28917,6 +29814,12 @@
             ],
             "format": "uuid"
           },
+          "checkName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "suiteRunId": {
             "type": [
               "string",
@@ -28930,6 +29833,14 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The check run the job recorded, when it was one."
           },
           "host": {
             "type": "string"
@@ -28980,15 +29891,54 @@
           }
         }
       },
-      "TunnelToken": {
+      "TunnelSuiteRun": {
         "type": "object",
+        "description": "The suite run an ephemeral tunnel was opened for.",
         "required": [
-          "token"
+          "id"
         ],
         "properties": {
-          "token": {
+          "id": {
             "type": "string",
-            "description": "Shown once; agents using the previous token are disconnected."
+            "format": "uuid"
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TunnelTraffic": {
+        "type": "object",
+        "required": [
+          "items",
+          "totals"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TunnelStream"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/TrafficTotals",
+            "description": "Over everything the filter matches, not just this page."
           }
         }
       },

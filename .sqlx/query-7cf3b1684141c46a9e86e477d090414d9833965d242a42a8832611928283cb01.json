@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT manifest, workdir, config, labels, browser, max_failures, retries, workers, env_names\n     FROM suite_runs WHERE id = $1",
+  "query": "SELECT r.manifest, r.workdir, r.config, r.labels, r.browser, r.max_failures, r.retries, r.workers, r.env_names,\n              t.id AS \"tunnel_id?\", t.name AS \"tunnel_name?\", t.ephemeral AS \"tunnel_ephemeral?\"\n       FROM suite_runs r LEFT JOIN tunnels t ON t.id = r.tunnel_id WHERE r.id = $1",
   "describe": {
     "columns": [
       {
@@ -101,6 +101,39 @@
             "name": "env_names"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "tunnel_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "tunnel_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "tunnel_ephemeral?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "ephemeral"
+          }
+        }
       }
     ],
     "parameters": {
@@ -117,8 +150,11 @@
       true,
       true,
       false,
-      false
+      false,
+      true,
+      true,
+      true
     ]
   },
-  "hash": "e76886e31d3bf13ea9857cd7dd026fe034acd88c23ae1e7a7b501dc92c9e9673"
+  "hash": "7cf3b1684141c46a9e86e477d090414d9833965d242a42a8832611928283cb01"
 }

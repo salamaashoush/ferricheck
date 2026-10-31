@@ -1,0 +1,69 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tunnels SET name = coalesce($2, name), allowlist = coalesce($3, allowlist),\n                        description = coalesce($4, description),\n                        offline_alert_minutes = CASE WHEN $5 THEN $6 ELSE offline_alert_minutes END,\n                        updated_at = now()\n     WHERE id = $1 AND closed_at IS NULL\n       AND NOT EXISTS (SELECT 1 FROM tunnels o WHERE o.project_id = tunnels.project_id AND o.name = $2\n                        AND o.id <> $1 AND o.closed_at IS NULL)\n     RETURNING name, allowlist, description, offline_alert_minutes",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "allowlist",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "allowlist"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "offline_alert_minutes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "offline_alert_minutes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "TextArray",
+        "Text",
+        "Bool",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "cf97a5298b49487c39efc1cfefb180e30b03c1332133972189655f638d835f27"
+}

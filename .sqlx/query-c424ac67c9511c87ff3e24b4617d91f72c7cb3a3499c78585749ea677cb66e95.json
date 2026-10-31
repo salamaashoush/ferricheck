@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tunnel_agent_sessions WHERE disconnected_at < now() - interval '30 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "c424ac67c9511c87ff3e24b4617d91f72c7cb3a3499c78585749ea677cb66e95"
+}

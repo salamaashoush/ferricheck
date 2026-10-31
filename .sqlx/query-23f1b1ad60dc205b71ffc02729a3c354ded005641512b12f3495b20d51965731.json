@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tunnel_agent_sessions SET reason = 'kicked', disconnected_at = coalesce(disconnected_at, now())\n     WHERE tunnel_id = $1 AND agent_id = $2 AND (reason IS NULL OR reason NOT IN ('kicked', 'key_revoked'))\n     RETURNING hostname",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hostname",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agent_sessions",
+            "name": "hostname"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "23f1b1ad60dc205b71ffc02729a3c354ded005641512b12f3495b20d51965731"
+}

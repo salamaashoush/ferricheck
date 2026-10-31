@@ -9,6 +9,7 @@ pub mod record;
 pub mod results;
 pub mod scheduler;
 pub mod suites;
+pub mod tunnels;
 pub mod visual;
 
 use crate::state::AppState;
@@ -27,6 +28,7 @@ pub fn spawn_all(state: &AppState) {
   until_shutdown(state, crate::notify::run_notifier(state.clone()));
   until_shutdown(state, crate::notify::alerts::run_escalations(state.clone()));
   until_shutdown(state, locations::run_location_health(state.clone()));
+  until_shutdown(state, tunnels::run_tunnel_health(state.clone()));
   until_shutdown(state, metering::run_meter(state.clone()));
 }
 

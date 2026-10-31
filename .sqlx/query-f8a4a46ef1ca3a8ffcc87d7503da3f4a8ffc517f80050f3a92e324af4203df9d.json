@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.check_id, c.name AS check_name, c.project_id, p.slug AS project_slug, c.kind AS check_kind,\n              r.location_id, r.trigger, r.status,\n              r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.detail, r.artifacts, r.diagnosis,\n              r.check_version, r.retry_of, r.flaky, r.runner_id, r.runner_name, r.runner_version,\n              r.ferridriver_version, r.browser_name, r.browser_version, r.trace_id, r.span_id,\n              (SELECT trace_url_template FROM org_observability WHERE org_id = r.org_id) AS trace_url_template\n       FROM runs r JOIN checks c ON c.id = r.check_id JOIN projects p ON p.id = c.project_id\n       WHERE r.id = $1 AND r.org_id = $2 AND ($3::uuid IS NULL OR c.project_id = $3)",
+  "query": "SELECT r.id, r.check_id, c.name AS check_name, c.project_id, p.slug AS project_slug, c.kind AS check_kind,\n              r.location_id, r.trigger, r.status,\n              r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.detail, r.artifacts, r.diagnosis,\n              r.check_version, r.retry_of, r.flaky, r.runner_id, r.runner_name, r.runner_version,\n              r.ferridriver_version, r.browser_name, r.browser_version, r.trace_id, r.span_id,\n              (SELECT trace_url_template FROM org_observability WHERE org_id = r.org_id) AS trace_url_template,\n              r.tunnel_name, t.id AS \"tunnel_id?\", coalesce(t.ephemeral, false) AS \"tunnel_ephemeral!\"\n       FROM runs r JOIN checks c ON c.id = r.check_id JOIN projects p ON p.id = c.project_id\n       LEFT JOIN tunnels t ON t.id = r.tunnel_id\n       WHERE r.id = $1 AND r.org_id = $2 AND ($3::uuid IS NULL OR c.project_id = $3)",
   "describe": {
     "columns": [
       {
@@ -327,6 +327,34 @@
         "name": "trace_url_template",
         "type_info": "Text",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 30,
+        "name": "tunnel_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "tunnel_name"
+          }
+        }
+      },
+      {
+        "ordinal": 31,
+        "name": "tunnel_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 32,
+        "name": "tunnel_ephemeral!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -366,8 +394,11 @@
       true,
       true,
       true,
+      null,
+      true,
+      true,
       null
     ]
   },
-  "hash": "d2ea3cd7ef4880d1afc9f277c5c68a2bc66d807f7a4a8bac5ff1805c4a3a7793"
+  "hash": "f8a4a46ef1ca3a8ffcc87d7503da3f4a8ffc517f80050f3a92e324af4203df9d"
 }

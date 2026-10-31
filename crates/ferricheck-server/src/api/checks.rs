@@ -111,6 +111,8 @@ pub struct CheckFilter {
   pub tag: Option<String>,
   /// Matches the name, case-insensitively.
   pub q: Option<String>,
+  /// The checks going through this tunnel.
+  pub tunnel: Option<Uuid>,
 }
 
 struct CheckRow {
@@ -196,6 +198,7 @@ pub(crate) async fn fetch(
          AND ($4::text IS NULL OR $4 = ANY(c.tags))
          AND ($5::text IS NULL OR c.name ILIKE '%' || $5 || '%')
          AND ($6::uuid IS NULL OR c.environment_id = $6)
+         AND ($7::uuid IS NULL OR c.tunnel_id = $7)
        ORDER BY c.name, c.id"#,
     project,
     id,
@@ -203,6 +206,7 @@ pub(crate) async fn fetch(
     filter.tag,
     filter.q,
     filter.environment,
+    filter.tunnel,
   )
   .fetch_all(&state.db)
   .await?;

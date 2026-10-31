@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tunnel_agent_sessions SET reason = 'key_revoked', disconnected_at = coalesce(disconnected_at, now())\n       WHERE key_id = $1 AND (reason IS NULL OR reason = 'lost')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "da5bf446202e790649b3ad6583fb3238762a76446582400b52515defeeba9b7b"
+}

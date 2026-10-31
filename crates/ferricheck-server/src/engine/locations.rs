@@ -14,7 +14,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::events::publish;
-use crate::notify::platform::{self, PlatformAlert};
+use crate::notify::platform::{self, PlatformAlert, Subject};
 use crate::state::AppState;
 
 pub const CONTROL_PLANE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -226,8 +226,10 @@ async fn offline(tx: &mut Tx<'_>) -> anyhow::Result<usize> {
       )
     };
     let alert = PlatformAlert {
-      location_id: location.id,
-      location: location.name.clone(),
+      subject: Subject::Location {
+        id: location.id,
+        name: location.name.clone(),
+      },
       title,
       severity: "major".to_owned(),
       dedup_key: format!("location-{}", location.id),
@@ -274,8 +276,10 @@ async fn recovered(tx: &mut Tx<'_>) -> anyhow::Result<usize> {
     // one without telling anyone.
     if location.offline_alert_minutes.is_some() && !location.quiet {
       let alert = PlatformAlert {
-        location_id: location.id,
-        location: location.name.clone(),
+        subject: Subject::Location {
+          id: location.id,
+          name: location.name.clone(),
+        },
         title: format!(
           "A runner is back online at {} after {} minutes without one.",
           location.name,
@@ -325,8 +329,10 @@ async fn outdated(tx: &mut Tx<'_>, minimum: Option<&str>) -> anyhow::Result<usiz
       continue;
     }
     let alert = PlatformAlert {
-      location_id: runner.location_id,
-      location: runner.location.clone(),
+      subject: Subject::Location {
+        id: runner.location_id,
+        name: runner.location.clone(),
+      },
       title: match minimum.filter(|minimum| is_outdated(&runner.version, minimum)) {
         Some(minimum) => format!(
           "Runner {} at {} runs ferricheck {}, older than the {minimum} this control plane accepts, so it takes no work. {UPGRADE}",

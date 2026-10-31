@@ -1,8 +1,8 @@
-//! Alerts about an organization's own private locations rather than its
+//! Alerts about an organization's own infrastructure rather than its
 //! checks: a location with no runner online, a runner older than the
-//! control plane. They travel the same outbox as incident alerts, to the
-//! channels the organization picked for them, or by email to its owners
-//! and admins when it picked none.
+//! control plane, a tunnel with no agent. They travel the same outbox as
+//! incident alerts, to the channels the organization picked for them, or by
+//! email to its owners and admins when it picked none.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -15,15 +15,34 @@ use crate::state::AppState;
 pub const OFFLINE: &str = "location.offline";
 pub const RECOVERED: &str = "location.recovered";
 pub const OUTDATED: &str = "runner.outdated";
+pub const TUNNEL_OFFLINE: &str = "tunnel.offline";
+pub const TUNNEL_RECOVERED: &str = "tunnel.recovered";
+
+/// What a platform alert is about.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Subject {
+  Location {
+    id: Uuid,
+    name: String,
+  },
+  Tunnel {
+    id: Uuid,
+    name: String,
+    /// The slug of the tunnel's project, for the link.
+    project: String,
+    project_name: String,
+  },
+}
 
 /// What an outbox row for a platform alert carries.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlatformAlert {
-  pub location_id: Uuid,
-  pub location: String,
+  pub subject: Subject,
   pub title: String,
-  /// `major` for a location without runners, `minor` for an old runner.
+  /// `major` for a location without runners or a tunnel without agents,
+  /// `minor` for an old runner.
   pub severity: String,
   /// Ties an offline alert to the recovery that resolves it.
   pub dedup_key: String,
@@ -82,6 +101,25 @@ pub async fn message(
   let organization = sqlx::query!("SELECT name, slug FROM organizations WHERE id = $1", org)
     .fetch_one(&state.db)
     .await?;
+  let (url, project, location, tunnel) = match alert.subject {
+    Subject::Location { id, name } => (
+      format!("/{}/settings/locations/{id}", organization.slug),
+      None,
+      Some(name),
+      None,
+    ),
+    Subject::Tunnel {
+      id,
+      name,
+      project,
+      project_name,
+    } => (
+      format!("/{}/{project}/settings/tunnels/{id}", organization.slug),
+      Some(project_name),
+      None,
+      Some(name),
+    ),
+  };
   Ok(Message {
     event: event.to_owned(),
     incident_id: None,
@@ -89,14 +127,15 @@ pub async fn message(
     severity: alert.severity,
     check_name: None,
     check_id: None,
-    project: None,
+    project,
     organization: organization.name,
     error: None,
     cause: None,
     opened_at: created_at,
-    resolved_at: (event == RECOVERED).then(Utc::now),
-    url: state.config.link(&format!("/{}/settings/locations", organization.slug)),
-    location: Some(alert.location),
+    resolved_at: matches!(event, RECOVERED | TUNNEL_RECOVERED).then(Utc::now),
+    url: state.config.link(&url),
+    location,
+    tunnel,
     dedup_key: Some(alert.dedup_key),
   })
 }

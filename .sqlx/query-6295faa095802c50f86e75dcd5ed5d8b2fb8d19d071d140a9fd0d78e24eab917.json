@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tunnel_agent_sessions s SET disconnected_at = now(), reason = 'lost', last_seen_at = now()\n     WHERE s.tunnel_id = $1 AND s.agent_id = $2 AND s.disconnected_at IS NULL\n       AND NOT EXISTS (SELECT 1 FROM tunnel_agents a WHERE a.tunnel_id = $1 AND a.agent_id = $2\n                       AND a.seen_at > now() - $3::text::interval)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6295faa095802c50f86e75dcd5ed5d8b2fb8d19d071d140a9fd0d78e24eab917"
+}

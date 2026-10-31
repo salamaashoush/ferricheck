@@ -701,7 +701,8 @@ impl WebhookEvent {
 pub struct Message {
   /// `opened`, `escalated`, `reminder`, `acknowledged`, `resolved`, `test`,
   /// or, about a private location, `location.offline`,
-  /// `location.recovered` and `runner.outdated`.
+  /// `location.recovered` and `runner.outdated`, or about a tunnel,
+  /// `tunnel.offline` and `tunnel.recovered`.
   pub event: String,
   /// Absent on alerts about a location, which belong to no incident.
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -722,6 +723,9 @@ pub struct Message {
   /// The private location an alert about one names.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub location: Option<String>,
+  /// The tunnel an alert about one names.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tunnel: Option<String>,
   /// What an incident tool deduplicates on when there is no incident: an
   /// offline alert and the recovery that resolves it share one.
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -734,6 +738,7 @@ impl Message {
       .check_name
       .as_deref()
       .or(self.location.as_deref())
+      .or(self.tunnel.as_deref())
       .unwrap_or(&self.title)
   }
 
@@ -753,6 +758,8 @@ impl Message {
       "location.offline" => format!("Location offline: {subject}"),
       "location.recovered" => format!("Location back online: {subject}"),
       "runner.outdated" => format!("Runner outdated: {subject}"),
+      "tunnel.offline" => format!("Tunnel offline: {subject}"),
+      "tunnel.recovered" => format!("Tunnel back online: {subject}"),
       "resolved" => format!("Resolved: {subject}"),
       "acknowledged" => format!("Acknowledged: {subject}"),
       "escalated" => format!("Escalated: {subject}"),
@@ -795,7 +802,7 @@ impl Message {
 
   pub(crate) fn color(&self) -> &'static str {
     match self.event.as_str() {
-      "resolved" | "location.recovered" => "#16a34a",
+      "resolved" | "location.recovered" | "tunnel.recovered" => "#16a34a",
       "acknowledged" | "runner.outdated" => "#ca8a04",
       "test" => "#2563eb",
       _ => "#dc2626",

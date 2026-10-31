@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE tunnels t SET closed_at = now(), token_hash = NULL\n     WHERE t.ephemeral AND t.closed_at IS NULL AND t.created_at < now() - interval '1 hour'\n       AND NOT EXISTS (SELECT 1 FROM tunnel_agents a WHERE a.tunnel_id = t.id AND a.seen_at > now() - interval '1 hour')\n     RETURNING t.id, t.org_id, t.project_id",
+  "query": "UPDATE tunnel_agent_sessions s SET disconnected_at = now(), reason = 'goodbye', last_seen_at = now()\n     FROM tunnel_keys k JOIN tunnels t ON t.id = k.tunnel_id\n     WHERE k.token_hash = $1 AND s.tunnel_id = k.tunnel_id AND s.agent_id = $2\n       AND (s.reason IS NULL OR s.reason = 'lost')\n     RETURNING t.id, t.org_id, t.project_id",
   "describe": {
     "columns": [
       {
@@ -38,7 +38,10 @@
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Bytea",
+        "Uuid"
+      ]
     },
     "nullable": [
       false,
@@ -46,5 +49,5 @@
       false
     ]
   },
-  "hash": "f534e8f2908ba88ef7e0c62c67180b275e17bd0a752de628189809f212e15cf3"
+  "hash": "d980f812669cc6709869dc8fd89bc3de66e67c7403c84ddfb1a632ec230b434c"
 }

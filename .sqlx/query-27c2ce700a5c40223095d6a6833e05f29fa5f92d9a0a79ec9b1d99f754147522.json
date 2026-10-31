@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.id, t.org_id, t.project_id, t.name, t.allowlist, o.plan FROM tunnels t\n     JOIN organizations o ON o.id = t.org_id AND o.deletion_requested_at IS NULL\n     JOIN projects p ON p.id = t.project_id AND p.deleted_at IS NULL\n     WHERE t.token_hash = $1 AND t.closed_at IS NULL",
+  "query": "SELECT t.id, t.org_id, t.project_id, t.name, t.allowlist, o.plan, k.id AS key_id\n     FROM tunnel_keys k JOIN tunnels t ON t.id = k.tunnel_id\n     JOIN organizations o ON o.id = t.org_id AND o.deletion_requested_at IS NULL\n     JOIN projects p ON p.id = t.project_id AND p.deleted_at IS NULL\n     WHERE k.token_hash = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())\n       AND t.closed_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,17 @@
             "name": "plan"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "key_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnel_keys",
+            "name": "id"
+          }
+        }
       }
     ],
     "parameters": {
@@ -81,8 +92,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "8fff2aeec9815302aac217956b6d0b23b4770171674f50134facd465d2ff0d65"
+  "hash": "27c2ce700a5c40223095d6a6833e05f29fa5f92d9a0a79ec9b1d99f754147522"
 }

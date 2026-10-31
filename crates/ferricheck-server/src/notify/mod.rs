@@ -240,7 +240,14 @@ async fn send_one(state: &AppState, row: &Claimed) -> Result<Receipt, Failure> {
         .await
         .map_err(|e| failed(&e))?,
     )),
-    (None, platform::OFFLINE | platform::RECOVERED | platform::OUTDATED) => Payload::Incident(Box::new(
+    (
+      None,
+      platform::OFFLINE
+      | platform::RECOVERED
+      | platform::OUTDATED
+      | platform::TUNNEL_OFFLINE
+      | platform::TUNNEL_RECOVERED,
+    ) => Payload::Incident(Box::new(
       platform::message(state, row.org_id, &row.event, row.created_at, row.payload.clone())
         .await
         .map_err(|e| failed(&e))?,
@@ -365,6 +372,7 @@ pub async fn build_message(state: &AppState, incident_id: Uuid, event: &str) -> 
       .config
       .link(&format!("/{}/{}/incidents/{}", row.slug, row.project_slug, row.id)),
     location: None,
+    tunnel: None,
     dedup_key: None,
   })
 }

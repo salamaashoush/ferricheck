@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO tunnel_agents (tunnel_id, agent_id, connection, hostname, version, address, replica, relay_url)\n     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+  "query": "INSERT INTO tunnel_keys (tunnel_id, name, token_hash, last_four, created_by, expires_at)\n     VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "tunnel_agents",
+            "table": "tunnel_keys",
             "name": "id"
           }
         }
@@ -18,18 +18,16 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Int2",
         "Text",
-        "Text",
+        "Bytea",
         "Text",
         "Uuid",
-        "Text"
+        "Timestamptz"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "b5780f4764d33fbdcc801ddd9807c4bd510b2aa6990f5f715e7734248b42eea4"
+  "hash": "d55ab7185284f98d530c2b95450f995f2cd767fb12fcd47a471a4cdeb5b5ffa1"
 }

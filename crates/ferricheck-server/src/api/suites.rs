@@ -186,6 +186,9 @@ pub struct SuiteRun {
   pub workers: i16,
   pub env: Vec<String>,
   pub units: Vec<SuiteUnit>,
+  /// The project's tunnel its tests' connections went through: a named one,
+  /// or the one `ferricheck run --tunnel` opened for it.
+  pub tunnel: Option<crate::api::tunnels::TunnelRef>,
   /// The run's screenshot comparisons, when it made any.
   pub visual: Option<crate::api::visual::VisualSummary>,
   /// The page reviewing them in the web app.
@@ -990,8 +993,9 @@ async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<S
     .pop()
     .ok_or(ApiError::NotFound("suite run"))?;
   let run = sqlx::query!(
-    "SELECT manifest, workdir, config, labels, browser, max_failures, retries, workers, env_names
-     FROM suite_runs WHERE id = $1",
+    r#"SELECT r.manifest, r.workdir, r.config, r.labels, r.browser, r.max_failures, r.retries, r.workers, r.env_names,
+              t.id AS "tunnel_id?", t.name AS "tunnel_name?", t.ephemeral AS "tunnel_ephemeral?"
+       FROM suite_runs r LEFT JOIN tunnels t ON t.id = r.tunnel_id WHERE r.id = $1"#,
     id
   )
   .fetch_one(&state.db)
@@ -1038,6 +1042,14 @@ async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<S
     workers: run.workers,
     env: run.env_names,
     units,
+    tunnel: run
+      .tunnel_id
+      .zip(run.tunnel_name)
+      .map(|(id, name)| crate::api::tunnels::TunnelRef {
+        id,
+        name,
+        ephemeral: run.tunnel_ephemeral.unwrap_or(false),
+      }),
   })
 }
 

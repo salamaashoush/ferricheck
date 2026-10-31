@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tunnel_keys SET revoked_at = now() WHERE tunnel_id = $1 AND revoked_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "12c8595759f52ecf583fec33a4db38a7875872dbbf541ceded6eccc38647d963"
+}

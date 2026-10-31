@@ -120,17 +120,26 @@ async fn sweep_tunnels(state: &AppState) -> anyhow::Result<()> {
   sqlx::query!("DELETE FROM tunnel_agents WHERE seen_at < now() - interval '10 minutes'")
     .execute(&state.db)
     .await?;
+  let mut tx = state.db.begin().await?;
   let abandoned = sqlx::query!(
-    "UPDATE tunnels t SET closed_at = now(), token_hash = NULL
+    "UPDATE tunnels t SET closed_at = now()
      WHERE t.ephemeral AND t.closed_at IS NULL AND t.created_at < now() - interval '1 hour'
        AND NOT EXISTS (SELECT 1 FROM tunnel_agents a WHERE a.tunnel_id = t.id AND a.seen_at > now() - interval '1 hour')
+       AND NOT EXISTS (SELECT 1 FROM tunnel_agent_sessions s WHERE s.tunnel_id = t.id
+                       AND s.last_seen_at > now() - interval '1 hour')
      RETURNING t.id, t.org_id, t.project_id"
   )
-  .fetch_all(&state.db)
+  .fetch_all(&mut *tx)
   .await?;
   for tunnel in abandoned {
+    sqlx::query!(
+      "UPDATE tunnel_keys SET revoked_at = now() WHERE tunnel_id = $1 AND revoked_at IS NULL",
+      tunnel.id
+    )
+    .execute(&mut *tx)
+    .await?;
     publish(
-      &state.db,
+      &mut *tx,
       tunnel.org_id,
       Some(tunnel.project_id),
       "tunnel.updated",
@@ -138,6 +147,7 @@ async fn sweep_tunnels(state: &AppState) -> anyhow::Result<()> {
     )
     .await?;
   }
+  tx.commit().await?;
   sqlx::query!("DELETE FROM tunnels WHERE closed_at < now() - interval '7 days'")
     .execute(&state.db)
     .await?;

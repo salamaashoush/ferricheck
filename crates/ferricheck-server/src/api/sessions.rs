@@ -158,7 +158,7 @@ pub struct BrowserSession {
   pub project_slug: String,
   pub location_id: Uuid,
   /// The project's tunnel the browser's connections leave through.
-  pub tunnel_id: Option<Uuid>,
+  pub tunnel: Option<crate::api::tunnels::TunnelRef>,
   /// What the session offers: `ferridriver` (the live view, and the
   /// recorder for a recording), `cdp` or `mcp`.
   pub kind: SessionKind,
@@ -209,6 +209,8 @@ struct Row {
   project_slug: String,
   location_id: Uuid,
   tunnel_id: Option<Uuid>,
+  tunnel_name: Option<String>,
+  tunnel_ephemeral: Option<bool>,
   kind: String,
   recorder: bool,
   name: Option<String>,
@@ -240,7 +242,14 @@ impl From<Row> for BrowserSession {
       project_id: row.project_id,
       project_slug: row.project_slug,
       location_id: row.location_id,
-      tunnel_id: row.tunnel_id,
+      tunnel: row
+        .tunnel_id
+        .zip(row.tunnel_name)
+        .map(|(id, name)| crate::api::tunnels::TunnelRef {
+          id,
+          name,
+          ephemeral: row.tunnel_ephemeral.unwrap_or(false),
+        }),
       kind: row.kind.parse().unwrap_or_default(),
       recorder: row.recorder,
       name: row.name,
@@ -278,8 +287,9 @@ pub(crate) async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> 
               s.status, s.ended_reason, s.error, s.max_seconds, s.idle_seconds, s.stop_requested_at, s.created_by,
               (SELECT u.name FROM users u WHERE u.id = s.created_by) AS user_name, s.api_key_id,
               (SELECT k.name FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_name,
-              s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at
-       FROM browser_sessions s JOIN projects p ON p.id = s.project_id
+              s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at,
+              t.name AS "tunnel_name?", t.ephemeral AS "tunnel_ephemeral?"
+       FROM browser_sessions s JOIN projects p ON p.id = s.project_id LEFT JOIN tunnels t ON t.id = s.tunnel_id
        WHERE s.id = $1 AND s.project_id = $2"#,
     id,
     access.project_id,
@@ -321,8 +331,9 @@ async fn list(
               s.status, s.ended_reason, s.error, s.max_seconds, s.idle_seconds, s.stop_requested_at, s.created_by,
               (SELECT u.name FROM users u WHERE u.id = s.created_by) AS user_name, s.api_key_id,
               (SELECT k.name FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_name,
-              s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at
-       FROM browser_sessions s JOIN projects p ON p.id = s.project_id
+              s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at,
+              t.name AS "tunnel_name?", t.ephemeral AS "tunnel_ephemeral?"
+       FROM browser_sessions s JOIN projects p ON p.id = s.project_id LEFT JOIN tunnels t ON t.id = s.tunnel_id
        WHERE s.project_id = $1 AND s.id < $2 AND (NOT $4 OR s.status = ANY($5))
        ORDER BY s.id DESC LIMIT $3"#,
     access.project_id,

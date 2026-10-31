@@ -109,17 +109,27 @@ impl Opened {
   }
 }
 
+/// The tunnel agent protocol. 2: a key pins the tunnel (the name an agent
+/// gives is recorded, not checked), the agent says how many sockets it
+/// keeps and its own allowlist, says goodbye when it stops, and is told to
+/// stop when an admin disconnects it or revokes its key. An agent sending
+/// no version is the first protocol, and refused.
+pub const AGENT_PROTOCOL: u32 = 2;
+
 /// What the control plane tells an agent's connection, beside the streams.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentMessage {
-  /// The tunnel the token is for and what it may reach, sent when the
+  /// The tunnel the key is for and what it may reach, sent when the
   /// connection opens and whenever the list changes.
   Config {
     tunnel: Uuid,
     name: String,
     allowlist: Vec<String>,
   },
+  /// The agent was disconnected for good: an admin dropped it, or revoked
+  /// its key. It stops rather than reconnecting.
+  Stop { reason: String },
 }
 
 /// Why an allowlist entry could not be read.

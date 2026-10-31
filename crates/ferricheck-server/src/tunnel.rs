@@ -42,15 +42,21 @@ const SEEN_EVERY: Duration = Duration::from_secs(30);
 pub const MAX_TARGETS: usize = 100;
 pub const LINK_PURPOSE: &str = "tunnel";
 
-/// A connection of an agent held by this replica.
+/// A socket of an agent held by this replica.
 pub struct Agent {
   /// Its `tunnel_agents` row.
   pub row: Uuid,
   pub tunnel: Uuid,
+  /// The agent process it belongs to, and the key it connected with.
+  pub process: Uuid,
+  pub key: Option<Uuid>,
   pub streams: Arc<Streams>,
   config: mpsc::Sender<String>,
   /// Cancelled to drop the connection.
   pub closed: CancellationToken,
+  /// Leaving: it said goodbye or was told to stop, so it is given no new
+  /// stream while the ones it carries finish.
+  draining: std::sync::atomic::AtomicBool,
 }
 
 impl Agent {
@@ -65,6 +71,41 @@ impl Agent {
     {
       self.closed.cancel();
     }
+  }
+}
+
+/// Which of a tunnel's sockets to drop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Only {
+  All,
+  Agent(Uuid),
+  Key(Uuid),
+}
+
+/// How long a socket told to stop gets to read it before it is closed.
+const STOP_GRACE: Duration = Duration::from_millis(500);
+
+impl Agent {
+  /// Gives the socket no new stream; the agent is leaving.
+  pub fn drain(&self) {
+    self.draining.store(true, std::sync::atomic::Ordering::Relaxed);
+  }
+
+  fn taking_streams(&self) -> bool {
+    !self.closed.is_cancelled() && !self.draining.load(std::sync::atomic::Ordering::Relaxed)
+  }
+
+  /// Tells the agent to stop for good, then closes the socket.
+  pub fn stop(self: &Arc<Self>, reason: &str) {
+    self.drain();
+    self.send(&AgentMessage::Stop {
+      reason: reason.to_owned(),
+    });
+    let closed = self.closed.clone();
+    tokio::spawn(async move {
+      tokio::time::sleep(STOP_GRACE).await;
+      closed.cancel();
+    });
   }
 }
 
@@ -150,16 +191,19 @@ pub struct Tunnels {
 }
 
 impl Tunnels {
-  /// Takes on an agent's connection.
-  pub fn attach(&self, row: Uuid, tunnel: Uuid) -> (Arc<Agent>, AgentOutbox) {
+  /// Takes on an agent's socket.
+  pub fn attach(&self, row: Uuid, tunnel: Uuid, agent: Uuid, key: Option<Uuid>) -> (Arc<Agent>, AgentOutbox) {
     let (out, streams) = mpsc::channel(SOCKET_QUEUE);
     let (config, configs) = mpsc::channel(8);
     let agent = Arc::new(Agent {
       row,
       tunnel,
+      process: agent,
+      key,
       streams: Streams::new(out, ferricheck_core::tunnel::AGENT_STREAMS),
       config,
       closed: CancellationToken::new(),
+      draining: std::sync::atomic::AtomicBool::new(false),
     });
     self.agents.lock().entry(tunnel).or_default().push(agent.clone());
     (
@@ -190,10 +234,33 @@ impl Tunnels {
     }
   }
 
-  /// Drops every connection of `tunnel` held here.
-  pub fn disconnect(&self, tunnel: Uuid) {
+  /// Drops every socket of `tunnel` held here, or those of one agent or
+  /// key. With a reason, each agent is first told to stop for good, so it
+  /// does not dial again.
+  pub fn disconnect(&self, tunnel: Uuid, only: Only, stop: Option<&str>) {
     for agent in self.agents.lock().get(&tunnel).into_iter().flatten() {
-      agent.closed.cancel();
+      let picked = match only {
+        Only::All => true,
+        Only::Agent(id) => agent.process == id,
+        Only::Key(id) => agent.key == Some(id),
+      };
+      if !picked {
+        continue;
+      }
+      match stop {
+        Some(reason) => agent.stop(reason),
+        None => agent.closed.cancel(),
+      }
+    }
+  }
+
+  /// Gives one agent's sockets held here no new stream: it said goodbye
+  /// and closes them once what they carry is done.
+  pub fn drain_agent(&self, tunnel: Uuid, agent: Uuid) {
+    for held in self.agents.lock().get(&tunnel).into_iter().flatten() {
+      if held.process == agent {
+        held.drain();
+      }
     }
   }
 
@@ -215,7 +282,7 @@ impl Tunnels {
       .lock()
       .get(&tunnel)?
       .iter()
-      .filter(|agent| !agent.closed.is_cancelled())
+      .filter(|agent| agent.taking_streams())
       .min_by_key(|agent| agent.streams.len())
       .cloned()
   }
@@ -572,10 +639,59 @@ fn on_event(state: &AppState, event: &crate::events::Event) {
         },
       );
     },
-    // `stopped`: its project was archived or deleted.
-    Some("token" | "deleted" | "closed" | "stopped") => state.tunnels.disconnect(tunnel),
+    // Its project was archived or deleted: agents dial again until it is
+    // back.
+    Some("stopped") => state.tunnels.disconnect(tunnel, Only::All, None),
+    Some(change @ ("deleted" | "closed")) => {
+      state
+        .tunnels
+        .disconnect(tunnel, Only::All, Some(crate::api::tunnels::stop_reason(change)));
+    },
+    Some("agent_goodbye") => {
+      if let Some(agent) = event.data["agentId"].as_str().and_then(|id| id.parse::<Uuid>().ok()) {
+        state.tunnels.drain_agent(tunnel, agent);
+      }
+    },
+    Some("agent_disconnected") => {
+      if let Some(agent) = event.data["agentId"].as_str().and_then(|id| id.parse().ok()) {
+        state.tunnels.disconnect(
+          tunnel,
+          Only::Agent(agent),
+          Some(crate::api::tunnels::stop_reason("kicked")),
+        );
+      }
+    },
+    Some("key_revoked") if event.data["disconnect"].as_bool() == Some(true) => {
+      if let Some(key) = event.data["keyId"].as_str().and_then(|id| id.parse().ok()) {
+        state.tunnels.disconnect(
+          tunnel,
+          Only::Key(key),
+          Some(crate::api::tunnels::stop_reason("key_revoked")),
+        );
+      }
+    },
     _ => {},
   }
+}
+
+/// Renews the sockets held here, and the agents they belong to.
+async fn renew(state: &AppState) -> sqlx::Result<()> {
+  let mut tx = state.db.begin().await?;
+  sqlx::query!(
+    "UPDATE tunnel_agents SET seen_at = now() WHERE replica = $1",
+    state.relay.replica
+  )
+  .execute(&mut *tx)
+  .await?;
+  sqlx::query!(
+    "UPDATE tunnel_agent_sessions s SET last_seen_at = now()
+     FROM (SELECT DISTINCT tunnel_id, agent_id FROM tunnel_agents WHERE replica = $1) a
+     WHERE s.tunnel_id = a.tunnel_id AND s.agent_id = a.agent_id AND s.disconnected_at IS NULL",
+    state.relay.replica
+  )
+  .execute(&mut *tx)
+  .await?;
+  tx.commit().await
 }
 
 /// This replica's part in keeping tunnels: passing changes on to the agents
@@ -597,10 +713,7 @@ pub async fn run_replica(state: AppState) {
         }
       },
       _ = seen.tick() => {
-        let renewed = sqlx::query!("UPDATE tunnel_agents SET seen_at = now() WHERE replica = $1", state.relay.replica)
-          .execute(&state.db)
-          .await;
-        if let Err(error) = renewed {
+        if let Err(error) = renew(&state).await {
           tracing::warn!(%error, "could not renew the tunnel agents held here");
         }
       },
