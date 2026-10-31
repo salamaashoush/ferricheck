@@ -788,8 +788,9 @@ pub struct Message {
   /// `opened`, `escalated`, `reminder`, `acknowledged`, `resolved`, `test`,
   /// or, about a private location, `location.offline`,
   /// `location.recovered` and `runner.outdated`, about a tunnel,
-  /// `tunnel.offline` and `tunnel.recovered`, or about a suite,
-  /// `suite.failed` and `suite.recovered`.
+  /// `tunnel.offline` and `tunnel.recovered`, about a suite,
+  /// `suite.failed` and `suite.recovered`, or about the platform itself,
+  /// `platform.degraded` and `platform.recovered`.
   pub event: String,
   /// Absent on alerts about a location, which belong to no incident.
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -857,6 +858,8 @@ impl Message {
       "tunnel.recovered" => format!("Tunnel back online: {subject}"),
       "suite.failed" => format!("Suite failing: {subject}"),
       "suite.recovered" => format!("Suite passing again: {subject}"),
+      "platform.degraded" => format!("ferricheck degraded: {subject}"),
+      "platform.recovered" => format!("ferricheck recovered: {subject}"),
       "resolved" => format!("Resolved: {subject}"),
       "acknowledged" => format!("Acknowledged: {subject}"),
       "escalated" => format!("Escalated: {subject}"),

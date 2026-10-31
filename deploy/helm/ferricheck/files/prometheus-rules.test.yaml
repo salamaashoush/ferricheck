@@ -1,0 +1,121 @@
+# promtool test rules prometheus-rules.test.yaml
+rule_files: [prometheus-rules.yaml]
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: ferricheck_scheduler_lag_seconds{instance="a"}
+        values: "2x4 90x10"
+      - series: ferricheck_scheduler_lag_seconds{instance="b"}
+        values: "2x4 90x10"
+      - series: ferricheck_queue_oldest_seconds{instance="a"}
+        values: "10x15"
+      - series: ferricheck_pools_without_runners{instance="a"}
+        values: "0x15"
+      - series: ferricheck_deliveries_recent{instance="a",outcome="sent"}
+        values: "100x15"
+      - series: ferricheck_deliveries_recent{instance="a",outcome="failed"}
+        values: "2x15"
+      - series: ferricheck_reseal_pending{instance="a"}
+        values: "0x15"
+      - series: ferricheck_database_connections{instance="a",state="used"}
+        values: "20x15"
+      - series: ferricheck_database_connections{instance="a",state="max"}
+        values: "200x15"
+      - series: ferricheck_replicas{instance="a",version="0.2.0",operator_key="aa"}
+        values: "2x15"
+      - series: ferricheck_replica_clock_skew_seconds{instance="a"}
+        values: "0x15"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: FerricheckSchedulerBehind
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: FerricheckSchedulerBehind
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: The scheduler is 1m 30s behind.
+              description: Due schedules wait to be queued, so checks start late. Check that replicas with FERRICHECK_ROLE=all are running and the database is not overloaded.
+      - eval_time: 5m
+        alertname: FerricheckQueueGrowing
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: FerricheckDeliveriesFailing
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: FerricheckReplicasDisagree
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: FerricheckMetricsAbsent
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: ferricheck_scheduler_lag_seconds{instance="a"}
+        values: "0x30"
+      - series: ferricheck_reseal_pending{instance="a"}
+        values: "40x30"
+      - series: ferricheck_deliveries_recent{instance="a",outcome="sent"}
+        values: "3x30"
+      - series: ferricheck_deliveries_recent{instance="a",outcome="failed"}
+        values: "9x30"
+      - series: ferricheck_database_connections{instance="a",state="used"}
+        values: "170x30"
+      - series: ferricheck_database_connections{instance="a",state="max"}
+        values: "200x30"
+      - series: ferricheck_replicas{instance="a",version="0.2.0",operator_key="aa"}
+        values: "1x30"
+      - series: ferricheck_replicas{instance="a",version="0.3.0",operator_key="aa"}
+        values: "1x30"
+      - series: ferricheck_pools_without_runners{instance="a"}
+        values: "1x30"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FerricheckResealStuck
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "40 sealed values have stayed under an earlier operator key for 10 minutes."
+              description: An operator key rotation is not progressing. Run ferricheck keys status, and check every replica has the new key.
+      - eval_time: 20m
+        alertname: FerricheckDeliveriesFailing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "75% of alert deliveries in the last 15 minutes failed."
+              description: Channels are refusing or unreachable. The deliveries log (ferricheck deliveries --failed) names them.
+      - eval_time: 20m
+        alertname: FerricheckDatabaseConnections
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: The database has 85% of its connections in use.
+              description: Replicas will soon wait for connections. Lower FERRICHECK_DATABASE_POOL, add a pooler, or raise max_connections.
+      - eval_time: 20m
+        alertname: FerricheckReplicasDisagree
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: Control plane replicas disagree on their release, operator key or clock.
+              description: A rolling deploy has stalled, a replica has a different FERRICHECK_SECRET_KEY, or a clock drifts. ferricheck_replicas lists them.
+      - eval_time: 20m
+        alertname: FerricheckPoolWithoutRunners
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "1 public pools with work have no runner online."
+              description: Their scheduled runs are recorded as not run. Start or scale their runners.
+
+  - interval: 1m
+    input_series:
+      - series: up{job="other"}
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: FerricheckMetricsAbsent
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: No ferricheck control plane replica is being scraped.
+              description: Every replica is down, or Prometheus cannot reach their /metrics.

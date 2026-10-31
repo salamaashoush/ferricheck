@@ -167,6 +167,11 @@ jobs:
         run: |
           helm template ferricheck deploy/helm/ferricheck -f deploy/helm/ferricheck/ci/full-values.yaml > manifests.yaml
           docker run --rm -i ghcr.io/yannh/kubeconform:latest -strict -summary -ignore-missing-schemas - < manifests.yaml
+      - name: The Prometheus rules and their tests
+        working-directory: deploy/helm/ferricheck/files
+        run: |
+          docker run --rm -v "$PWD:/rules" -w /rules --entrypoint promtool prom/prometheus:latest check rules prometheus-rules.yaml
+          docker run --rm -v "$PWD:/rules" -w /rules --entrypoint promtool prom/prometheus:latest test rules prometheus-rules.test.yaml
       - name: The compose file with its example settings
         working-directory: deploy/compose
         run: |

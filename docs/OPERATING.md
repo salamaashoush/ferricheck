@@ -49,6 +49,7 @@
 | `FERRICHECK_RETENTION_DAYS` | Raw runs kept at most, whatever an organization's plan or setting allows; hourly rollups are kept 400 days |
 | `FERRICHECK_RUNNER_PRUNE_DAYS` | Days a runner that registered with a location key may stay offline before it is removed (default 7); runners added with their own token are kept |
 | `FERRICHECK_MIN_RUNNER_VERSION` | The oldest runner version (`0.9.0`) allowed to register and claim work; older runners are answered `426` and stop. Unset by default: older runners only read Outdated. See Upgrading runners |
+| `FERRICHECK_OPERATOR_ORG` | The organization, by slug, whose infrastructure routes hear the platform's own alerts (Watching ferricheck itself) |
 | `FERRICHECK_INTERNAL_URL` | How the other replicas reach this one directly (`http://10.0.3.7:8080`), for relaying a browser session between replicas; leave it unset with one replica |
 | `FERRICHECK_RECORDING_MAX_MINUTES`, `FERRICHECK_RECORDING_IDLE_SECONDS` | How long a recording may run (default 15 minutes), and how long any browser session may go unused unless it asks for another (default 300 seconds) |
 
@@ -168,7 +169,10 @@ helm install ferricheck deploy/helm/ferricheck \
 - **Tunnel agent** (`tunnel.enabled`): `ferricheck tunnel` with the key in
   `tunnel.keySecret`, ready once the control plane accepts its sockets.
 - **Monitoring**: `monitoring.serviceMonitor` scrapes every control plane
-  replica and runner.
+  replica and runner; `monitoring.prometheusRule` and
+  `monitoring.grafanaDashboard` install the rules and dashboard (Watching
+  ferricheck itself), and `operatorOrg` names the organization that hears
+  the platform's alerts.
 
 ### Sandboxed runners on Kubernetes
 
@@ -328,7 +332,9 @@ Bring things back in this order:
 4. The web app and the proxy in front of it.
 5. Runners and tunnel agents. They register again with their keys; scale
    public pools back to their warm floor first.
-6. Check that every location has runners again and the queue drains.
+6. Check that the platform's own alerts have cleared (Watching ferricheck
+   itself): the scheduler caught up, every public pool has runners and the
+   queue drains.
 
 ## Upgrading the control plane
 
@@ -387,11 +393,66 @@ value. As drilled on a scratch database:
 
 A replica missing a key that still wraps a data key fails `/readyz`, so a
 deploy that forgets one stops at its first pod instead of failing runs.
+Rewrapping that makes no progress for ten minutes alerts the operator
+(Watching ferricheck itself).
 
 An organization's own data key is rotated by its admins (Settings, Data,
 Encryption, or `POST /api/v1/orgs/{org}/encryption/rotate`): new values are
 sealed under the new key at once, and the old key's values move in the
 background before it is deleted.
+
+## Watching ferricheck itself
+
+ferricheck alerts its operator about its own health through the same
+channels and routes as everyone else's infrastructure alerts. Set
+`FERRICHECK_OPERATOR_ORG` to the slug of the organization the platform team
+works in, and give it a route for infrastructure alerts (Alerts, Routes);
+without a route its fallback route, or its owners and admins by email, hear
+them. Every 30 seconds one replica reads the database and alerts when a
+condition has held long enough, and once more when it clears
+(`platform.degraded` and `platform.recovered`, each with the condition as
+its deduplication key):
+
+- **The scheduler falling behind**: a due schedule waited over a minute,
+  for two minutes. Checks start late.
+- **The queue growing**: work a runner could take (one with the capability,
+  under its location's cap) waited over five minutes, for five minutes.
+- **A public pool without runners**: one with queued work or a warm floor
+  and no runner online, for five minutes.
+- **Deliveries failing**: at least five alert deliveries in the last 15
+  minutes failed, and at least half of them, for five minutes.
+- **Operator key rewrapping stuck**: values are still under an earlier
+  operator key and none has moved for ten minutes.
+- **The database near its connection limit**: 80% of `max_connections` in
+  use, for five minutes (critical).
+- **Replicas disagreeing**: live replicas run different releases, seal under
+  different operator keys (critical), have clocks more than two seconds
+  off the database's, or one of several has no `FERRICHECK_INTERNAL_URL`,
+  for ten minutes.
+
+Every replica says what it runs every 30 seconds and that it has gone when
+it stops (`replicas`), which is how replicas that disagree show.
+
+`/metrics` carries the same readings from any replica:
+`ferricheck_scheduler_lag_seconds`, `ferricheck_queue_oldest_seconds`,
+`ferricheck_pools_without_runners`,
+`ferricheck_deliveries_recent{outcome}`, `ferricheck_reseal_pending`,
+`ferricheck_database_connections{state}`,
+`ferricheck_replicas{version,operator_key}`,
+`ferricheck_replica_clock_skew_seconds` and
+`ferricheck_platform_condition{condition}` (1 while a condition has alerted
+and not cleared), beside the queue and pool series (Autoscaling a pool).
+
+`deploy/helm/ferricheck/files/prometheus-rules.yaml` holds recording rules
+and alerts on them, for a Prometheus that pages on its own, including
+`FerricheckMetricsAbsent` when no replica is scraped at all, which no alert
+from ferricheck can say. `prometheus-rules.test.yaml` beside it tests them
+(`promtool test rules`). `grafana-dashboard.json` is a dashboard of the
+same, with a Prometheus data source chosen when it is imported. The Helm
+chart installs them with `monitoring.prometheusRule.enabled` and
+`monitoring.grafanaDashboard.enabled` (a ConfigMap labelled for Grafana's
+dashboard sidecar); outside Kubernetes, load the rules file into
+Prometheus and import the dashboard.
 
 ## Private locations inside a company network
 

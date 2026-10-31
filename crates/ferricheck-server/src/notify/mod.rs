@@ -401,6 +401,8 @@ async fn deliver_row(state: &AppState, row: &Claimed, request: &mut Option<Value
       | platform::TUNNEL_RECOVERED
       | platform::CHANNEL_FAILING
       | platform::SCHEDULE_LEFT
+      | platform::PLATFORM_DEGRADED
+      | platform::PLATFORM_RECOVERED
       | crate::engine::suites::FAILED
       | crate::engine::suites::RECOVERED,
     ) => Payload::Incident(Box::new(

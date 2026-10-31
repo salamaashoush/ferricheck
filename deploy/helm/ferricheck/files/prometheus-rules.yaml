@@ -1,0 +1,84 @@
+# ferricheck's recording and alerting rules. Every control plane replica
+# exports the same readings, taken from the database at each scrape, so the
+# rules take the max across replicas. The Helm chart ships them as a
+# PrometheusRule (monitoring.prometheusRule.enabled); outside Kubernetes,
+# load this file into Prometheus as it is. docs/OPERATING.md, Watching
+# ferricheck itself.
+groups:
+  - name: ferricheck.recording
+    rules:
+      - record: ferricheck:scheduler_lag_seconds:max
+        expr: max(ferricheck_scheduler_lag_seconds)
+      - record: ferricheck:queue_oldest_seconds:max
+        expr: max(ferricheck_queue_oldest_seconds)
+      - record: ferricheck:queue_depth:by_location
+        expr: sum by (location) (max by (location, kind, resource, browser, labels, isolation, priority) (ferricheck_queue_depth))
+      - record: ferricheck:deliveries_failed:ratio
+        expr: |
+          max(ferricheck_deliveries_recent{outcome="failed"})
+            / clamp_min(max(ferricheck_deliveries_recent{outcome="failed"}) + max(ferricheck_deliveries_recent{outcome="sent"}), 1)
+      - record: ferricheck:database_connections:ratio
+        expr: max(ferricheck_database_connections{state="used"}) / max(ferricheck_database_connections{state="max"})
+      - record: ferricheck:replica_versions:count
+        expr: count(count by (version) (ferricheck_replicas))
+      - record: ferricheck:replica_operator_keys:count
+        expr: count(count by (operator_key) (ferricheck_replicas))
+
+  - name: ferricheck.alerts
+    rules:
+      - alert: FerricheckMetricsAbsent
+        expr: absent(ferricheck_scheduler_lag_seconds)
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: No ferricheck control plane replica is being scraped.
+          description: Every replica is down, or Prometheus cannot reach their /metrics.
+      - alert: FerricheckSchedulerBehind
+        expr: ferricheck:scheduler_lag_seconds:max > 60
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: The scheduler is {{ $value | humanizeDuration }} behind.
+          description: Due schedules wait to be queued, so checks start late. Check that replicas with FERRICHECK_ROLE=all are running and the database is not overloaded.
+      - alert: FerricheckQueueGrowing
+        expr: ferricheck:queue_oldest_seconds:max > 300
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: Work runners could take has waited {{ $value | humanizeDuration }}.
+          description: Pools have too few runners for their work. Scale them (ferricheck_pool_desired_workers) or raise their concurrency.
+      - alert: FerricheckPoolWithoutRunners
+        expr: max(ferricheck_pools_without_runners) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value }} public pools with work have no runner online."
+          description: Their scheduled runs are recorded as not run. Start or scale their runners.
+      - alert: FerricheckDeliveriesFailing
+        expr: ferricheck:deliveries_failed:ratio >= 0.5 and max(ferricheck_deliveries_recent{outcome="failed"}) >= 5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of alert deliveries in the last 15 minutes failed."
+          description: Channels are refusing or unreachable. The deliveries log (ferricheck deliveries --failed) names them.
+      - alert: FerricheckResealStuck
+        expr: max(ferricheck_reseal_pending) > 0 and max(ferricheck_reseal_pending) >= max(ferricheck_reseal_pending offset 10m)
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} sealed values have stayed under an earlier operator key for 10 minutes."
+          description: An operator key rotation is not progressing. Run ferricheck keys status, and check every replica has the new key.
+      - alert: FerricheckDatabaseConnections
+        expr: ferricheck:database_connections:ratio >= 0.8
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: The database has {{ $value | humanizePercentage }} of its connections in use.
+          description: Replicas will soon wait for connections. Lower FERRICHECK_DATABASE_POOL, add a pooler, or raise max_connections.
+      - alert: FerricheckReplicasDisagree
+        expr: ferricheck:replica_versions:count > 1 or ferricheck:replica_operator_keys:count > 1 or max(ferricheck_replica_clock_skew_seconds) > 2
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: Control plane replicas disagree on their release, operator key or clock.
+          description: A rolling deploy has stalled, a replica has a different FERRICHECK_SECRET_KEY, or a clock drifts. ferricheck_replicas lists them.

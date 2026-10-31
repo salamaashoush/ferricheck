@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT extract(epoch FROM now() - min(next_run_at))::float8 AS \"lag\" FROM schedules WHERE next_run_at <= now()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "lag",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3b54e501462f353bd625db918c1be87c0f438cbdfe9064d25eadaf328934a781"
+}

@@ -1,0 +1,69 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT condition, bad_since, alerted_at, memory, now() AS \"now!\" FROM platform_conditions\n       WHERE checked_at < now() - interval '25 seconds'\n       FOR UPDATE SKIP LOCKED",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "condition",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "platform_conditions",
+            "name": "condition"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "bad_since",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "platform_conditions",
+            "name": "bad_since"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "alerted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "platform_conditions",
+            "name": "alerted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "memory",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "platform_conditions",
+            "name": "memory"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "now!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      null
+    ]
+  },
+  "hash": "6c5058b694b23f55b9d846fe223a99ebf980234cc505a8e04e030a2bcfad52b8"
+}

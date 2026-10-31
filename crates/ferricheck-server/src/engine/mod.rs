@@ -6,6 +6,7 @@ pub mod encryption;
 pub mod locations;
 pub mod maintenance;
 pub mod metering;
+pub mod platform;
 pub mod record;
 pub mod results;
 pub mod scheduler;
@@ -37,6 +38,7 @@ pub fn spawn_all(state: &AppState) {
   until_shutdown(state, tunnels::run_tunnel_health(state.clone()));
   until_shutdown(state, metering::run_meter(state.clone()));
   until_shutdown(state, encryption::run_rotation(state.clone()));
+  until_shutdown(state, platform::run_checks(state.clone()));
 }
 
 /// Starts the listener that turns database notifications into events for
@@ -45,6 +47,8 @@ pub fn spawn_hub(state: &AppState) {
   until_shutdown(state, state.hub.clone().run(state.db.clone()));
   until_shutdown(state, crate::tunnel::run_replica(state.clone()));
   until_shutdown(state, crate::api::status::run_cache_invalidation(state.clone()));
+  // Not until_shutdown: it says the replica has gone as the server stops.
+  tokio::spawn(platform::run_replica(state.clone()));
 }
 
 fn until_shutdown(state: &AppState, task: impl Future<Output = ()> + Send + 'static) {

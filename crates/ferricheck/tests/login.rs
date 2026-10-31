@@ -53,6 +53,7 @@ fn config(storage: &Path, public: &str) -> ServerConfig {
     runner_prune_days: 7,
     min_runner_version: None,
     min_tunnel_version: None,
+    operator_org: None,
     sandbox_image: None,
   }
 }

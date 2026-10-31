@@ -1,6 +1,7 @@
 //! Alerts about an organization's own infrastructure rather than its
 //! checks: a location with no runner online, a runner older than the
-//! control plane, a tunnel with no agent. They travel the same outbox as
+//! control plane, a tunnel with no agent; and, for the operator's
+//! organization, the platform's own health (`engine::platform`). They travel the same outbox as
 //! incident alerts, to the channels of the routes covering infrastructure,
 //! or as the organization's fallback route says when none does.
 
@@ -21,6 +22,10 @@ pub const CHANNEL_FAILING: &str = "channel.failing";
 /// Someone in a schedule's rotations left the organization; queued by the
 /// database as the membership goes.
 pub const SCHEDULE_LEFT: &str = "schedule.left";
+/// The platform itself: a condition `engine::platform` watches started or
+/// stopped holding.
+pub const PLATFORM_DEGRADED: &str = "platform.degraded";
+pub const PLATFORM_RECOVERED: &str = "platform.recovered";
 
 /// What a platform alert is about.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,6 +51,10 @@ pub enum Subject {
   Schedule {
     id: Uuid,
     name: String,
+  },
+  /// One of the conditions the platform watches about itself.
+  Platform {
+    condition: String,
   },
   /// A suite, about the run that changed its verdict on a branch.
   Suite {
@@ -85,9 +94,9 @@ pub async fn enqueue(
   let payload = serde_json::to_value(alert)?;
   let project = match &alert.subject {
     Subject::Tunnel { project, .. } | Subject::Suite { project, .. } => Some(project.as_str()),
-    Subject::Location { .. } | Subject::Channel { .. } | Subject::Schedule { .. } => None,
+    Subject::Location { .. } | Subject::Channel { .. } | Subject::Schedule { .. } | Subject::Platform { .. } => None,
   };
-  let announced = if matches!(event, RECOVERED | TUNNEL_RECOVERED) {
+  let announced = if matches!(event, RECOVERED | TUNNEL_RECOVERED | PLATFORM_RECOVERED) {
     "resolved"
   } else {
     "opened"
@@ -195,7 +204,7 @@ pub async fn message(
     Subject::Location { name, .. } => (None, Some(name), None, None),
     Subject::Tunnel { name, project_name, .. } => (Some(project_name), None, Some(name), None),
     Subject::Suite { name, project_name, .. } => (Some(project_name), None, None, Some(name)),
-    Subject::Channel { .. } | Subject::Schedule { .. } => (None, None, None, None),
+    Subject::Channel { .. } | Subject::Schedule { .. } | Subject::Platform { .. } => (None, None, None, None),
   };
   Ok(Message {
     event: event.to_owned(),
@@ -209,7 +218,11 @@ pub async fn message(
     error: None,
     cause: None,
     opened_at: created_at,
-    resolved_at: matches!(event, RECOVERED | TUNNEL_RECOVERED | crate::engine::suites::RECOVERED).then(Utc::now),
+    resolved_at: matches!(
+      event,
+      RECOVERED | TUNNEL_RECOVERED | PLATFORM_RECOVERED | crate::engine::suites::RECOVERED
+    )
+    .then(Utc::now),
     url: state.config.link(&url),
     location,
     tunnel,
@@ -229,6 +242,7 @@ fn page(org: &str, subject: &Subject) -> String {
     Subject::Channel { id, .. } => format!("/{org}/alerts/channels/{id}"),
     Subject::Schedule { id, .. } => format!("/{org}/alerts/on-call/{id}"),
     Subject::Suite { id, run, project, .. } => format!("/{org}/{project}/suites/{id}/runs/{run}"),
+    Subject::Platform { .. } => format!("/{org}/admin"),
   }
 }
 

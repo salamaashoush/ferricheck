@@ -696,3 +696,101 @@ async fn runs_carry_traces_and_provenance_and_the_runner_reports_health(pool: Pg
   shutdown.cancel();
   runner.await.unwrap().unwrap();
 }
+
+/// The platform's own conditions alert the operator's organization through
+/// its infrastructure routes once they have held long enough, and again
+/// when they clear, and `/metrics` says which hold.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_platform_alerts_its_operator_when_the_scheduler_falls_behind(pool: PgPool) {
+  let app = TestApp::with(pool.clone(), |config| config.operator_org = Some("ops".to_owned()));
+  let state = app.state.clone();
+  let (cookie, org) = app.signup("salama@example.com", "Ops").await;
+  assert_eq!(org, "ops");
+  let (hook, mut hooks) = receiver(StatusCode::OK).await;
+  let channel = app
+    .post(
+      &format!("/api/v1/orgs/{org}/channels"),
+      &cookie,
+      json!({ "name": "Platform team", "config": { "kind": "webhook", "url": format!("http://127.0.0.1:{}/hook", hook.port()) } }),
+    )
+    .await;
+  assert_eq!(channel.status, StatusCode::CREATED, "{}", channel.body);
+  let route = app
+    .post(
+      &format!("/api/v1/orgs/{org}/alert-routes"),
+      &cookie,
+      json!({ "subject": "infrastructure", "channelId": channel.body["id"] }),
+    )
+    .await;
+  assert_eq!(route.status, StatusCode::CREATED, "{}", route.body);
+  let (location, _) = app.location(&cookie, &org).await;
+  let check = app
+    .post(
+      &format!("/api/v1/orgs/{org}/projects/web/checks"),
+      &cookie,
+      json!({ "name": "Home", "kind": "http", "config": { "url": "https://example.com" },
+              "intervalSeconds": 60, "locations": [location] }),
+    )
+    .await;
+  assert_eq!(check.status, StatusCode::CREATED, "{}", check.body);
+  ferricheck_server::engine::platform::prepare(&pool).await.unwrap();
+  let judge = || async {
+    sqlx::query("UPDATE platform_conditions SET checked_at = '-infinity'")
+      .execute(&pool)
+      .await
+      .unwrap();
+    ferricheck_server::engine::platform::check(&state).await.unwrap();
+  };
+
+  sqlx::query("UPDATE schedules SET next_run_at = now() - interval '5 minutes'")
+    .execute(&pool)
+    .await
+    .unwrap();
+  judge().await;
+  let held: (
+    Option<chrono::DateTime<chrono::Utc>>,
+    Option<chrono::DateTime<chrono::Utc>>,
+  ) = sqlx::query_as("SELECT bad_since, alerted_at FROM platform_conditions WHERE condition = 'scheduler_behind'")
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  assert!(
+    held.0.is_some() && held.1.is_none(),
+    "it must hold two minutes first: {held:?}"
+  );
+  sqlx::query(
+    "UPDATE platform_conditions SET bad_since = now() - interval '3 minutes' WHERE condition = 'scheduler_behind'",
+  )
+  .execute(&pool)
+  .await
+  .unwrap();
+  judge().await;
+  let metrics = ferricheck_server::engine::platform::render(&state).await.unwrap();
+  assert!(
+    metrics.contains("ferricheck_platform_condition{condition=\"scheduler_behind\"} 1"),
+    "{metrics}"
+  );
+  assert!(metrics.contains("ferricheck_platform_condition{condition=\"queue_growing\"} 0"));
+  ferricheck_server::notify::deliver_due(&state).await.unwrap();
+  let (_, degraded) = hooks.recv().await.unwrap();
+  assert_eq!(degraded["event"], "platform.degraded", "{degraded}");
+  assert!(
+    degraded["title"].as_str().unwrap().starts_with("The scheduler is 3"),
+    "{degraded}"
+  );
+  assert_eq!(degraded["dedupKey"], "platform:scheduler_behind");
+  judge().await;
+  ferricheck_server::notify::deliver_due(&state).await.unwrap();
+  assert!(hooks.try_recv().is_err(), "one alert while it holds");
+
+  sqlx::query("UPDATE schedules SET next_run_at = now() + interval '1 hour'")
+    .execute(&pool)
+    .await
+    .unwrap();
+  judge().await;
+  ferricheck_server::notify::deliver_due(&state).await.unwrap();
+  let (_, recovered) = hooks.recv().await.unwrap();
+  assert_eq!(recovered["event"], "platform.recovered", "{recovered}");
+  assert_eq!(recovered["title"], "The scheduler is back to normal.");
+  assert_eq!(recovered["dedupKey"], degraded["dedupKey"]);
+}

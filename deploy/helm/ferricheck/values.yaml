@@ -50,6 +50,10 @@ storage:
   region: us-east-1
   allowHttp: false
 
+# The organization, by slug, that hears the platform's own alerts through
+# its infrastructure routes (FERRICHECK_OPERATOR_ORG).
+operatorOrg: ""
+
 # Read the client address from X-Forwarded-For. The API is reached only
 # through the web app, which passes on what the ingress set.
 trustProxy: true
@@ -171,3 +175,12 @@ monitoring:
     enabled: false
     interval: 30s
     labels: {}
+  # files/prometheus-rules.yaml as a PrometheusRule.
+  prometheusRule:
+    enabled: false
+    labels: {}
+  # files/grafana-dashboard.json for Grafana's dashboard sidecar.
+  grafanaDashboard:
+    enabled: false
+    labels:
+      grafana_dashboard: "1"

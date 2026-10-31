@@ -50,6 +50,9 @@ spec:
             - { name: FERRICHECK_STORAGE, value: {{ .Values.storage.url | quote }} }
             - { name: FERRICHECK_DATABASE_POOL, value: {{ .Values.controlPlane.databasePool | quote }} }
             - { name: FERRICHECK_TRUST_PROXY, value: {{ .Values.trustProxy | quote }} }
+            {{- with .Values.operatorOrg }}
+            - { name: FERRICHECK_OPERATOR_ORG, value: {{ . | quote }} }
+            {{- end }}
             - { name: FERRICHECK_RUNNER_IMAGE, value: {{ include "ferricheck.image" (dict "root" . "image" .Values.image) | quote }} }
             - { name: AWS_REGION, value: {{ .Values.storage.region | quote }} }
             {{- with .Values.storage.endpoint }}

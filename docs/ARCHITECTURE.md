@@ -1749,6 +1749,25 @@ Postmortems (`incident_postmortems`) are one per incident;
 `incident_follow_ups` are listed across projects for whoever reaches them,
 and their access follows the incident's project (`incidents.respond`).
 
+## The platform's own health
+
+`engine/platform.rs`. Every replica upserts a row in `replicas` every 30
+seconds (release, the id of the operator key it seals under, its internal
+URL, its clock's offset from the database's) and deletes it as it stops.
+Whichever replica claims the rows of `platform_conditions` (`FOR UPDATE
+SKIP LOCKED`, each due every 30 seconds) reads the platform once from the
+database (the oldest due schedule, the queue and pool signals, the last
+15 minutes of deliveries by their UUIDv7 ids, the operator key status, the
+connections in `pg_stat_activity`, the live replicas), judges each
+condition, and keeps since when it has held, whether it alerted, and what
+it compares the next reading with (rewrapping remembers when it last made
+progress). A condition that has held for its hold queues
+`platform.degraded` for `FERRICHECK_OPERATOR_ORG` through
+`notify::platform::enqueue`, so it is routed like any infrastructure
+alert, and `platform.recovered` when it clears. `/metrics` renders the same
+reading at each scrape, so any replica answers alike and Prometheus can
+alert on its own when ferricheck cannot.
+
 ## Audit
 
 Every change, sign-in and failed sign-in writes an `audit_log` row in its

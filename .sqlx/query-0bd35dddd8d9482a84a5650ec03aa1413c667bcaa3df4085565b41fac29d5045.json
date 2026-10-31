@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE platform_conditions SET bad_since = $2, alerted_at = $3, detail = $4, memory = $5, checked_at = now()\n       WHERE condition = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0bd35dddd8d9482a84a5650ec03aa1413c667bcaa3df4085565b41fac29d5045"
+}

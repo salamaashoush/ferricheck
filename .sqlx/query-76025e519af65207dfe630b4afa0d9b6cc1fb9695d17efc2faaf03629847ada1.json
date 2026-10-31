@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) FILTER (WHERE status = 'sent') AS \"sent!\",\n              count(*) FILTER (WHERE status = 'failed' OR (status = 'pending' AND attempts > 0)) AS \"failed!\"\n       FROM notifications WHERE id >= uuidv7(interval '-15 minutes')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sent!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "failed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "76025e519af65207dfe630b4afa0d9b6cc1fb9695d17efc2faaf03629847ada1"
+}

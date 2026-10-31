@@ -26,6 +26,10 @@ pub fn router(metrics: Option<PrometheusHandle>) -> Router<AppState> {
           Ok(signals) => text.push_str(&crate::api::signals::render(&signals)),
           Err(error) => tracing::warn!(%error, "reading the pools' signals for metrics failed"),
         }
+        match crate::engine::platform::render(&state).await {
+          Ok(platform) => text.push_str(&platform),
+          Err(error) => tracing::warn!(%error, "reading the platform's health for metrics failed"),
+        }
         text
       }),
     ),

@@ -163,6 +163,13 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_MIN_TUNNEL_VERSION", value_parser = runner_version)]
   pub min_tunnel_version: Option<String>,
 
+  /// The organization, by slug, that hears the platform's own alerts (the
+  /// scheduler falling behind, a public pool without runners, replicas
+  /// disagreeing) through its infrastructure routes. Unset, they are only
+  /// in `/metrics`.
+  #[arg(long, env = "FERRICHECK_OPERATOR_ORG")]
+  pub operator_org: Option<String>,
+
   /// The job image sandboxed runners use, filled into the same commands.
   /// `serve` sets it from its own `FERRICHECK_SANDBOX_IMAGE`.
   #[arg(skip)]

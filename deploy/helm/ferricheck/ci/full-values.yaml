@@ -17,6 +17,11 @@ runner:
 tunnel:
   enabled: true
   keySecret: ferricheck-tunnel
+operatorOrg: ops
 monitoring:
   serviceMonitor:
+    enabled: true
+  prometheusRule:
+    enabled: true
+  grafanaDashboard:
     enabled: true
