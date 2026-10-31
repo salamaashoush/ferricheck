@@ -211,7 +211,6 @@ function AddVariableDialog({
   const [value, setValue] = useState("");
   const [kind, setKind] = useState<Kind>(presetKind ?? "plain");
   const [multiline, setMultiline] = useState(false);
-  const stores = useQuery({ ...secretStoresQuery(org), enabled: open && kind === "secret" }).data ?? [];
   const [store, setStore] = useState("");
   const [reference, setReference] = useState("");
   const fromStore = kind === "secret" && store !== "";
@@ -273,43 +272,16 @@ function AddVariableDialog({
         </DialogField>
       </Field>
       <KindField id="value-kind" value={kind} onChange={setKind} />
-      {kind === "secret" && stores.length > 0 && (
-        <Field>
-          <FieldLabel htmlFor="value-store">Kept in</FieldLabel>
-          <Select value={store || "here"} onValueChange={(next) => setStore(next === "here" ? "" : next)}>
-            <SelectTrigger id="value-store" className="sm:w-64">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="here">ferricheck, encrypted</SelectItem>
-              {stores.map((s) => (
-                <SelectItem key={s.id} value={s.name}>
-                  <span className="font-mono">{s.name}</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <FieldDescription>A store's value is read when a run needs it and never kept here.</FieldDescription>
-        </Field>
-      )}
-      {fromStore ? (
-        <Field>
-          <FieldLabel htmlFor="value-reference">Reference</FieldLabel>
-          <DialogField name="reference" description="Where in the store, a field after #: web/stripe#api_key.">
-            {(error) => (
-              <Input
-                id="value-reference"
-                value={reference}
-                onChange={(e) => setReference(e.target.value)}
-                className="font-mono"
-                autoComplete="off"
-                spellCheck={false}
-                aria-invalid={Boolean(error) || undefined}
-              />
-            )}
-          </DialogField>
-        </Field>
-      ) : (
+      <KeptIn
+        id="value"
+        org={org}
+        enabled={open && kind === "secret"}
+        store={kind === "secret" ? store : ""}
+        reference={reference}
+        onStoreChange={setStore}
+        onReferenceChange={setReference}
+      />
+      {!fromStore && (
         <>
           <Field>
             <FieldLabel htmlFor="value-value">Value</FieldLabel>
@@ -368,6 +340,67 @@ function AddVariableDialog({
   );
 }
 
+function KeptIn({
+  id,
+  org,
+  enabled,
+  store,
+  reference,
+  onStoreChange,
+  onReferenceChange,
+}: {
+  id: string;
+  org: string;
+  enabled: boolean;
+  store: string;
+  reference: string;
+  onStoreChange: (store: string) => void;
+  onReferenceChange: (reference: string) => void;
+}) {
+  const stores = useQuery({ ...secretStoresQuery(org), enabled }).data ?? [];
+  return (
+    <>
+      {enabled && (stores.length > 0 || store !== "") && (
+        <Field>
+          <FieldLabel htmlFor={`${id}-store`}>Kept in</FieldLabel>
+          <Select value={store || "here"} onValueChange={(next) => onStoreChange(next === "here" ? "" : next)}>
+            <SelectTrigger id={`${id}-store`} className="sm:w-64">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="here">ferricheck, encrypted</SelectItem>
+              {stores.map((s) => (
+                <SelectItem key={s.id} value={s.name}>
+                  <span className="font-mono">{s.name}</span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <FieldDescription>A store's value is read when a run needs it and never kept here.</FieldDescription>
+        </Field>
+      )}
+      {store !== "" && (
+        <Field>
+          <FieldLabel htmlFor={`${id}-reference`}>Reference</FieldLabel>
+          <DialogField name="reference" description="Where in the store, a field after #: web/stripe#api_key.">
+            {(error) => (
+              <Input
+                id={`${id}-reference`}
+                value={reference}
+                onChange={(e) => onReferenceChange(e.target.value)}
+                className="font-mono"
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={Boolean(error) || undefined}
+              />
+            )}
+          </DialogField>
+        </Field>
+      )}
+    </>
+  );
+}
+
 /** Gives a variable a new value, and kind: a new version. A secret's value is never shown, so it is typed again. */
 function EditVariableDialog({
   org,
@@ -381,10 +414,13 @@ function EditVariableDialog({
   const [draft, setDraft] = useState(row?.value ?? "");
   const [kind, setKind] = useState<Kind>(row?.kind ?? "plain");
   const [multiline, setMultiline] = useState(false);
+  const [store, setStore] = useState(row?.store ?? "");
+  const [reference, setReference] = useState(row?.reference ?? "");
+  const fromStore = kind === "secret" && store !== "";
   const update = useAction(
     () => {
       const id = row?.id ?? "";
-      const body = { value: draft, kind };
+      const body = fromStore ? { kind, store, reference } : { value: draft, kind };
       return row?.projectSlug
         ? unwrap(
             api.PATCH("/api/v1/orgs/{org}/projects/{project}/variables/{id}", {
@@ -405,24 +441,41 @@ function EditVariableDialog({
     <FormDialog
       open={row !== undefined}
       onOpenChange={onOpenChange}
-      title={secret ? `Replace ${row?.name}` : `Edit ${row?.name}`}
+      title={secret && !fromStore ? `Replace ${row?.name}` : `Edit ${row?.name}`}
       description={
         <>
           The next run of every check that reads it gets the new value, as version {(row?.version ?? 0) + 1}.
           {secret && " The old value is never shown; it can be restored for 30 days."}
         </>
       }
-      submitLabel={secret ? "Replace value" : "Save variable"}
-      errorTitle={secret ? "Secret not replaced" : "Variable not saved"}
-      submitDisabled={!draft || (draft === row?.value && kind === row?.kind)}
+      submitLabel={fromStore ? "Save secret" : secret ? "Replace value" : "Save variable"}
+      errorTitle={fromStore ? "Secret not saved" : secret ? "Secret not replaced" : "Variable not saved"}
+      submitDisabled={
+        fromStore
+          ? !reference.trim() || (store === row?.store && reference === row?.reference)
+          : !draft || (draft === row?.value && kind === row?.kind)
+      }
       onSubmit={() => update.mutateAsync(undefined)}
     >
-      <Field>
-        <FieldLabel htmlFor="value-draft">{secret ? "New value" : "Value"}</FieldLabel>
-        <ValueInput id="value-draft" kind={kind} value={draft} onChange={setDraft} multiline={multiline} />
-      </Field>
-      {kind === "secret" && <Multiline id="value-draft-multiline" checked={multiline} onChange={setMultiline} />}
       <KindField id="value-draft-kind" value={kind} onChange={setKind} />
+      <KeptIn
+        id="value-draft"
+        org={org}
+        enabled={row !== undefined && kind === "secret"}
+        store={kind === "secret" ? store : ""}
+        reference={reference}
+        onStoreChange={setStore}
+        onReferenceChange={setReference}
+      />
+      {!fromStore && (
+        <>
+          <Field>
+            <FieldLabel htmlFor="value-draft">{secret ? "New value" : "Value"}</FieldLabel>
+            <ValueInput id="value-draft" kind={kind} value={draft} onChange={setDraft} multiline={multiline} />
+          </Field>
+          {kind === "secret" && <Multiline id="value-draft-multiline" checked={multiline} onChange={setMultiline} />}
+        </>
+      )}
     </FormDialog>
   );
 }
@@ -652,7 +705,7 @@ function VariableSheet({
               <Trash2 /> Delete
             </Button>
             <Button variant="outline" size="sm" onClick={() => onEdit(row)}>
-              <Pencil /> {row.kind === "secret" ? "Replace value" : "Edit value"}
+              <Pencil /> {row.store ? "Edit reference" : row.kind === "secret" ? "Replace value" : "Edit value"}
             </Button>
           </>
         ) : undefined
@@ -917,7 +970,7 @@ export function VariablesPanel({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={row.kind === "secret" ? `Replace ${row.name}` : `Edit ${row.name}`}
+                    aria-label={row.kind === "secret" && !row.store ? `Replace ${row.name}` : `Edit ${row.name}`}
                     onClick={() => setEditing(row)}
                   >
                     <Pencil />

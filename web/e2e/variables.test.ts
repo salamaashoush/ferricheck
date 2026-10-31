@@ -328,6 +328,19 @@ test("a secret can name a value in the organization's own store, which is kept w
       .getByText(/From vault-prod/),
   ).toBeVisible();
 
+  // Editing it changes where in the store it reads, without typing a value.
+  await page.getByRole("button", { name: "Edit STRIPE_KEY" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit STRIPE_KEY" });
+  await expect(edit.getByLabel("New value")).toHaveCount(0);
+  await edit.getByLabel("Reference").fill("web/stripe#live_key");
+  await edit.getByRole("button", { name: "Save secret" }).click();
+  await expect(
+    page
+      .getByRole("table", { name: "Variables" })
+      .getByRole("row", { name: /STRIPE_KEY/ })
+      .getByText(/live_key/),
+  ).toBeVisible();
+
   await open(page, `/${org}/variables/stores`);
   await page.getByRole("button", { name: "Delete vault-prod" }).click();
   await expect(page.getByRole("alertdialog").getByText("1 secret read from it")).toBeVisible();
