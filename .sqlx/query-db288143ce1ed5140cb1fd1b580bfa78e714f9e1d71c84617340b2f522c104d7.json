@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO oauth_grants (org_id, user_id, client_id, client_name, redirect_uri, scopes, resource, sso_org_id)\n     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+  "query": "INSERT INTO oauth_requests (client_id, redirect_uri, state, code_challenge, scopes, resource, device_name,\n                                 expires_at)\n     VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8)) RETURNING id",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "oauth_grants",
+            "table": "oauth_requests",
             "name": "id"
           }
         }
@@ -17,19 +17,19 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid",
+        "Text",
         "Text",
         "Text",
         "Text",
         "TextArray",
         "Text",
-        "Uuid"
+        "Text",
+        "Float8"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "eebc24b247e285c58f0d6fece74ca2df8aceff1a7483cf0a11e27f3dafba7d23"
+  "hash": "db288143ce1ed5140cb1fd1b580bfa78e714f9e1d71c84617340b2f522c104d7"
 }

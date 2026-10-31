@@ -9,9 +9,14 @@
 //! - Authorization code with PKCE, `S256` only. The authorization endpoint
 //!   checks the request and parks it; the person answers it in the web app
 //!   (`api/agents.rs`), and the response carries `iss` (RFC 9207).
-//! - Tokens are bound to the MCP endpoint through `resource` (RFC 8707).
-//!   Access tokens last an hour; refresh tokens rotate on every use, and one
-//!   presented twice revokes its grant, as does a code presented twice.
+//! - Device authorization (RFC 8628) for clients with no browser at hand,
+//!   such as the CLI over SSH: the person types a user code in the web app
+//!   and answers the same consent screen, while the client polls.
+//! - Every grant is for one resource (RFC 8707): the MCP endpoint, whose
+//!   tokens only `/mcp` forwards, or the HTTP API, whose tokens `/mcp`
+//!   refuses. Access tokens last an hour; refresh tokens rotate on every
+//!   use, and one presented twice revokes its grant, as does a code
+//!   presented twice.
 //! - Revocation (RFC 7009).
 //!
 //! Tokens, codes and client secrets are stored as SHA-256 hashes.
@@ -37,7 +42,7 @@ use tower_http::cors::{Any, CorsLayer};
 use uuid::Uuid;
 
 use crate::agent_policy;
-use crate::api::agents::{MCP_SCOPES, redirect_with, revoke_grant};
+use crate::api::agents::{redirect_with, revoke_grant};
 use crate::api::audit;
 use crate::auth::{AGENT_TOKEN_PREFIX, Bearer, Client, McpClient};
 use crate::crypto::{hash_token, new_token};
@@ -50,7 +55,15 @@ use crate::state::AppState;
 pub const REFRESH_TOKEN_PREFIX: &str = "fcor";
 const ACCESS_LIFETIME: Duration = Duration::from_hours(1);
 const REFRESH_LIFETIME: Duration = Duration::from_hours(30 * 24);
-const REQUEST_LIFETIME_SECONDS: f64 = 600.0;
+const REQUEST_LIFETIME_SECONDS: u32 = 600;
+/// How often a device client may poll, at first (RFC 8628 section 3.2);
+/// `slow_down` adds five seconds each time it polls sooner.
+const DEVICE_POLL_SECONDS: i32 = 5;
+/// RFC 8628 section 6.1's base-20 alphabet, without vowels or characters
+/// easily mistaken for one another.
+const USER_CODE_ALPHABET: &[u8] = b"BCDFGHJKLMNPQRSTVWXZ";
+/// Device codes, which only the client holds.
+const DEVICE_CODE_PREFIX: &str = "fcdc";
 /// Unauthenticated endpoints, counted per client address. Generous, since
 /// a hosted client sends every one of its users' requests from a few.
 const PER_ADDRESS: Quota = Quota::per_minute("oauth", 120);
@@ -74,6 +87,7 @@ pub fn router() -> Router<AppState> {
       get(server_metadata),
     )
     .route("/api/v1/oauth/token", post(token))
+    .route("/api/v1/oauth/device", post(device))
     .route("/api/v1/oauth/revoke", post(revoke))
     .route("/api/v1/oauth/register", post(register))
     .layer(cors)
@@ -100,14 +114,26 @@ fn names(scopes: &[Scope]) -> Vec<&'static str> {
   scopes.iter().map(|scope| scope.as_str()).collect()
 }
 
-async fn resource_metadata(State(state): State<AppState>) -> Json<Value> {
+/// Protected resource metadata (RFC 9728) for each resource: `/mcp`, the
+/// default the MCP specification has a client fall back to, and `/api`.
+async fn resource_metadata(State(state): State<AppState>, resource: Option<axum::extract::Path<String>>) -> Response {
+  let (identifier, scopes, name) = match resource.as_ref().map(|path| path.0.trim_matches('/')) {
+    None | Some("mcp") => (
+      state.config.mcp_resource(),
+      names(&crate::mcp::offered_scopes()),
+      "ferricheck MCP",
+    ),
+    Some("api") => (state.config.api_resource(), names(&Scope::ALL), "ferricheck API"),
+    Some(_) => return StatusCode::NOT_FOUND.into_response(),
+  };
   Json(json!({
-    "resource": state.config.mcp_resource(),
+    "resource": identifier,
     "authorization_servers": [state.config.issuer()],
-    "scopes_supported": names(&MCP_SCOPES),
+    "scopes_supported": scopes,
     "bearer_methods_supported": ["header"],
-    "resource_name": "ferricheck",
+    "resource_name": name,
   }))
+  .into_response()
 }
 
 async fn server_metadata(State(state): State<AppState>) -> Json<Value> {
@@ -121,10 +147,11 @@ async fn server_metadata(State(state): State<AppState>) -> Json<Value> {
     "token_endpoint": format!("{issuer}/api/v1/oauth/token"),
     "revocation_endpoint": format!("{issuer}/api/v1/oauth/revoke"),
     "registration_endpoint": format!("{issuer}/api/v1/oauth/register"),
+    "device_authorization_endpoint": format!("{issuer}/api/v1/oauth/device"),
     "scopes_supported": scopes,
     "response_types_supported": ["code"],
     "response_modes_supported": ["query"],
-    "grant_types_supported": ["authorization_code", "refresh_token"],
+    "grant_types_supported": ["authorization_code", "refresh_token", oauth_client::DEVICE_GRANT],
     "token_endpoint_auth_methods_supported": methods,
     "revocation_endpoint_auth_methods_supported": methods,
     "code_challenge_methods_supported": ["S256"],
@@ -163,7 +190,7 @@ pub async fn protect_mcp(State(state): State<AppState>, request: Request, next: 
   let mut challenge = format!(
     r#"Bearer resource_metadata="{}", scope="{}""#,
     well_known(&resource, "oauth-protected-resource"),
-    names(&MCP_SCOPES).join(" ")
+    names(&crate::mcp::offered_scopes()).join(" ")
   );
   if let Some(description) = refusal {
     let _ = write!(
@@ -206,6 +233,31 @@ fn same_resource(given: &str, ours: &str) -> bool {
     })
   };
   canonical(given).is_some_and(|given| Some(given) == canonical(ours))
+}
+
+/// The resource a request names, as this server spells it: the MCP
+/// endpoint when it names none, as clients built before RFC 8707 do.
+fn resource_of(state: &AppState, given: Option<&str>) -> Option<String> {
+  let ours = [state.config.mcp_resource(), state.config.api_resource()];
+  match given {
+    None => Some(ours[0].clone()),
+    Some(given) => ours.into_iter().find(|ours| same_resource(given, ours)),
+  }
+}
+
+const UNKNOWN_RESOURCE: &str = "tokens are issued only for this server's MCP endpoint and its API";
+
+/// A name a native client gives the machine it runs on, as the person's
+/// list of agents shows it: printable, and short.
+fn device_name(given: Option<&str>) -> Option<String> {
+  let name: String = given?
+    .chars()
+    .filter(|c| !c.is_control())
+    .take(64)
+    .collect::<String>()
+    .trim()
+    .to_owned();
+  (!name.is_empty()).then_some(name)
 }
 
 /// Space-separated scope names; `offline_access` asks for what every
@@ -302,13 +354,9 @@ async fn authorize(State(state): State<AppState>, client: Client, RawQuery(query
   if get("code_challenge_method") != Some("S256") {
     return refuse("invalid_request", "code_challenge_method must be S256");
   }
-  let resource = state.config.mcp_resource();
-  if get("resource").is_some_and(|given| !same_resource(given, &resource)) {
-    return refuse(
-      "invalid_target",
-      "tokens are issued only for this server's MCP endpoint",
-    );
-  }
+  let Some(resource) = resource_of(&state, get("resource")) else {
+    return refuse("invalid_target", UNKNOWN_RESOURCE);
+  };
   let scopes = match parse_scopes(get("scope")) {
     Ok(scopes) => scopes,
     Err(message) => return refuse("invalid_scope", &message),
@@ -318,15 +366,17 @@ async fn authorize(State(state): State<AppState>, client: Client, RawQuery(query
   }
   let scope_names: Vec<String> = scopes.iter().map(|scope| scope.as_str().to_owned()).collect();
   let parked = sqlx::query_scalar!(
-    "INSERT INTO oauth_requests (client_id, redirect_uri, state, code_challenge, scopes, resource, expires_at)
-     VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7)) RETURNING id",
+    "INSERT INTO oauth_requests (client_id, redirect_uri, state, code_challenge, scopes, resource, device_name,
+                                 expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8)) RETURNING id",
     agent.id,
     redirect_uri,
     client_state,
     challenge,
     &scope_names,
     resource,
-    REQUEST_LIFETIME_SECONDS,
+    device_name(get("device_name")),
+    f64::from(REQUEST_LIFETIME_SECONDS),
   )
   .fetch_one(&state.db)
   .await;
@@ -484,22 +534,34 @@ async fn exchange(state: &AppState, from: &Client, headers: &HeaderMap, body: &[
   within_quota(state, from).await?;
   let form = parameters(body).map_err(|message| OAuthError::new("invalid_request", message))?;
   let client = authenticate(state, headers, &form).await?;
-  if let Some(resource) = form.get("resource")
-    && !same_resource(resource, &state.config.mcp_resource())
-  {
-    return Err(OAuthError::new(
-      "invalid_target",
-      "tokens are issued only for this server's MCP endpoint",
-    ));
-  }
+  // A grant is for one resource; a token request may name it, never another.
+  let resource = match form.get("resource") {
+    Some(given) => {
+      Some(resource_of(state, Some(given)).ok_or_else(|| OAuthError::new("invalid_target", UNKNOWN_RESOURCE))?)
+    },
+    None => None,
+  };
+  let resource = resource.as_deref();
   match form.get("grant_type").map(String::as_str) {
-    Some("authorization_code") => redeem_code(state, &client, &form).await,
-    Some("refresh_token") => refresh(state, &client, &form).await,
+    Some("authorization_code") => redeem_code(state, &client, &form, resource).await,
+    Some("refresh_token") => refresh(state, &client, &form, resource).await,
+    Some(oauth_client::DEVICE_GRANT) => redeem_device(state, &client, &form, resource).await,
     Some(_) => Err(OAuthError::new(
       "unsupported_grant_type",
-      "only authorization_code and refresh_token are supported",
+      "only authorization_code, refresh_token and the device code grant are supported",
     )),
     None => Err(OAuthError::new("invalid_request", "grant_type is missing")),
+  }
+}
+
+/// Refuses a token request naming a resource other than its grant's.
+fn same_target(asked: Option<&str>, granted: &str) -> Result<(), OAuthError> {
+  match asked {
+    Some(asked) if asked != granted => Err(OAuthError::new(
+      "invalid_target",
+      "the grant is for another resource; sign in again for this one",
+    )),
+    _ => Ok(()),
   }
 }
 
@@ -507,6 +569,7 @@ async fn redeem_code(
   state: &AppState,
   client: &oauth_client::Client,
   form: &HashMap<String, String>,
+  resource: Option<&str>,
 ) -> Result<Response, OAuthError> {
   let code = form
     .get("code")
@@ -517,7 +580,7 @@ async fn redeem_code(
   let mut tx = state.db.begin().await?;
   let row = sqlx::query!(
     r#"SELECT c.grant_id, c.code_challenge, c.redirect_uri, c.used_at, c.expires_at > now() AS "live!",
-              g.client_id, g.scopes, g.revoked_at
+              g.client_id, g.scopes, g.revoked_at, g.resource
        FROM oauth_codes c JOIN oauth_grants g ON g.id = c.grant_id
        WHERE c.code_hash = $1 FOR UPDATE OF c"#,
     hash_token(code),
@@ -557,6 +620,7 @@ async fn redeem_code(
       "the code_verifier does not match the challenge",
     ));
   }
+  same_target(resource, &row.resource)?;
   if let Some(refusal) = agent_policy::grant_refusal(&mut *tx, row.grant_id).await? {
     return Err(OAuthError::new("invalid_grant", refusal));
   }
@@ -581,6 +645,7 @@ async fn refresh(
   state: &AppState,
   client: &oauth_client::Client,
   form: &HashMap<String, String>,
+  resource: Option<&str>,
 ) -> Result<Response, OAuthError> {
   let token = form
     .get("refresh_token")
@@ -588,7 +653,7 @@ async fn refresh(
   let mut tx = state.db.begin().await?;
   let row = sqlx::query!(
     r#"SELECT t.grant_id, t.rotated_at, t.revoked_at, t.expires_at > now() AS "live!",
-              g.client_id, g.scopes, g.revoked_at AS grant_revoked_at
+              g.client_id, g.scopes, g.revoked_at AS grant_revoked_at, g.resource
        FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id
        WHERE t.token_hash = $1 AND t.kind = 'refresh' FOR UPDATE OF t"#,
     hash_token(token),
@@ -618,6 +683,7 @@ async fn refresh(
   if !row.live {
     return Err(OAuthError::new("invalid_grant", "the refresh token has expired"));
   }
+  same_target(resource, &row.resource)?;
   if let Some(refusal) = agent_policy::grant_refusal(&mut *tx, row.grant_id).await? {
     return Err(OAuthError::new("invalid_grant", refusal));
   }
@@ -685,6 +751,175 @@ async fn issue(
     body["refresh_token"] = Value::String(refresh);
   }
   Ok(no_store(StatusCode::OK, body))
+}
+
+async fn device(State(state): State<AppState>, from: Client, headers: HeaderMap, body: Bytes) -> Response {
+  match authorize_device(&state, &from, &headers, &body).await {
+    Ok(response) => response,
+    Err(error) => error.into_response(),
+  }
+}
+
+/// `ABCD-EFGH`: eight letters from [`USER_CODE_ALPHABET`], about 34 bits,
+/// with a ten-minute lifetime and lookups limited per person.
+fn user_code() -> String {
+  use rand::RngExt as _;
+  let mut rng = rand::rng();
+  (0..8)
+    .map(|_| char::from(USER_CODE_ALPHABET[rng.random_range(0..USER_CODE_ALPHABET.len())]))
+    .collect()
+}
+
+/// A user code as typed: any case, with or without its dash or spaces.
+#[must_use]
+pub fn normalized_user_code(typed: &str) -> String {
+  typed
+    .chars()
+    .filter(char::is_ascii_alphabetic)
+    .map(|c| c.to_ascii_uppercase())
+    .collect()
+}
+
+/// The device authorization endpoint (RFC 8628 section 3.1): parks the
+/// request under a device code for the client and a user code for the
+/// person, who answers it on the consent screen after typing the code at
+/// `/device`.
+async fn authorize_device(
+  state: &AppState,
+  from: &Client,
+  headers: &HeaderMap,
+  body: &[u8],
+) -> Result<Response, OAuthError> {
+  within_quota(state, from).await?;
+  let form = parameters(body).map_err(|message| OAuthError::new("invalid_request", message))?;
+  let client = authenticate(state, headers, &form).await?;
+  if !client.uses_devices() {
+    return Err(OAuthError::new(
+      "unauthorized_client",
+      "this client may not use the device authorization grant",
+    ));
+  }
+  let resource = resource_of(state, form.get("resource").map(String::as_str))
+    .ok_or_else(|| OAuthError::new("invalid_target", UNKNOWN_RESOURCE))?;
+  let scopes =
+    parse_scopes(form.get("scope").map(String::as_str)).map_err(|message| OAuthError::new("invalid_scope", message))?;
+  let scope_names: Vec<String> = scopes.iter().map(|scope| scope.as_str().to_owned()).collect();
+  let device_code = new_token(DEVICE_CODE_PREFIX);
+  // A user code another pending request holds is drawn again.
+  let mut code = user_code();
+  for _ in 0..5 {
+    let inserted = sqlx::query!(
+      "INSERT INTO oauth_requests (client_id, scopes, resource, device_name, user_code, device_code_hash,
+                                   poll_seconds, expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8))
+       ON CONFLICT (user_code) DO NOTHING",
+      client.id,
+      &scope_names,
+      resource,
+      device_name(form.get("device_name").map(String::as_str)),
+      code,
+      hash_token(&device_code),
+      DEVICE_POLL_SECONDS,
+      f64::from(REQUEST_LIFETIME_SECONDS),
+    )
+    .execute(&state.db)
+    .await?;
+    if inserted.rows_affected() == 1 {
+      let shown = format!("{}-{}", &code[..4], &code[4..]);
+      let verification = state.config.link("/device");
+      return Ok(no_store(
+        StatusCode::OK,
+        json!({
+          "device_code": device_code,
+          "user_code": shown,
+          "verification_uri": verification,
+          "verification_uri_complete": format!("{verification}?code={shown}"),
+          "expires_in": REQUEST_LIFETIME_SECONDS,
+          "interval": DEVICE_POLL_SECONDS,
+        }),
+      ));
+    }
+    code = user_code();
+  }
+  Err(OAuthError::from(ApiError::Internal(anyhow::anyhow!(
+    "no free user code"
+  ))))
+}
+
+/// A device client's poll (RFC 8628 section 3.4): pending until the person
+/// answers, then the grant's tokens once.
+async fn redeem_device(
+  state: &AppState,
+  client: &oauth_client::Client,
+  form: &HashMap<String, String>,
+  resource: Option<&str>,
+) -> Result<Response, OAuthError> {
+  let code = form
+    .get("device_code")
+    .ok_or_else(|| OAuthError::new("invalid_request", "device_code is missing"))?;
+  let mut tx = state.db.begin().await?;
+  let row = sqlx::query!(
+    r#"SELECT r.id, r.client_id, r.resource, r.grant_id, r.denied_at, r.expires_at > now() AS "live!",
+              r.poll_seconds AS "poll_seconds!",
+              r.polled_at IS NOT NULL AND r.polled_at + make_interval(secs => r.poll_seconds) > now() AS "early!",
+              g.scopes AS "scopes?"
+       FROM oauth_requests r LEFT JOIN oauth_grants g ON g.id = r.grant_id AND g.revoked_at IS NULL
+       WHERE r.device_code_hash = $1 FOR UPDATE OF r"#,
+    hash_token(code),
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or_else(|| OAuthError::new("invalid_grant", "the device code is unknown"))?;
+  if row.client_id != client.id {
+    return Err(OAuthError::new(
+      "invalid_grant",
+      "the device code was issued to another client",
+    ));
+  }
+  same_target(resource, &row.resource)?;
+  let ended = if row.denied_at.is_some() {
+    Some(("access_denied", "the person declined"))
+  } else if row.live {
+    None
+  } else {
+    Some(("expired_token", "the code expired; sign in again"))
+  };
+  if let Some((error, description)) = ended {
+    sqlx::query!("DELETE FROM oauth_requests WHERE id = $1", row.id)
+      .execute(&mut *tx)
+      .await?;
+    tx.commit().await?;
+    return Err(OAuthError::new(error, description));
+  }
+  let (Some(grant), Some(scopes)) = (row.grant_id, row.scopes) else {
+    if row.early {
+      sqlx::query!(
+        "UPDATE oauth_requests SET poll_seconds = poll_seconds + 5, polled_at = now() WHERE id = $1",
+        row.id
+      )
+      .execute(&mut *tx)
+      .await?;
+      tx.commit().await?;
+      return Err(OAuthError::new("slow_down", "poll less often"));
+    }
+    sqlx::query!("UPDATE oauth_requests SET polled_at = now() WHERE id = $1", row.id)
+      .execute(&mut *tx)
+      .await?;
+    tx.commit().await?;
+    return Err(OAuthError::new(
+      "authorization_pending",
+      "the person has not answered yet",
+    ));
+  };
+  sqlx::query!("DELETE FROM oauth_requests WHERE id = $1", row.id)
+    .execute(&mut *tx)
+    .await?;
+  if let Some(refusal) = agent_policy::grant_refusal(&mut *tx, grant).await? {
+    return Err(OAuthError::new("invalid_grant", refusal));
+  }
+  let issued = issue(&mut tx, grant, &scopes, client.refreshes().then_some(&scopes)).await?;
+  tx.commit().await?;
+  Ok(issued)
 }
 
 async fn revoke(State(state): State<AppState>, client: Client, headers: HeaderMap, body: Bytes) -> Response {
@@ -811,7 +1046,7 @@ pub async fn sweep(state: &AppState) -> sqlx::Result<()> {
     .execute(&state.db)
     .await?;
   sqlx::query!(
-    "DELETE FROM oauth_clients c WHERE created_at < now() - interval '1 day'
+    "DELETE FROM oauth_clients c WHERE created_at < now() - interval '1 day' AND kind <> 'first_party'
        AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = c.id)
        AND NOT EXISTS (SELECT 1 FROM oauth_requests r WHERE r.client_id = c.id)"
   )

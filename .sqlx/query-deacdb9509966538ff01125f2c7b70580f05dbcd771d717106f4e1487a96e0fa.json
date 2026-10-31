@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.redirect_uri, r.scopes, r.expires_at, c.id AS client_id, c.name, c.uri, c.kind\n     FROM oauth_requests r JOIN oauth_clients c ON c.id = r.client_id\n     WHERE r.id = $1 AND r.expires_at > now()",
+  "query": "SELECT r.id, r.redirect_uri, r.scopes, r.expires_at, r.user_code, r.device_name, r.resource,\n            c.id AS client_id, c.name, c.uri, c.kind\n     FROM oauth_requests r JOIN oauth_clients c ON c.id = r.client_id\n     WHERE r.id = $1 AND r.expires_at > now() AND r.grant_id IS NULL AND r.denied_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,39 @@
       },
       {
         "ordinal": 4,
+        "name": "user_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oauth_requests",
+            "name": "user_code"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "device_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oauth_requests",
+            "name": "device_name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "resource",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oauth_requests",
+            "name": "resource"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "client_id",
         "type_info": "Text",
         "origin": {
@@ -59,7 +92,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 8,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -70,7 +103,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 9,
         "name": "uri",
         "type_info": "Text",
         "origin": {
@@ -81,7 +114,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 10,
         "name": "kind",
         "type_info": "Text",
         "origin": {
@@ -99,8 +132,11 @@
     },
     "nullable": [
       false,
+      true,
       false,
       false,
+      true,
+      true,
       false,
       false,
       false,
@@ -108,5 +144,5 @@
       false
     ]
   },
-  "hash": "5fdeea32f53f09b93abaf2cc952048b5384e653398545ede3c487869e9a51f1b"
+  "hash": "deacdb9509966538ff01125f2c7b70580f05dbcd771d717106f4e1487a96e0fa"
 }

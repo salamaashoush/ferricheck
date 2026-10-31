@@ -27,6 +27,7 @@ use crate::api::audit::{self, Scope as AuditScope};
 use crate::auth::{Actor, Auth, Client, OrgAccess, SessionMethod};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
+use crate::limiter::{self, Quota};
 use crate::oauth_client::{self, Kind};
 use crate::scopes::{Scope, Scopes};
 use crate::state::AppState;
@@ -35,21 +36,12 @@ use crate::state::AppState;
 pub const CODE_PREFIX: &str = "fcod";
 const CODE_LIFETIME_SECONDS: f64 = 60.0;
 
-/// What a client is offered when it asks for nothing in particular, and
-/// what the MCP endpoint's challenge names: every tool it serves.
-pub const MCP_SCOPES: [Scope; 5] = [
-  Scope::ChecksRead,
-  Scope::ChecksWrite,
-  Scope::RunsTrigger,
-  Scope::IncidentsRead,
-  Scope::IncidentsWrite,
-];
-
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(request))
     .routes(routes!(approve))
     .routes(routes!(deny))
+    .routes(routes!(look_up_device))
     .routes(routes!(list))
     .routes(routes!(revoke))
     .routes(routes!(list_mine))
@@ -82,18 +74,45 @@ pub struct ConsentOrganization {
   pub blocked: Option<String>,
 }
 
+/// What the tokens of a grant are for (RFC 8707).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GrantResource {
+  /// The MCP endpoint: only what `/mcp` forwards accepts its tokens.
+  Mcp,
+  /// The HTTP API, as the CLI uses it; `/mcp` refuses its tokens.
+  Api,
+}
+
+impl GrantResource {
+  fn of(state: &AppState, resource: &str) -> Self {
+    if resource == state.config.api_resource() {
+      Self::Api
+    } else {
+      Self::Mcp
+    }
+  }
+}
+
 /// An agent asking for access, as the consent screen shows it.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthorizationRequest {
   pub id: Uuid,
   pub client: ConsentClient,
-  pub redirect_uri: String,
+  /// `null` for a device authorization, which returns nowhere.
+  pub redirect_uri: Option<String>,
   /// Where the browser goes back to.
-  pub redirect_host: String,
+  pub redirect_host: Option<String>,
   /// The redirect stays on this computer (a loopback address or an app's
   /// own scheme), which any program there could be listening on.
   pub local: bool,
+  /// For a device authorization: the code the client shows, for the person
+  /// to check against it (RFC 8628 section 5.4).
+  pub user_code: Option<String>,
+  /// The name the client gives the machine it runs on; its own claim.
+  pub device_name: Option<String>,
+  pub resource: GrantResource,
   /// What the client asked for.
   pub scopes: Vec<Scope>,
   pub expires_at: DateTime<Utc>,
@@ -108,11 +127,12 @@ pub struct Approval {
   pub scopes: Vec<Scope>,
 }
 
-/// Where the browser goes next: back to the client.
+/// Where the browser goes next: back to the client, or for a device
+/// authorization nowhere, since the client is polling.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ConsentAnswer {
-  pub redirect_to: String,
+  pub redirect_to: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -138,7 +158,12 @@ pub struct ConnectedAgent {
   pub client_name: String,
   /// As for [`ConsentClient::host`].
   pub client_host: Option<String>,
-  pub redirect_host: String,
+  /// `null` for a device authorization.
+  pub redirect_host: Option<String>,
+  /// The name the client gave the machine it runs on, such as the CLI's
+  /// host name; its own claim.
+  pub device_name: Option<String>,
+  pub resource: GrantResource,
   pub scopes: Vec<Scope>,
   /// The organization it acts in.
   pub organization: AgentOrganization,
@@ -188,9 +213,10 @@ async fn request(
 ) -> ApiResult<Json<AuthorizationRequest>> {
   let user = auth.user()?;
   let row = sqlx::query!(
-    "SELECT r.id, r.redirect_uri, r.scopes, r.expires_at, c.id AS client_id, c.name, c.uri, c.kind
+    "SELECT r.id, r.redirect_uri, r.scopes, r.expires_at, r.user_code, r.device_name, r.resource,
+            c.id AS client_id, c.name, c.uri, c.kind
      FROM oauth_requests r JOIN oauth_clients c ON c.id = r.client_id
-     WHERE r.id = $1 AND r.expires_at > now()",
+     WHERE r.id = $1 AND r.expires_at > now() AND r.grant_id IS NULL AND r.denied_at IS NULL",
     id
   )
   .fetch_optional(&state.db)
@@ -227,18 +253,25 @@ async fn request(
   Ok(Json(AuthorizationRequest {
     id: row.id,
     client: ConsentClient {
-      host: (row.kind == Kind::MetadataDocument.as_str())
-        .then(|| agent_policy::document_host(&row.client_id))
-        .flatten(),
+      host: if row.kind == Kind::MetadataDocument.as_str() {
+        agent_policy::document_host(&row.client_id)
+      } else if row.kind == Kind::FirstParty.as_str() {
+        state.config.public_url.host_str().map(str::to_owned)
+      } else {
+        None
+      },
       id: row.client_id,
       name: row.name,
       uri: row.uri,
     },
-    redirect_host: oauth_client::redirect_host(&row.redirect_uri),
-    local: oauth_client::redirect_is_local(&row.redirect_uri),
+    redirect_host: row.redirect_uri.as_deref().map(oauth_client::redirect_host),
+    local: row.redirect_uri.as_deref().is_some_and(oauth_client::redirect_is_local),
     redirect_uri: row.redirect_uri,
+    user_code: row.user_code.map(|code| format!("{}-{}", &code[..4], &code[4..])),
+    device_name: row.device_name,
+    resource: GrantResource::of(&state, &row.resource),
     scopes: if requested.is_empty() {
-      MCP_SCOPES.to_vec()
+      crate::mcp::offered_scopes()
     } else {
       requested
     },
@@ -342,7 +375,7 @@ async fn approve(
   let requester = sqlx::query_as!(
     Requester,
     "SELECT c.id, c.name FROM oauth_requests r JOIN oauth_clients c ON c.id = r.client_id
-     WHERE r.id = $1 AND r.expires_at > now()",
+     WHERE r.id = $1 AND r.expires_at > now() AND r.grant_id IS NULL AND r.denied_at IS NULL",
     id
   )
   .fetch_optional(&state.db)
@@ -355,8 +388,8 @@ async fn approve(
   names.dedup();
   let mut tx = state.db.begin().await?;
   let pending = sqlx::query!(
-    "DELETE FROM oauth_requests WHERE id = $1 AND expires_at > now()
-     RETURNING client_id, redirect_uri, state, code_challenge, resource",
+    "SELECT client_id, redirect_uri, state, code_challenge, resource, device_name FROM oauth_requests
+     WHERE id = $1 AND expires_at > now() AND grant_id IS NULL AND denied_at IS NULL FOR UPDATE",
     id
   )
   .fetch_optional(&mut *tx)
@@ -366,8 +399,9 @@ async fn approve(
     .fetch_one(&mut *tx)
     .await?;
   let grant = sqlx::query_scalar!(
-    "INSERT INTO oauth_grants (org_id, user_id, client_id, client_name, redirect_uri, scopes, resource, sso_org_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+    "INSERT INTO oauth_grants (org_id, user_id, client_id, client_name, redirect_uri, scopes, resource, sso_org_id,
+                               device_name)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
     consent.org,
     user_id,
     pending.client_id,
@@ -376,20 +410,17 @@ async fn approve(
     &names,
     pending.resource,
     consent.sso_org,
+    pending.device_name,
   )
   .fetch_one(&mut *tx)
   .await?;
-  let code = new_token(CODE_PREFIX);
-  sqlx::query!(
-    "INSERT INTO oauth_codes (code_hash, grant_id, code_challenge, redirect_uri, expires_at)
-     VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))",
-    hash_token(&code),
+  let code = answer_request(
+    &mut tx,
+    id,
     grant,
-    pending.code_challenge,
-    pending.redirect_uri,
-    CODE_LIFETIME_SECONDS,
+    pending.redirect_uri.as_deref(),
+    pending.code_challenge.as_deref(),
   )
-  .execute(&mut *tx)
   .await?;
   audit::write(
     &mut *tx,
@@ -401,7 +432,9 @@ async fn approve(
       "clientId": pending.client_id,
       "clientName": client_name,
       "scopes": names,
-      "redirectHost": oauth_client::redirect_host(&pending.redirect_uri),
+      "redirectHost": pending.redirect_uri.as_deref().map(oauth_client::redirect_host),
+      "deviceName": pending.device_name,
+      "resource": GrantResource::of(&state, &pending.resource),
     }),
   )
   .await?;
@@ -414,6 +447,9 @@ async fn approve(
   )
   .await?;
   tx.commit().await?;
+  let (Some(code), Some(redirect_uri)) = (code, pending.redirect_uri) else {
+    return Ok(Json(ConsentAnswer { redirect_to: None }));
+  };
   let issuer = state.config.issuer();
   let mut params = vec![("code", code.as_str())];
   if let Some(client_state) = pending.state.as_deref() {
@@ -421,21 +457,69 @@ async fn approve(
   }
   params.push(("iss", issuer.as_str()));
   Ok(Json(ConsentAnswer {
-    redirect_to: redirect_with(&pending.redirect_uri, &params),
+    redirect_to: Some(redirect_with(&redirect_uri, &params)),
   }))
+}
+
+/// Answers an approved request: a redirect gets a single-use code now,
+/// which the client redeems with its PKCE verifier; a device's next poll
+/// redeems the grant itself.
+async fn answer_request(
+  tx: &mut Transaction<'_, Postgres>,
+  id: Uuid,
+  grant: Uuid,
+  redirect_uri: Option<&str>,
+  challenge: Option<&str>,
+) -> sqlx::Result<Option<String>> {
+  let (Some(redirect_uri), Some(challenge)) = (redirect_uri, challenge) else {
+    sqlx::query!("UPDATE oauth_requests SET grant_id = $2 WHERE id = $1", id, grant)
+      .execute(&mut **tx)
+      .await?;
+    return Ok(None);
+  };
+  sqlx::query!("DELETE FROM oauth_requests WHERE id = $1", id)
+    .execute(&mut **tx)
+    .await?;
+  let code = new_token(CODE_PREFIX);
+  sqlx::query!(
+    "INSERT INTO oauth_codes (code_hash, grant_id, code_challenge, redirect_uri, expires_at)
+     VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))",
+    hash_token(&code),
+    grant,
+    challenge,
+    redirect_uri,
+    CODE_LIFETIME_SECONDS,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(Some(code))
 }
 
 #[utoipa::path(post, path = "/api/v1/oauth/requests/{id}/deny", tag = "agents",
   params(("id" = Uuid, Path)), responses((status = 200, body = ConsentAnswer)))]
 async fn deny(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<ConsentAnswer>> {
   auth.user()?;
+  let mut tx = state.db.begin().await?;
   let pending = sqlx::query!(
-    "DELETE FROM oauth_requests WHERE id = $1 AND expires_at > now() RETURNING redirect_uri, state",
+    "SELECT redirect_uri, state FROM oauth_requests
+     WHERE id = $1 AND expires_at > now() AND grant_id IS NULL AND denied_at IS NULL FOR UPDATE",
     id
   )
-  .fetch_optional(&state.db)
+  .fetch_optional(&mut *tx)
   .await?
   .ok_or_else(|| ApiError::Gone(EXPIRED.to_owned()))?;
+  let Some(redirect_uri) = pending.redirect_uri else {
+    // The device learns it at its next poll.
+    sqlx::query!("UPDATE oauth_requests SET denied_at = now() WHERE id = $1", id)
+      .execute(&mut *tx)
+      .await?;
+    tx.commit().await?;
+    return Ok(Json(ConsentAnswer { redirect_to: None }));
+  };
+  sqlx::query!("DELETE FROM oauth_requests WHERE id = $1", id)
+    .execute(&mut *tx)
+    .await?;
+  tx.commit().await?;
   let issuer = state.config.issuer();
   let mut params = vec![("error", "access_denied"), ("error_description", "the person declined")];
   if let Some(client_state) = pending.state.as_deref() {
@@ -443,8 +527,56 @@ async fn deny(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -
   }
   params.push(("iss", issuer.as_str()));
   Ok(Json(ConsentAnswer {
-    redirect_to: redirect_with(&pending.redirect_uri, &params),
+    redirect_to: Some(redirect_with(&redirect_uri, &params)),
   }))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceLookup {
+  /// As the device shows it; case, spaces and the dash do not matter.
+  pub user_code: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceRequest {
+  /// The authorization request to answer on the consent screen.
+  pub request: Uuid,
+}
+
+/// A person's lookups of user codes, which are short enough to guess
+/// (RFC 8628 section 5.1): ten a minute.
+const DEVICE_LOOKUPS: Quota = Quota::per_minute("device", 10);
+
+/// The device authorization a user code names, for the consent screen.
+#[utoipa::path(post, path = "/api/v1/oauth/device/lookup", tag = "agents", request_body = DeviceLookup,
+  responses((status = 200, body = DeviceRequest)))]
+async fn look_up_device(
+  State(state): State<AppState>,
+  auth: Auth,
+  Json(body): Json<DeviceLookup>,
+) -> ApiResult<Json<DeviceRequest>> {
+  let user = auth.user()?;
+  let decision = limiter::take(&state.db, &[(format!("device:{user}"), DEVICE_LOOKUPS)]).await?;
+  if !decision.allowed {
+    return Err(ApiError::RateLimited(decision.retry_after));
+  }
+  let code = crate::api::authorize::normalized_user_code(&body.user_code);
+  let request = sqlx::query_scalar!(
+    "SELECT id FROM oauth_requests
+     WHERE user_code = $1 AND expires_at > now() AND grant_id IS NULL AND denied_at IS NULL",
+    code
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or_else(|| {
+    ApiError::invalid(
+      "userCode",
+      "no sign-in is waiting for that code; check it against your terminal, or start again there",
+    )
+  })?;
+  Ok(Json(DeviceRequest { request }))
 }
 
 /// The grants a query returns, as the lists show them.
@@ -452,7 +584,9 @@ struct GrantRow {
   id: Uuid,
   client_id: String,
   client_name: String,
-  redirect_uri: String,
+  redirect_uri: Option<String>,
+  device_name: Option<String>,
+  resource: String,
   scopes: Vec<String>,
   created_at: DateTime<Utc>,
   last_used_at: Option<DateTime<Utc>>,
@@ -469,7 +603,7 @@ struct GrantRow {
 }
 
 impl GrantRow {
-  fn shown(self, me: Option<Uuid>) -> ConnectedAgent {
+  fn shown(self, state: &AppState, me: Option<Uuid>) -> ConnectedAgent {
     let policy = AgentPolicy::from_columns(
       self.agents_allowed,
       self.agent_scopes.as_deref(),
@@ -481,7 +615,9 @@ impl GrantRow {
       id: self.id,
       blocked: policy.refusal(&self.org_name, &self.client_id, &self.client_name),
       client_host: agent_policy::document_host(&self.client_id),
-      redirect_host: oauth_client::redirect_host(&self.redirect_uri),
+      redirect_host: self.redirect_uri.as_deref().map(oauth_client::redirect_host),
+      device_name: self.device_name,
+      resource: GrantResource::of(state, &self.resource),
       client_id: self.client_id,
       client_name: self.client_name,
       scopes: scopes_of(&self.scopes),
@@ -510,7 +646,8 @@ async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Jso
   access.require(OrgAction::AgentsManage)?;
   let rows = sqlx::query_as!(
     GrantRow,
-    r#"SELECT g.id, g.client_id, g.client_name, g.redirect_uri, g.scopes, g.created_at, g.last_used_at,
+    r#"SELECT g.id, g.client_id, g.client_name, g.redirect_uri, g.device_name, g.resource, g.scopes, g.created_at,
+              g.last_used_at,
               u.id AS user_id, u.name AS user_name, u.email::text AS "user_email!",
               o.slug AS org_slug, o.name AS org_name, o.agents_allowed, o.agent_scopes, o.agent_clients_limited,
               o.agent_client_hosts, o.agent_client_ids
@@ -522,7 +659,7 @@ async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Jso
   .fetch_all(&state.db)
   .await?;
   let me = access.actor.user_id();
-  Ok(Json(rows.into_iter().map(|row| row.shown(me)).collect()))
+  Ok(Json(rows.into_iter().map(|row| row.shown(&state, me)).collect()))
 }
 
 /// Disconnects any member's agent at once: its tokens stop working on the
@@ -558,7 +695,8 @@ async fn list_mine(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<
   let user = auth.user()?;
   let rows = sqlx::query_as!(
     GrantRow,
-    r#"SELECT g.id, g.client_id, g.client_name, g.redirect_uri, g.scopes, g.created_at, g.last_used_at,
+    r#"SELECT g.id, g.client_id, g.client_name, g.redirect_uri, g.device_name, g.resource, g.scopes, g.created_at,
+              g.last_used_at,
               u.id AS user_id, u.name AS user_name, u.email::text AS "user_email!",
               o.slug AS org_slug, o.name AS org_name, o.agents_allowed, o.agent_scopes, o.agent_clients_limited,
               o.agent_client_hosts, o.agent_client_ids
@@ -570,7 +708,9 @@ async fn list_mine(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(rows.into_iter().map(|row| row.shown(Some(user))).collect()))
+  Ok(Json(
+    rows.into_iter().map(|row| row.shown(&state, Some(user))).collect(),
+  ))
 }
 
 /// Disconnects one of the person's own agents, in whichever organization

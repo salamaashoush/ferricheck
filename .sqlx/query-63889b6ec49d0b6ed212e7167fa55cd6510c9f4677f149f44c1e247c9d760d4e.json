@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM oauth_requests WHERE id = $1 AND expires_at > now() RETURNING redirect_uri, state",
+  "query": "SELECT redirect_uri, state FROM oauth_requests\n     WHERE id = $1 AND expires_at > now() AND grant_id IS NULL AND denied_at IS NULL FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -32,9 +32,9 @@
       ]
     },
     "nullable": [
-      false,
+      true,
       true
     ]
   },
-  "hash": "4e4e21e506f61b3ec76bffdfcc63f22b3611ce4683eac6e9a96c1c13d7d0af13"
+  "hash": "63889b6ec49d0b6ed212e7167fa55cd6510c9f4677f149f44c1e247c9d760d4e"
 }

@@ -345,7 +345,43 @@ async fn mcp_points_clients_at_its_authorization_server(pool: PgPool) {
     assert_eq!(resource.status, StatusCode::OK);
     assert_eq!(resource.body["resource"], RESOURCE);
     assert_eq!(resource.body["authorization_servers"], json!([ORIGIN]));
+    // Every scope a tool needs, so a client asking for these reaches them all.
+    for scope in [
+      "suites:run",
+      "sessions:run",
+      "alerting:write",
+      "secrets:write",
+      "visual:approve",
+    ] {
+      assert!(
+        resource.body["scopes_supported"]
+          .as_array()
+          .unwrap()
+          .contains(&json!(scope)),
+        "{scope}: {}",
+        resource.body
+      );
+    }
   }
+  assert!(challenge.contains("suites:run"), "{challenge}");
+  let api = send(
+    &app,
+    Method::GET,
+    "/.well-known/oauth-protected-resource/api",
+    &[],
+    None,
+  )
+  .await;
+  assert_eq!(api.body["resource"], "http://localhost:3000/api");
+  let unknown = send(
+    &app,
+    Method::GET,
+    "/.well-known/oauth-protected-resource/other",
+    &[],
+    None,
+  )
+  .await;
+  assert_eq!(unknown.status, StatusCode::NOT_FOUND);
   let server = send(&app, Method::GET, "/.well-known/oauth-authorization-server", &[], None).await;
   assert_eq!(server.body["issuer"], ORIGIN);
   assert_eq!(server.body["code_challenge_methods_supported"], json!(["S256"]));
@@ -354,6 +390,10 @@ async fn mcp_points_clients_at_its_authorization_server(pool: PgPool) {
   assert_eq!(
     server.body["registration_endpoint"],
     "http://localhost:3000/api/v1/oauth/register"
+  );
+  assert_eq!(
+    server.body["device_authorization_endpoint"],
+    "http://localhost:3000/api/v1/oauth/device"
   );
   // Browser-based clients read these from another origin.
   let preflight = send(
@@ -601,6 +641,99 @@ async fn tokens_are_bound_to_the_mcp_endpoint(pool: PgPool) {
   )
   .await;
   assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+}
+
+/// A grant is for one resource (RFC 8707): an API token works on the API
+/// and is refused at `/mcp`, an MCP token the reverse, and neither can be
+/// renewed for the other.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn api_and_mcp_tokens_are_each_refused_by_the_other(pool: PgPool) {
+  const API: &str = "http://localhost:3000/api";
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let client_id = register(&app).await;
+  let landing = authorize(&app, &client_id, &[("resource", Some(API))]).await.location();
+  let request = query(&landing, "request").unwrap();
+  let consent = send(
+    &app,
+    Method::GET,
+    &format!("/api/v1/oauth/requests/{request}"),
+    &[("cookie", &owner)],
+    None,
+  )
+  .await;
+  assert_eq!(consent.body["resource"], "api", "{}", consent.body);
+  let approved = approve(&app, &owner, &request, &org, &["checks:read"]).await;
+  let back = url::Url::parse(approved.body["redirectTo"].as_str().unwrap()).unwrap();
+  let code = query(&back, "code").unwrap();
+  let mismatched = form(
+    &app,
+    "/api/v1/oauth/token",
+    &[
+      ("grant_type", "authorization_code"),
+      ("client_id", &client_id),
+      ("code", &code),
+      ("code_verifier", VERIFIER),
+      ("redirect_uri", REDIRECT),
+      ("resource", RESOURCE),
+    ],
+  )
+  .await;
+  assert_eq!(mismatched.body["error"], "invalid_target", "{}", mismatched.body);
+  let tokens = form(
+    &app,
+    "/api/v1/oauth/token",
+    &[
+      ("grant_type", "authorization_code"),
+      ("client_id", &client_id),
+      ("code", &code),
+      ("code_verifier", VERIFIER),
+      ("redirect_uri", REDIRECT),
+      ("resource", API),
+    ],
+  )
+  .await;
+  assert_eq!(tokens.status, StatusCode::OK, "{}", tokens.body);
+  let access = tokens.body["access_token"].as_str().unwrap();
+  let direct = send(
+    &app,
+    Method::GET,
+    &format!("/api/v1/orgs/{org}/projects"),
+    &[("authorization", &format!("Bearer {access}"))],
+    None,
+  )
+  .await;
+  assert_eq!(direct.status, StatusCode::OK, "{}", direct.body);
+  let through_mcp = mcp(
+    &app,
+    access,
+    json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+  )
+  .await;
+  assert_eq!(through_mcp.status, StatusCode::UNAUTHORIZED);
+  let renamed = refresh(&app, &client_id, tokens.body["refresh_token"].as_str().unwrap(), None).await;
+  assert_eq!(
+    renamed.body["error"], "invalid_target",
+    "a refresh naming the MCP endpoint for an API grant: {}",
+    renamed.body
+  );
+
+  // And an MCP token, the other way.
+  let agent = connect(&app, &owner, &org, &["checks:read"]).await;
+  let at_api = send(
+    &app,
+    Method::GET,
+    &format!("/api/v1/orgs/{org}/projects"),
+    &[("authorization", &format!("Bearer {}", agent.access))],
+    None,
+  )
+  .await;
+  assert_eq!(at_api.status, StatusCode::UNAUTHORIZED);
+  assert!(!tools(&app, &agent.access).await.is_empty());
+  let elsewhere = authorize(&app, &client_id, &[("resource", Some("http://localhost:3000/admin"))])
+    .await
+    .location();
+  assert_eq!(query(&elsewhere, "error").as_deref(), Some("invalid_target"));
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -953,7 +1086,8 @@ async fn client_metadata_documents_at_private_addresses_are_refused(pool: PgPool
     .await
     .location();
   assert!(query(&insecure, "error").unwrap().contains("https"));
-  let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM oauth_clients")
+  // The CLI is the one client the migrations seed; none of these may join it.
+  let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM oauth_clients WHERE kind <> 'first_party'")
     .fetch_one(&app.state.db)
     .await
     .unwrap();

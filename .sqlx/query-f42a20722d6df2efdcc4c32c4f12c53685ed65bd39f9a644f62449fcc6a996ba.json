@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT g.id, g.client_id, g.client_name, g.redirect_uri, g.scopes, g.created_at, g.last_used_at,\n              u.id AS user_id, u.name AS user_name, u.email::text AS \"user_email!\",\n              o.slug AS org_slug, o.name AS org_name, o.agents_allowed, o.agent_scopes, o.agent_clients_limited,\n              o.agent_client_hosts, o.agent_client_ids\n       FROM oauth_grants g JOIN users u ON u.id = g.user_id\n       JOIN organizations o ON o.id = g.org_id AND o.deletion_requested_at IS NULL\n       WHERE g.user_id = $1 AND g.revoked_at IS NULL\n       ORDER BY g.id DESC",
+  "query": "SELECT g.id, g.user_id, g.org_id, g.client_id, g.client_name, g.sso_org_id, g.last_used_at, t.scopes,\n              o.name AS org_name, o.plan, o.require_mfa, o.agents_allowed, o.agent_scopes, o.agent_clients_limited,\n              o.agent_client_hosts, o.agent_client_ids, m.role, u.totp_enabled_at IS NOT NULL AS \"mfa!\"\n       FROM oauth_tokens t\n       JOIN oauth_grants g ON g.id = t.grant_id AND g.revoked_at IS NULL AND g.resource = ANY($2)\n       JOIN organizations o ON o.id = g.org_id AND o.deletion_requested_at IS NULL\n       JOIN memberships m ON m.org_id = g.org_id AND m.user_id = g.user_id AND m.suspended_at IS NULL\n       JOIN users u ON u.id = g.user_id\n       WHERE t.token_hash = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,28 @@
       },
       {
         "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "oauth_grants",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "oauth_grants",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "client_id",
         "type_info": "Text",
         "origin": {
@@ -26,7 +48,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 4,
         "name": "client_name",
         "type_info": "Text",
         "origin": {
@@ -37,35 +59,13 @@
         }
       },
       {
-        "ordinal": 3,
-        "name": "redirect_uri",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "oauth_grants",
-            "name": "redirect_uri"
-          }
-        }
-      },
-      {
-        "ordinal": 4,
-        "name": "scopes",
-        "type_info": "TextArray",
-        "origin": {
-          "Table": {
-            "table": "oauth_grants",
-            "name": "scopes"
-          }
-        }
-      },
-      {
         "ordinal": 5,
-        "name": "created_at",
-        "type_info": "Timestamptz",
+        "name": "sso_org_id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "oauth_grants",
-            "name": "created_at"
+            "name": "sso_org_id"
           }
         }
       },
@@ -82,45 +82,17 @@
       },
       {
         "ordinal": 7,
-        "name": "user_id",
-        "type_info": "Uuid",
+        "name": "scopes",
+        "type_info": "TextArray",
         "origin": {
           "Table": {
-            "table": "users",
-            "name": "id"
+            "table": "oauth_tokens",
+            "name": "scopes"
           }
         }
       },
       {
         "ordinal": 8,
-        "name": "user_name",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "users",
-            "name": "name"
-          }
-        }
-      },
-      {
-        "ordinal": 9,
-        "name": "user_email!",
-        "type_info": "Text",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 10,
-        "name": "org_slug",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "organizations",
-            "name": "slug"
-          }
-        }
-      },
-      {
-        "ordinal": 11,
         "name": "org_name",
         "type_info": "Text",
         "origin": {
@@ -131,7 +103,29 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 9,
+        "name": "plan",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "plan"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "require_mfa",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "require_mfa"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
         "name": "agents_allowed",
         "type_info": "Bool",
         "origin": {
@@ -142,7 +136,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 12,
         "name": "agent_scopes",
         "type_info": "TextArray",
         "origin": {
@@ -153,7 +147,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 13,
         "name": "agent_clients_limited",
         "type_info": "Bool",
         "origin": {
@@ -164,7 +158,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 14,
         "name": "agent_client_hosts",
         "type_info": "TextArray",
         "origin": {
@@ -175,7 +169,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 15,
         "name": "agent_client_ids",
         "type_info": "TextArray",
         "origin": {
@@ -184,11 +178,29 @@
             "name": "agent_client_ids"
           }
         }
+      },
+      {
+        "ordinal": 16,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memberships",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "mfa!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Bytea",
+        "TextArray"
       ]
     },
     "nullable": [
@@ -197,19 +209,20 @@
       false,
       false,
       false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
       false,
       true,
       false,
       false,
-      null,
       false,
       false,
-      false,
-      true,
-      false,
-      false,
-      false
+      null
     ]
   },
-  "hash": "3ea02ae1caf8cd88e22dae423dfc9cb24b390c9f77c196bf62f1504de8ac4069"
+  "hash": "f42a20722d6df2efdcc4c32c4f12c53685ed65bd39f9a644f62449fcc6a996ba"
 }

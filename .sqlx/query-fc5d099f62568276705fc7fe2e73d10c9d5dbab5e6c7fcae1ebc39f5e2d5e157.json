@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE oauth_requests SET poll_seconds = poll_seconds + 5, polled_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fc5d099f62568276705fc7fe2e73d10c9d5dbab5e6c7fcae1ebc39f5e2d5e157"
+}
