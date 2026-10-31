@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n         coalesce((SELECT array_agg(DISTINCT p.name ORDER BY p.name) FROM escalation_targets t\n                   JOIN escalation_policies p ON p.id = t.policy_id WHERE t.channel_id = $1), '{}') AS \"policies!\",\n         (SELECT count(DISTINCT e.incident_id) FROM escalation_recipients r\n          JOIN escalation_runs e ON e.id = r.run_id WHERE r.channel_id = $1) AS \"incidents!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "policies!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "incidents!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "460142baac18bc6339afac9d731db5a468bd44f7aab8f1b5a06d9fd36365978c"
+}

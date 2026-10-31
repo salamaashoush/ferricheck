@@ -1762,7 +1762,7 @@ export interface paths {
         /** The project's routes, then the organization's, which cover it too. */
         get: operations["alerting_list_project_routes"];
         put?: never;
-        /** A route of the project, covering its checks. */
+        /** A route of the project, covering its checks or its tunnels. */
         post: operations["alerting_create_project_route"];
         delete?: never;
         options?: never;
@@ -2035,6 +2035,26 @@ export interface paths {
         head?: never;
         /** Changes some of a check's fields, validated as a full update would be. */
         patch: operations["checks_patch"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/alerting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who hears when a check fails: the routes covering it now, and whom each
+         *     reaches first.
+         */
+        get: operations["alerting_check_alerting"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/orgs/{org}/projects/{project}/checks/{id}/duplicate": {
@@ -5425,7 +5445,6 @@ export interface components {
             routes: components["schemas"]["UsingRoute"][];
             policies: components["schemas"]["UsingPolicy"][];
             openIncidents: components["schemas"]["UsingIncident"][];
-            locationAlerts: boolean;
         };
         Check: components["schemas"]["CheckConfig"] & components["schemas"]["RunPolicy"] & {
             /** Format: uuid */
@@ -5505,6 +5524,15 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        CheckAlerting: {
+            /** @description The check's severity, which routes narrow by. */
+            severity: string;
+            /**
+             * @description The routes an incident of the check would page: every one that covers
+             *     it, or the fallback when none does.
+             */
+            routes: components["schemas"]["CoveringRoute"][];
         };
         CheckConfig: {
             config: components["schemas"]["HttpConfig"];
@@ -5860,6 +5888,10 @@ export interface components {
             /** Format: int32 */
             pageErrors: number;
         };
+        CoveringRoute: components["schemas"]["Route"] & {
+            /** @description Whom the first page reaches now. */
+            reaches: string[];
+        };
         CreateOrg: {
             name: string;
             slug?: string | null;
@@ -6151,8 +6183,12 @@ export interface components {
             channel?: string | null;
             /** @description One of the organization's escalation policies, by name. */
             policy?: string | null;
+            /** @description `infrastructure` for the project's tunnels; incidents when omitted. */
+            subject?: string | null;
             /** @description Only the project's checks carrying any of these; every check without. */
             tags?: string[];
+            /** @description Only incidents of these severities; every one when omitted. */
+            severities?: string[] | null;
             /** @description Defaults to `opened` and `resolved`. */
             events?: string[] | null;
         };
@@ -7814,7 +7850,6 @@ export interface components {
             traceState?: string | null;
             traceUrlTemplate?: string | null;
             otlp?: components["schemas"]["OtlpInput"] | null;
-            platformAlertChannelIds?: string[];
         };
         ObservabilitySettings: {
             /**
@@ -7830,12 +7865,6 @@ export interface components {
              */
             traceUrlTemplate?: string | null;
             otlp?: components["schemas"]["OtlpSettings"] | null;
-            /**
-             * @description Channels told when a private location loses its runners or a runner
-             *     is outdated; with none, the organization's owners and admins are
-             *     emailed.
-             */
-            platformAlertChannelIds: string[];
         };
         /**
          * @description Something a caller may do across the organization.
@@ -9178,15 +9207,26 @@ export interface components {
             projectId?: string | null;
             projectSlug?: string | null;
             /**
+             * @description `incidents`, or `infrastructure`: alerts about locations, runners and
+             *     tunnels.
+             */
+            subject: string;
+            /**
+             * @description The organization's route for what no other route covers; it is never
+             *     deleted.
+             */
+            fallback: boolean;
+            /**
              * Format: uuid
-             * @description Exactly one of channel and policy is set.
+             * @description At most one of channel and policy; neither on a fallback route that
+             *     emails the owners and admins.
              */
             channelId?: string | null;
             /** Format: uuid */
             policyId?: string | null;
             /**
-             * @description The channel's or the policy's name, readable by anyone who reads the
-             *     route.
+             * @description The channel's or the policy's name, or "Owners and admins", readable by
+             *     anyone who reads the route.
              */
             targetName: string;
             /**
@@ -9195,10 +9235,15 @@ export interface components {
              *     covers every check it reaches.
              */
             checkId?: string | null;
+            checkName?: string | null;
             /** @description Checks carrying any of these. */
             tags: string[];
+            /** @description The severities it covers. */
+            severities: string[];
             /** @description Any of `opened`, `acknowledged`, `resolved`. */
             events: string[];
+            /** @description What it covers, as a phrase: "critical incidents tagged checkout in Web". */
+            covers: string;
             /**
              * @description The key of a route a deploy file declares: the next deploy replaces
              *     it, or removes it once the file no longer does.
@@ -9208,6 +9253,8 @@ export interface components {
             createdAt: string;
         };
         RouteInput: {
+            /** @description `incidents` unless given, or `infrastructure`. */
+            subject?: string | null;
             /** Format: uuid */
             channelId?: string | null;
             /** Format: uuid */
@@ -9219,6 +9266,11 @@ export interface components {
             checkId?: string | null;
             /** @description Narrows the route to checks carrying any of these; not beside `checkId`. */
             tags?: string[];
+            /**
+             * @description Narrows the route to incidents of these severities; every one unless
+             *     given.
+             */
+            severities?: string[] | null;
             /** @description Defaults to `opened` and `resolved`. */
             events?: string[] | null;
         };
@@ -11082,8 +11134,6 @@ export interface components {
              * @description Open incidents it was paged for, which it must hear the end of.
              */
             openIncidents: number;
-            /** @description Whether the location alerts go here. */
-            locationAlerts: boolean;
         };
         User: {
             /** Format: uuid */
@@ -12568,6 +12618,12 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15237,6 +15293,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Check"];
+                };
+            };
+        };
+    };
+    alerting_check_alerting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckAlerting"];
                 };
             };
         };

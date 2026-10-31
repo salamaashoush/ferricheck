@@ -332,7 +332,13 @@ async fn incidents_open_by_hand_and_record_who_changed_what(pool: PgPool) {
     .collect();
   assert_eq!(
     kinds[1..],
-    [("assigned", "Salama"), ("severity", "critical"), ("assigned", "")]
+    [
+      ("assigned", "Salama"),
+      ("paged", "Paged Owners and admins"),
+      ("severity", "critical"),
+      ("assigned", "")
+    ],
+    "with no route of its own, the fallback emails the owners and admins"
   );
 
   let unchanged = org
@@ -344,7 +350,7 @@ async fn incidents_open_by_hand_and_record_who_changed_what(pool: PgPool) {
     .await;
   assert_eq!(
     unchanged.body["events"].as_array().unwrap().len(),
-    4,
+    5,
     "no change, no event"
   );
 

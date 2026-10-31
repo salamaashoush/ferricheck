@@ -554,7 +554,13 @@ async fn incident_integrations_send_each_vendors_payload_under_one_key(pool: PgP
       .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     let routes = app.get(&format!("/api/v1/orgs/{org}/alert-routes"), &cookie).await;
-    let route = routes.body.as_array().unwrap().last().unwrap()["id"]
+    let route = routes
+      .body
+      .as_array()
+      .unwrap()
+      .iter()
+      .find(|route| route["channelId"] == created.body["id"])
+      .unwrap()["id"]
       .as_str()
       .unwrap()
       .to_owned();

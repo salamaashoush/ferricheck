@@ -29,7 +29,8 @@ enum RoutesCommand {
   /// policy: for every check, the checks with some tags, or one check.
   #[command(after_help = "Examples:
   ferricheck routes add --channel '#storefront' --tag checkout
-  ferricheck routes add --policy 'Primary on call' --tag checkout")]
+  ferricheck routes add --policy 'Primary on call' --severity critical --severity major
+  ferricheck routes add --channel '#platform' --infrastructure")]
   Add(AddRoute),
   /// Remove one of the project's routes, by id.
   #[command(after_help = "Examples:
@@ -59,6 +60,14 @@ struct AddRoute {
   /// Only this check, by id.
   #[arg(long)]
   check: Option<String>,
+  /// Only incidents of this severity (critical, major, minor); repeat for
+  /// more. Every severity unless given.
+  #[arg(long = "severity", value_name = "SEVERITY")]
+  severities: Vec<String>,
+  /// Send the project's tunnel alerts instead of its incidents; a channel
+  /// only.
+  #[arg(long, conflicts_with_all = ["policy", "check", "tags"])]
+  infrastructure: bool,
   /// Which incident events it sends: opened, acknowledged, resolved.
   #[arg(long, value_delimiter = ',', default_value = "opened,resolved")]
   events: Vec<String>,
@@ -375,19 +384,17 @@ async fn list_routes(args: InProject, out: Output) -> anyhow::Result<Value> {
       } else {
         format!("policy {}", text(&route["targetName"]))
       };
-      let covers = if !route["checkId"].is_null() {
-        format!("check {}", text(&route["checkId"]))
-      } else if tags(&route["tags"]).is_empty() {
-        "every check".to_owned()
+      let owner = if route["fallback"].as_bool() == Some(true) {
+        "fallback".to_owned()
       } else {
-        format!("tagged {}", tags(&route["tags"]).join(", "))
+        owner(route)
       };
       vec![
         text(&route["id"]),
         target,
-        covers,
+        text(&route["covers"]),
         tags(&route["events"]).join(", "),
-        owner(route),
+        owner,
       ]
     })
     .collect();
@@ -437,6 +444,8 @@ async fn add_route(args: AddRoute, out: Output) -> anyhow::Result<Value> {
     "policyId": policy,
     "checkId": args.check,
     "tags": args.tags,
+    "severities": (!args.severities.is_empty()).then_some(&args.severities),
+    "subject": if args.infrastructure { "infrastructure" } else { "incidents" },
     "events": args.events,
   });
   let route = args

@@ -10,11 +10,10 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::deliveries::{self, Delivery, DeliveryFilter};
-use crate::api::escalation::Target;
 use crate::api::types::Cursor;
 use crate::auth::ProjectAccess;
 use crate::error::{ApiError, ApiResult};
-use crate::notify::alerts::Plan;
+use crate::notify::alerts::{Plan, PlanTarget};
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -82,25 +81,27 @@ async fn paging(
   let mut runs = Vec::with_capacity(rows.len());
   for row in rows {
     let plan: Plan = serde_json::from_value(row.plan).map_err(anyhow::Error::from)?;
-    let channels: Vec<Uuid> = usize::try_from(row.next_step)
+    let targets = usize::try_from(row.next_step)
       .ok()
       .and_then(|step| plan.steps.get(step))
-      .map(|step| {
-        step
-          .targets
-          .iter()
-          .map(|target| match target {
-            Target::Channel(id) => *id,
-          })
-          .collect()
-      })
+      .map(|step| step.targets.clone())
       .unwrap_or_default();
-    let next = sqlx::query_scalar!(
+    let channels: Vec<Uuid> = targets
+      .iter()
+      .filter_map(|target| match target {
+        PlanTarget::Channel(id) => Some(*id),
+        PlanTarget::Admins => None,
+      })
+      .collect();
+    let mut next = sqlx::query_scalar!(
       "SELECT name FROM alert_channels WHERE id = ANY($1) ORDER BY lower(name)",
       &channels
     )
     .fetch_all(&state.db)
     .await?;
+    if targets.contains(&PlanTarget::Admins) {
+      next.push("Owners and admins".to_owned());
+    }
     runs.push(PagingRun {
       id: row.id,
       policy_name: plan.policy_name.clone(),

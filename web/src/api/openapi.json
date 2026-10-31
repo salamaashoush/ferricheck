@@ -1386,7 +1386,8 @@
           }
         ],
         "responses": {
-          "204": {}
+          "204": {},
+          "409": {}
         }
       }
     },
@@ -4890,7 +4891,7 @@
         "tags": [
           "alerting"
         ],
-        "summary": "A route of the project, covering its checks.",
+        "summary": "A route of the project, covering its checks or its tunnels.",
         "operationId": "alerting_create_project_route",
         "parameters": [
           {
@@ -6138,6 +6139,53 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Check"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/checks/{id}/alerting": {
+      "get": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "Who hears when a check fails: the routes covering it now, and whom each\nreaches first.",
+        "operationId": "alerting_check_alerting",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckAlerting"
                 }
               }
             }
@@ -17576,8 +17624,7 @@
         "required": [
           "routes",
           "policies",
-          "openIncidents",
-          "locationAlerts"
+          "openIncidents"
         ],
         "properties": {
           "routes": {
@@ -17597,9 +17644,6 @@
             "items": {
               "$ref": "#/components/schemas/UsingIncident"
             }
-          },
-          "locationAlerts": {
-            "type": "boolean"
           }
         }
       },
@@ -17812,6 +17856,26 @@
             }
           }
         ]
+      },
+      "CheckAlerting": {
+        "type": "object",
+        "required": [
+          "severity",
+          "routes"
+        ],
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "The check's severity, which routes narrow by."
+          },
+          "routes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CoveringRoute"
+            },
+            "description": "The routes an incident of the check would page: every one that covers\nit, or the fallback when none does."
+          }
+        }
       },
       "CheckConfig": {
         "oneOf": [
@@ -18962,6 +19026,28 @@
           }
         }
       },
+      "CoveringRoute": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Route"
+          },
+          {
+            "type": "object",
+            "required": [
+              "reaches"
+            ],
+            "properties": {
+              "reaches": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Whom the first page reaches now."
+              }
+            }
+          }
+        ]
+      },
       "CreateOrg": {
         "type": "object",
         "required": [
@@ -19708,12 +19794,29 @@
             ],
             "description": "One of the organization's escalation policies, by name."
           },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`infrastructure` for the project's tunnels; incidents when omitted."
+          },
           "tags": {
             "type": "array",
             "items": {
               "type": "string"
             },
             "description": "Only the project's checks carrying any of these; every check without."
+          },
+          "severities": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Only incidents of these severities; every one when omitted."
           },
           "events": {
             "type": [
@@ -24036,21 +24139,13 @@
                 "type": "null"
               }
             ]
-          },
-          "platformAlertChannelIds": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
           }
         }
       },
       "ObservabilitySettings": {
         "type": "object",
         "required": [
-          "tracePropagation",
-          "platformAlertChannelIds"
+          "tracePropagation"
         ],
         "properties": {
           "tracePropagation": {
@@ -24081,14 +24176,6 @@
                 "type": "null"
               }
             ]
-          },
-          "platformAlertChannelIds": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "description": "Channels told when a private location loses its runners or a runner\nis outdated; with none, the organization's owners and admins are\nemailed."
           }
         }
       },
@@ -27779,9 +27866,13 @@
         "type": "object",
         "required": [
           "id",
+          "subject",
+          "fallback",
           "targetName",
           "tags",
+          "severities",
           "events",
+          "covers",
           "createdAt"
         ],
         "properties": {
@@ -27803,13 +27894,21 @@
               "null"
             ]
           },
+          "subject": {
+            "type": "string",
+            "description": "`incidents`, or `infrastructure`: alerts about locations, runners and\ntunnels."
+          },
+          "fallback": {
+            "type": "boolean",
+            "description": "The organization's route for what no other route covers; it is never\ndeleted."
+          },
           "channelId": {
             "type": [
               "string",
               "null"
             ],
             "format": "uuid",
-            "description": "Exactly one of channel and policy is set."
+            "description": "At most one of channel and policy; neither on a fallback route that\nemails the owners and admins."
           },
           "policyId": {
             "type": [
@@ -27820,7 +27919,7 @@
           },
           "targetName": {
             "type": "string",
-            "description": "The channel's or the policy's name, readable by anyone who reads the\nroute."
+            "description": "The channel's or the policy's name, or \"Owners and admins\", readable by\nanyone who reads the route."
           },
           "checkId": {
             "type": [
@@ -27830,6 +27929,12 @@
             "format": "uuid",
             "description": "One check of the project. With neither it nor `tags`, the route\ncovers every check it reaches."
           },
+          "checkName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "tags": {
             "type": "array",
             "items": {
@@ -27837,12 +27942,23 @@
             },
             "description": "Checks carrying any of these."
           },
+          "severities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The severities it covers."
+          },
           "events": {
             "type": "array",
             "items": {
               "type": "string"
             },
             "description": "Any of `opened`, `acknowledged`, `resolved`."
+          },
+          "covers": {
+            "type": "string",
+            "description": "What it covers, as a phrase: \"critical incidents tagged checkout in Web\"."
           },
           "key": {
             "type": [
@@ -27860,6 +27976,13 @@
       "RouteInput": {
         "type": "object",
         "properties": {
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`incidents` unless given, or `infrastructure`."
+          },
           "channelId": {
             "type": [
               "string",
@@ -27888,6 +28011,16 @@
               "type": "string"
             },
             "description": "Narrows the route to checks carrying any of these; not beside `checkId`."
+          },
+          "severities": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Narrows the route to incidents of these severities; every one unless\ngiven."
           },
           "events": {
             "type": [
@@ -32818,8 +32951,7 @@
         "required": [
           "routes",
           "policies",
-          "openIncidents",
-          "locationAlerts"
+          "openIncidents"
         ],
         "properties": {
           "routes": {
@@ -32834,10 +32966,6 @@
             "type": "integer",
             "format": "int64",
             "description": "Open incidents it was paged for, which it must hear the end of."
-          },
-          "locationAlerts": {
-            "type": "boolean",
-            "description": "Whether the location alerts go here."
           }
         }
       },

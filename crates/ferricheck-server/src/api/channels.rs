@@ -92,8 +92,6 @@ pub struct UsedBy {
   pub policies: i64,
   /// Open incidents it was paged for, which it must hear the end of.
   pub open_incidents: i64,
-  /// Whether the location alerts go here.
-  pub location_alerts: bool,
 }
 
 /// The organization's channels, or the one named, with their health, use
@@ -111,8 +109,6 @@ pub(crate) async fn load(
               (SELECT count(DISTINCT t.policy_id) FROM escalation_targets t WHERE t.channel_id = c.id) AS "policies!",
               (SELECT count(DISTINCT e.incident_id) FROM escalation_recipients x
                JOIN escalation_runs e ON e.id = x.run_id WHERE x.channel_id = c.id) AS "open_incidents!",
-              EXISTS (SELECT 1 FROM org_observability o
-                      WHERE o.org_id = c.org_id AND c.id = ANY(o.platform_alert_channel_ids)) AS "location_alerts!",
               l.attempted_at AS "last_at?", l.status AS "last_status?", l.response_status AS "last_code?",
               l.last_error AS "last_error?",
               EXISTS (SELECT 1 FROM notifications n WHERE n.channel_id = c.id AND n.status <> 'pending')
@@ -171,7 +167,6 @@ pub(crate) async fn load(
             routes: row.routes,
             policies: row.policies,
             open_incidents: row.open_incidents,
-            location_alerts: row.location_alerts,
           },
           created_at: row.created_at,
           deleted_at: row.deleted_at,
@@ -350,7 +345,6 @@ pub struct ChannelUses {
   pub routes: Vec<UsingRoute>,
   pub policies: Vec<UsingPolicy>,
   pub open_incidents: Vec<UsingIncident>,
-  pub location_alerts: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -402,21 +396,14 @@ async fn uses(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Chann
   )
   .fetch_all(&mut *tx)
   .await?;
-  let location_alerts = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM org_observability WHERE org_id = $1 AND $2 = ANY(platform_alert_channel_ids)) AS "x!""#,
-    access.org_id,
-    id
-  )
-  .fetch_one(&mut *tx)
-  .await?;
   tx.commit().await?;
   Ok(ChannelUses {
     routes: described
       .into_iter()
-      .map(|(route, project_slug, covers)| UsingRoute {
-        id: route,
-        project_slug,
-        covers,
+      .map(|route| UsingRoute {
+        id: route.id,
+        project_slug: route.project_slug,
+        covers: route.covers,
       })
       .collect(),
     policies: policies
@@ -435,7 +422,6 @@ async fn uses(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Chann
         project_slug: row.slug,
       })
       .collect(),
-    location_alerts,
   })
 }
 
@@ -606,12 +592,9 @@ async fn delete(
     r#"SELECT
          coalesce((SELECT array_agg(DISTINCT p.name ORDER BY p.name) FROM escalation_targets t
                    JOIN escalation_policies p ON p.id = t.policy_id WHERE t.channel_id = $1), '{}') AS "policies!",
-         EXISTS (SELECT 1 FROM org_observability o WHERE o.org_id = $2 AND $1 = ANY(o.platform_alert_channel_ids))
-           AS "locations!",
          (SELECT count(DISTINCT e.incident_id) FROM escalation_recipients r
           JOIN escalation_runs e ON e.id = r.run_id WHERE r.channel_id = $1) AS "incidents!""#,
     id,
-    access.org_id,
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -619,9 +602,6 @@ async fn delete(
     [] => {},
     [one] => uses.push(format!("the escalation policy {one}")),
     many => uses.push(format!("the escalation policies {}", many.join(", "))),
-  }
-  if other.locations {
-    uses.push("the location alerts".to_owned());
   }
   match other.incidents {
     0 => {},

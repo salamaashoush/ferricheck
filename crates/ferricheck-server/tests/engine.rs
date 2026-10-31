@@ -917,6 +917,121 @@ async fn an_acknowledgement_that_times_out_pages_again(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn severities_choose_the_route_and_the_fallback_takes_the_rest(pool: PgPool) {
+  let setup = setup(pool, json!({ "severity": "minor" })).await;
+  let pager = channel(&setup, "Pager").await;
+  let chat = channel(&setup, "Chat").await;
+  route(
+    &setup,
+    json!({ "channelId": pager, "severities": ["critical", "major"] }),
+  )
+  .await;
+
+  let alerting = setup
+    .app
+    .get(
+      &format!(
+        "/api/v1/orgs/{}/projects/web/checks/{}/alerting",
+        setup.slug, setup.check
+      ),
+      &setup.cookie,
+    )
+    .await;
+  assert_eq!(alerting.status, StatusCode::OK, "{}", alerting.body);
+  assert_eq!(
+    alerting.body["routes"][0]["fallback"], true,
+    "a minor incident is the pager's to skip"
+  );
+  assert_eq!(alerting.body["routes"][0]["reaches"], json!(["Owners and admins"]));
+
+  let routes = setup
+    .app
+    .get(&format!("/api/v1/orgs/{}/alert-routes", setup.slug), &setup.cookie)
+    .await;
+  let fallback = routes
+    .body
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|r| r["fallback"] == true)
+    .unwrap()["id"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let kept = setup
+    .app
+    .request(
+      axum::http::Method::DELETE,
+      &format!("/api/v1/orgs/{}/alert-routes/{fallback}", setup.slug),
+      Some(&setup.cookie),
+      None,
+    )
+    .await;
+  assert_eq!(kept.status, StatusCode::CONFLICT, "{}", kept.body);
+  let narrowed = setup
+    .app
+    .request(
+      axum::http::Method::PUT,
+      &format!("/api/v1/orgs/{}/alert-routes/{fallback}", setup.slug),
+      Some(&setup.cookie),
+      Some(json!({ "channelId": chat, "tags": ["payments"] })),
+    )
+    .await;
+  assert_eq!(narrowed.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", narrowed.body);
+  let pointed = setup
+    .app
+    .request(
+      axum::http::Method::PUT,
+      &format!("/api/v1/orgs/{}/alert-routes/{fallback}", setup.slug),
+      Some(&setup.cookie),
+      Some(json!({ "channelId": chat })),
+    )
+    .await;
+  assert_eq!(pointed.status, StatusCode::OK, "{}", pointed.body);
+  assert_eq!(pointed.body["covers"], "incidents no other route covers");
+
+  fail_at(&setup, setup.locations[0]).await.unwrap();
+  assert_eq!(
+    outbox(&setup).await,
+    sent(&[("Chat", "opened")]),
+    "a minor incident skips the pager and reaches the fallback"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn infrastructure_routes_send_to_channels(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  let ops = channel(&setup, "Platform").await;
+  let policy = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/escalation-policies", setup.slug),
+      &setup.cookie,
+      json!({ "name": "Ops", "steps": [{ "delayMinutes": 0, "targets": [{ "channel": ops }] }] }),
+    )
+    .await;
+  let refused = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/alert-routes", setup.slug),
+      &setup.cookie,
+      json!({ "subject": "infrastructure", "policyId": policy.body["id"] }),
+    )
+    .await;
+  assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+  assert_eq!(refused.body["error"]["field"], "policyId");
+  let tagged = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/alert-routes", setup.slug),
+      &setup.cookie,
+      json!({ "subject": "infrastructure", "channelId": ops, "tags": ["db"] }),
+    )
+    .await;
+  assert_eq!(tagged.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", tagged.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn tag_routes_cover_the_checks_carrying_a_tag(pool: PgPool) {
   let setup = setup(pool, json!({ "tags": ["payments"], "severity": "critical" })).await;
   let payments = channel(&setup, "Payments team").await;

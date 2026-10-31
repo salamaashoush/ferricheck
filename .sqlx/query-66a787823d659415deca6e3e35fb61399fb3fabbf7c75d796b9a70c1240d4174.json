@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.project_id, p.slug AS \"project_slug?\", r.channel_id, r.policy_id,\n                coalesce(ch.name, ep.name) AS \"target_name!\", r.check_id, r.tags, r.events, r.key, r.created_at\n         FROM alert_routes r LEFT JOIN projects p ON p.id = r.project_id\n         LEFT JOIN alert_channels ch ON ch.id = r.channel_id\n         LEFT JOIN escalation_policies ep ON ep.id = r.policy_id\n         WHERE r.org_id = $1 AND (r.project_id IS NULL OR r.project_id = $2) AND ($3::uuid IS NULL OR r.id = $3)\n         ORDER BY r.project_id IS NULL, r.created_at, r.id",
+  "query": "SELECT r.id, r.project_id, p.slug AS \"project_slug?\", p.name AS \"project_name?\", r.subject, r.fallback,\n              r.channel_id, r.policy_id, coalesce(ch.name, ep.name, 'Owners and admins') AS \"target_name!\",\n              r.check_id, c.name AS \"check_name?\", r.tags, r.severities, r.events, r.key, r.created_at\n       FROM alert_routes r\n       LEFT JOIN projects p ON p.id = r.project_id\n       LEFT JOIN checks c ON c.id = r.check_id\n       LEFT JOIN alert_channels ch ON ch.id = r.channel_id\n       LEFT JOIN escalation_policies ep ON ep.id = r.policy_id\n       WHERE r.org_id = $1\n         AND ($4::uuid IS NULL OR r.id = $4)\n         AND (r.project_id IS NULL\n              OR ($2::uuid IS NOT NULL AND r.project_id = $2)\n              OR ($2::uuid IS NULL AND p.deleted_at IS NULL AND ($3::uuid[] IS NULL OR r.project_id = ANY($3))))\n       ORDER BY (r.project_id IS NULL) = ($2::uuid IS NULL) DESC, r.fallback, p.slug, r.created_at, r.id",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,39 @@
       },
       {
         "ordinal": 3,
+        "name": "project_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "subject",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "subject"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "fallback",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "fallback"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "channel_id",
         "type_info": "Uuid",
         "origin": {
@@ -48,7 +81,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 7,
         "name": "policy_id",
         "type_info": "Uuid",
         "origin": {
@@ -59,13 +92,13 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 8,
         "name": "target_name!",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 6,
+        "ordinal": 9,
         "name": "check_id",
         "type_info": "Uuid",
         "origin": {
@@ -76,7 +109,18 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 10,
+        "name": "check_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
         "name": "tags",
         "type_info": "TextArray",
         "origin": {
@@ -87,7 +131,18 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 12,
+        "name": "severities",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "severities"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
         "name": "events",
         "type_info": "TextArray",
         "origin": {
@@ -98,7 +153,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 14,
         "name": "key",
         "type_info": "Text",
         "origin": {
@@ -109,7 +164,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 15,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -124,6 +179,7 @@
       "Left": [
         "Uuid",
         "Uuid",
+        "UuidArray",
         "Uuid"
       ]
     },
@@ -131,15 +187,20 @@
       false,
       true,
       false,
+      false,
+      false,
+      false,
       true,
       true,
       null,
       true,
       false,
       false,
+      false,
+      false,
       true,
       false
     ]
   },
-  "hash": "fd76604cbe4b0554caa8fb03c5c05e54015c5a3e4f83becfb7e0e7a30aefd207"
+  "hash": "66a787823d659415deca6e3e35fb61399fb3fabbf7c75d796b9a70c1240d4174"
 }

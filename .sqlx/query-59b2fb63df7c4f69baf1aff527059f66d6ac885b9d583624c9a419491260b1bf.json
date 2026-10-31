@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT EXISTS (SELECT 1 FROM org_observability WHERE org_id = $1 AND $2 = ANY(platform_alert_channel_ids)) AS \"x!\"",
+  "query": "SELECT EXISTS (SELECT 1 FROM escalation_runs e JOIN escalation_recipients t ON t.run_id = e.id\n                     WHERE e.incident_id = $1 AND t.admins AND e.plan->'events' ? $2) AS \"x!\"",
   "describe": {
     "columns": [
       {
@@ -13,12 +13,12 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid"
+        "Text"
       ]
     },
     "nullable": [
       null
     ]
   },
-  "hash": "a6d4c6c453f25b4fcd9d2773d0a9f1e98a6efecee14be3dc836b271f2931d8c8"
+  "hash": "59b2fb63df7c4f69baf1aff527059f66d6ac885b9d583624c9a419491260b1bf"
 }

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notifications (org_id, incident_id, event, payload) SELECT org_id, id, $2, '{}'::jsonb FROM incidents WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1079f20a0370563c05044f7a582931917e5a0263c2012ba17608312d33d696fe"
+}

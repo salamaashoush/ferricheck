@@ -40,10 +40,6 @@ pub struct ObservabilitySettings {
   pub trace_url_template: Option<String>,
   /// Absent when runs are not exported.
   pub otlp: Option<OtlpSettings>,
-  /// Channels told when a private location loses its runners or a runner
-  /// is outdated; with none, the organization's owners and admins are
-  /// emailed.
-  pub platform_alert_channel_ids: Vec<Uuid>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -79,8 +75,6 @@ pub struct ObservabilityInput {
   /// `null` stops exporting runs.
   #[serde(default)]
   pub otlp: Option<OtlpInput>,
-  #[serde(default)]
-  pub platform_alert_channel_ids: Vec<Uuid>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -98,13 +92,12 @@ struct Stored {
   trace_url_template: Option<String>,
   otlp_endpoint: Option<String>,
   otlp_headers: Option<Vec<u8>>,
-  platform_alert_channel_ids: Vec<Uuid>,
 }
 
 async fn load(state: &AppState, org: Uuid) -> ApiResult<ObservabilitySettings> {
   let stored = sqlx::query_as!(
     Stored,
-    "SELECT trace_propagation, trace_state, trace_url_template, otlp_endpoint, otlp_headers, platform_alert_channel_ids
+    "SELECT trace_propagation, trace_state, trace_url_template, otlp_endpoint, otlp_headers
      FROM org_observability WHERE org_id = $1",
     org,
   )
@@ -116,7 +109,6 @@ async fn load(state: &AppState, org: Uuid) -> ApiResult<ObservabilitySettings> {
       trace_state: None,
       trace_url_template: None,
       otlp: None,
-      platform_alert_channel_ids: Vec::new(),
     });
   };
   let otlp = match stored.otlp_endpoint {
@@ -146,7 +138,6 @@ async fn load(state: &AppState, org: Uuid) -> ApiResult<ObservabilitySettings> {
     trace_state: stored.trace_state,
     trace_url_template: stored.trace_url_template,
     otlp,
-    platform_alert_channel_ids: stored.platform_alert_channel_ids,
   })
 }
 
@@ -223,23 +214,6 @@ async fn put_settings(
   if let Some(template) = &template {
     valid_template(template)?;
   }
-  let mut channels = input.platform_alert_channel_ids;
-  channels.sort_unstable();
-  channels.dedup();
-  let owned = sqlx::query_scalar!(
-    r#"SELECT count(*) AS "count!" FROM alert_channels WHERE org_id = $1 AND id = ANY($2) AND deleted_at IS NULL"#,
-    access.org_id,
-    &channels,
-  )
-  .fetch_one(&state.db)
-  .await?;
-  if usize::try_from(owned).unwrap_or(0) != channels.len() {
-    return Err(ApiError::invalid(
-      "platformAlertChannelIds",
-      "a channel is not in this organization",
-    ));
-  }
-
   let mut tx = state.db.begin().await?;
   let stored_headers = sqlx::query_scalar!(
     "SELECT otlp_headers FROM org_observability WHERE org_id = $1 FOR UPDATE",
@@ -272,20 +246,18 @@ async fn put_settings(
   };
   sqlx::query!(
     r#"INSERT INTO org_observability (org_id, trace_propagation, trace_state, trace_url_template, otlp_endpoint,
-                                      otlp_headers, platform_alert_channel_ids, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+                                      otlp_headers, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, now())
        ON CONFLICT (org_id) DO UPDATE SET
          trace_propagation = EXCLUDED.trace_propagation, trace_state = EXCLUDED.trace_state,
          trace_url_template = EXCLUDED.trace_url_template, otlp_endpoint = EXCLUDED.otlp_endpoint,
-         otlp_headers = EXCLUDED.otlp_headers, platform_alert_channel_ids = EXCLUDED.platform_alert_channel_ids,
-         updated_at = now()"#,
+         otlp_headers = EXCLUDED.otlp_headers, updated_at = now()"#,
     access.org_id,
     input.trace_propagation,
     trace_state,
     template,
     endpoint,
     headers,
-    &channels,
   )
   .execute(&mut *tx)
   .await?;
@@ -298,7 +270,6 @@ async fn put_settings(
       "tracePropagation": input.trace_propagation,
       "traceUrlTemplate": template,
       "otlpEndpoint": endpoint,
-      "platformAlertChannels": channels.len(),
     }),
   )
   .await?;

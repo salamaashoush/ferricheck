@@ -202,6 +202,12 @@ pub struct RouteFields {
   /// `check_id`, the route covers every check in the project.
   #[serde(default)]
   pub tags: Vec<String>,
+  /// Only incidents of these severities (`critical`, `major`, `minor`);
+  /// every one when omitted.
+  pub severities: Option<Vec<String>>,
+  /// `infrastructure` for alerts about the project's tunnels, sent to a
+  /// channel; incidents when omitted.
+  pub subject: Option<String>,
   /// Any of `opened`, `acknowledged`, `resolved`; `opened` and `resolved`
   /// when omitted.
   pub events: Option<Vec<String>>,
@@ -2782,7 +2788,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Where a project's incidents are announced: its own alert routes, then the organization's (projectId null), which cover every project and change only in the organization's Alerts. Each names its channel or policy as targetName; a route with a key is managed by the project's deploy file.",
+    description = "Where a project's incidents and tunnel alerts are announced: its own alert routes, then the organization's (projectId null), which cover every project and change only in the organization's Alerts. Each says what it covers (covers, severities, subject) and names its channel or policy as targetName; every route that covers an incident pages, and the organization's fallback route takes what none covers. A route with a key is managed by the project's deploy file.",
     output_schema = output_items("Route"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -2804,7 +2810,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Add an alert route to a project: its incidents (every check's, those with some tags, or one check's) go to a channel or start an escalation policy, both named as the organization names them. Needs a project admin.",
+    description = "Add an alert route to a project: its incidents (every check's, those with some tags, or one check's, of some severities) go to a channel or start an escalation policy, both named as the organization names them; or, with subject infrastructure, its tunnels' alerts go to a channel. Needs a project admin.",
     output_schema = output("Route"),
     annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
   )]
@@ -3022,6 +3028,8 @@ impl Mcp {
       "policyId": find(&policies, route.policy.as_deref(), "policy")?,
       "checkId": route.check_id,
       "tags": route.tags,
+      "severities": route.severities,
+      "subject": route.subject,
       "events": route.events,
     }))
   }

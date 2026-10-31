@@ -1,8 +1,8 @@
 //! Alerts about an organization's own infrastructure rather than its
 //! checks: a location with no runner online, a runner older than the
 //! control plane, a tunnel with no agent. They travel the same outbox as
-//! incident alerts, to the channels the organization picked for them, or by
-//! email to its owners and admins when it picked none.
+//! incident alerts, to the channels of the routes covering infrastructure,
+//! or as the organization's fallback route says when none does.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -54,8 +54,12 @@ pub struct PlatformAlert {
   pub dedup_key: String,
 }
 
-/// Queues `event` for the organization's platform alert channels, or for
-/// its admins when it has none.
+/// Queues `event` for the channels of the routes covering infrastructure
+/// alerts: the organization's for every alert and, for a tunnel, its
+/// project's too, each taking the alert when it announces it (`opened` for
+/// an outage or an old runner, `resolved` for a recovery) at its severity.
+/// With none, the organization's fallback route takes it: its channel, the
+/// first step of its policy, or the owners and admins by email.
 pub async fn enqueue(
   tx: &mut Transaction<'_, Postgres>,
   org: Uuid,
@@ -63,15 +67,48 @@ pub async fn enqueue(
   alert: &PlatformAlert,
 ) -> anyhow::Result<()> {
   let payload = serde_json::to_value(alert)?;
-  let channels = sqlx::query_scalar!(
-    r#"SELECT ch.id FROM org_observability ob
-       JOIN alert_channels ch ON ch.id = ANY(ob.platform_alert_channel_ids) AND ch.org_id = ob.org_id AND ch.enabled AND ch.deleted_at IS NULL
-       WHERE ob.org_id = $1"#,
+  let project = match &alert.subject {
+    Subject::Tunnel { project, .. } => Some(project.as_str()),
+    Subject::Location { .. } | Subject::Channel { .. } => None,
+  };
+  let announced = if matches!(event, RECOVERED | TUNNEL_RECOVERED) {
+    "resolved"
+  } else {
+    "opened"
+  };
+  let routed = sqlx::query_scalar!(
+    r#"SELECT DISTINCT r.channel_id AS "channel!" FROM alert_routes r
+       JOIN alert_channels ch ON ch.id = r.channel_id AND ch.enabled AND ch.deleted_at IS NULL
+       LEFT JOIN projects p ON p.id = r.project_id
+       WHERE r.org_id = $1 AND r.subject = 'infrastructure' AND $2 = ANY(r.events) AND $3 = ANY(r.severities)
+         AND (r.project_id IS NULL OR p.slug = $4)"#,
     org,
+    announced,
+    alert.severity,
+    project,
   )
   .fetch_all(&mut **tx)
   .await?;
-  if channels.is_empty() {
+  let (channels, admins) = if routed.is_empty() {
+    let fallback = sqlx::query!(
+      r#"SELECT r.channel_id, r.policy_id,
+                coalesce((SELECT array_agg(t.channel_id) FROM escalation_targets t
+                          JOIN alert_channels ch ON ch.id = t.channel_id AND ch.enabled AND ch.deleted_at IS NULL
+                          WHERE t.policy_id = r.policy_id AND t.position = 0), '{}') AS "first_step!"
+         FROM alert_routes r WHERE r.org_id = $1 AND r.fallback"#,
+      org,
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    match fallback {
+      Some(row) if row.channel_id.is_some() => (row.channel_id.into_iter().collect(), false),
+      Some(row) if row.policy_id.is_some() => (row.first_step, false),
+      _ => (Vec::new(), true),
+    }
+  } else {
+    (routed, false)
+  };
+  if admins {
     sqlx::query!(
       "INSERT INTO notifications (org_id, event, payload) VALUES ($1, $2, $3)",
       org,
@@ -80,7 +117,8 @@ pub async fn enqueue(
     )
     .execute(&mut **tx)
     .await?;
-  } else {
+  }
+  if !channels.is_empty() {
     sqlx::query!(
       "INSERT INTO notifications (org_id, channel_id, event, payload)
        SELECT $1, channel, $2, $3 FROM unnest($4::uuid[]) AS channel",

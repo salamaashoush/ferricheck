@@ -373,7 +373,11 @@ async fn runs_are_exported_as_spans_through_the_outbox(pool: PgPool) {
             "detail": { "timings": { "dnsMs": 2, "connectMs": 5, "tlsMs": 9, "firstByteMs": 90, "totalMs": 120 } } }),
   )
   .await;
-  assert_eq!(ferricheck_server::notify::deliver_due(&s.app.state).await.unwrap(), 1);
+  assert_eq!(
+    ferricheck_server::notify::deliver_due(&s.app.state).await.unwrap(),
+    2,
+    "the run's span, and the incident it opened paging the owners and admins through the fallback route"
+  );
   let (headers, body) = spans.recv().await.unwrap();
   assert_eq!(headers["x-api-key"], "k-123");
   let span = &body["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
@@ -420,7 +424,7 @@ async fn runs_are_exported_as_spans_through_the_outbox(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn location_health_alerts_go_to_the_chosen_channels_or_the_admins(pool: PgPool) {
+async fn location_health_alerts_go_to_the_infrastructure_routes_or_the_admins(pool: PgPool) {
   let s = setup(pool, "http", json!({ "url": "https://example.com/health" }), &[]).await;
   let state = s.app.state.clone();
   let health = || ferricheck_server::engine::locations::check_locations(&state);
@@ -459,8 +463,16 @@ async fn location_health_alerts_go_to_the_chosen_channels_or_the_admins(pool: Pg
     )
     .await;
   assert_eq!(channel.status, StatusCode::CREATED, "{}", channel.body);
-  s.observability(json!({ "tracePropagation": true, "platformAlertChannelIds": [channel.body["id"]] }))
+  let route = s
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/alert-routes", s.org),
+      &s.cookie,
+      json!({ "subject": "infrastructure", "channelId": channel.body["id"] }),
+    )
     .await;
+  assert_eq!(route.status, StatusCode::CREATED, "{}", route.body);
+  assert_eq!(route.body["covers"], "locations, runners and tunnels");
 
   sqlx::query("UPDATE runners SET last_seen_at = now() - interval '11 minutes'")
     .execute(&state.db)

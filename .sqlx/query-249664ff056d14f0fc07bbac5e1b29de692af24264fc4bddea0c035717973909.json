@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT ch.id FROM org_observability ob\n       JOIN alert_channels ch ON ch.id = ANY(ob.platform_alert_channel_ids) AND ch.org_id = ob.org_id AND ch.enabled AND ch.deleted_at IS NULL\n       WHERE ob.org_id = $1",
+  "query": "SELECT id FROM alert_routes WHERE org_id = $1 AND (channel_id = $2 OR policy_id = $3) ORDER BY created_at, id",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "alert_channels",
+            "table": "alert_routes",
             "name": "id"
           }
         }
@@ -17,6 +17,8 @@
     ],
     "parameters": {
       "Left": [
+        "Uuid",
+        "Uuid",
         "Uuid"
       ]
     },
@@ -24,5 +26,5 @@
       false
     ]
   },
-  "hash": "ebcc42a1d7267d547a2fd3f0775bb89e9dd14897e0069ccec17ac1f49f73504d"
+  "hash": "249664ff056d14f0fc07bbac5e1b29de692af24264fc4bddea0c035717973909"
 }

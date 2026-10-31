@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, key AS \"key!\", channel_id, policy_id, check_id, tags, events FROM alert_routes\n       WHERE project_id = $1 AND key IS NOT NULL FOR UPDATE",
+  "query": "SELECT r.id AS \"id!\", r.org_id AS \"org_id!\", r.channel_id, r.policy_id, r.events AS \"events!\"\n         FROM incidents i JOIN alert_routes r ON r.org_id = i.org_id AND r.fallback\n         WHERE i.id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
+        "name": "id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -16,12 +16,12 @@
       },
       {
         "ordinal": 1,
-        "name": "key!",
-        "type_info": "Text",
+        "name": "org_id!",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "alert_routes",
-            "name": "key"
+            "name": "org_id"
           }
         }
       },
@@ -49,29 +49,7 @@
       },
       {
         "ordinal": 4,
-        "name": "check_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "alert_routes",
-            "name": "check_id"
-          }
-        }
-      },
-      {
-        "ordinal": 5,
-        "name": "tags",
-        "type_info": "TextArray",
-        "origin": {
-          "Table": {
-            "table": "alert_routes",
-            "name": "tags"
-          }
-        }
-      },
-      {
-        "ordinal": 6,
-        "name": "events",
+        "name": "events!",
         "type_info": "TextArray",
         "origin": {
           "Table": {
@@ -88,13 +66,11 @@
     },
     "nullable": [
       false,
-      true,
-      true,
-      true,
-      true,
       false,
+      true,
+      true,
       false
     ]
   },
-  "hash": "bdb1dc5ffbc795500ca394f5df7c66c339460dbc3d3a9b7ed0b281bc41ca78b6"
+  "hash": "477587de9035a79b83636e636c4cb923c100810356bb0063366673d980f6c1f7"
 }
