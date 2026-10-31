@@ -707,7 +707,6 @@ export function usedByText(used: Channel["usedBy"]): string {
   const parts = [
     used.routes && `${used.routes} ${used.routes === 1 ? "route" : "routes"}`,
     used.policies && `${used.policies} ${used.policies === 1 ? "policy" : "policies"}`,
-    used.locationAlerts && "location alerts",
   ].filter(Boolean);
   return parts.join(", ");
 }

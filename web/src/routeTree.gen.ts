@@ -126,6 +126,8 @@ import { Route as AppOrgAlertsTabsChannelsRouteImport } from './routes/_app/$org
 import { Route as AppOrgAlertsTabsDeliveriesRouteImport } from './routes/_app/$org/alerts/_tabs/deliveries'
 import { Route as AppOrgAlertsTabsEscalationRouteImport } from './routes/_app/$org/alerts/_tabs/escalation'
 import { Route as AppOrgAlertsChannelsChannelIdRouteRouteImport } from './routes/_app/$org/alerts/channels/$channelId/route'
+import { Route as AppOrgAlertsEscalationPolicyIdRouteImport } from './routes/_app/$org/alerts/escalation/$policyId'
+import { Route as AppOrgAlertsEscalationNewRouteImport } from './routes/_app/$org/alerts/escalation/new'
 import { Route as AppOrgGoKindIdRouteImport } from './routes/_app/$org/go/$kind/$id'
 import { Route as AppOrgLocationsLocationIdDetailRouteRouteImport } from './routes/_app/$org/locations/$locationId/_detail/route'
 import { Route as AppOrgSettingsSsoIndexRouteImport } from './routes/_app/$org/settings/sso/index'
@@ -177,6 +179,7 @@ import { Route as AppOrgLocationsLocationIdRunnersRunnerIdRouteRouteImport } fro
 import { Route as AppOrgLocationsLocationIdRunnersNewRouteImport } from './routes/_app/$org/locations/$locationId/runners/new'
 import { Route as AppOrgProjectChecksCheckIdDetailIndexRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/index'
 import { Route as AppOrgProjectChecksCheckIdDetailSplatRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/$'
+import { Route as AppOrgProjectChecksCheckIdDetailAlertsRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/alerts'
 import { Route as AppOrgProjectChecksCheckIdDetailDefinitionRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/definition'
 import { Route as AppOrgProjectChecksCheckIdDetailHistoryRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/history'
 import { Route as AppOrgProjectChecksCheckIdDetailLocationsRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/locations'
@@ -827,6 +830,18 @@ const AppOrgAlertsChannelsChannelIdRouteRoute =
     path: '/channels/$channelId',
     getParentRoute: () => AppOrgAlertsRouteRoute,
   } as any)
+const AppOrgAlertsEscalationPolicyIdRoute =
+  AppOrgAlertsEscalationPolicyIdRouteImport.update({
+    id: '/escalation/$policyId',
+    path: '/escalation/$policyId',
+    getParentRoute: () => AppOrgAlertsRouteRoute,
+  } as any)
+const AppOrgAlertsEscalationNewRoute =
+  AppOrgAlertsEscalationNewRouteImport.update({
+    id: '/escalation/new',
+    path: '/escalation/new',
+    getParentRoute: () => AppOrgAlertsRouteRoute,
+  } as any)
 const AppOrgGoKindIdRoute = AppOrgGoKindIdRouteImport.update({
   id: '/go/$kind/$id',
   path: '/go/$kind/$id',
@@ -1126,6 +1141,12 @@ const AppOrgProjectChecksCheckIdDetailSplatRoute =
     path: '/$',
     getParentRoute: () => AppOrgProjectChecksCheckIdDetailRouteRoute,
   } as any)
+const AppOrgProjectChecksCheckIdDetailAlertsRoute =
+  AppOrgProjectChecksCheckIdDetailAlertsRouteImport.update({
+    id: '/alerts',
+    path: '/alerts',
+    getParentRoute: () => AppOrgProjectChecksCheckIdDetailRouteRoute,
+  } as any)
 const AppOrgProjectChecksCheckIdDetailDefinitionRoute =
   AppOrgProjectChecksCheckIdDetailDefinitionRouteImport.update({
     id: '/definition',
@@ -1354,6 +1375,8 @@ export interface FileRoutesByFullPath {
   '/$org/alerts/channels': typeof AppOrgAlertsTabsChannelsRoute
   '/$org/alerts/deliveries': typeof AppOrgAlertsTabsDeliveriesRoute
   '/$org/alerts/escalation': typeof AppOrgAlertsTabsEscalationRoute
+  '/$org/alerts/escalation/$policyId': typeof AppOrgAlertsEscalationPolicyIdRoute
+  '/$org/alerts/escalation/new': typeof AppOrgAlertsEscalationNewRoute
   '/$org/go/$kind/$id': typeof AppOrgGoKindIdRoute
   '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
@@ -1412,6 +1435,7 @@ export interface FileRoutesByFullPath {
   '/$org/$project/settings/ci/': typeof AppOrgProjectSettingsCiIndexRoute
   '/$org/locations/$locationId/': typeof AppOrgLocationsLocationIdDetailIndexRoute
   '/$org/$project/checks/$checkId/$': typeof AppOrgProjectChecksCheckIdDetailSplatRoute
+  '/$org/$project/checks/$checkId/alerts': typeof AppOrgProjectChecksCheckIdDetailAlertsRoute
   '/$org/$project/checks/$checkId/definition': typeof AppOrgProjectChecksCheckIdDetailDefinitionRoute
   '/$org/$project/checks/$checkId/history': typeof AppOrgProjectChecksCheckIdDetailHistoryRoute
   '/$org/$project/checks/$checkId/locations': typeof AppOrgProjectChecksCheckIdDetailLocationsRoute
@@ -1506,6 +1530,8 @@ export interface FileRoutesByTo {
   '/$org/alerts/channels': typeof AppOrgAlertsTabsChannelsRoute
   '/$org/alerts/deliveries': typeof AppOrgAlertsTabsDeliveriesRoute
   '/$org/alerts/escalation': typeof AppOrgAlertsTabsEscalationRoute
+  '/$org/alerts/escalation/$policyId': typeof AppOrgAlertsEscalationPolicyIdRoute
+  '/$org/alerts/escalation/new': typeof AppOrgAlertsEscalationNewRoute
   '/$org/go/$kind/$id': typeof AppOrgGoKindIdRoute
   '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
@@ -1560,6 +1586,7 @@ export interface FileRoutesByTo {
   '/$org/$project/sessions/$sessionId': typeof AppOrgProjectSessionsSessionIdIndexRoute
   '/$org/$project/settings/ci': typeof AppOrgProjectSettingsCiIndexRoute
   '/$org/$project/checks/$checkId/$': typeof AppOrgProjectChecksCheckIdDetailSplatRoute
+  '/$org/$project/checks/$checkId/alerts': typeof AppOrgProjectChecksCheckIdDetailAlertsRoute
   '/$org/$project/checks/$checkId/definition': typeof AppOrgProjectChecksCheckIdDetailDefinitionRoute
   '/$org/$project/checks/$checkId/history': typeof AppOrgProjectChecksCheckIdDetailHistoryRoute
   '/$org/$project/checks/$checkId/locations': typeof AppOrgProjectChecksCheckIdDetailLocationsRoute
@@ -1686,6 +1713,8 @@ export interface FileRoutesById {
   '/_app/$org/alerts/_tabs/channels': typeof AppOrgAlertsTabsChannelsRoute
   '/_app/$org/alerts/_tabs/deliveries': typeof AppOrgAlertsTabsDeliveriesRoute
   '/_app/$org/alerts/_tabs/escalation': typeof AppOrgAlertsTabsEscalationRoute
+  '/_app/$org/alerts/escalation/$policyId': typeof AppOrgAlertsEscalationPolicyIdRoute
+  '/_app/$org/alerts/escalation/new': typeof AppOrgAlertsEscalationNewRoute
   '/_app/$org/go/$kind/$id': typeof AppOrgGoKindIdRoute
   '/_app/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/_app/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
@@ -1748,6 +1777,7 @@ export interface FileRoutesById {
   '/_app/$org/$project/settings/ci/': typeof AppOrgProjectSettingsCiIndexRoute
   '/_app/$org/locations/$locationId/_detail/': typeof AppOrgLocationsLocationIdDetailIndexRoute
   '/_app/$org/$project/checks/$checkId/_detail/$': typeof AppOrgProjectChecksCheckIdDetailSplatRoute
+  '/_app/$org/$project/checks/$checkId/_detail/alerts': typeof AppOrgProjectChecksCheckIdDetailAlertsRoute
   '/_app/$org/$project/checks/$checkId/_detail/definition': typeof AppOrgProjectChecksCheckIdDetailDefinitionRoute
   '/_app/$org/$project/checks/$checkId/_detail/history': typeof AppOrgProjectChecksCheckIdDetailHistoryRoute
   '/_app/$org/$project/checks/$checkId/_detail/locations': typeof AppOrgProjectChecksCheckIdDetailLocationsRoute
@@ -1874,6 +1904,8 @@ export interface FileRouteTypes {
     | '/$org/alerts/channels'
     | '/$org/alerts/deliveries'
     | '/$org/alerts/escalation'
+    | '/$org/alerts/escalation/$policyId'
+    | '/$org/alerts/escalation/new'
     | '/$org/go/$kind/$id'
     | '/$org/settings/sso/provider'
     | '/$org/status-pages/$pageId/$'
@@ -1932,6 +1964,7 @@ export interface FileRouteTypes {
     | '/$org/$project/settings/ci/'
     | '/$org/locations/$locationId/'
     | '/$org/$project/checks/$checkId/$'
+    | '/$org/$project/checks/$checkId/alerts'
     | '/$org/$project/checks/$checkId/definition'
     | '/$org/$project/checks/$checkId/history'
     | '/$org/$project/checks/$checkId/locations'
@@ -2026,6 +2059,8 @@ export interface FileRouteTypes {
     | '/$org/alerts/channels'
     | '/$org/alerts/deliveries'
     | '/$org/alerts/escalation'
+    | '/$org/alerts/escalation/$policyId'
+    | '/$org/alerts/escalation/new'
     | '/$org/go/$kind/$id'
     | '/$org/settings/sso/provider'
     | '/$org/status-pages/$pageId/$'
@@ -2080,6 +2115,7 @@ export interface FileRouteTypes {
     | '/$org/$project/sessions/$sessionId'
     | '/$org/$project/settings/ci'
     | '/$org/$project/checks/$checkId/$'
+    | '/$org/$project/checks/$checkId/alerts'
     | '/$org/$project/checks/$checkId/definition'
     | '/$org/$project/checks/$checkId/history'
     | '/$org/$project/checks/$checkId/locations'
@@ -2205,6 +2241,8 @@ export interface FileRouteTypes {
     | '/_app/$org/alerts/_tabs/channels'
     | '/_app/$org/alerts/_tabs/deliveries'
     | '/_app/$org/alerts/_tabs/escalation'
+    | '/_app/$org/alerts/escalation/$policyId'
+    | '/_app/$org/alerts/escalation/new'
     | '/_app/$org/go/$kind/$id'
     | '/_app/$org/settings/sso/provider'
     | '/_app/$org/status-pages/$pageId/$'
@@ -2267,6 +2305,7 @@ export interface FileRouteTypes {
     | '/_app/$org/$project/settings/ci/'
     | '/_app/$org/locations/$locationId/_detail/'
     | '/_app/$org/$project/checks/$checkId/_detail/$'
+    | '/_app/$org/$project/checks/$checkId/_detail/alerts'
     | '/_app/$org/$project/checks/$checkId/_detail/definition'
     | '/_app/$org/$project/checks/$checkId/_detail/history'
     | '/_app/$org/$project/checks/$checkId/_detail/locations'
@@ -3120,6 +3159,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgAlertsChannelsChannelIdRouteRouteImport
       parentRoute: typeof AppOrgAlertsRouteRoute
     }
+    '/_app/$org/alerts/escalation/$policyId': {
+      id: '/_app/$org/alerts/escalation/$policyId'
+      path: '/escalation/$policyId'
+      fullPath: '/$org/alerts/escalation/$policyId'
+      preLoaderRoute: typeof AppOrgAlertsEscalationPolicyIdRouteImport
+      parentRoute: typeof AppOrgAlertsRouteRoute
+    }
+    '/_app/$org/alerts/escalation/new': {
+      id: '/_app/$org/alerts/escalation/new'
+      path: '/escalation/new'
+      fullPath: '/$org/alerts/escalation/new'
+      preLoaderRoute: typeof AppOrgAlertsEscalationNewRouteImport
+      parentRoute: typeof AppOrgAlertsRouteRoute
+    }
     '/_app/$org/go/$kind/$id': {
       id: '/_app/$org/go/$kind/$id'
       path: '/go/$kind/$id'
@@ -3477,6 +3530,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgProjectChecksCheckIdDetailSplatRouteImport
       parentRoute: typeof AppOrgProjectChecksCheckIdDetailRouteRoute
     }
+    '/_app/$org/$project/checks/$checkId/_detail/alerts': {
+      id: '/_app/$org/$project/checks/$checkId/_detail/alerts'
+      path: '/alerts'
+      fullPath: '/$org/$project/checks/$checkId/alerts'
+      preLoaderRoute: typeof AppOrgProjectChecksCheckIdDetailAlertsRouteImport
+      parentRoute: typeof AppOrgProjectChecksCheckIdDetailRouteRoute
+    }
     '/_app/$org/$project/checks/$checkId/_detail/definition': {
       id: '/_app/$org/$project/checks/$checkId/_detail/definition'
       path: '/definition'
@@ -3668,6 +3728,7 @@ const AppOrgProjectAlertsRouteRouteWithChildren =
 
 interface AppOrgProjectChecksCheckIdDetailRouteRouteChildren {
   AppOrgProjectChecksCheckIdDetailSplatRoute: typeof AppOrgProjectChecksCheckIdDetailSplatRoute
+  AppOrgProjectChecksCheckIdDetailAlertsRoute: typeof AppOrgProjectChecksCheckIdDetailAlertsRoute
   AppOrgProjectChecksCheckIdDetailDefinitionRoute: typeof AppOrgProjectChecksCheckIdDetailDefinitionRoute
   AppOrgProjectChecksCheckIdDetailHistoryRoute: typeof AppOrgProjectChecksCheckIdDetailHistoryRoute
   AppOrgProjectChecksCheckIdDetailLocationsRoute: typeof AppOrgProjectChecksCheckIdDetailLocationsRoute
@@ -3679,6 +3740,8 @@ const AppOrgProjectChecksCheckIdDetailRouteRouteChildren: AppOrgProjectChecksChe
   {
     AppOrgProjectChecksCheckIdDetailSplatRoute:
       AppOrgProjectChecksCheckIdDetailSplatRoute,
+    AppOrgProjectChecksCheckIdDetailAlertsRoute:
+      AppOrgProjectChecksCheckIdDetailAlertsRoute,
     AppOrgProjectChecksCheckIdDetailDefinitionRoute:
       AppOrgProjectChecksCheckIdDetailDefinitionRoute,
     AppOrgProjectChecksCheckIdDetailHistoryRoute:
@@ -4171,12 +4234,16 @@ const AppOrgAlertsChannelsChannelIdRouteRouteWithChildren =
 interface AppOrgAlertsRouteRouteChildren {
   AppOrgAlertsTabsRouteRoute: typeof AppOrgAlertsTabsRouteRouteWithChildren
   AppOrgAlertsChannelsChannelIdRouteRoute: typeof AppOrgAlertsChannelsChannelIdRouteRouteWithChildren
+  AppOrgAlertsEscalationPolicyIdRoute: typeof AppOrgAlertsEscalationPolicyIdRoute
+  AppOrgAlertsEscalationNewRoute: typeof AppOrgAlertsEscalationNewRoute
 }
 
 const AppOrgAlertsRouteRouteChildren: AppOrgAlertsRouteRouteChildren = {
   AppOrgAlertsTabsRouteRoute: AppOrgAlertsTabsRouteRouteWithChildren,
   AppOrgAlertsChannelsChannelIdRouteRoute:
     AppOrgAlertsChannelsChannelIdRouteRouteWithChildren,
+  AppOrgAlertsEscalationPolicyIdRoute: AppOrgAlertsEscalationPolicyIdRoute,
+  AppOrgAlertsEscalationNewRoute: AppOrgAlertsEscalationNewRoute,
 }
 
 const AppOrgAlertsRouteRouteWithChildren =

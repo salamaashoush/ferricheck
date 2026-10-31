@@ -344,6 +344,7 @@ function CheckDetail() {
             hidden: check.kind !== "browser",
           },
           { label: "History", to: "/$org/$project/checks/$checkId/history", params: { org, project, checkId } },
+          { label: "Alerts", to: "/$org/$project/checks/$checkId/alerts", params: { org, project, checkId } },
         ]}
       >
         <Outlet />

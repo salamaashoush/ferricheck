@@ -242,7 +242,7 @@ export function ChannelPage({ org, channelId }: { org: string; channelId: string
   );
 }
 
-type Row = { id: string; kind: "route" | "policy" | "incident" | "locations"; detail: string; to: () => ReactNode };
+type Row = { id: string; kind: "route" | "policy" | "incident"; detail: string; to: () => ReactNode };
 
 /** Everything that sends to the channel: what deleting it would leave with nowhere to go. */
 export function ChannelUses({ org, channel }: { org: string; channel: Detail }) {

@@ -658,6 +658,29 @@ export const escalationPoliciesQuery = (org: string) =>
       ),
   });
 
+export const escalationPolicyQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "escalation-policies", id],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/escalation-policies/{id}", {
+          params: { path: { org, id } },
+        }),
+      ),
+  });
+
+/** Who hears when a check fails: the routes covering it and whom each reaches first. */
+export const checkAlertingQuery = (org: string, project: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "alert-routes", "check", id],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/checks/{id}/alerting", {
+          params: { path: { org, project, id } },
+        }),
+      ),
+  });
+
 /** What the SLA report covers: a month (`2026-10`) or a range, against a target, over some projects or every one. */
 export type SlaParams = {
   project?: string[];

@@ -348,8 +348,7 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
       go("route", "New alert route…", <RouteIcon />, `${here}/alerts`, { create: true }),
     can.org("channels.edit") &&
       go("channel", "New channel…", <BellRing />, `/${org}/alerts/channels`, { create: true }),
-    can.org("alerts.edit") &&
-      go("policy", "New escalation policy…", <Siren />, `/${org}/alerts/escalation`, { create: true }),
+    can.org("alerts.edit") && go("policy", "New escalation policy", <Siren />, `/${org}/alerts/escalation/new`),
   ].filter(Boolean);
   const testing = [
     inProject("New session…", <MonitorPlay />, "sessions.run", runners, (p) =>

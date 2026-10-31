@@ -44,27 +44,61 @@ test("an escalation policy pages a second line for checks with a tag", async ({ 
   }
 
   await tabs.getByRole("link", { name: "Escalation policies" }).click();
-  await page.getByRole("button", { name: "Add policy" }).click();
-  await dialog.getByLabel("Name").fill("Payments on call");
-  await dialog.getByRole("button", { name: "Step", exact: true }).click();
-  await dialog.getByLabel("Step 2 minutes after the step before").fill("20");
-  await dialog.getByRole("checkbox", { name: "Second line" }).nth(1).check();
-  await dialog.getByRole("button", { name: "Add policy" }).click();
+  // A policy's steps are repeating rows, so it is a page of its own.
+  await page.getByRole("link", { name: "New policy" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "New escalation policy" })).toBeVisible();
+  await page.getByLabel("Name").fill("Payments on call");
+  await page.getByRole("button", { name: "Who step 1 pages" }).click();
+  await page.getByRole("option", { name: "First line" }).click();
+  await page.getByRole("button", { name: "Add step" }).click();
+  await page.getByLabel("Step 2 minutes after the step before").fill("20");
+  await page.getByRole("button", { name: "Who step 2 pages" }).click();
+  // The search field has focus once the list opens.
+  await page.keyboard.type("Second");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Remove Second line" })).toBeVisible();
+  await page.getByRole("combobox", { name: "Start again" }).click();
+  await page.getByRole("option", { name: "2 times" }).click();
+  await page.getByRole("button", { name: "Create policy" }).click();
   const policies = page.getByRole("table", { name: "Escalation policies" });
-  await expect(policies.getByText("First line at once, then Second line after 20 min")).toBeVisible();
+  await expect(policies.getByText("First line at once, then Second line after 20 min; repeats 2 times")).toBeVisible();
 
   await tabs.getByRole("link", { name: "Routes" }).click();
   await page.getByRole("button", { name: "Add route" }).click();
   await dialog.getByRole("combobox", { name: "Send to" }).click();
   await page.getByRole("option", { name: "Escalation: Payments on call" }).click();
   await dialog.getByRole("combobox", { name: "For" }).click();
-  await page.getByRole("option", { name: "Checks with a tag" }).click();
+  await page.getByRole("option", { name: "Checks with a tag, in any project" }).click();
   await dialog.getByLabel("Tags").fill("payments");
+  await dialog.getByRole("checkbox", { name: "Minor" }).uncheck();
   await dialog.getByRole("button", { name: "Add route" }).click();
   const routes = page.getByRole("table", { name: "Routes" });
-  await expect(routes.getByText("Escalation: Payments on call")).toBeVisible();
-  await expect(routes.getByText("Tagged payments")).toBeVisible();
+  await expect(routes.getByText("Payments on call")).toBeVisible();
+  await expect(routes.getByText("Critical or major incidents tagged payments in every project")).toBeVisible();
   await expect(routes.getByText("Opened, Resolved")).toBeVisible();
+  await expect(page.getByText(/^Incidents no route covers go to Owners and admins/)).toBeVisible();
+
+  // The check's own page says who hears when it fails.
+  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  const created = await page.request.post(`/api/v1/orgs/${org}/projects/web/checks`, {
+    headers: origin(page),
+    data: {
+      name: "Card charge",
+      kind: "http",
+      config: { url: "https://example.com" },
+      locations: [locations[0]!.id],
+      tags: ["payments"],
+      severity: "critical",
+      intervalSeconds: 3600,
+      enabled: false,
+    },
+  });
+  expect(created.status()).toBe(201);
+  const check = ((await created.json()) as { id: string }).id;
+  await open(page, `/${org}/web/checks/${check}/alerts`);
+  const covering = page.getByRole("table", { name: "Routes covering this check" });
+  await expect(covering.getByText("Critical or major incidents tagged payments in every project")).toBeVisible();
+  await expect(covering.getByText("First line")).toBeVisible();
 });
 
 test("a failing channel says so on its page, in its deliveries and on the incident it paged", async ({ page }) => {
