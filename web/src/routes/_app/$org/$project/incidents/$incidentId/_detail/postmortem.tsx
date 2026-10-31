@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Plus, Send, Trash2 } from "lucide-react";
@@ -9,7 +9,7 @@ import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-t
 import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { Due, FollowUpState } from "#/components/app/follow-ups";
 import { LeaveGuard } from "#/components/app/form-page";
-import { ActionError } from "#/components/app/inline-alert";
+import { ActionError, InlineAlert } from "#/components/app/inline-alert";
 import { Panel, Section } from "#/components/app/page";
 import { statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
@@ -20,6 +20,7 @@ import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
 import { Textarea } from "#/components/ui/textarea";
+import { incidentRef } from "#/lib/incidents";
 import { EVENTS } from "../-incident";
 
 export const Route = createFileRoute("/_app/$org/$project/incidents/$incidentId/_detail/postmortem")({
@@ -257,6 +258,29 @@ function PostmortemTab() {
         )}
       </PanelToolbar>
       <ActionError action={save} title="Postmortem not saved" />
+      {incident.parentId && (
+        <InlineAlert tone="info" title="Written up with the incident it is part of" className="mb-6">
+          {incident.parent ? (
+            <>
+              <Link
+                to="/$org/$project/incidents/$incidentId/postmortem"
+                params={{ org, project: incident.parent.projectSlug, incidentId: incident.parent.id }}
+                className="font-medium text-link hover:underline"
+              >
+                {incidentRef(incident.parent)}'s postmortem
+              </Link>{" "}
+              covers this one; write here only what is particular to it.
+            </>
+          ) : (
+            "Its parent, in a project you do not reach, has the postmortem covering this one."
+          )}
+        </InlineAlert>
+      )}
+      {incident.attached.length > 0 && (
+        <InlineAlert tone="info" title="It covers the attached incidents" className="mb-6">
+          {incident.attached.map((child) => `${incidentRef(child)} ${child.title}`).join(", ")}.
+        </InlineAlert>
+      )}
       <div className="grid gap-6 lg:grid-cols-2">
         <Section id="key-events" title="Key events">
           <Panel className="p-4">

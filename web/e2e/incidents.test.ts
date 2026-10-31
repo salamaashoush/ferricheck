@@ -101,6 +101,41 @@ test("an incident is renamed from its menu and the list shows its number and tit
   await expect(row.getByText(`INC-${incident.number}`)).toBeVisible();
 });
 
+test("an incident is attached to the outage it is part of, and detached again", async ({ page }) => {
+  const org = await signUp(page, "Attach");
+  const incidents = `/api/v1/orgs/${org}/projects/web/incidents`;
+  const parent = await send<{ id: string; number: number }>(page, "post", incidents, {
+    title: "Card acquirer is down",
+  });
+  const child = await send<{ id: string; number: number }>(page, "post", incidents, {
+    title: "Card charge is failing",
+  });
+  await open(page, `/${org}/web/incidents/${child.id}`);
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Attach to incident…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Search open incidents" }).fill("acquirer");
+  await dialog.getByRole("option", { name: /Card acquirer is down/ }).click();
+  await dialog.getByRole("button", { name: "Attach" }).click();
+  await expect(page.getByRole("link", { name: `Attached to INC-${parent.number}` })).toBeVisible();
+  await expect(
+    page.getByRole("list", { name: "Timeline" }).getByText(`attached it to INC-${parent.number} Card acquirer is down`),
+  ).toBeVisible();
+
+  await page.getByRole("link", { name: `Attached to INC-${parent.number}` }).click();
+  await expect(page.getByRole("heading", { name: "Card acquirer is down" })).toBeVisible();
+  const attached = page.getByRole("region", { name: "Attached incidents (1)" });
+  await expect(attached.getByRole("link", { name: /Card charge is failing/ })).toBeVisible();
+  await open(page, `/${org}/web/incidents`);
+  const row = page.getByRole("table", { name: "Incidents" }).getByRole("row").filter({ hasText: "Card charge" });
+  await expect(row.getByText(`Attached to INC-${parent.number}`)).toBeVisible();
+
+  await open(page, `/${org}/web/incidents/${child.id}`);
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: `Detach from INC-${parent.number}` }).click();
+  await expect(page.getByRole("link", { name: `Attached to INC-${parent.number}` })).toHaveCount(0);
+});
+
 test("a viewer reads an incident and a status page without being offered changes", async ({
   page,
   browser,

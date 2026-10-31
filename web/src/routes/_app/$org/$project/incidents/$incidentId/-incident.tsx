@@ -1,9 +1,13 @@
 import { useState } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import {
   BellRing,
+  CheckIcon,
   CircleAlert,
   CircleCheck,
   Hand,
+  Link2,
+  Link2Off,
   MapPin,
   MapPinCheck,
   Megaphone,
@@ -14,15 +18,18 @@ import {
   UserRound,
 } from "lucide-react";
 import type { Schemas } from "#/api/client";
+import { incidentsQuery } from "#/api/queries";
 import { DialogField, FormDialog } from "#/components/app/dialog";
-import { statusLabel } from "#/components/app/status";
+import { StatusDot, statusLabel } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
 import { Checkbox } from "#/components/ui/checkbox";
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "#/components/ui/command";
 import { Field, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "#/components/ui/radio-group";
 import { Textarea } from "#/components/ui/textarea";
-import { incidentRef } from "#/lib/incidents";
+import { ACTIVE, incidentRef } from "#/lib/incidents";
+import { cn } from "cn";
 
 export type Incident = Schemas["IncidentDetail"];
 type Event = Schemas["IncidentEvent"];
@@ -63,6 +70,10 @@ export const EVENTS: Record<
         : `marked the postmortem ${statusLabel(event.body).toLowerCase()}`,
     quiet: true,
   },
+  attached: { icon: Link2, verb: (event) => `attached it to ${event.body}` },
+  child_attached: { icon: Link2, verb: (event) => `attached ${event.body}` },
+  child_detached: { icon: Link2Off, verb: (event) => `detached ${event.body}`, quiet: true },
+  detached: { icon: Link2Off, verb: () => "detached it from the incident it was part of", quiet: true },
   resolved: { icon: CircleCheck, verb: () => "resolved", tone: "ok" },
 };
 
@@ -207,6 +218,71 @@ export function RenameDialog({
           )}
         </DialogField>
       </Field>
+    </FormDialog>
+  );
+}
+
+/**
+ * Picks the open incident, in any project, this one is part of: the parent
+ * pages for the outage, tells customers and is written up, so this one stops
+ * paging.
+ */
+export function AttachDialog({
+  org,
+  incident,
+  open,
+  onOpenChange,
+  onAttach,
+}: {
+  org: string;
+  incident: Incident;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onAttach: (parentId: string) => Promise<unknown>;
+}) {
+  const [picked, setPicked] = useState<string | null>(null);
+  const candidates = useInfiniteQuery({ ...incidentsQuery(org, null, ACTIVE), enabled: open });
+  const rows = (candidates.data?.pages.flatMap((page) => page.items) ?? []).filter(
+    (other) => other.id !== incident.id && !other.parentId,
+  );
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        if (!next) setPicked(null);
+      }}
+      title={`Attach ${incidentRef(incident)} to an incident`}
+      description="It stops paging and is told and written up as part of the one it joins. It still resolves on its own."
+      submitLabel="Attach"
+      errorTitle="Not attached"
+      submitDisabled={!picked}
+      onSubmit={() => (picked ? onAttach(picked) : undefined)}
+    >
+      <DialogField name="parentId">
+        {() => (
+          <Command className="rounded-md border">
+            <CommandInput placeholder="Search open incidents" aria-label="Search open incidents" />
+            <CommandList className="max-h-64">
+              <CommandEmpty>{candidates.isPending ? "Loading…" : "No other open incident."}</CommandEmpty>
+              {rows.map((other) => (
+                <CommandItem
+                  key={other.id}
+                  value={`${incidentRef(other)} ${other.title} ${other.projectSlug}`}
+                  onSelect={() => setPicked(other.id)}
+                  aria-selected={picked === other.id}
+                >
+                  <CheckIcon className={cn(picked === other.id ? "opacity-100" : "opacity-0")} />
+                  <StatusDot status={other.status} />
+                  <span className="font-medium tabular-nums">{incidentRef(other)}</span>
+                  <span className="min-w-0 flex-1 truncate">{other.title}</span>
+                  <span className="text-muted-foreground">{other.projectSlug}</span>
+                </CommandItem>
+              ))}
+            </CommandList>
+          </Command>
+        )}
+      </DialogField>
     </FormDialog>
   );
 }

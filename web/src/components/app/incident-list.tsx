@@ -1,6 +1,6 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { CircleCheck, Plus } from "lucide-react";
+import { CircleCheck, Link2, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
@@ -68,6 +68,19 @@ function columns(org: string, projectName: Map<string, string> | null): Column<I
           >
             {i.title}
           </Link>
+          {i.childCount > 0 && (
+            <span
+              className="inline-flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums"
+              title={`${i.childCount} attached`}
+            >
+              <Link2 className="size-3.5" aria-hidden />
+              {i.childCount}
+              <span className="sr-only"> attached</span>
+            </span>
+          )}
+          {i.parentNumber && (
+            <span className="shrink-0 type-meta text-muted-foreground">Attached to INC-{i.parentNumber}</span>
+          )}
         </div>
       ),
     },

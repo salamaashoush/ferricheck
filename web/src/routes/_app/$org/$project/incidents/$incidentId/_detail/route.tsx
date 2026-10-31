@@ -2,7 +2,7 @@ import { Link, Outlet, createFileRoute } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { CheckCheck, Hand, Megaphone, MoreHorizontal, Pencil, Sparkles } from "lucide-react";
+import { CheckCheck, Hand, Link2, Link2Off, Megaphone, MoreHorizontal, Pencil, Sparkles } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { incidentQuery, keys, locationNamesQuery, projectAccessQuery, statusPagesQuery } from "#/api/queries";
@@ -27,7 +27,7 @@ import {
 } from "#/components/ui/dropdown-menu";
 import { duration } from "#/lib/format";
 import { incidentRef, incidentState } from "#/lib/incidents";
-import { RenameDialog, ResolveDialog, openReports } from "../-incident";
+import { AttachDialog, RenameDialog, ResolveDialog, openReports } from "../-incident";
 import type { Resolution } from "../-incident";
 
 export const Route = createFileRoute("/_app/$org/$project/incidents/$incidentId/_detail")({
@@ -56,6 +56,7 @@ function IncidentDetail() {
   const [resolving, setResolving] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [attaching, setAttaching] = useState(false);
   const params = { path: { org, project, id: incidentId } };
   const invalidates = [keys.incidents(org), keys.checks(org), [...keys.org(org), "status-pages"]];
   const acknowledge = useAction(
@@ -99,6 +100,14 @@ function IncidentDetail() {
       unwrap(api.PATCH("/api/v1/orgs/{org}/projects/{project}/incidents/{id}", { params, body: { assigneeId } })),
     { success: (saved) => (saved.assignee ? `Assigned to ${saved.assignee}` : "Unassigned"), invalidates },
   );
+  const setParent = (parentId: string | null) =>
+    unwrap(api.PATCH("/api/v1/orgs/{org}/projects/{project}/incidents/{id}", { params, body: { parentId } }));
+  const attach = useAction(setParent, {
+    success: (saved) => `Attached to INC-${saved.parentNumber}; it stops paging`,
+    invalidates,
+    inline: true,
+  });
+  const detach = useAction(() => setParent(null), { success: "Detached", invalidates });
   const people = access.people.filter((person) => person.role && !person.suspended);
   const failing = incident.failingLocations.map((id) => locations.find((l) => l.id === id)?.name ?? "Control plane");
   const open = incident.status !== "resolved";
@@ -114,6 +123,17 @@ function IncidentDetail() {
     </Link>
   );
   const tabParams = { org, project, incidentId };
+  const relatedLink = (related: Schemas["RelatedIncident"]) => (
+    <Link
+      to="/$org/$project/incidents/$incidentId"
+      params={{ org, project: related.projectSlug, incidentId: related.id }}
+      className="flex min-w-0 items-center gap-2 hover:text-foreground"
+    >
+      <StatusDot status={related.status} />
+      <span className="font-medium tabular-nums">{incidentRef(related)}</span>
+      <span className="min-w-0 truncate text-link">{related.title}</span>
+    </Link>
+  );
 
   // The rail is a list of sections, so each concern adds one entry.
   const rail: { id: string; title: string; content: ReactNode }[] = [
@@ -200,6 +220,28 @@ function IncidentDetail() {
         </Panel>
       ),
     },
+    ...(incident.attached.length > 0
+      ? [
+          {
+            id: "attached",
+            title: `Attached incidents (${incident.childCount})`,
+            content: (
+              <Panel className="flex flex-col gap-2 p-4">
+                <ul className="flex flex-col gap-2">
+                  {incident.attached.map((child) => (
+                    <li key={child.id}>{relatedLink(child)}</li>
+                  ))}
+                </ul>
+                {incident.childCount > incident.attached.length && (
+                  <p className="type-meta text-muted-foreground">
+                    And {incident.childCount - incident.attached.length} in projects you do not reach.
+                  </p>
+                )}
+              </Panel>
+            ),
+          },
+        ]
+      : []),
     {
       id: "details",
       title: "Details",
@@ -269,6 +311,22 @@ function IncidentDetail() {
             {incidentRef(incident)}
           </span>,
           <StatusBadge key="status" status={incidentState(incident)} />,
+          ...(incident.parentId
+            ? [
+                incident.parent ? (
+                  <Link
+                    key="parent"
+                    to="/$org/$project/incidents/$incidentId"
+                    params={{ org, project: incident.parent.projectSlug, incidentId: incident.parent.id }}
+                    className="inline-flex items-center gap-1.5 hover:text-foreground"
+                  >
+                    <Link2 className="size-3.5" aria-hidden /> Attached to {incidentRef(incident.parent)}
+                  </Link>
+                ) : (
+                  <span key="parent">Attached to an incident in another project</span>
+                ),
+              ]
+            : []),
           incident.checkId ? (
             <Link
               key="check"
@@ -294,7 +352,7 @@ function IncidentDetail() {
                 <CheckCheck /> Resolve
               </Button>
             )}
-            {(can("edit") || canPublish) && (
+            {(can("edit") || canPublish || can("attach")) && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="icon" aria-label="More actions">
@@ -312,6 +370,17 @@ function IncidentDetail() {
                       <Megaphone /> Publish to a status page…
                     </DropdownMenuItem>
                   )}
+                  {can("attach") &&
+                    (incident.parentId ? (
+                      <DropdownMenuItem onSelect={() => detach.mutate(undefined)}>
+                        <Link2Off /> Detach from{" "}
+                        {incident.parentNumber ? `INC-${incident.parentNumber}` : "its incident"}
+                      </DropdownMenuItem>
+                    ) : (
+                      <DropdownMenuItem onSelect={() => setAttaching(true)}>
+                        <Link2 /> Attach to incident…
+                      </DropdownMenuItem>
+                    ))}
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
@@ -331,11 +400,21 @@ function IncidentDetail() {
         onOpenChange={setRenaming}
         onRename={(title) => rename.mutateAsync(title)}
       />
+      <AttachDialog
+        org={org}
+        incident={incident}
+        open={attaching}
+        onOpenChange={setAttaching}
+        onAttach={(parentId) => attach.mutateAsync(parentId)}
+      />
       {canPublish && (
         <NewReportDialog
           org={org}
           pages={publishable}
-          incident={incident}
+          incident={{
+            ...incident,
+            checkIds: incident.attached.flatMap((child) => (child.checkId ? [child.checkId] : [])),
+          }}
           open={publishing}
           onOpenChange={setPublishing}
           onCreated={() =>
