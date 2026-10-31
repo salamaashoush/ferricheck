@@ -60,9 +60,10 @@ keys), `FERRICHECK_RUNNER_NAME`, `FERRICHECK_RUNNER_WORK_DIR`,
 `FERRICHECK_RUNNER_LISTEN` and the `FERRICHECK_SANDBOX*` settings; see the
 private location guide, the runners section, Sandboxes and public pools,
 and the security notes below. Tunnel agents take `FERRICHECK_URL`,
-`FERRICHECK_TUNNEL_TOKEN`, `FERRICHECK_TUNNEL_NAME`,
-`FERRICHECK_TUNNEL_CONNECTIONS`, `FERRICHECK_TUNNEL_ALLOW` and
-`FERRICHECK_CA_FILE`; see Tunnels.
+`FERRICHECK_TUNNEL_KEY`, `FERRICHECK_TUNNEL_NAME`,
+`FERRICHECK_TUNNEL_CONNECTIONS`, `FERRICHECK_TUNNEL_ALLOW`,
+`FERRICHECK_TUNNEL_HEALTH_ADDR` and `FERRICHECK_CA_FILE`; see Tunnels.
+`FERRICHECK_MIN_TUNNEL_VERSION` on the control plane refuses older agents.
 
 The control plane's own traces go to an OpenTelemetry collector when the
 binary is built with `cargo build --release -p ferricheck --features otel`
@@ -1063,23 +1064,32 @@ sessions and recordings (`tunnelId`, `ferricheck session open --tunnel
 office`, or `create_session`'s `tunnel_id` for an agent).
 
 1. Create the tunnel under the project's settings, Tunnels (or
-   `POST /api/v1/orgs/{org}/projects/{project}/tunnels`) with an allowlist, and copy its
-   token; it is shown once.
+   `POST /api/v1/orgs/{org}/projects/{project}/tunnels`, or
+   `ferricheck tunnels create office --allow ...`) with an allowlist. Its
+   first key, `default`, is shown once, on the Add an agent page with the
+   commands for Docker, Compose, Kubernetes, a Linux service and the binary.
 2. Start an agent where the hosts are reachable:
 
    ```bash
    FERRICHECK_URL=https://ferricheck.example.com \
-   FERRICHECK_TUNNEL_TOKEN=fct_... \
+   FERRICHECK_TUNNEL_KEY=fct_... \
    ferricheck tunnel --name office
    ```
 
-   It keeps `FERRICHECK_TUNNEL_CONNECTIONS` (3 by default, at most 8)
-   WebSockets to the control plane, through `HTTPS_PROXY` when one is set,
-   and reconnects with backoff when one drops; the tunnel's connections are
-   spread across them. Agents started with the same token on other machines
+   The key decides the tunnel; `--name` is only shown beside the agent, so
+   renaming the tunnel keeps its agents working. It keeps
+   `FERRICHECK_TUNNEL_CONNECTIONS` (3 by default, at most 8) WebSockets to
+   the control plane, through `HTTPS_PROXY` when one is set, and reconnects
+   with backoff when one drops; the tunnel's connections are spread across
+   them. Agents started with any of the tunnel's keys on other machines
    share the traffic, and the tunnel stays up while any is connected. A
-   machine can run a runner and an agent side by side. An agent given a
-   token for another tunnel than `--name` is refused and stops.
+   machine can run a runner and an agent side by side. With
+   `--health-addr 127.0.0.1:9090` it answers `/healthz` while it runs and
+   `/readyz` while it holds a socket, for an orchestrator's probes. Stopped
+   with SIGTERM or Ctrl-C it says goodbye, so its page reads Disconnected
+   rather than Lost. A key that is wrong, expired or revoked, an agent an
+   admin disconnected, and an agent older than the control plane accepts
+   stop rather than retry, each saying why.
 
 Allowlist entries are `host:ports`, at most 64:
 
@@ -1099,9 +1109,39 @@ Allowlist entries are `host:ports`, at most 64:
   list of its own that every connection must also pass, so a control plane
   sending a wider list, compromised or misconfigured, still reaches nothing
   beyond what the agent's operator allowed. Set it wherever that matters.
-- A change to the list reaches connected agents at once. Rotating the token
-  drops the agents using the old one. A tunnel that checks use cannot be
-  deleted.
+- A change to the list reaches connected agents at once. A tunnel that
+  checks use cannot be deleted; the refusal names them.
+
+To rotate a key without an outage, create a second one (Keys tab, or
+`ferricheck tunnels keys create office --name 2026-q4`), restart the agents
+with it, and revoke the first. Revoking refuses new sockets with the key;
+"Also disconnect the agents using it", on by default in the web app and
+`--disconnect` in the CLI, stops them at once as after a leak. Disconnecting
+one agent from its row does the same for that process alone; whatever
+started it may start it again as a new agent, so revoke its key to keep a
+host out.
+
+**Status and alerts.** A tunnel reads Online while an agent holds a socket,
+Degraded when an agent connected for 30 seconds holds fewer sockets than it
+asked for or over a fifth of the last 15 minutes' connections (at least 5)
+were unreachable or timed out, Offline once its agents are gone, Never
+connected before the first, and Closed for a run's tunnel that ended.
+Online says nothing about whether hosts answer; Traffic shows that. A
+tunnel whose checks have had no agent for its offline alert's delay (5
+minutes unless changed, off with `null`) is reported once to the platform
+alert channels chosen under Observability, or by email to owners and
+admins, and again when an agent is back; so is one with checks that never
+had an agent, once the delay has passed since it was made. A tunnel no
+check uses never alerts.
+
+**Verdicts.** A check run through a tunnel that had no agent for a
+connection it tried, and failed, reads Not judged with cause
+`tunnel_offline`: no incident, no streak, no change to uptime, and no retry
+from another location, since every location goes through the same tunnel.
+The run's page names the tunnel and shows what the run sent through it. A
+run that failed for another reason stays failed. Runners of protocol 4
+(this release) report it; an older runner handed a job naming a tunnel
+records a platform error saying to upgrade it.
 
 For a job naming a tunnel, the runner starts a proxy on `127.0.0.1`,
 open only with credentials of the job's own, and sends the job's connections
@@ -1113,15 +1153,18 @@ through unopened. DNS checks cannot use a tunnel. A session's browser
 answers the proxy's credentials on every page, those of contexts a CDP
 client creates included. On Firefox and WebKit, `localhost` and loopback
 addresses go around the proxy, so reach a tunnel's loopback hosts with
-Chromium. Runners need this release to carry tunnelled jobs; one that is
-older and takes such a job records a platform error saying so.
+Chromium.
 
-The tunnel's page lists its connected agents (host name, version, address,
-connections) and its recent streams: each job's connections per target and
-outcome (`ok`, `refused`, `unreachable`, `no_agent`, `timeout`) with how
-many, the bytes each way, how long they lasted and the last error, linked
-to the check, suite run or session. The same is
-`GET /api/v1/orgs/{org}/projects/{project}/tunnels/{id}/streams`. Streams are kept 7 days. A
+The tunnel's page lists its agents, the connected ones and those that left
+in the last 30 days (host name, version, address, sockets, key, its own
+allowlist, the name it was started with), and its traffic: each job's
+connections per target and outcome (`ok`, `refused`, `unreachable`,
+`no_agent`, `timeout`) with how many, the bytes each way, how long they
+lasted and the last error, linked to the run, check, suite run or session,
+filtered by window, outcome and target, with totals. The same is
+`GET /api/v1/orgs/{org}/projects/{project}/tunnels/{id}/streams`
+(`outcome`, `kind`, `host`, `since`, `before`, `limit`), and
+`ferricheck tunnels get office` prints the agents. Streams are kept 7 days. A
 tunnel with an agent connected counts against the plan (2 on Free, 10 on
 Team, 200 on Enterprise, ephemeral ones included); an agent past it is
 refused with `429` and tries again later.
@@ -1137,8 +1180,9 @@ app running there with nothing installed and no token kept:
   host:port`. Its agent runs inside the CLI with that same list as its own.
 - The config's web servers start on that machine, as for a local run, or
   one already answering at its URL is used; the runners start none.
-- It closes when the run ends, its streams kept for the run's page. One
-  whose CLI died closes after an hour without an agent.
+- It closes when the run ends, its key revoked and its streams kept for
+  the run's page. One whose CLI died closes after an hour without an
+  agent. It never alerts.
 
 The key needs `suites:run`, which opens and closes a run's own tunnel.
 
@@ -1157,8 +1201,11 @@ The key needs `suites:run`, which opens and closes a run's own tunnel.
 - Each connection is flow controlled on its own at every hop, so a slow
   reader slows only its own connection, and nothing holds more than about
   1 MiB of it at a time.
+- `FERRICHECK_MIN_TUNNEL_VERSION` refuses agents older than it with `426`
+  and how to upgrade; each agent's row reads Outdated or Unsupported.
 - The audit log records `tunnel.created`, `tunnel.updated`,
-  `tunnel.token_rotated`, `tunnel.deleted` and `tunnel.closed`.
+  `tunnel.agent_disconnected`, `tunnel_key.created`, `tunnel_key.revoked`,
+  `tunnel.deleted` and `tunnel.closed`.
 
 ## Running checks from CI
 
@@ -1771,9 +1818,9 @@ narrow whatever its role reaches (Project access). Scopes:
   maintenance windows, the delivery log.
 - `status_pages:read`, `status_pages:write`.
 - `secrets:write`: secrets, variables and environments.
-- `tunnels:write`: create tunnels, change their allowlists, rotate their
-  tokens and delete them. A key holding it acts as a project admin there,
-  since a tunnel's token reaches into a network. Opening and closing a
+- `tunnels:write`: create tunnels, change their allowlists, create and
+  revoke their keys, disconnect their agents and delete them. A key holding it acts as a project admin there,
+  since a tunnel's keys reach into a network. Opening and closing a
   run's own tunnel needs only `suites:run`.
 - `visual:approve`: approve and reject screenshot comparisons, which makes
   approved screenshots baselines, and merge a branch's baselines into the

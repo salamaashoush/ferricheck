@@ -1282,6 +1282,26 @@ is in the URL (`?entry=`), so a link lands on it.
     border: older than the minimum the operator set, so refused work.
   The rule "Online means it called in within the last 2 minutes" is
   written in the footer of every runner list.
+- **Tunnels and their agents** use the same words, also computed on the
+  server (`api/tunnels.rs`):
+  - Online (`ok`): an agent holds a socket now. Degraded (`warn`): an
+    agent connected for 30 seconds holds fewer sockets than it asked for,
+    or over a fifth of the last 15 minutes' connections failed.
+  - Offline: had an agent, none now; `bad` when checks go through it (the
+    API's `attention`), `neutral` otherwise. Never connected (`info`),
+    `bad` once its offline alert went out. Closed (`neutral`): a run's
+    tunnel whose run ended.
+  - Agents: Online, Disconnected (said goodbye), Lost (`warn`, its sockets
+    went away without one), Removed (disconnected by an admin or with its
+    key); Outdated and Unsupported badges as for runners, and a "Started as
+    `name`" badge when a rename left the agent's `--name` behind.
+  - Traffic outcomes are their own words, never run words relabelled:
+    Connected (`ok`), Refused (`bad`, outside the allowlist), Unreachable
+    (`bad`), No agent (`warn`), Timed out (`bad`).
+  - A run through a tunnel with no agent (`errorCause: tunnel_offline`) is
+    Not judged, like a platform error, and its verdict names the tunnel.
+  The rule "Online means an agent holds a socket now; Traffic shows whether
+  hosts answer" is written in the footer of the agents list.
 - Plain `Badge` (`outline`, `secondary`) for facts that are not status:
   a provider, "Off", a plan.
 

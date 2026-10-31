@@ -1003,17 +1003,19 @@ open` opens one for CI and keeps it alive, and the MCP tools
 ## Tunnels
 
 A tunnel lets jobs on any location reach hosts only one network can reach.
-It is a row in `tunnels`, owned by a project, with an allowlist and one
-token, kept by its SHA-256 hash, that its agents present. An agent is the
-same binary in tunnel mode (`ferricheck tunnel --name office`, code in
+It is a row in `tunnels`, owned by a project, with an allowlist and any
+number of named keys (`tunnel_keys`, `fct_`, kept by their SHA-256 hash),
+each of which pins the tunnel. An agent is the same binary in tunnel mode
+(`ferricheck tunnel` with `FERRICHECK_TUNNEL_KEY`, code in
 `ferricheck-runner`'s `tunnel` module); it only connects out, keeping a few
-WebSockets to `/tunnel/v1/socket` (three by default), and several agents
-with one token share a tunnel. Checks (`checks.tunnel_id`, held against
-deletion like an environment), suite runs and sessions name a tunnel;
-`job_tunnel(jobs)` fixes a job's when a runner takes it, and the job tells
-the runner. Job requirements are untouched: any runner can carry any
-tunnel, and one from before tunnels, which does not advertise `tunnels`, has
-a tunnelled job settled as a platform error rather than run without it.
+WebSockets to `/tunnel/v1/socket` (three by default), and every agent with
+one of the tunnel's keys shares its traffic. Checks (`checks.tunnel_id`,
+held against deletion like an environment), suite runs and sessions name a
+tunnel; `job_tunnel(jobs)` fixes a job's when a runner takes it, and the job
+tells the runner. Job requirements are untouched: any runner of protocol 4
+or later carries any tunnel, and an older one has a tunnelled job settled
+as a platform error that says to upgrade it rather than run without it.
+`docs/design/tunnels.md` is the product design these serve.
 
 ```
  browser/check ──> job proxy ──job socket──> replica B ──link──> replica A ──agent socket──> agent ──> host
@@ -1075,7 +1077,41 @@ what tunnels are for; `*` reaches public addresses only, and private,
 loopback and link-local addresses are otherwise reached only through a range
 listing them. With its own list set, a control plane sending a wider one
 gets no further. It reconnects with backoff and jitter, and gives up for
-good on a wrong token or name.
+good on a key that is wrong, expired or revoked (401), on being removed
+(410) and on being too old (426). It speaks agent protocol 2: each socket
+names the agent process, the sockets it keeps, its version, its own
+allowlist and the `--name` it was started with, which is recorded and never
+checked, so a renamed tunnel keeps its agents. Stopping, it says goodbye
+(`POST /tunnel/v1/goodbye`), waits a second while the replicas stop giving
+its sockets streams, then closes them. A `stop` message, sent when an admin
+drops it or revokes its key with its agents, ends it for good; the same
+process is refused if it dials again. With `--health-addr` it serves
+`/healthz` and `/readyz` (200 while it holds a socket).
+
+**Agents and status.** `tunnel_agent_sessions` keeps one row per agent
+process from its first socket to its last: what it said about itself, the
+key, and how it left (`goodbye`, `lost`, `kicked`, `key_revoked`), for 30
+days. A socket's release marks the agent lost when it was its last; the
+tunnel health loop (`engine::tunnels`, every 30 seconds, `FOR UPDATE SKIP
+LOCKED`) marks lost the agents whose replica died holding them, at the time
+they were last seen. Status is computed on read: `closed` for a run's
+tunnel that ended, `online` while an agent holds a socket, `degraded` when
+an agent connected for 30 seconds holds fewer sockets than it asked for or
+over a fifth of the last 15 minutes' connections (at least 5) ended
+unreachable or timed out, `offline` once it had one, else
+`never_connected`. `attention` (checks use it) decides whether offline is
+a problem. The same loop sends the offline alert, on by default at 5
+minutes, to the organization's platform alert channels: once for a tunnel
+whose checks have had no agent for its delay, or never had one that long
+after it was made, and a recovery when an agent returns.
+
+**Verdicts.** A tunnel job's proxy counts the connections its tunnel had no
+agent for; a check run through it that failed after one is reported as an
+error with cause `tunnel_offline`, never judged, never retried elsewhere
+(every location goes through the same tunnel) and named on the run with
+the tunnel and its traffic (`runs.tunnel_id`, `runs.tunnel_name`, and
+`GET /runs/{id}/traffic`). A run that failed for another reason stays
+failed.
 
 **Records and limits.** The replica holding a job's socket counts each
 connection under its job, target and outcome, with bytes, durations and the
@@ -1084,9 +1120,11 @@ last error, and writes the totals every five seconds into
 targets, the rest counted under `*`. Records go after 7 days. The plan caps
 tunnels with an agent connected at once (`max_tunnels`): an agent's
 connection past it is refused with 429, checked again under the
-organization's row lock as its row is written. Rotating a token drops the
-agents using the old one; changing the allowlist reaches them at once;
-deleting a tunnel a check uses is refused.
+organization's row lock as its row is written. Revoking a key refuses new
+sockets with it, and with `disconnect` stops the agents using it; changing
+the allowlist reaches them at once; deleting a tunnel a check uses is
+refused, naming the checks. `FERRICHECK_MIN_TUNNEL_VERSION` refuses older
+agents with 426 and how to upgrade.
 
 **Ephemeral tunnels.** `ferricheck run --tunnel` opens one for its run
 (`POST .../tunnels/ephemeral`, which `suites:run` allows): the allowlist is
@@ -1094,8 +1132,9 @@ what the suite's resolved config names (`baseURL`, each `webServer`), the
 agent runs inside the CLI with the same list as its own, the config's web
 servers start there unless one already answers, and the run's units are
 told to start none (`FERRIDRIVER_TEST__WEB_SERVER=[]`). The run ends by
-closing it: no token, agents dropped, records kept until they age out. One
-whose CLI died is closed after an hour without an agent.
+closing it: its key revoked, agents dropped, records kept until they age
+out. One whose CLI died is closed after an hour without an agent. A run
+tunnel never alerts.
 
 ## Provenance and tracing
 

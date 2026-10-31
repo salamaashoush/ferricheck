@@ -389,7 +389,7 @@ Everything a project holds is under `/api/v1/orgs/{org}/projects/{project}`,
 where `{project}` is the slug or the id: checks (with run, mute, versions,
 test, bulk, duplicate, stats, vitals, metrics, tests), runs and their
 artifacts, incidents, batches, jobs, deploy and export, environments,
-variables, secrets, browser files, tunnels and their tokens, trust
+variables, secrets, browser files, tunnels and their keys, trust
 policies, suite runs and tests, sessions, recordings, drafts, visual
 comparisons, review, baselines, merge and settings, maintenance windows,
 members, project API keys and the project's audit log. There are no

@@ -31,9 +31,10 @@ product design the two serve.
   expiry fixed at creation and labels every runner joining with it
   carries. Each process exchanges the key for a runner identity of its own
   when it registers, so fifty pods are fifty runners.
-- **Tunnel.** Separate and unchanged: it lets a location's runners reach a
-  private network without running work there. The empty locations list
-  points to tunnels for "I only need to reach a few hosts".
+- **Tunnel.** Separate: it lets a location's runners reach a private
+  network without running work there, through an agent with one of its
+  keys (`tunnels.md`). The empty locations list points to tunnels for "I
+  only need to reach a few hosts".
 
 "Pool" stays an operator word (signals, `/metrics`, KEDA); the UI says
 location, and shows the pool as the Scaling card.
