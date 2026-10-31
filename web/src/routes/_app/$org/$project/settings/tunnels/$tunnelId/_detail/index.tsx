@@ -111,18 +111,20 @@ function AgentsTab() {
                     {agent.hostname ?? "Unnamed host"}
                   </span>
                   <AgentVersionBadge agent={agent} />
-                  <StartedAs agent={agent} tunnel={tunnel} />
                 </span>
-                {(agent.address || agent.allowlist) && (
-                  <span className="truncate type-meta text-muted-foreground">
-                    {[
-                      agent.address && `from ${agent.address}`,
-                      agent.allowlist && `reaches only ${agent.allowlist.join(", ")}`,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                )}
+                <span className="flex min-w-0 items-center gap-2">
+                  <StartedAs agent={agent} tunnel={tunnel} />
+                  {(agent.address || agent.allowlist) && (
+                    <span className="truncate type-meta text-muted-foreground">
+                      {[
+                        agent.address && `from ${agent.address}`,
+                        agent.allowlist && `reaches only ${agent.allowlist.join(", ")}`,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  )}
+                </span>
               </span>
             ),
           },

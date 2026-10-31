@@ -53,12 +53,6 @@ function StreamJob({ org, project, stream }: { org: string; project: string; str
   return <span className="text-muted-foreground">{label}</span>;
 }
 
-/** Why a refused connection was, in words a person reads. */
-function why(stream: TunnelStream): string | null | undefined {
-  if (stream.outcome === "refused") return `outside the allowlist: ${stream.error ?? ""}`.trim();
-  return stream.error;
-}
-
 export function streamColumns(org: string, project: string): Column<TunnelStream>[] {
   return [
     {
@@ -70,9 +64,9 @@ export function streamColumns(org: string, project: string): Column<TunnelStream
           <span className="truncate font-mono type-meta">
             {stream.port === 0 ? stream.host : `${stream.host}:${stream.port}`}
           </span>
-          {why(stream) && (
-            <span className="truncate type-meta text-bad-foreground" title={why(stream) ?? undefined}>
-              {why(stream)}
+          {stream.error && (
+            <span className="truncate type-meta text-bad-foreground" title={stream.error}>
+              {stream.error}
             </span>
           )}
         </span>

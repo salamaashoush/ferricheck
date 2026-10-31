@@ -453,7 +453,8 @@ export function agentInstallCommands(target: AgentTarget, options: AgentOptions)
   const health = options.health.trim();
   const shell = agentEnvironment(target, options, target.key ?? "$FERRICHECK_TUNNEL_KEY", health);
   const docker = [
-    `docker run -d --name ferricheck-tunnel --hostname "$(hostname)" --restart unless-stopped --network host`,
+    `docker run -d --name ferricheck-tunnel --hostname "$(hostname)" --restart unless-stopped`,
+    "  --network host",
     ...shell.map((entry) => `  -e ${assignment(entry)}`),
     `  ${target.image} tunnel`,
   ].join(" \\\n");
