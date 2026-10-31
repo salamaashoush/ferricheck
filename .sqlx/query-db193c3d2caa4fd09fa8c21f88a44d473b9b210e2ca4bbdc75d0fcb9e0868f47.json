@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM project_slugs WHERE project_id = $1 AND freed_at IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "db193c3d2caa4fd09fa8c21f88a44d473b9b210e2ca4bbdc75d0fcb9e0868f47"
+}

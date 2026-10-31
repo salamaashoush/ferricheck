@@ -1,0 +1,74 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH due AS (\n         SELECT d.check_id, d.deadline_at FROM heartbeat_deadlines d\n         WHERE d.deadline_at <= now()\n         LIMIT 500\n         FOR UPDATE SKIP LOCKED\n       )\n       UPDATE heartbeat_deadlines d\n       SET deadline_at = now() + make_interval(secs => (c.config->>'periodSeconds')::int)\n       FROM due JOIN checks c ON c.id = due.check_id JOIN projects p ON p.id = c.project_id\n       WHERE d.check_id = due.check_id AND c.enabled AND p.archived_at IS NULL AND p.deleted_at IS NULL\n       RETURNING c.id, c.org_id, c.config, d.last_ping_at, due.deadline_at AS overdue_since",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "config",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "config"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "last_ping_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "heartbeat_deadlines",
+            "name": "last_ping_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "overdue_since",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "heartbeat_deadlines",
+            "name": "deadline_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "3a3691c628707dc3287e7a59ba9aae9fc4f3524e954f90a9044a6f0b6ce85c9d"
+}

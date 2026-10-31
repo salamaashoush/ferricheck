@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE incidents SET project_id = $2 WHERE check_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c7b4e549472ae96c7f10f595905378a96e8bc3e5cce2ac901ed9c5ab7814b87f"
+}

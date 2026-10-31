@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE project_slugs SET freed_at = now() WHERE project_id = $1 AND freed_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "acceec23f259351806e7d14bee621a7fc191e3db5e7698aa0502973f84311375"
+}

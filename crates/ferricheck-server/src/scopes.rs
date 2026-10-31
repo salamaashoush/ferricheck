@@ -289,7 +289,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     []
     | [
       "members" | "invitations" | "api-keys" | "agents" | "billing" | "sso" | "domains" | "group-roles" | "scim-tokens"
-      | "audit" | "data-controls" | "data-export" | "observability",
+      | "audit" | "data-controls" | "data-export" | "observability" | "deleted-projects" | "leave",
       ..,
     ] => Need::Scope(Admin),
     _ => return None,
@@ -308,7 +308,8 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
   let need = match segments {
     // The project itself: its name, access, keys, CI trust and visual settings.
     [] | ["api-keys"] | ["members" | "trust-policies", ..] | ["visual", "settings"] => pick(ChecksRead, Admin),
-    ["audit", ..] => Need::Scope(Admin),
+    // Archiving, the slugs it had before, and what deleting it takes.
+    ["archive" | "unarchive" | "impact"] | ["slugs" | "audit", ..] => Need::Scope(Admin),
     ["checks", "{id}", "run"] | ["batches"] | ["jobs", "{id}", "cancel"] if !read => Need::Scope(RunsTrigger),
     ["runs", "{id}", "diagnose"] => Need::Scope(IncidentsWrite),
     ["suite-runs", ..] | ["tests", "{id}"] => pick(ChecksRead, SuitesRun),

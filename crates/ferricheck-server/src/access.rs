@@ -14,7 +14,7 @@
 
 use ferricheck_core::{DefaultAccess, ProjectRole, Role};
 use serde::Serialize;
-use sqlx::PgExecutor;
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::scopes::{Scope, Scopes};
@@ -182,9 +182,25 @@ pub fn scope_cap(scopes: Scopes) -> ProjectRole {
 /// What a person reaches in the organization by their role, their own
 /// memberships and their groups' (the groups their last sign-in reported
 /// and those SCIM provisioned).
-pub async fn person_reach<'e>(db: impl PgExecutor<'e>, org: Uuid, user: Uuid, role: Role) -> sqlx::Result<Reach> {
+pub async fn person_reach(db: &PgPool, org: Uuid, user: Uuid, role: Role) -> sqlx::Result<Reach> {
+  person_reach_among(db, org, user, role, Among::Live).await
+}
+
+/// Which of an organization's projects a reach is over: the live ones, or
+/// those deleted and waiting for their purge, which only restoring reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Among {
+  Live,
+  Deleted,
+}
+
+/// [`person_reach`] over the projects `among` names.
+pub async fn person_reach_among(db: &PgPool, org: Uuid, user: Uuid, role: Role, among: Among) -> sqlx::Result<Reach> {
   if role.at_least(Role::Admin) {
-    return Ok(Reach::Every(ProjectRole::Admin));
+    return match among {
+      Among::Live => every(db, org, ProjectRole::Admin).await,
+      Among::Deleted => Ok(Reach::Every(ProjectRole::Admin)),
+    };
   }
   let rows = sqlx::query!(
     r#"WITH groups AS (
@@ -199,10 +215,11 @@ pub async fn person_reach<'e>(db: impl PgExecutor<'e>, org: Uuid, user: Uuid, ro
        FROM projects p
        LEFT JOIN project_members pm ON pm.project_id = p.id
          AND (pm.user_id = $2 OR pm.group_name IN (SELECT name FROM groups))
-       WHERE p.org_id = $1
+       WHERE p.org_id = $1 AND (p.deleted_at IS NOT NULL) = $3
        GROUP BY p.id"#,
     org,
     user,
+    among == Among::Deleted,
   )
   .fetch_all(db)
   .await?;
@@ -214,19 +231,28 @@ pub async fn person_reach<'e>(db: impl PgExecutor<'e>, org: Uuid, user: Uuid, ro
 }
 
 /// What an API key reaches by its role and its memberships.
-pub async fn key_reach<'e>(db: impl PgExecutor<'e>, org: Uuid, key: Uuid, role: Role) -> sqlx::Result<Reach> {
+pub async fn key_reach(db: &PgPool, org: Uuid, key: Uuid, role: Role) -> sqlx::Result<Reach> {
+  key_reach_among(db, org, key, role, Among::Live).await
+}
+
+/// [`key_reach`] over the projects `among` names.
+pub async fn key_reach_among(db: &PgPool, org: Uuid, key: Uuid, role: Role, among: Among) -> sqlx::Result<Reach> {
   if role.at_least(Role::Admin) {
-    return Ok(Reach::Every(ProjectRole::Admin));
+    return match among {
+      Among::Live => every(db, org, ProjectRole::Admin).await,
+      Among::Deleted => Ok(Reach::Every(ProjectRole::Admin)),
+    };
   }
   let rows = sqlx::query!(
     r#"SELECT p.id, p.default_access,
               coalesce(array_agg(pm.role) FILTER (WHERE pm.id IS NOT NULL), '{}') AS "roles!"
        FROM projects p
        LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.key_id = $2
-       WHERE p.org_id = $1
+       WHERE p.org_id = $1 AND (p.deleted_at IS NOT NULL) = $3
        GROUP BY p.id"#,
     org,
     key,
+    among == Among::Deleted,
   )
   .fetch_all(db)
   .await?;
@@ -238,6 +264,27 @@ pub async fn key_reach<'e>(db: impl PgExecutor<'e>, org: Uuid, key: Uuid, role: 
     })
     .collect::<sqlx::Result<Vec<_>>>()
     .map(|rows| Reach::of(role, rows))
+}
+
+/// Every live project of the organization in `role`. A deleted project is
+/// out of every list and aggregate at once, so while one waits for its
+/// purge the reach names the others rather than all.
+pub async fn every(db: &PgPool, org: Uuid, role: ProjectRole) -> sqlx::Result<Reach> {
+  let any_deleted = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM projects WHERE org_id = $1 AND deleted_at IS NOT NULL) AS "e!""#,
+    org
+  )
+  .fetch_one(db)
+  .await?;
+  if !any_deleted {
+    return Ok(Reach::Every(role));
+  }
+  let mut ids = sqlx::query_scalar!("SELECT id FROM projects WHERE org_id = $1 AND deleted_at IS NULL", org)
+    .fetch_all(db)
+    .await?;
+  ids.sort_unstable();
+  let roles = vec![role; ids.len()];
+  Ok(Reach::Only { ids, roles })
 }
 
 /// Memberships as the reach queries return them: parallel arrays, an empty
@@ -294,6 +341,9 @@ pub enum ProjectAction {
   /// Rename the project; its default access, visual settings and CI trust.
   #[serde(rename = "project.edit")]
   ProjectEdit,
+  /// Archive the project, and bring it back.
+  #[serde(rename = "project.archive")]
+  ProjectArchive,
   /// Who reaches the project and in what role; keys for it alone.
   #[serde(rename = "access.edit")]
   AccessEdit,
@@ -316,6 +366,7 @@ impl ProjectAction {
     Self::TunnelsEdit,
     Self::AlertsEdit,
     Self::ProjectEdit,
+    Self::ProjectArchive,
     Self::AccessEdit,
     Self::ProjectDelete,
     Self::AuditRead,
@@ -334,6 +385,7 @@ impl ProjectAction {
       Self::TunnelsEdit => "tunnels.edit",
       Self::AlertsEdit => "alerts.edit",
       Self::ProjectEdit => "project.edit",
+      Self::ProjectArchive => "project.archive",
       Self::AccessEdit => "access.edit",
       Self::ProjectDelete => "project.delete",
       Self::AuditRead => "audit.read",
@@ -355,6 +407,7 @@ impl ProjectAction {
       | Self::TunnelsEdit
       | Self::AlertsEdit
       | Self::ProjectEdit
+      | Self::ProjectArchive
       | Self::AccessEdit
       | Self::ProjectDelete
       | Self::AuditRead => ProjectRole::Admin,
@@ -375,8 +428,18 @@ impl ProjectAction {
       Self::ValuesEdit => Scope::SecretsWrite,
       Self::TunnelsEdit => Scope::TunnelsWrite,
       Self::AlertsEdit => Scope::AlertingWrite,
-      Self::ProjectEdit | Self::AccessEdit | Self::ProjectDelete | Self::AuditRead => Scope::Admin,
+      Self::ProjectEdit | Self::ProjectArchive | Self::AccessEdit | Self::ProjectDelete | Self::AuditRead => {
+        Scope::Admin
+      },
     }
+  }
+
+  /// Whether the action stays open in an archived project, whose pages
+  /// otherwise read only: bringing it back, deleting it, and reading its
+  /// audit log.
+  #[must_use]
+  pub const fn while_archived(self) -> bool {
+    matches!(self, Self::ProjectArchive | Self::ProjectDelete | Self::AuditRead)
   }
 
   #[must_use]

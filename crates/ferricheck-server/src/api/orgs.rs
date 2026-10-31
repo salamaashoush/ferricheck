@@ -26,6 +26,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(get_org, update_org, delete_org))
     .routes(routes!(list_members))
     .routes(routes!(update_member, remove_member))
+    .routes(routes!(leave_org))
     .routes(routes!(list_invitations, invite))
     .routes(routes!(revoke_invitation))
 }
@@ -521,7 +522,7 @@ pub(crate) async fn ensure_another_owner(
   Ok(())
 }
 
-/// Anyone may leave; removing someone else needs admin.
+/// Removing someone else needs admin; leaving is [`leave_org`].
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/members/{user}", tag = "organizations",
   params(("org" = String, Path), ("user" = Uuid, Path)), responses((status = 204)))]
 async fn remove_member(
@@ -556,6 +557,48 @@ async fn remove_member(
   Ok(StatusCode::NO_CONTENT)
 }
 
+/// The caller leaves the organization, losing every project in it. Its
+/// last owner cannot until someone else is made owner.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/leave", tag = "organizations", params(("org" = String, Path)),
+  responses((status = 204), (status = 409, description = "The caller is the organization's last owner")))]
+async fn leave_org(State(state): State<AppState>, access: OrgAccess) -> ApiResult<StatusCode> {
+  let Actor::User { user_id: user, .. } = &access.actor else {
+    return Err(ApiError::Forbidden("only a person leaves an organization"));
+  };
+  let user = *user;
+  let mut tx = state.db.begin().await?;
+  let role: Role = sqlx::query_scalar!(
+    "SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2 FOR UPDATE",
+    access.org_id,
+    user
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("membership"))?
+  .parse()?;
+  if role == Role::Owner {
+    // Every owner's row, so two owners leaving at once cannot both go.
+    let others = sqlx::query_scalar!(
+      "SELECT user_id FROM memberships WHERE org_id = $1 AND role = 'owner' AND user_id <> $2 AND suspended_at IS NULL
+       FOR UPDATE",
+      access.org_id,
+      user
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    if others.is_empty() {
+      return Err(ApiError::Conflict(
+        "you are the organization's only owner; make someone else an owner before you leave".to_owned(),
+      ));
+    }
+  }
+  leave(&mut tx, access.org_id, user).await?;
+  audit::record(&mut *tx, &access, "member.left", user, json!({ "role": role })).await?;
+  crate::events::publish(&mut *tx, access.org_id, None, "access.updated", json!({})).await?;
+  tx.commit().await?;
+  Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Invitation {
@@ -578,7 +621,9 @@ async fn list_invitations(State(state): State<AppState>, access: OrgAccess) -> A
                 AS "project_ids!",
               coalesce(array_agg(ip.role ORDER BY ip.project_id) FILTER (WHERE ip.project_id IS NOT NULL), '{}')
                 AS "project_roles!"
-       FROM invitations i LEFT JOIN invitation_projects ip ON ip.invitation_id = i.id
+       FROM invitations i
+       LEFT JOIN invitation_projects ip ON ip.invitation_id = i.id
+         AND EXISTS (SELECT 1 FROM projects p WHERE p.id = ip.project_id AND p.deleted_at IS NULL)
        WHERE i.org_id = $1 AND i.accepted_at IS NULL AND i.expires_at > now()
        GROUP BY i.id ORDER BY i.id DESC"#,
     access.org_id,

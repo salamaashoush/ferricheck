@@ -69,16 +69,19 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
                WHEN c.run_strategy = 'round_robin'
                THEN greatest((SELECT count(*) FROM check_locations cl WHERE cl.check_id = c.id), 1)::int
                ELSE 1 END), now())
-         FROM due JOIN checks c ON c.id = due.check_id
+         FROM due JOIN checks c ON c.id = due.check_id JOIN projects p ON p.id = c.project_id
          WHERE s.check_id = due.check_id AND s.location_id = due.location_id
-         RETURNING s.check_id, s.location_id, c.org_id, c.enabled, c.interval_seconds, due.next_run_at AS due_at
+         RETURNING s.check_id, s.location_id, c.org_id, c.interval_seconds, due.next_run_at AS due_at,
+                   c.enabled AND p.archived_at IS NULL AND p.deleted_at IS NULL AS live
        )
        INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, deadline)
        SELECT m.org_id, m.check_id, m.location_id, 'run', 'schedule',
               greatest(m.due_at, now()) + make_interval(secs => m.interval_seconds)
        FROM moved m
        -- A paused location skips its turn: nothing queued, nothing judged.
-       WHERE m.enabled
+       -- A project archived or deleted runs nothing, even a check an edit
+       -- racing the archive left enabled.
+       WHERE m.live
          AND NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = m.location_id AND l.paused_at IS NOT NULL)
          AND NOT EXISTS (
          SELECT 1 FROM jobs j
@@ -126,8 +129,8 @@ pub async fn missed_heartbeats(state: &AppState) -> anyhow::Result<usize> {
        )
        UPDATE heartbeat_deadlines d
        SET deadline_at = now() + make_interval(secs => (c.config->>'periodSeconds')::int)
-       FROM due JOIN checks c ON c.id = due.check_id
-       WHERE d.check_id = due.check_id AND c.enabled
+       FROM due JOIN checks c ON c.id = due.check_id JOIN projects p ON p.id = c.project_id
+       WHERE d.check_id = due.check_id AND c.enabled AND p.archived_at IS NULL AND p.deleted_at IS NULL
        RETURNING c.id, c.org_id, c.config, d.last_ping_at, due.deadline_at AS overdue_since"#,
   )
   .fetch_all(&state.db)

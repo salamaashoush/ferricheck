@@ -210,11 +210,12 @@ const MEMBER_ACTIONS: [&str; 6] = [
   "sessions.run",
   "visual.review",
 ];
-const ADMIN_ACTIONS: [&str; 7] = [
+const ADMIN_ACTIONS: [&str; 8] = [
   "values.edit",
   "tunnels.edit",
   "alerts.edit",
   "project.edit",
+  "project.archive",
   "access.edit",
   "project.delete",
   "audit.read",
@@ -2106,7 +2107,14 @@ const ROWS: &[Row] = &[
     "PATCH",
     "/projects/{project}",
     "/projects/{project}",
-    Some(r#"{"name": "Storefront"}"#),
+    Some(r#"{"name": "Storefront", "slug": "storefront-shop"}"#),
+  ),
+  (
+    Some("project.edit"),
+    "DELETE",
+    "/projects/{project}/slugs/{slug}",
+    "/projects/{project}/slugs/storefront",
+    None,
   ),
   (
     Some("project.edit"),
@@ -2222,6 +2230,27 @@ const ROWS: &[Row] = &[
     "DELETE",
     "/projects/{project}/maintenance/{id}",
     "/projects/{project}/maintenance/{window}",
+    None,
+  ),
+  (
+    Some("checks.edit"),
+    "POST",
+    "/projects/{project}/checks/move",
+    "/projects/{project}/checks/move",
+    Some(r#"{"checks": ["{check}"], "to": "{project}", "dryRun": true}"#),
+  ),
+  (
+    Some("project.archive"),
+    "POST",
+    "/projects/{project}/archive",
+    "/projects/{project}/archive",
+    None,
+  ),
+  (
+    Some("project.archive"),
+    "POST",
+    "/projects/{project}/unarchive",
+    "/projects/{project}/unarchive",
     None,
   ),
   (

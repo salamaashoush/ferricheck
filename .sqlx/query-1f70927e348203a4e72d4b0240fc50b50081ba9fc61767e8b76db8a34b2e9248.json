@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE projects SET deleted_at = NULL, deleted_by_user = NULL, deleted_by_key = NULL, slug = $2,\n                         updated_at = now()\n     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1f70927e348203a4e72d4b0240fc50b50081ba9fc61767e8b76db8a34b2e9248"
+}

@@ -558,6 +558,7 @@ struct Candidate {
   scopes: Vec<String>,
   project_id: Uuid,
   project_slug: String,
+  archived: bool,
 }
 
 impl Candidate {
@@ -636,6 +637,9 @@ async fn exchange(
     .filter(|candidate| request.policy.as_deref().is_none_or(|name| candidate.name == name))
     .collect();
   let chosen = choose(candidates, &claims)?;
+  if chosen.archived {
+    return Err(crate::auth::archived(&chosen.project_slug));
+  }
   Ok(Json(mint(&state, org, &client, chosen, claims).await?))
 }
 
@@ -644,12 +648,14 @@ async fn candidates(state: &AppState, org: Uuid, issuer: &str, project: Option<&
   Ok(
     sqlx::query_as!(
       Candidate,
-      "SELECT p.id, p.name, p.provider, p.issuer, p.audience, p.conditions, p.scopes, p.project_id,
-              pr.slug AS project_slug
-       FROM trust_policies p JOIN projects pr ON pr.id = p.project_id
+      r#"SELECT p.id, p.name, p.provider, p.issuer, p.audience, p.conditions, p.scopes, p.project_id,
+              pr.slug AS project_slug, pr.archived_at IS NOT NULL AS "archived!"
+       FROM trust_policies p JOIN projects pr ON pr.id = p.project_id AND pr.deleted_at IS NULL
        WHERE p.org_id = $1 AND p.enabled AND p.issuer = $2
-         AND ($3::text IS NULL OR pr.slug = $3 OR pr.id = $4)
-       ORDER BY p.name",
+         AND ($3::text IS NULL OR pr.slug = $3 OR pr.id = $4
+              OR EXISTS (SELECT 1 FROM project_slugs s WHERE s.project_id = pr.id AND s.slug = $3
+                         AND s.freed_at IS NULL))
+       ORDER BY p.name"#,
       org,
       issuer.trim_end_matches('/'),
       project,

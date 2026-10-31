@@ -332,7 +332,8 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
               p.conditions AS "policy_conditions?"
        FROM api_keys k
        JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
-       LEFT JOIN trust_policies p ON p.id = k.trust_policy_id AND p.enabled
+       LEFT JOIN trust_policies p ON p.id = k.trust_policy_id AND p.enabled AND EXISTS (
+         SELECT 1 FROM projects pr WHERE pr.id = p.project_id AND pr.archived_at IS NULL AND pr.deleted_at IS NULL)
        WHERE k.token_hash = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())"#,
     hash_token(token),
   )
@@ -663,6 +664,26 @@ impl OrgAccess {
 }
 
 impl OrgAccess {
+  /// What the caller reaches among the organization's deleted projects, by
+  /// the same rule, for restoring one before it is purged.
+  pub async fn deleted_reach(&self, state: &AppState) -> Result<Reach, ApiError> {
+    let reach = match &self.actor {
+      Actor::ApiKey {
+        federation: Some(_), ..
+      } => Reach::Only {
+        ids: Vec::new(),
+        roles: Vec::new(),
+      },
+      Actor::ApiKey { key_id, .. } => {
+        access::key_reach_among(&state.db, self.org_id, *key_id, self.role, access::Among::Deleted).await?
+      },
+      Actor::User { user_id, .. } | Actor::Agent { user_id, .. } => {
+        access::person_reach_among(&state.db, self.org_id, *user_id, self.role, access::Among::Deleted).await?
+      },
+    };
+    Ok(reach.capped(access::scope_cap(self.scopes)))
+  }
+
   /// Resolves the caller's role and reach again, for a long-lived request
   /// (the event stream) that outlives a change to either. A credential that
   /// no longer authenticates is left as it was; whoever holds the request
@@ -757,7 +778,10 @@ impl FromRequestParts<AppState> for OrgAccess {
         let (role, reach) = match role {
           Some(role) => (role, access::person_reach(&state.db, row.id, *user_id, role).await?),
           // Staff can look, never touch.
-          None => (Role::Viewer, Reach::Every(ProjectRole::Viewer)),
+          None => (
+            Role::Viewer,
+            access::every(&state.db, row.id, ProjectRole::Viewer).await?,
+          ),
         };
         (row.id, role, reach, Scopes::EVERYTHING, row.members_create_projects)
       },
@@ -798,18 +822,21 @@ impl FromRequestParts<AppState> for OrgAccess {
 }
 
 /// The caller's access to the project named by the `{project}` path
-/// segment, its slug or its id, inside the organization `{org}` names.
-/// Every project route takes one: a project the caller does not reach is
-/// not found, so its contents stay unknown, and handlers query by
-/// [`Self::project_id`], so an object of another project is not found
-/// either.
+/// segment, its slug, a slug it had before, or its id, inside the
+/// organization `{org}` names. Every project route takes one: a project the
+/// caller does not reach, or one deleted, is not found, so its contents
+/// stay unknown, and handlers query by [`Self::project_id`], so an object
+/// of another project is not found either.
 #[derive(Debug, Clone)]
 pub struct ProjectAccess {
   pub org: OrgAccess,
   pub project_id: Uuid,
+  /// Its slug now, whatever the path named.
   pub project_slug: String,
   /// The caller's role here, by [`access::standing`].
   pub role: ProjectRole,
+  /// Archived: nothing changes here but bringing it back or deleting it.
+  pub archived: bool,
 }
 
 impl std::ops::Deref for ProjectAccess {
@@ -823,14 +850,51 @@ impl std::ops::Deref for ProjectAccess {
 impl ProjectAccess {
   /// An action in this project.
   pub fn allow(&self, action: ProjectAction) -> Result<(), ApiError> {
-    self.org.permits(self.role, action)
+    self.org.permits(self.role, action)?;
+    if self.archived && !action.while_archived() {
+      return Err(archived(&self.project_slug));
+    }
+    Ok(())
   }
 
   /// The actions the caller may take here.
   #[must_use]
   pub fn can(&self) -> Vec<ProjectAction> {
-    self.org.can_as(self.role)
+    let mut can = self.org.can_as(self.role);
+    if self.archived {
+      can.retain(|action| action.while_archived());
+    }
+    can
   }
+}
+
+/// The refusal of a change to an archived project.
+#[must_use]
+pub fn archived(slug: &str) -> ApiError {
+  ApiError::Conflict(format!("project {slug} is archived"))
+}
+
+/// Set on each API request, so a [`ProjectAccess`] whose path named a
+/// project by a slug it had before can say so on the response as
+/// `ferricheck-warning`: deploy files and CI jobs naming the old slug keep
+/// working, and the CLI tells whoever runs them to update.
+#[derive(Debug, Clone, Default)]
+pub struct Warnings(pub std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+pub const WARNING_HEADER: &str = "ferricheck-warning";
+
+/// Adds every warning a request's extractors noted to its response.
+pub async fn warnings(mut request: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+  let noted = Warnings::default();
+  request.extensions_mut().insert(noted.clone());
+  let mut response = next.run(request).await;
+  let noted = noted.0.lock().map(|list| list.clone()).unwrap_or_default();
+  for warning in noted {
+    if let Ok(value) = axum::http::HeaderValue::from_str(&warning) {
+      response.headers_mut().append(WARNING_HEADER, value);
+    }
+  }
+  response
 }
 
 impl FromRequestParts<AppState> for ProjectAccess {
@@ -846,15 +910,26 @@ impl FromRequestParts<AppState> for ProjectAccess {
       .find(|(name, _)| *name == "project")
       .map(|(_, value)| value.to_owned())
       .ok_or_else(|| ApiError::BadRequest("missing project".to_owned()))?;
-    let (project_id, project_slug) = resolve_project(state, org.org_id, &named)
+    let project = resolve_project(state, org.org_id, &named)
       .await?
       .ok_or(ApiError::NotFound("project"))?;
-    let role = org.role_in(project_id).ok_or(ApiError::NotFound("project"))?;
+    let role = org.role_in(project.id).ok_or(ApiError::NotFound("project"))?;
+    if project.slug != named
+      && project.id.to_string() != named
+      && let Some(warnings) = parts.extensions.get::<Warnings>()
+      && let Ok(mut list) = warnings.0.lock()
+    {
+      list.push(format!(
+        "project {named} is now {}; update ferricheck.toml",
+        project.slug
+      ));
+    }
     Ok(Self {
       org,
-      project_id,
-      project_slug,
+      project_id: project.id,
+      project_slug: project.slug,
       role,
+      archived: project.archived,
     })
   }
 }
@@ -871,25 +946,40 @@ pub async fn reached_project(
   };
   resolve_project(state, access.org_id, named)
     .await?
-    .map(|(id, _)| id)
+    .map(|project| project.id)
     .filter(|id| access.role_in(*id).is_some())
     .map(Some)
     .ok_or(ApiError::NotFound("project"))
 }
 
-/// The project `named` (a slug, or an id, which no slug can look like) in
-/// `org`: its id and slug.
-pub async fn resolve_project(state: &AppState, org: Uuid, named: &str) -> Result<Option<(Uuid, String)>, ApiError> {
+/// A live project, as a path or a parameter named it.
+#[derive(Debug, Clone)]
+pub struct NamedProject {
+  pub id: Uuid,
+  /// Its slug now.
+  pub slug: String,
+  pub archived: bool,
+}
+
+/// The live project `named` (its slug, a slug it had before and still
+/// holds, or its id, which no slug can look like) in `org`.
+pub async fn resolve_project(state: &AppState, org: Uuid, named: &str) -> Result<Option<NamedProject>, ApiError> {
   let id = named.parse::<Uuid>().ok();
-  let row = sqlx::query!(
-    "SELECT id, slug FROM projects WHERE org_id = $1 AND ($2::uuid IS NULL AND slug = $3 OR id = $2)",
+  let row = sqlx::query_as!(
+    NamedProject,
+    r#"SELECT p.id, p.slug, p.archived_at IS NOT NULL AS "archived!" FROM projects p
+       WHERE p.org_id = $1 AND p.deleted_at IS NULL
+         AND ($2::uuid IS NULL AND (p.slug = $3 OR EXISTS (
+                SELECT 1 FROM project_slugs s WHERE s.project_id = p.id AND s.slug = $3 AND s.freed_at IS NULL))
+              OR p.id = $2)
+       ORDER BY p.slug = $3 DESC LIMIT 1"#,
     org,
     id,
     named,
   )
   .fetch_optional(&state.db)
   .await?;
-  Ok(row.map(|row| (row.id, row.slug)))
+  Ok(row)
 }
 
 /// Whether members may create projects in the organization named by

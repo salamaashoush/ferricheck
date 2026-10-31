@@ -48,8 +48,14 @@ impl Storage {
       })
     } else if spec.starts_with("s3://") {
       Self::s3(AmazonS3Builder::from_env().with_url(spec))
+    } else if spec == "memory://" {
+      // Gone with the process: for tests that look at what was stored.
+      Ok(Self {
+        store: Arc::new(object_store::memory::InMemory::new()),
+        signer: None,
+      })
     } else {
-      bail!("unsupported storage {spec}: use file:// or s3://");
+      bail!("unsupported storage {spec}: use file://, s3:// or memory://");
     }
   }
 
@@ -105,6 +111,12 @@ impl Storage {
       Some(check) => format!("orgs/{org}/checks/{check}/{job}/{name}"),
       None => format!("orgs/{org}/trials/{job}/{name}"),
     }
+  }
+
+  /// Everything [`Self::artifact_key`] keeps for one check's runs.
+  #[must_use]
+  pub fn check_prefix(org: Uuid, check: Uuid) -> String {
+    format!("orgs/{org}/checks/{check}/")
   }
 
   /// `orgs/{org}/suites/{run}/{job}/{name}`: a suite run's evidence goes
@@ -190,6 +202,20 @@ impl Storage {
   pub async fn delete(&self, key: &str) -> anyhow::Result<()> {
     self.store.delete(&Path::parse(key)?).await?;
     Ok(())
+  }
+
+  /// Every key stored under `prefix`.
+  pub async fn list(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
+    use futures::TryStreamExt;
+    let prefix = Path::parse(prefix)?;
+    Ok(
+      self
+        .store
+        .list(Some(&prefix))
+        .map_ok(|meta| meta.location.to_string())
+        .try_collect()
+        .await?,
+    )
   }
 
   pub async fn delete_prefix(&self, prefix: &str) -> anyhow::Result<()> {

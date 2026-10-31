@@ -720,12 +720,22 @@ async fn agent_socket(
     AgentTunnel,
     "SELECT t.id, t.org_id, t.project_id, t.name, t.allowlist, o.plan FROM tunnels t
      JOIN organizations o ON o.id = t.org_id AND o.deletion_requested_at IS NULL
+     JOIN projects p ON p.id = t.project_id AND p.deleted_at IS NULL
      WHERE t.token_hash = $1 AND t.closed_at IS NULL",
     hash_token(token),
   )
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::Unauthenticated)?;
+  if let Some(slug) = sqlx::query_scalar!(
+    "SELECT slug FROM projects WHERE id = $1 AND archived_at IS NOT NULL",
+    tunnel.project_id
+  )
+  .fetch_optional(&state.db)
+  .await?
+  {
+    return Err(crate::auth::archived(&slug));
+  }
   if params.name.trim().to_ascii_lowercase() != tunnel.name {
     return Err(ApiError::Conflict(format!(
       "this token is for the tunnel {}, not {}",

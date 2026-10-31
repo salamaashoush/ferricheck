@@ -2115,6 +2115,88 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/deleted-projects": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "The deleted projects the caller may restore: those it was an admin of.",
+        "operationId": "projects_list_deleted",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeletedProject"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/deleted-projects/{id}/restore": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Restores a deleted project as it was, archived or not, with its checks\nresumed. The slugs it had come back where no project took them since;\nits own slug taken, it needs another.",
+        "operationId": "projects_restore",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/domains": {
       "get": {
         "tags": [
@@ -2729,6 +2811,31 @@
         ],
         "responses": {
           "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/leave": {
+      "post": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "The caller leaves the organization, losing every project in it. Its\nlast owner cannot until someone else is made owner.",
+        "operationId": "organizations_leave_org",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "409": {
+            "description": "The caller is the organization's last owner"
+          }
         }
       }
     },
@@ -3595,7 +3702,7 @@
         "tags": [
           "organizations"
         ],
-        "summary": "Anyone may leave; removing someone else needs admin.",
+        "summary": "Removing someone else needs admin; leaving is [`leave_org`].",
         "operationId": "organizations_remove_member",
         "parameters": [
           {
@@ -4060,7 +4167,7 @@
         "tags": [
           "projects"
         ],
-        "summary": "Deletes the project's checks with it.",
+        "summary": "Deletes the project, restorably for 30 days: it leaves every list and\nURL now, nothing in it runs, and its slugs are free for others. The\nmaintenance loop purges it, stored artifacts included, after that.",
         "operationId": "projects_delete",
         "parameters": [
           {
@@ -4081,7 +4188,15 @@
           }
         ],
         "responses": {
-          "204": {}
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedProject"
+                }
+              }
+            }
+          }
         }
       },
       "patch": {
@@ -4171,6 +4286,44 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/KeyCreated"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/archive": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Archives the project: every enabled check pauses until it is brought\nback, nothing more runs, its tunnels and CI trust policies are refused,\nand every page reads only. Its data and retention are unchanged.",
+        "operationId": "projects_archive",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
                 }
               }
             }
@@ -4852,6 +5005,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/checks/move": {
+      "post": {
+        "tags": [
+          "checks"
+        ],
+        "summary": "Moves checks to another project, all of them or none: one refused (a\nbrowser file or tunnel the target lacks, or a check deploy manages)\nkeeps the whole set where it is. The caller needs to be a member of\nboth projects. A dry run answers the same plan and writes nothing.",
+        "operationId": "checks_move_checks",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MovePlan"
                 }
               }
             }
@@ -6143,6 +6344,43 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Declaration"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/impact": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "projects_impact",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectImpact"
                 }
               }
             }
@@ -8590,6 +8828,44 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/slugs/{slug}": {
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Releases a slug the project had before, for another project to take.\nLinks, deploy files and CI jobs naming it stop reaching the project.",
+        "operationId": "projects_release_slug",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/suite-runs": {
       "get": {
         "tags": [
@@ -9777,6 +10053,44 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TunnelToken"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/unarchive": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Brings an archived project back, resuming the checks archiving paused.",
+        "operationId": "projects_unarchive",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
                 }
               }
             }
@@ -15038,6 +15352,53 @@
           "accessibility"
         ]
       },
+      "CheckMove": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "outcome",
+          "warnings"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/MoveOutcome"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The target's environment it runs in."
+          },
+          "tunnel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The target's tunnel it goes through."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "refused": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CheckPatch": {
         "type": "object",
         "description": "The fields to change; everything absent keeps its value.",
@@ -16061,6 +16422,55 @@
           "member",
           "admin"
         ]
+      },
+      "DeletedProject": {
+        "type": "object",
+        "description": "A project waiting to be purged.",
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "deletedAt",
+          "purgeAt",
+          "archived",
+          "slugTaken"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "deletedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deletedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who deleted it, by name."
+          },
+          "purgeAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it is purged, if not restored before."
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "It was archived when deleted, and comes back archived."
+          },
+          "slugTaken": {
+            "type": "boolean",
+            "description": "Another project took its slug since: restoring it needs another."
+          }
+        }
       },
       "Delivery": {
         "type": "object",
@@ -17730,6 +18140,26 @@
           "minor"
         ]
       },
+      "ImpactComponent": {
+        "type": "object",
+        "required": [
+          "statusPageId",
+          "statusPage",
+          "name"
+        ],
+        "properties": {
+          "statusPageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "statusPage": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "ImpactCounts": {
         "type": "object",
         "description": "Violated rules at each impact, ignored rules left out.",
@@ -17759,6 +18189,26 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "ImpactKey": {
+        "type": "object",
+        "required": [
+          "keyId",
+          "name",
+          "prefix"
+        ],
+        "properties": {
+          "keyId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
           }
         }
       },
@@ -17797,6 +18247,26 @@
             ],
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "ImpactPerson": {
+        "type": "object",
+        "required": [
+          "userId",
+          "name",
+          "email"
+        ],
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
           }
         }
       },
@@ -19825,6 +20295,90 @@
           "right",
           "middle"
         ]
+      },
+      "MoveOutcome": {
+        "type": "string",
+        "enum": [
+          "moves",
+          "warns",
+          "refused"
+        ]
+      },
+      "MovePlan": {
+        "type": "object",
+        "required": [
+          "to",
+          "moved",
+          "checks",
+          "notes"
+        ],
+        "properties": {
+          "to": {
+            "type": "string",
+            "description": "The target's slug."
+          },
+          "moved": {
+            "type": "boolean",
+            "description": "Whether the checks moved: false for a dry run."
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckMove"
+            }
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What changes for the whole set."
+          }
+        }
+      },
+      "MoveRequest": {
+        "type": "object",
+        "required": [
+          "checks",
+          "to"
+        ],
+        "properties": {
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "to": {
+            "type": "string",
+            "description": "The project they move to, by slug or id."
+          },
+          "environments": {
+            "type": "object",
+            "description": "This project's environments by name, each to the target's it maps to,\nor `null` to run without one. One not named maps to the target's\nenvironment of the same name, or to none.",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "tunnel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The target's tunnel, by name or id, for the checks going through one\nhere."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Answer what would happen without moving anything."
+          }
+        }
       },
       "MultistepConfig": {
         "type": "object",
@@ -21960,6 +22514,7 @@
           "status",
           "counts",
           "url",
+          "aliases",
           "createdAt",
           "updatedAt"
         ],
@@ -22009,6 +22564,28 @@
             "type": "string",
             "description": "Its page in the web app."
           },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectAlias"
+            },
+            "description": "Slugs it had before, newest first: links, deploy files and CI jobs\nnaming one still reach it until an admin releases it."
+          },
+          "archivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Archived: its pages read only and nothing runs until it is brought back."
+          },
+          "archivedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who archived it, by name, while it is archived."
+          },
           "createdBy": {
             "type": [
               "string",
@@ -22041,10 +22618,28 @@
           "tunnels.edit",
           "alerts.edit",
           "project.edit",
+          "project.archive",
           "access.edit",
           "project.delete",
           "audit.read"
         ]
+      },
+      "ProjectAlias": {
+        "type": "object",
+        "required": [
+          "slug",
+          "since"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the project moved off it."
+          }
+        }
       },
       "ProjectCounts": {
         "type": "object",
@@ -22116,6 +22711,112 @@
           },
           "role": {
             "$ref": "#/components/schemas/ProjectRole"
+          }
+        }
+      },
+      "ProjectImpact": {
+        "type": "object",
+        "description": "What deleting the project takes with it.",
+        "required": [
+          "checks",
+          "runs",
+          "incidents",
+          "suites",
+          "suiteRuns",
+          "sessions",
+          "recordings",
+          "drafts",
+          "environments",
+          "values",
+          "tunnels",
+          "browserFiles",
+          "baselines",
+          "statusPageComponents",
+          "people",
+          "keys",
+          "restoreDays"
+        ],
+        "properties": {
+          "checks": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The checks' runs still kept."
+          },
+          "incidents": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "suites": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Suites, each a source with runs here."
+          },
+          "suiteRuns": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "recordings": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "drafts": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "environments": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "values": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Variables and secrets of the project and its environments."
+          },
+          "tunnels": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "browserFiles": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "baselines": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "statusPageComponents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImpactComponent"
+            },
+            "description": "Status page components that disappear with the checks they show."
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImpactPerson"
+            },
+            "description": "People whose only project it is: they reach nothing in the\norganization after it goes."
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImpactKey"
+            },
+            "description": "API keys whose only project it is."
+          },
+          "restoreDays": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long it can be restored."
           }
         }
       },
@@ -23396,6 +24097,18 @@
               "null"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "RestoreInput": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A slug to come back under, for a project whose own was taken while it\nwas deleted."
           }
         }
       },

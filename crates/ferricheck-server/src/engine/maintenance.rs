@@ -1,5 +1,6 @@
 //! Housekeeping: run partitions ahead of time, retention, expired rows, and
-//! the purge of organizations whose owners deleted them.
+//! the purge of organizations whose owners deleted them and of projects
+//! deleted longer ago than they can be restored.
 
 use std::time::Duration;
 
@@ -9,6 +10,7 @@ use uuid::Uuid;
 use crate::events::publish;
 use crate::plans::{self, DataControls};
 use crate::state::AppState;
+use crate::storage::Storage;
 
 pub async fn run_maintenance(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_secs(3600));
@@ -322,6 +324,79 @@ pub async fn run_purges(state: AppState) {
     if let Err(error) = purge_deleted_orgs(&state).await {
       tracing::error!(%error, "purging deleted organizations failed");
     }
+    if let Err(error) = purge_deleted_projects(&state).await {
+      tracing::error!(%error, "purging deleted projects failed");
+    }
+  }
+}
+
+/// Removes projects deleted longer ago than they can be restored: the
+/// artifacts of their checks, suite runs and tests from storage first, then
+/// their rows. Storage that cannot be cleared leaves the project for the
+/// next pass. Shipped files and screenshots are the organization's, shared
+/// by digest, and go once nothing names them (`sweep_blobs`).
+pub async fn purge_deleted_projects(state: &AppState) -> anyhow::Result<usize> {
+  let mut purged = 0;
+  loop {
+    let mut tx = state.db.begin().await?;
+    let Some(project) = sqlx::query!(
+      "SELECT id, org_id FROM projects WHERE deleted_at < now() - make_interval(days => $1)
+       ORDER BY deleted_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+      i32::try_from(crate::api::lifecycle::RESTORE_DAYS).unwrap_or(i32::MAX),
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+      return Ok(purged);
+    };
+    let (id, org) = (project.id, project.org_id);
+    let checks = sqlx::query_scalar!("SELECT id FROM checks WHERE project_id = $1", id)
+      .fetch_all(&mut *tx)
+      .await?;
+    let suite_runs = sqlx::query_scalar!("SELECT id FROM suite_runs WHERE project_id = $1", id)
+      .fetch_all(&mut *tx)
+      .await?;
+    let trials = sqlx::query_scalar!(
+      "SELECT j.id FROM jobs j WHERE j.org_id = $1 AND j.check_id IS NULL AND j.kind <> 'suite' AND job_project(j) = $2",
+      org,
+      id,
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let prefixes: Vec<String> = checks
+      .iter()
+      .map(|check| Storage::check_prefix(org, *check))
+      .chain(suite_runs.iter().map(|run| Storage::suite_prefix(org, *run)))
+      .chain(trials.iter().map(|job| Storage::artifact_key(org, None, *job, "")))
+      .collect();
+    for prefix in &prefixes {
+      state.storage.delete_prefix(prefix).await?;
+    }
+    sqlx::query!(
+      "DELETE FROM artifact_expiry e USING unnest($1::text[]) p WHERE starts_with(e.key, p)",
+      &prefixes,
+    )
+    .execute(&mut *tx)
+    .await?;
+    // runs carry no foreign key (partitioned), so they and their tests go explicitly.
+    sqlx::query!(
+      "DELETE FROM test_results WHERE run_id IN (SELECT id FROM runs WHERE check_id = ANY($1))",
+      &checks
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!("DELETE FROM runs WHERE check_id = ANY($1)", &checks)
+      .execute(&mut *tx)
+      .await?;
+    sqlx::query!("DELETE FROM jobs WHERE id = ANY($1)", &trials)
+      .execute(&mut *tx)
+      .await?;
+    sqlx::query!("DELETE FROM projects WHERE id = $1", id)
+      .execute(&mut *tx)
+      .await?;
+    tx.commit().await?;
+    tracing::info!(%org, project = %id, "purged a deleted project");
+    purged += 1;
   }
 }
 

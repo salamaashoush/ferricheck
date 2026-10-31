@@ -13,9 +13,10 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::access::{self, AccessSource, Held, OrgAction, ProjectAction};
-use crate::api::audit;
 use crate::api::keys::{KeyCreated, NewKey};
+use crate::api::lifecycle::DeletedProject;
 use crate::api::types::{non_empty, required, slugify};
+use crate::api::{audit, lifecycle};
 use crate::auth::{OrgAccess, ProjectAccess};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
@@ -51,10 +52,25 @@ pub struct Project {
   pub visited_at: Option<DateTime<Utc>>,
   /// Its page in the web app.
   pub url: String,
+  /// Slugs it had before, newest first: links, deploy files and CI jobs
+  /// naming one still reach it until an admin releases it.
+  pub aliases: Vec<ProjectAlias>,
+  /// Archived: its pages read only and nothing runs until it is brought back.
+  pub archived_at: Option<DateTime<Utc>>,
+  /// Who archived it, by name, while it is archived.
+  pub archived_by: Option<String>,
   /// Who created it, when that person is still a user.
   pub created_by: Option<Uuid>,
   pub created_at: DateTime<Utc>,
   pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectAlias {
+  pub slug: String,
+  /// When the project moved off it.
+  pub since: DateTime<Utc>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -106,12 +122,16 @@ impl ProjectCounts {
   }
 }
 
-struct ProjectRow {
+pub(crate) struct ProjectRow {
   id: Uuid,
   slug: String,
   name: String,
   description: String,
   default_access: String,
+  alias_slugs: Vec<String>,
+  alias_since: Vec<DateTime<Utc>>,
+  archived_at: Option<DateTime<Utc>>,
+  archived_by: Option<String>,
   created_by: Option<Uuid>,
   created_at: DateTime<Utc>,
   updated_at: DateTime<Utc>,
@@ -128,7 +148,18 @@ struct ProjectRow {
 }
 
 impl ProjectRow {
-  fn view(self, state: &AppState, org: &str, role: ProjectRole, can: Vec<ProjectAction>) -> ApiResult<Project> {
+  /// The project as a caller holding `role` sees it, with `can` the actions
+  /// that role allows; an archived project's are narrowed to what stays open.
+  pub(crate) fn view(
+    self,
+    state: &AppState,
+    org: &str,
+    role: ProjectRole,
+    mut can: Vec<ProjectAction>,
+  ) -> ApiResult<Project> {
+    if self.archived_at.is_some() {
+      can.retain(|action| action.while_archived());
+    }
     let counts = ProjectCounts {
       checks: self.checks,
       failing_checks: self.failing_checks,
@@ -152,6 +183,14 @@ impl ProjectRow {
       status: counts.status(),
       counts,
       visited_at: self.visited_at,
+      aliases: self
+        .alias_slugs
+        .into_iter()
+        .zip(self.alias_since)
+        .map(|(slug, since)| ProjectAlias { slug, since })
+        .collect(),
+      archived_at: self.archived_at,
+      archived_by: self.archived_by,
       created_by: self.created_by,
       created_at: self.created_at,
       updated_at: self.updated_at,
@@ -159,7 +198,9 @@ impl ProjectRow {
   }
 }
 
-async fn rows(
+/// The organization's live projects in `reachable` (all of them for
+/// `None`), or only the one `only` names, with what the caller `user` sees.
+pub(crate) async fn rows(
   state: &AppState,
   org: Uuid,
   user: Option<Uuid>,
@@ -170,6 +211,8 @@ async fn rows(
     sqlx::query_as!(
       ProjectRow,
       r#"SELECT p.id, p.slug, p.name, p.description, p.default_access, p.created_by, p.created_at, p.updated_at,
+                coalesce(a.slugs, '{}') AS "alias_slugs!", coalesce(a.since, '{}') AS "alias_since!",
+                p.archived_at, coalesce(au.name, ak.name) AS archived_by,
                 v.visited_at AS "visited_at?",
                 c.total AS "checks!", c.failing AS "failing_checks!", c.degraded AS "degraded_checks!",
                 c.paused AS "paused_checks!",
@@ -180,6 +223,13 @@ async fn rows(
                 (SELECT count(*) FROM tunnels t WHERE t.project_id = p.id) AS "tunnels!"
          FROM projects p
          LEFT JOIN project_visits v ON v.project_id = p.id AND v.user_id = $4
+         LEFT JOIN users au ON au.id = p.archived_by_user
+         LEFT JOIN api_keys ak ON ak.id = p.archived_by_key
+         LEFT JOIN LATERAL (
+           SELECT array_agg(s.slug ORDER BY s.replaced_at DESC) AS slugs,
+                  array_agg(s.replaced_at ORDER BY s.replaced_at DESC) AS since
+           FROM project_slugs s WHERE s.project_id = p.id AND s.replaced_at IS NOT NULL AND s.freed_at IS NULL
+         ) a ON true
          CROSS JOIN LATERAL (
            SELECT count(*) AS total,
                   count(*) FILTER (WHERE enabled AND failing) AS failing,
@@ -197,7 +247,8 @@ async fn rows(
                  WHERE r.project_id = p.id AND r.branch = p.visual_branch AND r.status IN ('passed', 'failed')
                  ORDER BY r.source, r.id DESC) latest
          ) s
-         WHERE p.org_id = $1 AND ($2::uuid[] IS NULL OR p.id = ANY($2)) AND ($3::uuid IS NULL OR p.id = $3)
+         WHERE p.org_id = $1 AND p.deleted_at IS NULL AND ($2::uuid[] IS NULL OR p.id = ANY($2))
+           AND ($3::uuid IS NULL OR p.id = $3)
          ORDER BY p.name"#,
       org,
       reachable,
@@ -271,12 +322,19 @@ async fn create(
   let name = non_empty("name", &body.name, 80)?;
   let description = description(&body.description)?;
   let slug = project_slug(body.slug.as_deref(), &name)?;
+  if let Some(holder) = lifecycle::holder(&state.db, access.org_id, &slug).await? {
+    let free = lifecycle::free_slug(&state.db, access.org_id, &slug).await?;
+    let field = if body.slug.is_some() { "slug" } else { "name" };
+    return Err(ApiError::conflict_on(field, holder.taken(&slug, &free)));
+  }
   let mut tx = state.db.begin().await?;
   let row = sqlx::query_as!(
     ProjectRow,
     r#"INSERT INTO projects (org_id, slug, name, description, default_access, created_by)
        VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING id, slug, name, description, default_access, created_by, created_at, updated_at,
+                 '{}'::text[] AS "alias_slugs!", '{}'::timestamptz[] AS "alias_since!",
+                 NULL::timestamptz AS archived_at, NULL::text AS archived_by,
                  NULL::timestamptz AS "visited_at?", 0::bigint AS "checks!", 0::bigint AS "failing_checks!",
                  0::bigint AS "degraded_checks!", 0::bigint AS "paused_checks!", 0::bigint AS "open_incidents!",
                  0::bigint AS "suites!", 0::bigint AS "failing_suites!", 0::bigint AS "environments!",
@@ -289,23 +347,8 @@ async fn create(
     access.actor.user_id(),
   )
   .fetch_one(&mut *tx)
-  .await;
-  let row = match row {
-    Ok(row) => row,
-    Err(error) => {
-      let error = ApiError::from(error);
-      if !matches!(&error, ApiError::ConflictOn { field, .. } if field == "slug") {
-        return Err(error);
-      }
-      drop(tx);
-      let free = free_slug(&state, access.org_id, &slug).await?;
-      let field = if body.slug.is_some() { "slug" } else { "name" };
-      return Err(ApiError::conflict_on(
-        field,
-        format!("another project has the slug {slug}; {free} is free"),
-      ));
-    },
-  };
+  .await?;
+  lifecycle::claim_slug(&mut tx, access.org_id, row.id, &slug).await?;
   if let Some(user) = access.actor.user_id() {
     grant(
       &mut tx,
@@ -380,6 +423,16 @@ async fn update(
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("project"))?;
+  if let Some(slug) = slug.as_deref().filter(|slug| *slug != before.slug) {
+    if let Some(holder) = lifecycle::holder(&mut *tx, access.org_id, slug)
+      .await?
+      .filter(|holder| holder.project != id)
+    {
+      let free = lifecycle::free_slug(&mut *tx, access.org_id, slug).await?;
+      return Err(ApiError::conflict_on("slug", holder.taken(slug, &free)));
+    }
+    lifecycle::claim_slug(&mut tx, access.org_id, id, slug).await?;
+  }
   let after = sqlx::query!(
     "UPDATE projects SET name = coalesce($2, name), slug = coalesce($3, slug),
                          description = coalesce($4, description),
@@ -422,54 +475,13 @@ async fn update(
   Ok(Json(load(&state, &access).await?))
 }
 
-/// Deletes the project's checks with it.
+/// Deletes the project, restorably for 30 days: it leaves every list and
+/// URL now, nothing in it runs, and its slugs are free for others. The
+/// maintenance loop purges it, stored artifacts included, after that.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}", tag = "projects",
-  params(("org" = String, Path), ("project" = String, Path)), responses((status = 204)))]
-async fn delete(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<StatusCode> {
-  access.allow(ProjectAction::ProjectDelete)?;
-  let id = access.project_id;
-  let mut tx = state.db.begin().await?;
-  let remaining = sqlx::query_scalar!(
-    r#"SELECT count(*) AS "n!" FROM projects WHERE org_id = $1"#,
-    access.org_id
-  )
-  .fetch_one(&mut *tx)
-  .await?;
-  if remaining <= 1 {
-    return Err(ApiError::Conflict(
-      "an organization keeps at least one project".to_owned(),
-    ));
-  }
-  sqlx::query!(
-    "DELETE FROM runs WHERE check_id IN (SELECT id FROM checks WHERE project_id = $1)",
-    id,
-  )
-  .execute(&mut *tx)
-  .await?;
-  let deleted = sqlx::query!("DELETE FROM projects WHERE id = $1", id)
-    .execute(&mut *tx)
-    .await?;
-  if deleted.rows_affected() == 0 {
-    return Err(ApiError::NotFound("project"));
-  }
-  audit::record(
-    &mut *tx,
-    &access,
-    "project.deleted",
-    id,
-    json!({ "slug": access.project_slug }),
-  )
-  .await?;
-  publish(
-    &mut *tx,
-    access.org_id,
-    Some(id),
-    "project.updated",
-    json!({ "change": "deleted" }),
-  )
-  .await?;
-  tx.commit().await?;
-  Ok(StatusCode::NO_CONTENT)
+  params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = DeletedProject)))]
+async fn delete(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<DeletedProject>> {
+  Ok(Json(lifecycle::delete(&state, &access).await?))
 }
 
 /// The slug a project takes: `slug` as given, else made from `name`. The
@@ -488,24 +500,6 @@ pub(crate) fn project_slug(slug: Option<&str>, name: &str) -> ApiResult<String> 
     ));
   }
   Ok(made)
-}
-
-/// The first of `slug-2`, `slug-3` and so on that no project of `org` has.
-async fn free_slug(state: &AppState, org: Uuid, slug: &str) -> ApiResult<String> {
-  let taken: BTreeSet<String> = sqlx::query_scalar!(
-    "SELECT slug FROM projects WHERE org_id = $1 AND starts_with(slug, $2)",
-    org,
-    format!("{slug}-"),
-  )
-  .fetch_all(&state.db)
-  .await?
-  .into_iter()
-  .collect();
-  let mut n = 2;
-  while taken.contains(&format!("{slug}-{n}")) {
-    n += 1;
-  }
-  Ok(format!("{slug}-{n}"))
 }
 
 /// Records that the caller opened the project now, for the Recent list of
@@ -747,7 +741,7 @@ pub(crate) async fn valid_grants(
   }
   let ids: Vec<Uuid> = ids.into_iter().collect();
   let found = sqlx::query_scalar!(
-    r#"SELECT count(*) AS "n!" FROM projects WHERE org_id = $1 AND id = ANY($2)"#,
+    r#"SELECT count(*) AS "n!" FROM projects WHERE org_id = $1 AND id = ANY($2) AND deleted_at IS NULL"#,
     org,
     &ids
   )

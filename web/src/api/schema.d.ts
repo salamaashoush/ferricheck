@@ -964,6 +964,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/deleted-projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The deleted projects the caller may restore: those it was an admin of. */
+        get: operations["projects_list_deleted"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/deleted-projects/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restores a deleted project as it was, archived or not, with its checks
+         *     resumed. The slugs it had come back where no project took them since;
+         *     its own slug taken, it needs another.
+         */
+        post: operations["projects_restore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/domains": {
         parameters: {
             query?: never;
@@ -1136,6 +1174,26 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["organizations_revoke_invitation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The caller leaves the organization, losing every project in it. Its
+         *     last owner cannot until someone else is made owner.
+         */
+        post: operations["organizations_leave_org"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1395,7 +1453,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Anyone may leave; removing someone else needs admin. */
+        /** Removing someone else needs admin; leaving is [`leave_org`]. */
         delete: operations["organizations_remove_member"];
         options?: never;
         head?: never;
@@ -1527,7 +1585,11 @@ export interface paths {
         get: operations["projects_get_project"];
         put?: never;
         post?: never;
-        /** Deletes the project's checks with it. */
+        /**
+         * Deletes the project, restorably for 30 days: it leaves every list and
+         *     URL now, nothing in it runs, and its slugs are free for others. The
+         *     maintenance loop purges it, stored artifacts included, after that.
+         */
         delete: operations["projects_delete"];
         options?: never;
         head?: never;
@@ -1548,6 +1610,27 @@ export interface paths {
          *     holding `role` here. Its token is shown once.
          */
         post: operations["projects_create_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archives the project: every enabled check pauses until it is brought
+         *     back, nothing more runs, its tunnels and CI trust policies are refused,
+         *     and every page reads only. Its data and retention are unchanged.
+         */
+        post: operations["projects_archive"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1699,6 +1782,28 @@ export interface paths {
          *     answer 428 with the checks they would change and a confirmation token.
          */
         post: operations["checks_bulk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/checks/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Moves checks to another project, all of them or none: one refused (a
+         *     browser file or tunnel the target lacks, or a check deploy manages)
+         *     keeps the whole set where it is. The caller needs to be a member of
+         *     both projects. A dry run answers the same plan and writes nothing.
+         */
+        post: operations["checks_move_checks"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2025,6 +2130,22 @@ export interface paths {
          *     then on a deploy that leaves it out deletes it.
          */
         post: operations["checks_export"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["projects_impact"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2733,6 +2854,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/slugs/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Releases a slug the project had before, for another project to take.
+         *     Links, deploy files and CI jobs naming it stop reaching the project.
+         */
+        delete: operations["projects_release_slug"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/suite-runs": {
         parameters: {
             query?: never;
@@ -3057,6 +3198,23 @@ export interface paths {
          *     disconnected and refused.
          */
         post: operations["tunnels_rotate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/unarchive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Brings an archived project back, resuming the checks archiving paused. */
+        post: operations["projects_unarchive"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4732,6 +4890,18 @@ export interface components {
         };
         /** @enum {string} */
         CheckKind: "http" | "tcp" | "browser" | "performance" | "heartbeat" | "dns" | "ssl" | "multistep" | "accessibility";
+        CheckMove: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            outcome: components["schemas"]["MoveOutcome"];
+            /** @description The target's environment it runs in. */
+            environment?: string | null;
+            /** @description The target's tunnel it goes through. */
+            tunnel?: string | null;
+            warnings: string[];
+            refused?: string | null;
+        };
         /** @description The fields to change; everything absent keeps its value. */
         CheckPatch: {
             /**
@@ -5070,6 +5240,26 @@ export interface components {
          * @enum {string}
          */
         DefaultAccess: "none" | "viewer" | "member" | "admin";
+        /** @description A project waiting to be purged. */
+        DeletedProject: {
+            /** Format: uuid */
+            id: string;
+            slug: string;
+            name: string;
+            /** Format: date-time */
+            deletedAt: string;
+            /** @description Who deleted it, by name. */
+            deletedBy?: string | null;
+            /**
+             * Format: date-time
+             * @description When it is purged, if not restored before.
+             */
+            purgeAt: string;
+            /** @description It was archived when deleted, and comes back archived. */
+            archived: boolean;
+            /** @description Another project took its slug since: restoring it needs another. */
+            slugTaken: boolean;
+        };
         Delivery: {
             /** Format: uuid */
             id: string;
@@ -5675,6 +5865,12 @@ export interface components {
          * @enum {string}
          */
         Impact: "critical" | "serious" | "moderate" | "minor";
+        ImpactComponent: {
+            /** Format: uuid */
+            statusPageId: string;
+            statusPage: string;
+            name: string;
+        };
         /** @description Violated rules at each impact, ignored rules left out. */
         ImpactCounts: {
             /** Format: int32 */
@@ -5685,6 +5881,12 @@ export interface components {
             moderate: number;
             /** Format: int32 */
             minor: number;
+        };
+        ImpactKey: {
+            /** Format: uuid */
+            keyId: string;
+            name: string;
+            prefix: string;
         };
         /**
          * @description The most violated rules a run may have at each impact; an impact left
@@ -5699,6 +5901,12 @@ export interface components {
             moderate?: number | null;
             /** Format: int32 */
             minor?: number | null;
+        };
+        ImpactPerson: {
+            /** Format: uuid */
+            userId: string;
+            name: string;
+            email: string;
         };
         Incident: {
             /** Format: uuid */
@@ -6501,6 +6709,37 @@ export interface components {
         };
         /** @enum {string} */
         MouseButton: "left" | "right" | "middle";
+        /** @enum {string} */
+        MoveOutcome: "moves" | "warns" | "refused";
+        MovePlan: {
+            /** @description The target's slug. */
+            to: string;
+            /** @description Whether the checks moved: false for a dry run. */
+            moved: boolean;
+            checks: components["schemas"]["CheckMove"][];
+            /** @description What changes for the whole set. */
+            notes: string[];
+        };
+        MoveRequest: {
+            checks: string[];
+            /** @description The project they move to, by slug or id. */
+            to: string;
+            /**
+             * @description This project's environments by name, each to the target's it maps to,
+             *     or `null` to run without one. One not named maps to the target's
+             *     environment of the same name, or to none.
+             */
+            environments?: {
+                [key: string]: string | null;
+            };
+            /**
+             * @description The target's tunnel, by name or id, for the checks going through one
+             *     here.
+             */
+            tunnel?: string | null;
+            /** @description Answer what would happen without moving anything. */
+            dryRun?: boolean;
+        };
         /**
          * @description HTTP requests in order, each able to use values earlier ones returned:
          *     sign in, then call the API with the token.
@@ -7248,6 +7487,18 @@ export interface components {
             /** @description Its page in the web app. */
             url: string;
             /**
+             * @description Slugs it had before, newest first: links, deploy files and CI jobs
+             *     naming one still reach it until an admin releases it.
+             */
+            aliases: components["schemas"]["ProjectAlias"][];
+            /**
+             * Format: date-time
+             * @description Archived: its pages read only and nothing runs until it is brought back.
+             */
+            archivedAt?: string | null;
+            /** @description Who archived it, by name, while it is archived. */
+            archivedBy?: string | null;
+            /**
              * Format: uuid
              * @description Who created it, when that person is still a user.
              */
@@ -7261,7 +7512,15 @@ export interface components {
          * @description Something a caller may do inside one project.
          * @enum {string}
          */
-        ProjectAction: "checks.edit" | "checks.run" | "incidents.respond" | "suites.run" | "sessions.run" | "visual.review" | "values.edit" | "tunnels.edit" | "alerts.edit" | "project.edit" | "access.edit" | "project.delete" | "audit.read";
+        ProjectAction: "checks.edit" | "checks.run" | "incidents.respond" | "suites.run" | "sessions.run" | "visual.review" | "values.edit" | "tunnels.edit" | "alerts.edit" | "project.edit" | "project.archive" | "access.edit" | "project.delete" | "audit.read";
+        ProjectAlias: {
+            slug: string;
+            /**
+             * Format: date-time
+             * @description When the project moved off it.
+             */
+            since: string;
+        };
         ProjectCounts: {
             /** Format: int64 */
             checks: number;
@@ -7299,6 +7558,58 @@ export interface components {
             /** Format: uuid */
             projectId: string;
             role: components["schemas"]["ProjectRole"];
+        };
+        /** @description What deleting the project takes with it. */
+        ProjectImpact: {
+            /** Format: int64 */
+            checks: number;
+            /**
+             * Format: int64
+             * @description The checks' runs still kept.
+             */
+            runs: number;
+            /** Format: int64 */
+            incidents: number;
+            /**
+             * Format: int64
+             * @description Suites, each a source with runs here.
+             */
+            suites: number;
+            /** Format: int64 */
+            suiteRuns: number;
+            /** Format: int64 */
+            sessions: number;
+            /** Format: int64 */
+            recordings: number;
+            /** Format: int64 */
+            drafts: number;
+            /** Format: int64 */
+            environments: number;
+            /**
+             * Format: int64
+             * @description Variables and secrets of the project and its environments.
+             */
+            values: number;
+            /** Format: int64 */
+            tunnels: number;
+            /** Format: int64 */
+            browserFiles: number;
+            /** Format: int64 */
+            baselines: number;
+            /** @description Status page components that disappear with the checks they show. */
+            statusPageComponents: components["schemas"]["ImpactComponent"][];
+            /**
+             * @description People whose only project it is: they reach nothing in the
+             *     organization after it goes.
+             */
+            people: components["schemas"]["ImpactPerson"][];
+            /** @description API keys whose only project it is. */
+            keys: components["schemas"]["ImpactKey"][];
+            /**
+             * Format: int64
+             * @description How long it can be restored.
+             */
+            restoreDays: number;
         };
         ProjectInput: {
             name: string;
@@ -7745,6 +8056,13 @@ export interface components {
             bodyBytes: number;
             /** Format: date-time */
             certExpiresAt?: string | null;
+        };
+        RestoreInput: {
+            /**
+             * @description A slug to come back under, for a project whose own was taken while it
+             *     was deleted.
+             */
+            slug?: string | null;
         };
         /** @description An artifact of a result, without its storage key. */
         ResultArtifact: {
@@ -11225,6 +11543,53 @@ export interface operations {
             };
         };
     };
+    projects_list_deleted: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedProject"][];
+                };
+            };
+        };
+    };
+    projects_restore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+        };
+    };
     sso_list_domains: {
         parameters: {
             query?: never;
@@ -11591,6 +11956,32 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    organizations_leave_org: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller is the organization's last owner */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12411,11 +12802,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["DeletedProject"];
+                };
             };
         };
     };
@@ -12467,6 +12860,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KeyCreated"];
+                };
+            };
+        };
+    };
+    projects_archive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
                 };
             };
         };
@@ -12789,6 +13204,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    checks_move_checks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MovePlan"];
                 };
             };
         };
@@ -13425,6 +13866,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Declaration"];
+                };
+            };
+        };
+    };
+    projects_impact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectImpact"];
                 };
             };
         };
@@ -14688,6 +15151,27 @@ export interface operations {
             };
         };
     };
+    projects_release_slug: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     suites_list_suite_runs: {
         parameters: {
             query?: {
@@ -15286,6 +15770,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TunnelToken"];
+                };
+            };
+        };
+    };
+    projects_unarchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
                 };
             };
         };

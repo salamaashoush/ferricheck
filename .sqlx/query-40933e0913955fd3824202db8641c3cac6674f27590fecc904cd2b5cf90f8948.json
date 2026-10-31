@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE projects SET archived_at = NULL, archived_by_user = NULL, archived_by_key = NULL, updated_at = now()\n     WHERE id = $1 AND archived_at IS NOT NULL RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "40933e0913955fd3824202db8641c3cac6674f27590fecc904cd2b5cf90f8948"
+}

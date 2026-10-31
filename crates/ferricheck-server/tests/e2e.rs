@@ -5582,3 +5582,107 @@ async fn a_runner_older_than_the_minimum_stops_instead_of_retrying(_: PgPoolOpti
   })
   .await;
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_archived_projects_checks_do_not_run(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = hits.clone();
+    let site = serve(Router::new().route(
+      "/health",
+      get(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        async { StatusCode::OK }
+      }),
+    ))
+    .await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let base = format!("/api/v1/orgs/{org}/projects/web");
+    let check = app
+      .post(
+        &format!("{base}/checks"),
+        &cookie,
+        json!({ "name": "Health", "kind": "http", "config": { "url": format!("http://{site}/health") },
+                "intervalSeconds": 3600, "locations": [location] }),
+      )
+      .await;
+    assert_eq!(check.status, StatusCode::CREATED, "{}", check.body);
+    let id: uuid::Uuid = check.body["id"].as_str().unwrap().parse().unwrap();
+
+    // Archived before any runner is there to take its first run, which is due now.
+    let archived = app.post(&format!("{base}/archive"), &cookie, json!({})).await;
+    assert_eq!(archived.status, StatusCode::OK, "{}", archived.body);
+    // An edit racing the archive could leave a check enabled and due; the
+    // scheduler still runs nothing of an archived project.
+    sqlx::query("UPDATE checks SET enabled = true WHERE id = $1")
+      .bind(id)
+      .execute(&app.state.db)
+      .await
+      .unwrap();
+    sqlx::query("INSERT INTO schedules (check_id, location_id, next_run_at) VALUES ($1, $2, now())")
+      .bind(id)
+      .bind(location.parse::<uuid::Uuid>().unwrap())
+      .execute(&app.state.db)
+      .await
+      .unwrap();
+    let shutdown = CancellationToken::new();
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{plane}").parse().unwrap(),
+        location_key: None,
+        token: Some(token),
+        name: None,
+        concurrency: 4,
+        browsers: 1,
+        ferridriver: "ferridriver".into(),
+        work_dir: None,
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+        egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
+      },
+      shutdown.clone(),
+    ));
+    eventually("the runner to call in", || async {
+      let locations = app
+        .get(&format!("/api/v1/orgs/{org}/locations/{location}"), &cookie)
+        .await;
+      (locations.body["status"] == "online").then_some(Value::Null)
+    })
+    .await;
+    let manual = app.post(&format!("{base}/checks/{id}/run"), &cookie, json!({})).await;
+    assert_eq!(manual.status, StatusCode::CONFLICT, "{}", manual.body);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let runs = app.get(&format!("{base}/checks/{id}/runs"), &cookie).await;
+    assert_eq!(runs.body["items"], json!([]), "an archived project's check ran");
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "the site was reached");
+    let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs WHERE check_id = $1")
+      .bind(id)
+      .fetch_one(&app.state.db)
+      .await
+      .unwrap();
+    assert_eq!(jobs, 0, "nothing was queued");
+
+    // Brought back, the check runs at once.
+    let unarchived = app.post(&format!("{base}/unarchive"), &cookie, json!({})).await;
+    assert_eq!(unarchived.status, StatusCode::OK, "{}", unarchived.body);
+    let first = eventually("the check's first run once the project is back", || async {
+      let runs = app.get(&format!("{base}/checks/{id}/runs"), &cookie).await;
+      runs.body["items"].as_array().and_then(|items| items.first().cloned())
+    })
+    .await;
+    assert_eq!(first["status"], "passed", "{first}");
+    assert!(hits.load(Ordering::SeqCst) > 0);
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}

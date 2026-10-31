@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM project_slugs WHERE project_id = $1 AND slug = $2 AND replaced_at IS NOT NULL AND freed_at IS NULL\n     RETURNING slug",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_slugs",
+            "name": "slug"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c29b3a5aad3f66aa42b4469e64d96ff9d784408e7d84e5ccc4fa6ebd6898b7b4"
+}

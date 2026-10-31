@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM maintenance_window_checks m USING maintenance_windows w\n       WHERE m.window_id = w.id AND m.check_id = $1 AND w.project_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1021c0bbb2de1ff0128678ef2e81bc6c8085d4396da4f6dfe75fd72eaaedb948"
+}

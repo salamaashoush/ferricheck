@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM artifact_expiry e USING unnest($1::text[]) p WHERE starts_with(e.key, p)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "83477d0508bf31153dbc6cfbfed44f8bf94c73a134fa41a165ee5f8200d6468d"
+}

@@ -630,7 +630,11 @@ async fn build_public(state: &AppState, slug: &str) -> ApiResult<PublicStatus> {
                            WHEN bool_or(s.status = 'degraded') THEN 'degraded'
                            WHEN count(*) > 0 THEN 'operational' ELSE 'unknown' END
                FROM check_state s WHERE s.check_id = pc.check_id) AS "status!"
-       FROM status_page_components pc WHERE pc.page_id = $1 ORDER BY pc.position"#,
+       FROM status_page_components pc
+       WHERE pc.page_id = $1 AND EXISTS (
+         SELECT 1 FROM checks c JOIN projects p ON p.id = c.project_id
+         WHERE c.id = pc.check_id AND p.deleted_at IS NULL)
+       ORDER BY pc.position"#,
     page.id
   )
   .fetch_all(&state.db)

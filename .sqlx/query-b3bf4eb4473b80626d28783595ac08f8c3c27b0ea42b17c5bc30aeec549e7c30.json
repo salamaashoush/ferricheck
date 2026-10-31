@@ -1,0 +1,49 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, p.default_access,\n              coalesce(array_agg(pm.role) FILTER (WHERE pm.id IS NOT NULL), '{}') AS \"roles!\"\n       FROM projects p\n       LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.key_id = $2\n       WHERE p.org_id = $1 AND (p.deleted_at IS NOT NULL) = $3\n       GROUP BY p.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "default_access",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "default_access"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "roles!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "b3bf4eb4473b80626d28783595ac08f8c3c27b0ea42b17c5bc30aeec549e7c30"
+}

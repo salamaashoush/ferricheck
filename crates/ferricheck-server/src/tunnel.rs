@@ -572,7 +572,8 @@ fn on_event(state: &AppState, event: &crate::events::Event) {
         },
       );
     },
-    Some("token" | "deleted" | "closed") => state.tunnels.disconnect(tunnel),
+    // `stopped`: its project was archived or deleted.
+    Some("token" | "deleted" | "closed" | "stopped") => state.tunnels.disconnect(tunnel),
     _ => {},
   }
 }

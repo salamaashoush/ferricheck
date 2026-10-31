@@ -12,6 +12,7 @@ pub mod blobs;
 pub mod browser_files;
 pub mod channels;
 pub mod check_edits;
+pub mod check_moves;
 pub mod checks;
 pub mod confirm;
 pub mod data;
@@ -26,6 +27,7 @@ pub mod idempotency;
 pub mod incidents;
 pub mod jobs;
 pub mod keys;
+pub mod lifecycle;
 pub mod locations;
 pub mod maintenance;
 pub mod mfa;
@@ -144,8 +146,10 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(scim::tokens_router())
     .merge(orgs::router())
     .merge(projects::router())
+    .merge(lifecycle::router())
     .merge(checks::router())
     .merge(check_edits::router())
+    .merge(check_moves::router())
     .merge(deploy::router())
     .merge(runs::router())
     .merge(batches::router())
@@ -239,7 +243,8 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
       axum::routing::get(move || std::future::ready(axum::Json(doc.clone()))),
     )
     .layer(DefaultBodyLimit::max(1024 * 1024))
-    .layer(axum::middleware::from_fn(crate::limiter::headers));
+    .layer(axum::middleware::from_fn(crate::limiter::headers))
+    .layer(axum::middleware::from_fn(crate::auth::warnings));
   // The MCP endpoint forwards to the JSON API in-process.
   let mcp = crate::mcp::service(
     api.clone().with_state(state.clone()),

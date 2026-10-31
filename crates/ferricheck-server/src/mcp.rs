@@ -473,6 +473,27 @@ pub struct ResolveIncident {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct MoveChecks {
+  /// The project the checks are in now, by slug, from `list_projects`.
+  pub project: String,
+  /// Check ids.
+  pub checks: Vec<String>,
+  /// The project they move to, by slug. Moving needs member in both.
+  pub to: String,
+  /// This project's environments by name, each to the target's it maps to,
+  /// or null to run without one; unnamed ones map to the target's of the
+  /// same name.
+  #[serde(default)]
+  pub environments: std::collections::BTreeMap<String, Option<String>>,
+  /// The target's tunnel, by name, for the checks that go through one.
+  pub tunnel: Option<String>,
+  /// Answer what would happen, per check, without moving anything. Show
+  /// the user the plan's warnings and refusals before moving for real.
+  #[serde(default)]
+  pub dry_run: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct TriggerChecks {
   /// The project, by slug, from `list_projects`.
   pub project: String,
@@ -825,6 +846,11 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
   ),
   ("list_projects", Method::GET, "/api/v1/orgs/{org}/projects"),
   ("get_project", Method::GET, "/api/v1/orgs/{org}/projects/{project}"),
+  (
+    "move_checks",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/checks/move",
+  ),
   ("list_locations", Method::GET, "/api/v1/orgs/{org}/locations"),
   (
     "list_environments",
@@ -1962,6 +1988,29 @@ impl Mcp {
       async {
         let base = self.in_project(&parts, &p.project).await?;
         self.call(&parts, Method::GET, &base, None).await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Move checks to another project, with their runs, incidents and status page components; their environments map by name. All move or none: one needing a browser file or tunnel the target lacks, or managed by deploy, is refused with why. Run it with dry_run first and show the user each check's warnings and refusals.",
+    output_schema = output("MovePlan"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn move_checks(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<MoveChecks>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let body = json!({ "checks": p.checks, "to": p.to, "environments": p.environments, "tunnel": p.tunnel,
+                           "dryRun": p.dry_run });
+        self
+          .call(&parts, Method::POST, &format!("{base}/checks/move"), Some(body))
+          .await
       }
       .await,
     )

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM test_results WHERE run_id IN (SELECT id FROM runs WHERE check_id = ANY($1))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d46417524f6cad7764cc48efdc32b2c9e5afa725e050a6136cd66250c8bc2d1d"
+}
