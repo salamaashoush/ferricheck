@@ -215,18 +215,21 @@ async fn an_incident_says_what_the_caller_may_do_with_it(pool: PgPool) {
     common::PROJECT,
     incident["id"].as_str().unwrap()
   );
-  assert_eq!(incident["can"], json!(["acknowledge", "resolve", "edit", "comment"]));
+  assert_eq!(
+    incident["can"],
+    json!(["acknowledge", "resolve", "edit", "comment", "publish"])
+  );
   let seen = org.send(&viewer, Method::GET, &path, None).await;
   assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
   assert_eq!(seen.body["can"], json!([]), "a viewer reads, nothing more");
   let acked = org
     .send(&org.owner, Method::POST, &format!("{path}/acknowledge"), None)
     .await;
-  assert_eq!(acked.body["can"], json!(["resolve", "edit", "comment"]));
+  assert_eq!(acked.body["can"], json!(["resolve", "edit", "comment", "publish"]));
   let resolved = org
     .send(&org.owner, Method::POST, &format!("{path}/resolve"), Some(json!({})))
     .await;
-  assert_eq!(resolved.body["can"], json!(["edit", "comment"]));
+  assert_eq!(resolved.body["can"], json!(["edit", "comment", "publish"]));
   assert_eq!(resolved.body["resolution"], "fixed");
 }
 
@@ -417,4 +420,244 @@ async fn a_draft_page_previews_for_its_organization_only(pool: PgPool) {
   assert_eq!(shown.status, StatusCode::OK, "{}", shown.body);
   assert_eq!(shown.body["preview"], true);
   assert_eq!(shown.body["title"], "Acme status");
+}
+
+/// A page with one component following `checks`, automated as `mode`.
+async fn page_with(org: &Org, checks: &[Uuid], mode: &str) -> (String, String, String) {
+  let page = org.created("status-pages", json!({ "title": "Acme status" })).await;
+  let id = page["id"].as_str().unwrap().to_owned();
+  let slug = page["slug"].as_str().unwrap().to_owned();
+  let published = org
+    .send(
+      &org.owner,
+      Method::PATCH,
+      &format!("status-pages/{id}"),
+      Some(json!({ "published": true })),
+    )
+    .await;
+  assert_eq!(published.status, StatusCode::OK, "{}", published.body);
+  let components = org
+    .created(
+      &format!("status-pages/{id}/components"),
+      json!({ "name": "Card payments", "checkIds": checks,
+              "automation": { "mode": mode, "impact": "major_outage", "cooldownMinutes": 30,
+                              "firstMessage": "", "lastMessage": "", "notify": true } }),
+    )
+    .await;
+  let component = components[0]["id"].as_str().unwrap().to_owned();
+  (id, slug, component)
+}
+
+async fn public(org: &Org, slug: &str) -> Value {
+  org.app.state.status_cache.lock().clear();
+  let response = org
+    .app
+    .request(Method::GET, &format!("/api/v1/public/status/{slug}"), None, None)
+    .await;
+  assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+  response.body
+}
+
+async fn reports_of(org: &Org, page: &str) -> Vec<Value> {
+  org
+    .send(&org.owner, Method::GET, &format!("status-pages/{page}/reports"), None)
+    .await
+    .body["items"]
+    .as_array()
+    .unwrap()
+    .clone()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_report_tells_an_incident_from_first_update_to_resolved(pool: PgPool) {
+  let org = Org::new(pool).await;
+  let (viewer, _) = org.person("viewer@example.com", "viewer").await;
+  let office = org.location("Office").await;
+  let charge = org.check(common::PROJECT, "Card charge", &[office]).await;
+  let (page, slug, component) = page_with(&org, &[charge], "off").await;
+  let incident = org.incident("Card declines spiking", "critical").await;
+  let incident_id = incident["id"].as_str().unwrap();
+  let report_body = json!({
+    "title": "Card payments failing",
+    "state": "investigating",
+    "message": "We are looking into failed card payments.",
+    "components": [{ "componentId": component, "impact": "major_outage" }],
+    "incidentIds": [incident_id],
+  });
+  let refused = org
+    .send(
+      &viewer,
+      Method::POST,
+      &format!("status-pages/{page}/reports"),
+      Some(report_body.clone()),
+    )
+    .await;
+  assert_eq!(
+    refused.status,
+    StatusCode::FORBIDDEN,
+    "a viewer does not speak for the organization"
+  );
+  let report = org.created(&format!("status-pages/{page}/reports"), report_body).await;
+  let report_id = report["id"].as_str().unwrap().to_owned();
+  assert_eq!(report["incidents"][0]["number"], 1);
+
+  let shown = public(&org, &slug).await;
+  assert_eq!(shown["status"], "major_outage");
+  assert_eq!(shown["components"][0]["status"], "major_outage");
+  assert_eq!(
+    shown["reports"][0]["updates"][0]["message"],
+    "We are looking into failed card payments."
+  );
+  assert_eq!(
+    shown["components"][0]["days"][89]["reports"][0]["title"],
+    "Card payments failing"
+  );
+
+  let incident_path = format!("projects/{}/incidents/{incident_id}", common::PROJECT);
+  let told = org.send(&org.owner, Method::GET, &incident_path, None).await;
+  assert_eq!(told.body["reports"][0]["state"], "investigating");
+  assert_eq!(
+    told.body["events"].as_array().unwrap().last().unwrap()["kind"],
+    "status_update"
+  );
+  assert!(told.body["can"].as_array().unwrap().contains(&json!("publish")));
+
+  let wrong = org
+    .send(
+      &org.owner,
+      Method::POST,
+      &format!("status-pages/{page}/reports/{report_id}/updates"),
+      Some(json!({ "state": "completed", "message": "Done." })),
+    )
+    .await;
+  assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", wrong.body);
+  for (state, message, impact) in [
+    (
+      "identified",
+      "Our acquirer has an outage; we are moving traffic.",
+      "partial_outage",
+    ),
+    ("resolved", "Card payments work again.", "partial_outage"),
+  ] {
+    let posted = org
+      .send(
+        &org.owner,
+        Method::POST,
+        &format!("status-pages/{page}/reports/{report_id}/updates"),
+        Some(json!({ "state": state, "message": message,
+                     "components": [{ "componentId": component, "impact": impact }] })),
+      )
+      .await;
+    assert_eq!(posted.status, StatusCode::CREATED, "{}", posted.body);
+  }
+  let after = public(&org, &slug).await;
+  assert_eq!(after["status"], "operational");
+  assert_eq!(after["reports"], json!([]));
+  assert_eq!(after["recent"][0]["updates"].as_array().unwrap().len(), 3);
+  assert_eq!(after["recent"][0]["affected"], json!(["Card payments"]));
+  let uptime = after["components"][0]["uptime90d"].as_f64().unwrap();
+  assert!(uptime < 100.0, "a major outage cost uptime: {uptime}");
+
+  let history = org
+    .app
+    .request(
+      Method::GET,
+      &format!("/api/v1/public/status/{slug}/history"),
+      None,
+      None,
+    )
+    .await;
+  assert_eq!(history.body["items"][0]["title"], "Card payments failing");
+  let permalink = org
+    .app
+    .request(
+      Method::GET,
+      &format!("/api/v1/public/status/{slug}/reports/{report_id}"),
+      None,
+      None,
+    )
+    .await;
+  assert_eq!(permalink.body["state"], "resolved");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn automation_drafts_a_report_and_resolves_it_with_its_incident(pool: PgPool) {
+  let org = Org::new(pool).await;
+  let office = org.location("Office").await;
+  let charge = org.check(common::PROJECT, "Card charge", &[office]).await;
+  let (page, slug, _) = page_with(&org, &[charge], "draft").await;
+  org.run(charge, office, RunStatus::Failed).await;
+  let drafted = reports_of(&org, &page).await;
+  assert_eq!(drafted.len(), 1);
+  assert_eq!(drafted[0]["draft"], true);
+  assert_eq!(drafted[0]["title"], "Problems with Card payments");
+  assert_eq!(drafted[0]["incidents"][0]["number"], 1);
+  let quiet = public(&org, &slug).await;
+  assert_eq!(quiet["status"], "operational", "a draft tells nobody");
+  assert_eq!(quiet["reports"], json!([]));
+
+  let report = drafted[0]["id"].as_str().unwrap();
+  let published = org
+    .send(
+      &org.owner,
+      Method::POST,
+      &format!("status-pages/{page}/reports/{report}/publish"),
+      Some(json!({})),
+    )
+    .await;
+  assert_eq!(published.status, StatusCode::OK, "{}", published.body);
+  let loud = public(&org, &slug).await;
+  assert_eq!(loud["status"], "major_outage");
+  assert_eq!(
+    loud["reports"][0]["updates"][0]["message"],
+    "We are investigating problems with Card payments."
+  );
+
+  org.run(charge, office, RunStatus::Passed).await;
+  let resolved = public(&org, &slug).await;
+  assert_eq!(resolved["status"], "operational");
+  assert_eq!(
+    resolved["recent"][0]["updates"][0]["message"],
+    "Card payments is working normally again."
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_failure_within_the_cool_down_reopens_the_report(pool: PgPool) {
+  let org = Org::new(pool).await;
+  let office = org.location("Office").await;
+  let charge = org.check(common::PROJECT, "Card charge", &[office]).await;
+  let (page, _, _) = page_with(&org, &[charge], "publish").await;
+  org.run(charge, office, RunStatus::Failed).await;
+  org.run(charge, office, RunStatus::Passed).await;
+  let first = reports_of(&org, &page).await;
+  assert_eq!(first[0]["state"], "resolved");
+  org.run(charge, office, RunStatus::Failed).await;
+  let again = reports_of(&org, &page).await;
+  assert_eq!(again.len(), 1, "one report for a flapping check: {again:?}");
+  assert_eq!(again[0]["state"], "investigating");
+  assert_eq!(again[0]["incidents"].as_array().unwrap().len(), 2);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_person_writing_takes_a_report_out_of_automation(pool: PgPool) {
+  let org = Org::new(pool).await;
+  let office = org.location("Office").await;
+  let charge = org.check(common::PROJECT, "Card charge", &[office]).await;
+  let (page, _, _) = page_with(&org, &[charge], "publish").await;
+  org.run(charge, office, RunStatus::Failed).await;
+  let report = reports_of(&org, &page).await[0]["id"].as_str().unwrap().to_owned();
+  let posted = org
+    .send(
+      &org.owner,
+      Method::POST,
+      &format!("status-pages/{page}/reports/{report}/updates"),
+      Some(json!({ "state": "monitoring", "message": "A fix is out; we are watching." })),
+    )
+    .await;
+  assert_eq!(posted.status, StatusCode::CREATED, "{}", posted.body);
+  assert_eq!(posted.body["automatic"], false);
+  org.run(charge, office, RunStatus::Passed).await;
+  let still = reports_of(&org, &page).await;
+  assert_eq!(still[0]["state"], "monitoring", "a person closes what a person touched");
 }

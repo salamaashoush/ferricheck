@@ -636,20 +636,20 @@ async fn public_status_page_shows_only_published(pool: PgPool) {
     )
     .await;
   assert_eq!(published.status, StatusCode::OK);
-  let notice = app
+  let report = app
     .post(
-      &format!("/api/v1/orgs/{org}/status-pages/{id}/notices"),
+      &format!("/api/v1/orgs/{org}/status-pages/{id}/reports"),
       &cookie,
-      json!({ "title": "Slow logins", "status": "investigating", "impact": "minor" }),
+      json!({ "title": "Slow logins", "state": "investigating", "message": "Signing in takes a minute." }),
     )
     .await;
-  assert_eq!(notice.status, StatusCode::CREATED, "{}", notice.body);
+  assert_eq!(report.status, StatusCode::CREATED, "{}", report.body);
   let public = app
     .request(Method::GET, &format!("/api/v1/public/status/{slug}"), None, None)
     .await;
   assert_eq!(public.status, StatusCode::OK);
   assert_eq!(public.body["title"], "Acme Status");
-  assert_eq!(public.body["notices"][0]["title"], "Slow logins");
+  assert_eq!(public.body["reports"][0]["title"], "Slow logins");
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]

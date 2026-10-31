@@ -883,6 +883,7 @@ async fn open_or_extend(
   if !silenced {
     alerts::enqueue(tx, incident, "opened").await?;
   }
+  crate::api::status::automation::incident_opened(tx, incident).await?;
   publish(
     &mut **tx,
     input.org_id,
@@ -962,6 +963,7 @@ async fn recover(
     alerts::enqueue(tx, row.id, "resolved").await?;
   }
   alerts::stop(tx, row.id, true).await?;
+  crate::api::status::automation::incident_resolved(tx, row.id).await?;
   publish(
     &mut **tx,
     input.org_id,

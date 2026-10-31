@@ -1574,22 +1574,6 @@ export interface paths {
         patch: operations["organizations_update_member"];
         trace?: never;
     };
-    "/api/v1/orgs/{org}/notices/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["status_pages_update_notice"];
-        post?: never;
-        delete: operations["status_pages_delete_notice"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/orgs/{org}/notifications": {
         parameters: {
             query?: never;
@@ -4207,20 +4191,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/status-pages/{id}/notices": {
+    "/api/v1/orgs/{org}/status-pages/{id}/reports": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get: operations["status_pages_list_notices"];
+        get: operations["status_pages_list_reports"];
         put?: never;
-        post: operations["status_pages_create_notice"];
+        /**
+         * Opens a report on the page. From an incident, pass its id: the report
+         *     links it and its timeline says so.
+         */
+        post: operations["status_pages_create_report"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/status-pages/{id}/reports/{report}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["status_pages_get_report"];
+        put?: never;
+        post?: never;
+        /**
+         * Deletes a report, for one posted by mistake: it leaves the page and the
+         *     uptime it cost goes with it. Subscribers who were told are not told
+         *     again.
+         */
+        delete: operations["status_pages_delete_report"];
+        options?: never;
+        head?: never;
+        /** Renames the report or changes the incidents it is linked to. */
+        patch: operations["status_pages_update_report"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/status-pages/{id}/reports/{report}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publishes a draft automation wrote: the page shows it, and its
+         *     components' impacts count from now.
+         */
+        post: operations["status_pages_publish_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/status-pages/{id}/reports/{report}/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Posts an update to the report: its new state, what readers should know,
+         *     and what each component suffers now.
+         */
+        post: operations["status_pages_post_update"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/status-pages/{id}/reports/{report}/updates/{update}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Corrects an update's text. Subscribers who were told are not told
+         *     again; the update says it was edited.
+         */
+        patch: operations["status_pages_edit_update"];
         trace?: never;
     };
     "/api/v1/orgs/{org}/suite-runs": {
@@ -4364,6 +4434,43 @@ export interface paths {
          *     by any CDN in front, because a status page sees its traffic during outages.
          */
         get: operations["status_pages_public_page"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/status/{slug}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The page's closed reports, newest first, a page at a time. */
+        get: operations["status_pages_public_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/status/{slug}/reports/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One published report of the page, with every update: what an email or
+         *     a feed links to.
+         */
+        get: operations["status_pages_public_report"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4698,6 +4805,34 @@ export interface components {
             expiresAt: string;
             organizations: components["schemas"]["ConsentOrganization"][];
         };
+        Automation: {
+            mode: components["schemas"]["AutomationMode"];
+            /**
+             * @description What the report says the component suffers: `degraded`,
+             *     `partial_outage` or `major_outage`.
+             */
+            impact: components["schemas"]["Impact"];
+            /**
+             * Format: int32
+             * @description A failure within this many minutes of an automatic report resolving
+             *     reopens it rather than writing another.
+             */
+            cooldownMinutes: number;
+            /**
+             * @description The report's first update; `{component}` names the components. Empty
+             *     for the default.
+             */
+            firstMessage: string;
+            /** @description The update that resolves it; empty for the default. */
+            lastMessage: string;
+            /** @description Tell subscribers. */
+            notify: boolean;
+        };
+        /**
+         * @description What a component does when one of its checks opens an incident.
+         * @enum {string}
+         */
+        AutomationMode: "off" | "draft" | "publish";
         Baseline: {
             /** Format: uuid */
             id: string;
@@ -5658,6 +5793,11 @@ export interface components {
             expected: boolean;
             diff: boolean;
         };
+        /**
+         * @description `operational`, or the worst impact an open report gives it.
+         * @enum {string}
+         */
+        ComponentStatus: "operational" | "degraded" | "partial_outage" | "major_outage" | "maintenance";
         Condition: {
             claim: string;
             match?: components["schemas"]["Match"];
@@ -5822,11 +5962,24 @@ export interface components {
              */
             effective: components["schemas"]["Limits"];
         };
+        DayReport: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** @description The worst it suffered that day. */
+            impact: components["schemas"]["Impact"];
+        };
+        /** @description One day of a component's history. */
         DayUptime: {
             /** Format: date */
             day: string;
-            /** Format: double */
+            /**
+             * Format: double
+             * @description None before the component existed.
+             */
             uptime?: number | null;
+            /** @description The reports that touched it that day. */
+            reports: components["schemas"]["DayReport"][];
         };
         DayUsage: {
             /** Format: date */
@@ -6635,6 +6788,11 @@ export interface components {
             /** Format: int32 */
             minor: number;
         };
+        ImpactInput: {
+            /** Format: uuid */
+            componentId: string;
+            impact: components["schemas"]["Impact"];
+        };
         ImpactKey: {
             /** Format: uuid */
             keyId: string;
@@ -6709,7 +6867,7 @@ export interface components {
          * @description What the caller may do with an incident now.
          * @enum {string}
          */
-        IncidentAction: "acknowledge" | "resolve" | "edit" | "comment";
+        IncidentAction: "acknowledge" | "resolve" | "edit" | "comment" | "publish";
         IncidentBrief: {
             /** Format: uuid */
             id: string;
@@ -6725,6 +6883,8 @@ export interface components {
         };
         IncidentDetail: components["schemas"]["Incident"] & {
             events: components["schemas"]["IncidentEvent"][];
+            /** @description The status reports telling its story, on any page of the organization. */
+            reports: components["schemas"]["IncidentReport"][];
             can: components["schemas"]["IncidentAction"][];
         };
         IncidentEvent: {
@@ -6733,7 +6893,8 @@ export interface components {
             /**
              * @description `opened`, `location_failing`, `location_recovered`, `escalated`, `reminded`, `acknowledged`,
              *     `assigned` (body: the assignee's name, empty when unassigned),
-             *     `severity` (body: the new severity), `renamed`, `comment`, `resolved`.
+             *     `severity` (body: the new severity), `renamed`, `comment`,
+             *     `status_update` (body: the status page's title), `resolved`.
              */
             kind: string;
             body: string;
@@ -6756,6 +6917,19 @@ export interface components {
             assigneeId?: string | null;
             /** @description What is known so far, the first entry on the timeline. */
             note?: string | null;
+        };
+        /** @description The reports an incident is told in, on pages the caller sees. */
+        IncidentReport: {
+            /** Format: uuid */
+            pageId: string;
+            pageTitle: string;
+            /** Format: uuid */
+            reportId: string;
+            title: string;
+            state: components["schemas"]["ReportState"];
+            draft: boolean;
+            /** Format: date-time */
+            updatedAt: string;
         };
         /**
          * @description Where an incident stands: open until someone acknowledges it, then
@@ -7628,28 +7802,6 @@ export interface components {
          * @enum {string}
          */
         NetworkPreset: "slow-3g" | "slow-4g" | "fast-4g";
-        Notice: {
-            /** Format: uuid */
-            id: string;
-            title: string;
-            /** @description `investigating`, `identified`, `monitoring`, `resolved`, `scheduled`. */
-            status: string;
-            /** @description `none`, `minor`, `major`, `critical`. */
-            impact: string;
-            body: string;
-            /** Format: date-time */
-            createdAt: string;
-            /** Format: date-time */
-            updatedAt: string;
-            /** Format: date-time */
-            resolvedAt?: string | null;
-        };
-        NoticeInput: {
-            title: string;
-            status: string;
-            impact: string;
-            body?: string;
-        };
         /**
          * @description The kinds of object [`resolve`] finds.
          * @enum {string}
@@ -7687,7 +7839,7 @@ export interface components {
          * @description Something a caller may do across the organization.
          * @enum {string}
          */
-        OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "sso.manage" | "billing.manage" | "locations.manage" | "values.edit" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "notices.post" | "audit.read";
+        OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "sso.manage" | "billing.manage" | "locations.manage" | "values.edit" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "status_reports.post" | "audit.read";
         OrgRow: {
             /** Format: uuid */
             id: string;
@@ -8068,6 +8220,31 @@ export interface components {
             /** Format: uuid */
             nextCursor?: string | null;
         };
+        Page_PublicReport: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                kind: components["schemas"]["ReportKind"];
+                title: string;
+                state: components["schemas"]["ReportState"];
+                /** @description What it says each component suffers now; empty once it closed. */
+                components: components["schemas"]["PublicImpact"][];
+                /** @description Every component it ever named, for a closed report. */
+                affected: string[];
+                /** @description Newest first. */
+                updates: components["schemas"]["PublicUpdate"][];
+                /** Format: date-time */
+                startsAt?: string | null;
+                /** Format: date-time */
+                endsAt?: string | null;
+                /** Format: date-time */
+                publishedAt: string;
+                /** Format: date-time */
+                resolvedAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
         Page_RunSummary: {
             items: {
                 /** Format: uuid */
@@ -8098,6 +8275,47 @@ export interface components {
                 inMaintenance: boolean;
                 /** @description Passed only on a retry after a failed attempt. */
                 flaky: boolean;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_StatusReport: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                pageId: string;
+                kind: components["schemas"]["ReportKind"];
+                title: string;
+                state: components["schemas"]["ReportState"];
+                /** @description Written by automation and waiting for a person to publish it. */
+                draft: boolean;
+                /**
+                 * @description Opened by automation and untouched by a person since, so it resolves
+                 *     itself when its incidents do.
+                 */
+                automatic: boolean;
+                components: components["schemas"]["ReportComponent"][];
+                incidents: components["schemas"]["ReportIncident"][];
+                /**
+                 * Format: int64
+                 * @description Linked incidents in projects the caller does not reach.
+                 */
+                hiddenIncidents: number;
+                /** Format: int64 */
+                updates: number;
+                /** Format: date-time */
+                startsAt?: string | null;
+                /** Format: date-time */
+                endsAt?: string | null;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                updatedAt: string;
+                /** Format: date-time */
+                publishedAt?: string | null;
+                /** Format: date-time */
+                resolvedAt?: string | null;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -8567,23 +8785,66 @@ export interface components {
             name: string;
             description: string;
             groupName: string;
-            /** @description `operational`, `degraded`, `outage`, `unknown`. */
-            status: string;
+            status: components["schemas"]["ComponentStatus"];
             /** Format: double */
             uptime90d?: number | null;
+            /** @description Oldest first. */
             days: components["schemas"]["DayUptime"][];
         };
+        PublicImpact: {
+            name: string;
+            impact: components["schemas"]["Impact"];
+        };
+        PublicReport: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["ReportKind"];
+            title: string;
+            state: components["schemas"]["ReportState"];
+            /** @description What it says each component suffers now; empty once it closed. */
+            components: components["schemas"]["PublicImpact"][];
+            /** @description Every component it ever named, for a closed report. */
+            affected: string[];
+            /** @description Newest first. */
+            updates: components["schemas"]["PublicUpdate"][];
+            /** Format: date-time */
+            startsAt?: string | null;
+            /** Format: date-time */
+            endsAt?: string | null;
+            /** Format: date-time */
+            publishedAt: string;
+            /** Format: date-time */
+            resolvedAt?: string | null;
+        };
         PublicStatus: {
+            slug: string;
             title: string;
             description: string;
             /** @description The worst component status. */
-            status: string;
+            status: components["schemas"]["ComponentStatus"];
             components: components["schemas"]["PublicComponent"][];
-            notices: components["schemas"]["Notice"][];
+            /** @description Incident reports open now, newest first. */
+            reports: components["schemas"]["PublicReport"][];
+            /** @description Maintenance scheduled or in progress, soonest first. */
+            maintenance: components["schemas"]["PublicReport"][];
+            /** @description Reports closed in the last 14 days, newest first. */
+            recent: components["schemas"]["PublicReport"][];
             /** @description A preview of a page that is not published, for its organization. */
             preview: boolean;
             /** Format: date-time */
             generatedAt: string;
+        };
+        PublicUpdate: {
+            state: components["schemas"]["ReportState"];
+            message: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            editedAt?: string | null;
+        };
+        PublishInput: {
+            /** @description Tell the page's subscribers; true unless false. */
+            notify?: boolean;
         };
         /** @enum {string} */
         QualityCategory: "seo" | "best_practices";
@@ -8800,6 +9061,70 @@ export interface components {
             truncated: boolean;
             /** Format: int64 */
             durationMs: number;
+        };
+        ReportChange: {
+            title?: string | null;
+            /**
+             * @description The incidents it tells about. Incidents in projects the caller does
+             *     not reach stay.
+             */
+            incidentIds?: string[] | null;
+        };
+        ReportComponent: {
+            /** Format: uuid */
+            componentId: string;
+            name: string;
+            impact: components["schemas"]["Impact"];
+        };
+        /** @description An incident a report tells about, in a project the caller reaches. */
+        ReportIncident: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            number: number;
+            title: string;
+            status: string;
+            projectSlug: string;
+        };
+        ReportInput: {
+            title: string;
+            /**
+             * @description An incident report's first state; maintenance is announced from its
+             *     window.
+             */
+            state: components["schemas"]["ReportState"];
+            /** @description The first update, as readers see it. */
+            message: string;
+            components?: components["schemas"]["ImpactInput"][];
+            /** @description The incidents it tells about. */
+            incidentIds?: string[];
+            /** @description Tell the page's subscribers; true unless false. */
+            notify?: boolean;
+            /** @description Save it unpublished, for someone to publish later. */
+            draft?: boolean;
+        };
+        /** @enum {string} */
+        ReportKind: "incident" | "maintenance";
+        /**
+         * @description An incident report goes investigating, identified, monitoring,
+         *     resolved; a maintenance report scheduled, in progress, completed.
+         * @enum {string}
+         */
+        ReportState: "investigating" | "identified" | "monitoring" | "resolved" | "scheduled" | "in_progress" | "completed";
+        ReportUpdate: {
+            /** Format: uuid */
+            id: string;
+            state: components["schemas"]["ReportState"];
+            message: string;
+            /** @description The components and impacts as they stood when it was posted. */
+            impacts: components["schemas"]["ReportComponent"][];
+            author?: string | null;
+            /** @description Whether subscribers were told. */
+            notify: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            editedAt?: string | null;
         };
         RequestDiff: {
             /**
@@ -9755,6 +10080,9 @@ export interface components {
              * @description Checks it follows in projects the caller does not reach.
              */
             hiddenChecks: number;
+            automation: components["schemas"]["Automation"];
+            /** @description What the public page shows for it now. */
+            status: components["schemas"]["ComponentStatus"];
         };
         /** @description A check a component follows, as the caller sees it. */
         StatusComponentCheck: {
@@ -9780,6 +10108,7 @@ export interface components {
              *     are not theirs to drop, and stay.
              */
             checkIds?: string[];
+            automation?: components["schemas"]["Automation"] | null;
         };
         StatusCounts: {
             /** Format: int64 */
@@ -9820,6 +10149,49 @@ export interface components {
             url: string;
             /** @description The host a custom domain's CNAME record points at. */
             dnsTarget: string;
+        };
+        StatusReport: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            pageId: string;
+            kind: components["schemas"]["ReportKind"];
+            title: string;
+            state: components["schemas"]["ReportState"];
+            /** @description Written by automation and waiting for a person to publish it. */
+            draft: boolean;
+            /**
+             * @description Opened by automation and untouched by a person since, so it resolves
+             *     itself when its incidents do.
+             */
+            automatic: boolean;
+            components: components["schemas"]["ReportComponent"][];
+            incidents: components["schemas"]["ReportIncident"][];
+            /**
+             * Format: int64
+             * @description Linked incidents in projects the caller does not reach.
+             */
+            hiddenIncidents: number;
+            /** Format: int64 */
+            updates: number;
+            /** Format: date-time */
+            startsAt?: string | null;
+            /** Format: date-time */
+            endsAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: date-time */
+            publishedAt?: string | null;
+            /** Format: date-time */
+            resolvedAt?: string | null;
+        };
+        StatusReportDetail: components["schemas"]["StatusReport"] & {
+            pageTitle: string;
+            pageSlug: string;
+            /** @description Newest first. */
+            updatesList: components["schemas"]["ReportUpdate"][];
         };
         /** @description A step of a browser run, or an action inside one. */
         Step: {
@@ -10878,6 +11250,20 @@ export interface components {
             tests: components["schemas"]["ListedTest"][];
             /** @description `test-finished` events, in the order the tests finished. */
             finished: components["schemas"]["ForwardedEvent"][];
+        };
+        UpdateEdit: {
+            message: string;
+        };
+        UpdateInput: {
+            state: components["schemas"]["ReportState"];
+            message: string;
+            /**
+             * @description The components it affects now; left out, they stay as they are. A
+             *     closing state frees them all.
+             */
+            components?: components["schemas"]["ImpactInput"][] | null;
+            /** @description Tell the page's subscribers; true unless false. */
+            notify?: boolean;
         };
         UpdateMe: {
             name?: string | null;
@@ -14067,52 +14453,6 @@ export interface operations {
                 "application/json": components["schemas"]["UpdateMember"];
             };
         };
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    status_pages_update_notice: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NoticeInput"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Notice"];
-                };
-            };
-        };
-    };
-    status_pages_delete_notice: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
         responses: {
             204: {
                 headers: {
@@ -19065,9 +19405,14 @@ export interface operations {
             };
         };
     };
-    status_pages_list_notices: {
+    status_pages_list_reports: {
         parameters: {
-            query?: never;
+            query?: {
+                before?: string;
+                limit?: number;
+                /** @description Only open reports, or only closed ones; both when omitted. */
+                open?: boolean;
+            };
             header?: never;
             path: {
                 org: string;
@@ -19082,12 +19427,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Notice"][];
+                    "application/json": components["schemas"]["Page_StatusReport"];
                 };
             };
         };
     };
-    status_pages_create_notice: {
+    status_pages_create_report: {
         parameters: {
             query?: never;
             header?: never;
@@ -19099,7 +19444,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["NoticeInput"];
+                "application/json": components["schemas"]["ReportInput"];
             };
         };
         responses: {
@@ -19108,7 +19453,160 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Notice"];
+                    "application/json": components["schemas"]["StatusReportDetail"];
+                };
+            };
+        };
+    };
+    status_pages_get_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                report: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusReportDetail"];
+                };
+            };
+        };
+    };
+    status_pages_delete_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                report: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    status_pages_update_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                report: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusReportDetail"];
+                };
+            };
+        };
+    };
+    status_pages_publish_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                report: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusReportDetail"];
+                };
+            };
+        };
+    };
+    status_pages_post_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                report: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusReportDetail"];
+                };
+            };
+        };
+    };
+    status_pages_edit_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                report: string;
+                update: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateEdit"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusReportDetail"];
                 };
             };
         };
@@ -19367,6 +19865,63 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicStatus"];
+                };
+            };
+        };
+    };
+    status_pages_public_history: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Show the page as it would be published, published or not. Only for
+                 *     people and keys of the page's organization; never cached.
+                 */
+                preview?: boolean;
+                before?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PublicReport"];
+                };
+            };
+        };
+    };
+    status_pages_public_report: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Show the page as it would be published, published or not. Only for
+                 *     people and keys of the page's organization; never cached.
+                 */
+                preview?: boolean;
+            };
+            header?: never;
+            path: {
+                slug: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicReport"];
                 };
             };
         };

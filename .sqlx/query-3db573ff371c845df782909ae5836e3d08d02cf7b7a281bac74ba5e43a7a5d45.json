@@ -1,0 +1,124 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT sc.id, sc.page_id, p.org_id, sc.name, sc.automation, sc.automation_impact, sc.cooldown_minutes,\n              sc.first_message, sc.automation_notify\n       FROM incidents i\n       JOIN status_component_checks cc ON cc.check_id = i.check_id\n       JOIN status_components sc ON sc.id = cc.component_id\n       JOIN status_pages p ON p.id = sc.page_id\n       WHERE i.id = $1 AND sc.automation <> 'off'\n       ORDER BY sc.page_id, sc.position",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "page_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "page_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "automation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "automation"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "automation_impact",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "automation_impact"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "cooldown_minutes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "cooldown_minutes"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "first_message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "first_message"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "automation_notify",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "automation_notify"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3db573ff371c845df782909ae5836e3d08d02cf7b7a281bac74ba5e43a7a5d45"
+}

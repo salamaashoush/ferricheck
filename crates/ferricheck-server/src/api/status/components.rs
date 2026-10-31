@@ -20,6 +20,8 @@ use crate::state::AppState;
 
 use super::changed;
 use super::pages::{lock, visible};
+use super::public::ComponentStatus;
+use super::reports::Impact;
 
 #[must_use]
 pub fn router() -> OpenApiRouter<AppState> {
@@ -56,6 +58,79 @@ pub struct StatusComponent {
   pub checks: Vec<StatusComponentCheck>,
   /// Checks it follows in projects the caller does not reach.
   pub hidden_checks: i64,
+  pub automation: Automation,
+  /// What the public page shows for it now.
+  pub status: ComponentStatus,
+}
+
+/// What a component does when one of its checks opens an incident.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationMode {
+  /// Nothing; a person writes every report.
+  Off,
+  /// Draft a report for a person to publish.
+  Draft,
+  /// Publish a report at once.
+  Publish,
+}
+
+impl AutomationMode {
+  const fn as_str(self) -> &'static str {
+    match self {
+      Self::Off => "off",
+      Self::Draft => "draft",
+      Self::Publish => "publish",
+    }
+  }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Automation {
+  pub mode: AutomationMode,
+  /// What the report says the component suffers: `degraded`,
+  /// `partial_outage` or `major_outage`.
+  pub impact: Impact,
+  /// A failure within this many minutes of an automatic report resolving
+  /// reopens it rather than writing another.
+  pub cooldown_minutes: i32,
+  /// The report's first update; `{component}` names the components. Empty
+  /// for the default.
+  pub first_message: String,
+  /// The update that resolves it; empty for the default.
+  pub last_message: String,
+  /// Tell subscribers.
+  pub notify: bool,
+}
+
+impl Default for Automation {
+  fn default() -> Self {
+    Self {
+      mode: AutomationMode::Draft,
+      impact: Impact::PartialOutage,
+      cooldown_minutes: 30,
+      first_message: String::new(),
+      last_message: String::new(),
+      notify: true,
+    }
+  }
+}
+
+fn automation(input: &Automation) -> ApiResult<()> {
+  if input.impact == Impact::Maintenance {
+    return Err(ApiError::invalid(
+      "automation",
+      "a failing check is degraded, a partial outage or a major outage",
+    ));
+  }
+  if !(0..=1440).contains(&input.cooldown_minutes) {
+    return Err(ApiError::invalid("automation", "the cool-down is 0 to 1440 minutes"));
+  }
+  if input.first_message.chars().count() > 2000 || input.last_message.chars().count() > 2000 {
+    return Err(ApiError::invalid("automation", "messages are at most 2000 characters"));
+  }
+  Ok(())
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -70,6 +145,9 @@ pub struct StatusComponentInput {
   /// are not theirs to drop, and stay.
   #[serde(default)]
   pub check_ids: Vec<Uuid>,
+  /// Left out, a new component drafts reports and a changed one keeps its
+  /// setting.
+  pub automation: Option<Automation>,
 }
 
 /// The page's components the caller sees, in order: those following no
@@ -77,7 +155,12 @@ pub struct StatusComponentInput {
 /// reaches (for a member, any project not waiting in deletion).
 pub(crate) async fn components(state: &AppState, access: &OrgAccess, page: Uuid) -> ApiResult<Vec<StatusComponent>> {
   let rows = sqlx::query!(
-    r#"SELECT sc.id, sc.name, sc.description, sc.group_name,
+    r#"SELECT sc.id, sc.name, sc.description, sc.group_name, sc.automation, sc.automation_impact,
+              sc.cooldown_minutes, sc.first_message, sc.last_message, sc.automation_notify,
+              (SELECT rc.impact FROM status_report_components rc JOIN status_reports r ON r.id = rc.report_id
+               WHERE rc.component_id = sc.id AND NOT r.draft
+               ORDER BY array_position(ARRAY['major_outage', 'partial_outage', 'degraded', 'maintenance'], rc.impact)
+               LIMIT 1) AS impact,
               (SELECT count(*) FROM status_component_checks cc JOIN checks c ON c.id = cc.check_id
                JOIN projects p ON p.id = c.project_id
                WHERE cc.component_id = sc.id
@@ -104,11 +187,11 @@ pub(crate) async fn components(state: &AppState, access: &OrgAccess, page: Uuid)
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(
-    rows
-      .into_iter()
-      .filter(|row| row.all_checks == 0 || row.hidden < row.all_checks)
-      .map(|row| StatusComponent {
+  rows
+    .into_iter()
+    .filter(|row| row.all_checks == 0 || row.hidden < row.all_checks)
+    .map(|row| {
+      Ok(StatusComponent {
         checks: checks
           .iter()
           .filter(|check| check.component_id == row.id)
@@ -121,14 +204,27 @@ pub(crate) async fn components(state: &AppState, access: &OrgAccess, page: Uuid)
             incident_number: check.incident_number,
           })
           .collect(),
+        automation: Automation {
+          mode: match row.automation.as_str() {
+            "off" => AutomationMode::Off,
+            "publish" => AutomationMode::Publish,
+            _ => AutomationMode::Draft,
+          },
+          impact: row.automation_impact.parse()?,
+          cooldown_minutes: row.cooldown_minutes,
+          first_message: row.first_message,
+          last_message: row.last_message,
+          notify: row.automation_notify,
+        },
+        status: ComponentStatus::of(row.impact.as_deref().map(str::parse).transpose()?),
         id: row.id,
         name: row.name,
         description: row.description,
         group_name: row.group_name,
         hidden_checks: row.hidden,
       })
-      .collect(),
-  )
+    })
+    .collect::<ApiResult<_>>()
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages/{id}/components", tag = "status-pages",
@@ -222,6 +318,8 @@ async fn create_component(
   let (_, page) = path;
   access.require(OrgAction::StatusPagesEdit)?;
   let (name, description, group) = validated(&input)?;
+  let automate = input.automation.clone().unwrap_or_default();
+  automation(&automate)?;
   let mut tx = state.db.begin().await?;
   lock(&mut tx, access.org_id, page).await?;
   let count = sqlx::query_scalar!(
@@ -236,13 +334,21 @@ async fn create_component(
     )));
   }
   let id = sqlx::query_scalar!(
-    r#"INSERT INTO status_components (page_id, name, description, group_name, position)
-       VALUES ($1, $2, $3, $4, (SELECT coalesce(max(position) + 1, 0) FROM status_components WHERE page_id = $1))
+    r#"INSERT INTO status_components (page_id, name, description, group_name, position, automation, automation_impact,
+                                    cooldown_minutes, first_message, last_message, automation_notify)
+       VALUES ($1, $2, $3, $4, (SELECT coalesce(max(position) + 1, 0) FROM status_components WHERE page_id = $1),
+               $5, $6, $7, $8, $9, $10)
        RETURNING id"#,
     page,
     name,
     description,
     group,
+    automate.mode.as_str(),
+    automate.impact.as_str(),
+    automate.cooldown_minutes,
+    automate.first_message.trim(),
+    automate.last_message.trim(),
+    automate.notify,
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -297,6 +403,23 @@ async fn update_component(
   )
   .execute(&mut *tx)
   .await?;
+  if let Some(automate) = &input.automation {
+    automation(automate)?;
+    sqlx::query!(
+      r#"UPDATE status_components SET automation = $2, automation_impact = $3, cooldown_minutes = $4,
+                first_message = $5, last_message = $6, automation_notify = $7
+         WHERE id = $1"#,
+      id,
+      automate.mode.as_str(),
+      automate.impact.as_str(),
+      automate.cooldown_minutes,
+      automate.first_message.trim(),
+      automate.last_message.trim(),
+      automate.notify,
+    )
+    .execute(&mut *tx)
+    .await?;
+  }
   set_checks(&mut tx, &access, id, &input.check_ids).await?;
   audit::record(
     &mut *tx,

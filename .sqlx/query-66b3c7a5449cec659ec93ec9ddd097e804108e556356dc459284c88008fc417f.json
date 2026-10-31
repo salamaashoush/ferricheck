@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id FROM status_reports r\n         WHERE r.page_id = $1 AND r.automatic AND NOT r.draft AND r.kind = 'incident'\n           AND r.resolved_at > now() - make_interval(mins => $3)\n           AND EXISTS (SELECT 1 FROM status_report_updates u, jsonb_array_elements(u.impacts) e\n                       WHERE u.report_id = r.id AND (e ->> 'componentId')::uuid = ANY($2))\n         ORDER BY r.resolved_at DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "66b3c7a5449cec659ec93ec9ddd097e804108e556356dc459284c88008fc417f"
+}

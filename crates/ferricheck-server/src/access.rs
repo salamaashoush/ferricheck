@@ -494,9 +494,9 @@ pub enum OrgAction {
   /// Create, lay out and delete status pages.
   #[serde(rename = "status_pages.edit")]
   StatusPagesEdit,
-  /// Post and edit notices on status pages.
-  #[serde(rename = "notices.post")]
-  NoticesPost,
+  /// Write, update and resolve status reports, and publish drafts.
+  #[serde(rename = "status_reports.post")]
+  StatusReportsPost,
   #[serde(rename = "audit.read")]
   AuditRead,
 }
@@ -516,7 +516,7 @@ impl OrgAction {
     Self::ChannelsEdit,
     Self::AlertsEdit,
     Self::StatusPagesEdit,
-    Self::NoticesPost,
+    Self::StatusReportsPost,
     Self::AuditRead,
   ];
 
@@ -536,7 +536,7 @@ impl OrgAction {
       Self::ChannelsEdit => "channels.edit",
       Self::AlertsEdit => "alerts.edit",
       Self::StatusPagesEdit => "status_pages.edit",
-      Self::NoticesPost => "notices.post",
+      Self::StatusReportsPost => "status_reports.post",
       Self::AuditRead => "audit.read",
     }
   }
@@ -549,7 +549,7 @@ impl OrgAction {
   pub const fn role(self, members_create_projects: bool) -> Role {
     match self {
       Self::ProjectsCreate if members_create_projects => Role::Member,
-      Self::NoticesPost => Role::Member,
+      Self::StatusReportsPost => Role::Member,
       Self::OrganizationDelete | Self::OwnersManage | Self::BillingManage => Role::Owner,
       Self::ProjectsCreate
       | Self::OrganizationEdit
@@ -570,7 +570,7 @@ impl OrgAction {
     match self {
       Self::ValuesEdit => Scope::SecretsWrite,
       Self::ChannelsEdit | Self::AlertsEdit => Scope::AlertingWrite,
-      Self::StatusPagesEdit | Self::NoticesPost => Scope::StatusPagesWrite,
+      Self::StatusPagesEdit | Self::StatusReportsPost => Scope::StatusPagesWrite,
       Self::ProjectsCreate
       | Self::OrganizationEdit
       | Self::OrganizationDelete

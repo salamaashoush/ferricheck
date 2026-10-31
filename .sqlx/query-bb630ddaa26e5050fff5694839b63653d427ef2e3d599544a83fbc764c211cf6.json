@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE status_reports SET state = $2, updated_at = now(),\n              resolved_at = CASE WHEN $3 THEN coalesce(resolved_at, now()) END,\n              automatic = automatic AND NOT $4\n       WHERE id = $1 RETURNING draft",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "draft",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "draft"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bb630ddaa26e5050fff5694839b63653d427ef2e3d599544a83fbc764c211cf6"
+}

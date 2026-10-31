@@ -520,7 +520,7 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
     format!("{theirs_at}/incidents"),
     format!("{theirs_at}/secrets"),
     format!("{base}/status-pages/{}", pages[1]),
-    format!("{base}/status-pages/{}/notices", pages[1]),
+    format!("{base}/status-pages/{}/reports", pages[1]),
   ] {
     let response = app.get(&path, &pat).await;
     assert_eq!(response.status, StatusCode::NOT_FOUND, "GET {path}: {}", response.body);
@@ -2943,11 +2943,14 @@ async fn mcp_hides_tools_a_key_cannot_call(pool: PgPool) {
     tools,
     vec![
       "acknowledge_incident",
+      "comment_on_incident",
       "diagnose_run",
       "get_incident",
       "list_incidents",
       "list_org_incidents",
-      "resolve_incident"
+      "open_incident",
+      "resolve_incident",
+      "update_incident"
     ]
   );
   assert_eq!(mcp_tools(&app, "fck_not-a-key").await, Vec::<String>::new());

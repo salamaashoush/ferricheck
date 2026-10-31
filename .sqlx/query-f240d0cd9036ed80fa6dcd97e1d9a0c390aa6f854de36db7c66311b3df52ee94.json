@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE status_components SET automation = $2, automation_impact = $3, cooldown_minutes = $4,\n                first_message = $5, last_message = $6, automation_notify = $7\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Int4",
+        "Text",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f240d0cd9036ed80fa6dcd97e1d9a0c390aa6f854de36db7c66311b3df52ee94"
+}

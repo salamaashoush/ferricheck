@@ -4238,82 +4238,6 @@
         }
       }
     },
-    "/api/v1/orgs/{org}/notices/{id}": {
-      "put": {
-        "tags": [
-          "status-pages"
-        ],
-        "operationId": "status_pages_update_notice",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NoticeInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Notice"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "status-pages"
-        ],
-        "operationId": "status_pages_delete_notice",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "204": {}
-        }
-      }
-    },
     "/api/v1/orgs/{org}/notifications": {
       "get": {
         "tags": [
@@ -13905,12 +13829,12 @@
         }
       }
     },
-    "/api/v1/orgs/{org}/status-pages/{id}/notices": {
+    "/api/v1/orgs/{org}/status-pages/{id}/reports": {
       "get": {
         "tags": [
           "status-pages"
         ],
-        "operationId": "status_pages_list_notices",
+        "operationId": "status_pages_list_reports",
         "parameters": [
           {
             "name": "org",
@@ -13928,6 +13852,34 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "open",
+            "in": "query",
+            "description": "Only open reports, or only closed ones; both when omitted.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -13935,10 +13887,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Notice"
-                  }
+                  "$ref": "#/components/schemas/Page_StatusReport"
                 }
               }
             }
@@ -13949,7 +13898,8 @@
         "tags": [
           "status-pages"
         ],
-        "operationId": "status_pages_create_notice",
+        "summary": "Opens a report on the page. From an incident, pass its id: the report\nlinks it and its timeline says so.",
+        "operationId": "status_pages_create_report",
         "parameters": [
           {
             "name": "org",
@@ -13973,7 +13923,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NoticeInput"
+                "$ref": "#/components/schemas/ReportInput"
               }
             }
           },
@@ -13984,7 +13934,331 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Notice"
+                  "$ref": "#/components/schemas/StatusReportDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/status-pages/{id}/reports/{report}": {
+      "get": {
+        "tags": [
+          "status-pages"
+        ],
+        "operationId": "status_pages_get_report",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "report",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusReportDetail"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "Deletes a report, for one posted by mistake: it leaves the page and the\nuptime it cost goes with it. Subscribers who were told are not told\nagain.",
+        "operationId": "status_pages_delete_report",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "report",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      },
+      "patch": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "Renames the report or changes the incidents it is linked to.",
+        "operationId": "status_pages_update_report",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "report",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusReportDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/status-pages/{id}/reports/{report}/publish": {
+      "post": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "Publishes a draft automation wrote: the page shows it, and its\ncomponents' impacts count from now.",
+        "operationId": "status_pages_publish_report",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "report",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusReportDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/status-pages/{id}/reports/{report}/updates": {
+      "post": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "Posts an update to the report: its new state, what readers should know,\nand what each component suffers now.",
+        "operationId": "status_pages_post_update",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "report",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusReportDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/status-pages/{id}/reports/{report}/updates/{update}": {
+      "patch": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "Corrects an update's text. Subscribers who were told are not told\nagain; the update says it was edited.",
+        "operationId": "status_pages_edit_update",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "report",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "update",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusReportDetail"
                 }
               }
             }
@@ -14446,6 +14720,112 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PublicStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/status/{slug}/history": {
+      "get": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "The page's closed reports, newest first, a page at a time.",
+        "operationId": "status_pages_public_history",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "description": "Show the page as it would be published, published or not. Only for\npeople and keys of the page's organization; never cached.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PublicReport"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/status/{slug}/reports/{id}": {
+      "get": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "One published report of the page, with every update: what an email or\na feed links to.",
+        "operationId": "status_pages_public_report",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "description": "Show the page as it would be published, published or not. Only for\npeople and keys of the page's organization; never cached.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicReport"
                 }
               }
             }
@@ -15413,6 +15793,52 @@
             }
           }
         }
+      },
+      "Automation": {
+        "type": "object",
+        "required": [
+          "mode",
+          "impact",
+          "cooldownMinutes",
+          "firstMessage",
+          "lastMessage",
+          "notify"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/AutomationMode"
+          },
+          "impact": {
+            "$ref": "#/components/schemas/Impact",
+            "description": "What the report says the component suffers: `degraded`,\n`partial_outage` or `major_outage`."
+          },
+          "cooldownMinutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "A failure within this many minutes of an automatic report resolving\nreopens it rather than writing another."
+          },
+          "firstMessage": {
+            "type": "string",
+            "description": "The report's first update; `{component}` names the components. Empty\nfor the default."
+          },
+          "lastMessage": {
+            "type": "string",
+            "description": "The update that resolves it; empty for the default."
+          },
+          "notify": {
+            "type": "boolean",
+            "description": "Tell subscribers."
+          }
+        }
+      },
+      "AutomationMode": {
+        "type": "string",
+        "description": "What a component does when one of its checks opens an incident.",
+        "enum": [
+          "off",
+          "draft",
+          "publish"
+        ]
       },
       "Baseline": {
         "type": "object",
@@ -18410,6 +18836,17 @@
           }
         }
       },
+      "ComponentStatus": {
+        "type": "string",
+        "description": "`operational`, or the worst impact an open report gives it.",
+        "enum": [
+          "operational",
+          "degraded",
+          "partial_outage",
+          "major_outage",
+          "maintenance"
+        ]
+      },
       "Condition": {
         "type": "object",
         "required": [
@@ -18862,10 +19299,33 @@
           }
         }
       },
-      "DayUptime": {
+      "DayReport": {
         "type": "object",
         "required": [
-          "day"
+          "id",
+          "title",
+          "impact"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "impact": {
+            "$ref": "#/components/schemas/Impact",
+            "description": "The worst it suffered that day."
+          }
+        }
+      },
+      "DayUptime": {
+        "type": "object",
+        "description": "One day of a component's history.",
+        "required": [
+          "day",
+          "reports"
         ],
         "properties": {
           "day": {
@@ -18877,7 +19337,15 @@
               "number",
               "null"
             ],
-            "format": "double"
+            "format": "double",
+            "description": "None before the component existed."
+          },
+          "reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DayReport"
+            },
+            "description": "The reports that touched it that day."
           }
         }
       },
@@ -21058,6 +21526,22 @@
           }
         }
       },
+      "ImpactInput": {
+        "type": "object",
+        "required": [
+          "componentId",
+          "impact"
+        ],
+        "properties": {
+          "componentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "impact": {
+            "$ref": "#/components/schemas/Impact"
+          }
+        }
+      },
       "ImpactKey": {
         "type": "object",
         "required": [
@@ -21283,7 +21767,8 @@
           "acknowledge",
           "resolve",
           "edit",
-          "comment"
+          "comment",
+          "publish"
         ]
       },
       "IncidentBrief": {
@@ -21338,6 +21823,7 @@
             "type": "object",
             "required": [
               "events",
+              "reports",
               "can"
             ],
             "properties": {
@@ -21346,6 +21832,13 @@
                 "items": {
                   "$ref": "#/components/schemas/IncidentEvent"
                 }
+              },
+              "reports": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/IncidentReport"
+                },
+                "description": "The status reports telling its story, on any page of the organization."
               },
               "can": {
                 "type": "array",
@@ -21372,7 +21865,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`opened`, `location_failing`, `location_recovered`, `escalated`, `reminded`, `acknowledged`,\n`assigned` (body: the assignee's name, empty when unassigned),\n`severity` (body: the new severity), `renamed`, `comment`, `resolved`."
+            "description": "`opened`, `location_failing`, `location_recovered`, `escalated`, `reminded`, `acknowledged`,\n`assigned` (body: the assignee's name, empty when unassigned),\n`severity` (body: the new severity), `renamed`, `comment`,\n`status_update` (body: the status page's title), `resolved`."
           },
           "body": {
             "type": "string"
@@ -21437,6 +21930,45 @@
               "null"
             ],
             "description": "What is known so far, the first entry on the timeline."
+          }
+        }
+      },
+      "IncidentReport": {
+        "type": "object",
+        "description": "The reports an incident is told in, on pages the caller sees.",
+        "required": [
+          "pageId",
+          "pageTitle",
+          "reportId",
+          "title",
+          "state",
+          "draft",
+          "updatedAt"
+        ],
+        "properties": {
+          "pageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pageTitle": {
+            "type": "string"
+          },
+          "reportId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReportState"
+          },
+          "draft": {
+            "type": "boolean"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -23563,75 +24095,6 @@
           "fast-4g"
         ]
       },
-      "Notice": {
-        "type": "object",
-        "required": [
-          "id",
-          "title",
-          "status",
-          "impact",
-          "body",
-          "createdAt",
-          "updatedAt"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "title": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string",
-            "description": "`investigating`, `identified`, `monitoring`, `resolved`, `scheduled`."
-          },
-          "impact": {
-            "type": "string",
-            "description": "`none`, `minor`, `major`, `critical`."
-          },
-          "body": {
-            "type": "string"
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "resolvedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          }
-        }
-      },
-      "NoticeInput": {
-        "type": "object",
-        "required": [
-          "title",
-          "status",
-          "impact"
-        ],
-        "properties": {
-          "title": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          },
-          "impact": {
-            "type": "string"
-          },
-          "body": {
-            "type": "string"
-          }
-        }
-      },
       "ObjectKind": {
         "type": "string",
         "description": "The kinds of object [`resolve`] finds.",
@@ -23751,7 +24214,7 @@
           "channels.edit",
           "alerts.edit",
           "status_pages.edit",
-          "notices.post",
+          "status_reports.post",
           "audit.read"
         ]
       },
@@ -24874,6 +25337,98 @@
           }
         }
       },
+      "Page_PublicReport": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "kind",
+                "title",
+                "state",
+                "components",
+                "affected",
+                "updates",
+                "publishedAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/ReportKind"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "state": {
+                  "$ref": "#/components/schemas/ReportState"
+                },
+                "components": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PublicImpact"
+                  },
+                  "description": "What it says each component suffers now; empty once it closed."
+                },
+                "affected": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Every component it ever named, for a closed report."
+                },
+                "updates": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PublicUpdate"
+                  },
+                  "description": "Newest first."
+                },
+                "startsAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "endsAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "publishedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "resolvedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "Page_RunSummary": {
         "type": "object",
         "required": [
@@ -24961,6 +25516,126 @@
                 "flaky": {
                   "type": "boolean",
                   "description": "Passed only on a retry after a failed attempt."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_StatusReport": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "pageId",
+                "kind",
+                "title",
+                "state",
+                "draft",
+                "automatic",
+                "components",
+                "incidents",
+                "hiddenIncidents",
+                "updates",
+                "createdAt",
+                "updatedAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "pageId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/ReportKind"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "state": {
+                  "$ref": "#/components/schemas/ReportState"
+                },
+                "draft": {
+                  "type": "boolean",
+                  "description": "Written by automation and waiting for a person to publish it."
+                },
+                "automatic": {
+                  "type": "boolean",
+                  "description": "Opened by automation and untouched by a person since, so it resolves\nitself when its incidents do."
+                },
+                "components": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReportComponent"
+                  }
+                },
+                "incidents": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReportIncident"
+                  }
+                },
+                "hiddenIncidents": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Linked incidents in projects the caller does not reach."
+                },
+                "updates": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "startsAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "endsAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "publishedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "resolvedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
                 }
               }
             }
@@ -26171,8 +26846,7 @@
             "type": "string"
           },
           "status": {
-            "type": "string",
-            "description": "`operational`, `degraded`, `outage`, `unknown`."
+            "$ref": "#/components/schemas/ComponentStatus"
           },
           "uptime90d": {
             "type": [
@@ -26185,22 +26859,118 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DayUptime"
-            }
+            },
+            "description": "Oldest first."
+          }
+        }
+      },
+      "PublicImpact": {
+        "type": "object",
+        "required": [
+          "name",
+          "impact"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "impact": {
+            "$ref": "#/components/schemas/Impact"
+          }
+        }
+      },
+      "PublicReport": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "state",
+          "components",
+          "affected",
+          "updates",
+          "publishedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ReportKind"
+          },
+          "title": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReportState"
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicImpact"
+            },
+            "description": "What it says each component suffers now; empty once it closed."
+          },
+          "affected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every component it ever named, for a closed report."
+          },
+          "updates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicUpdate"
+            },
+            "description": "Newest first."
+          },
+          "startsAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "publishedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resolvedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         }
       },
       "PublicStatus": {
         "type": "object",
         "required": [
+          "slug",
           "title",
           "description",
           "status",
           "components",
-          "notices",
+          "reports",
+          "maintenance",
+          "recent",
           "preview",
           "generatedAt"
         ],
         "properties": {
+          "slug": {
+            "type": "string"
+          },
           "title": {
             "type": "string"
           },
@@ -26208,7 +26978,7 @@
             "type": "string"
           },
           "status": {
-            "type": "string",
+            "$ref": "#/components/schemas/ComponentStatus",
             "description": "The worst component status."
           },
           "components": {
@@ -26217,11 +26987,26 @@
               "$ref": "#/components/schemas/PublicComponent"
             }
           },
-          "notices": {
+          "reports": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Notice"
-            }
+              "$ref": "#/components/schemas/PublicReport"
+            },
+            "description": "Incident reports open now, newest first."
+          },
+          "maintenance": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicReport"
+            },
+            "description": "Maintenance scheduled or in progress, soonest first."
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicReport"
+            },
+            "description": "Reports closed in the last 14 days, newest first."
           },
           "preview": {
             "type": "boolean",
@@ -26230,6 +27015,42 @@
           "generatedAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "PublicUpdate": {
+        "type": "object",
+        "required": [
+          "state",
+          "message",
+          "createdAt"
+        ],
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/ReportState"
+          },
+          "message": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "editedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "PublishInput": {
+        "type": "object",
+        "properties": {
+          "notify": {
+            "type": "boolean",
+            "description": "Tell the page's subscribers; true unless false."
           }
         }
       },
@@ -26912,6 +27733,192 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "ReportChange": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "incidentIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The incidents it tells about. Incidents in projects the caller does\nnot reach stay."
+          }
+        }
+      },
+      "ReportComponent": {
+        "type": "object",
+        "required": [
+          "componentId",
+          "name",
+          "impact"
+        ],
+        "properties": {
+          "componentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "impact": {
+            "$ref": "#/components/schemas/Impact"
+          }
+        }
+      },
+      "ReportIncident": {
+        "type": "object",
+        "description": "An incident a report tells about, in a project the caller reaches.",
+        "required": [
+          "id",
+          "number",
+          "title",
+          "status",
+          "projectSlug"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "projectSlug": {
+            "type": "string"
+          }
+        }
+      },
+      "ReportInput": {
+        "type": "object",
+        "required": [
+          "title",
+          "state",
+          "message"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReportState",
+            "description": "An incident report's first state; maintenance is announced from its\nwindow."
+          },
+          "message": {
+            "type": "string",
+            "description": "The first update, as readers see it."
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImpactInput"
+            }
+          },
+          "incidentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The incidents it tells about."
+          },
+          "notify": {
+            "type": "boolean",
+            "description": "Tell the page's subscribers; true unless false."
+          },
+          "draft": {
+            "type": "boolean",
+            "description": "Save it unpublished, for someone to publish later."
+          }
+        }
+      },
+      "ReportKind": {
+        "type": "string",
+        "enum": [
+          "incident",
+          "maintenance"
+        ]
+      },
+      "ReportState": {
+        "type": "string",
+        "description": "An incident report goes investigating, identified, monitoring,\nresolved; a maintenance report scheduled, in progress, completed.",
+        "enum": [
+          "investigating",
+          "identified",
+          "monitoring",
+          "resolved",
+          "scheduled",
+          "in_progress",
+          "completed"
+        ]
+      },
+      "ReportUpdate": {
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "message",
+          "impacts",
+          "notify",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReportState"
+          },
+          "message": {
+            "type": "string"
+          },
+          "impacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportComponent"
+            },
+            "description": "The components and impacts as they stood when it was posted."
+          },
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notify": {
+            "type": "boolean",
+            "description": "Whether subscribers were told."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "editedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -29477,7 +30484,9 @@
           "description",
           "groupName",
           "checks",
-          "hiddenChecks"
+          "hiddenChecks",
+          "automation",
+          "status"
         ],
         "properties": {
           "id": {
@@ -29504,6 +30513,13 @@
             "type": "integer",
             "format": "int64",
             "description": "Checks it follows in projects the caller does not reach."
+          },
+          "automation": {
+            "$ref": "#/components/schemas/Automation"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ComponentStatus",
+            "description": "What the public page shows for it now."
           }
         }
       },
@@ -29569,6 +30585,17 @@
               "format": "uuid"
             },
             "description": "The checks it follows. Checks in projects the caller does not reach\nare not theirs to drop, and stay."
+          },
+          "automation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Automation",
+                "description": "Left out, a new component drafts reports and a changed one keeps its\nsetting."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -29680,6 +30707,138 @@
               "dnsTarget": {
                 "type": "string",
                 "description": "The host a custom domain's CNAME record points at."
+              }
+            }
+          }
+        ]
+      },
+      "StatusReport": {
+        "type": "object",
+        "required": [
+          "id",
+          "pageId",
+          "kind",
+          "title",
+          "state",
+          "draft",
+          "automatic",
+          "components",
+          "incidents",
+          "hiddenIncidents",
+          "updates",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ReportKind"
+          },
+          "title": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReportState"
+          },
+          "draft": {
+            "type": "boolean",
+            "description": "Written by automation and waiting for a person to publish it."
+          },
+          "automatic": {
+            "type": "boolean",
+            "description": "Opened by automation and untouched by a person since, so it resolves\nitself when its incidents do."
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportComponent"
+            }
+          },
+          "incidents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportIncident"
+            }
+          },
+          "hiddenIncidents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Linked incidents in projects the caller does not reach."
+          },
+          "updates": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "startsAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "publishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "resolvedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "StatusReportDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/StatusReport"
+          },
+          {
+            "type": "object",
+            "required": [
+              "pageTitle",
+              "pageSlug",
+              "updatesList"
+            ],
+            "properties": {
+              "pageTitle": {
+                "type": "string"
+              },
+              "pageSlug": {
+                "type": "string"
+              },
+              "updatesList": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReportUpdate"
+                },
+                "description": "Newest first."
               }
             }
           }
@@ -32316,6 +33475,46 @@
               "$ref": "#/components/schemas/ForwardedEvent"
             },
             "description": "`test-finished` events, in the order the tests finished."
+          }
+        }
+      },
+      "UpdateEdit": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdateInput": {
+        "type": "object",
+        "required": [
+          "state",
+          "message"
+        ],
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/ReportState"
+          },
+          "message": {
+            "type": "string"
+          },
+          "components": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ImpactInput"
+            },
+            "description": "The components it affects now; left out, they stay as they are. A\nclosing state frees them all."
+          },
+          "notify": {
+            "type": "boolean",
+            "description": "Tell the page's subscribers; true unless false."
           }
         }
       },

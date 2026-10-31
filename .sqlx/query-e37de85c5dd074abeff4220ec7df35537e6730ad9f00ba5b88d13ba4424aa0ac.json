@@ -1,0 +1,158 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT sc.id, sc.name, sc.description, sc.group_name, sc.automation, sc.automation_impact,\n              sc.cooldown_minutes, sc.first_message, sc.last_message, sc.automation_notify,\n              (SELECT rc.impact FROM status_report_components rc JOIN status_reports r ON r.id = rc.report_id\n               WHERE rc.component_id = sc.id AND NOT r.draft\n               ORDER BY array_position(ARRAY['major_outage', 'partial_outage', 'degraded', 'maintenance'], rc.impact)\n               LIMIT 1) AS impact,\n              (SELECT count(*) FROM status_component_checks cc JOIN checks c ON c.id = cc.check_id\n               JOIN projects p ON p.id = c.project_id\n               WHERE cc.component_id = sc.id\n                 AND (p.deleted_at IS NOT NULL OR NOT ($2::uuid[] IS NULL OR c.project_id = ANY($2)))) AS \"hidden!\",\n              (SELECT count(*) FROM status_component_checks cc WHERE cc.component_id = sc.id) AS \"all_checks!\"\n       FROM status_components sc WHERE sc.page_id = $1 ORDER BY sc.position",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "group_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "group_name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "automation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "automation"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "automation_impact",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "automation_impact"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "cooldown_minutes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "cooldown_minutes"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "first_message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "first_message"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "last_message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "last_message"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "automation_notify",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "automation_notify"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "impact",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "hidden!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "all_checks!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "e37de85c5dd074abeff4220ec7df35537e6730ad9f00ba5b88d13ba4424aa0ac"
+}

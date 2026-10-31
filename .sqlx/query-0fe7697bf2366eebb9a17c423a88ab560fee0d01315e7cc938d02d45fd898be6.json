@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.page_id, r.draft, p.org_id FROM status_report_incidents ri\n       JOIN status_reports r ON r.id = ri.report_id JOIN status_pages p ON p.id = r.page_id\n       WHERE ri.incident_id = $1 AND r.automatic AND r.resolved_at IS NULL\n         AND NOT EXISTS (SELECT 1 FROM status_report_incidents other JOIN incidents i ON i.id = other.incident_id\n                         WHERE other.report_id = r.id AND i.status <> 'resolved')\n       FOR UPDATE OF r",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "page_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "page_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "draft",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "draft"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "org_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0fe7697bf2366eebb9a17c423a88ab560fee0d01315e7cc938d02d45fd898be6"
+}

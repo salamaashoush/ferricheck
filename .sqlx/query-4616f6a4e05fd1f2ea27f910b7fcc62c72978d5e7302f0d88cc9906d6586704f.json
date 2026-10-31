@@ -1,0 +1,191 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.page_id, r.kind, r.title, r.state, r.draft, r.automatic, r.starts_at, r.ends_at,\n              r.created_at, r.updated_at, r.published_at, r.resolved_at,\n              (SELECT count(*) FROM status_report_updates u WHERE u.report_id = r.id) AS \"updates!\",\n              (SELECT count(*) FROM status_report_incidents ri JOIN incidents i ON i.id = ri.incident_id\n               JOIN projects p ON p.id = i.project_id\n               WHERE ri.report_id = r.id\n                 AND (p.deleted_at IS NOT NULL OR NOT ($6::uuid[] IS NULL OR i.project_id = ANY($6)))) AS \"hidden!\"\n       FROM status_reports r\n       WHERE r.page_id = $1 AND ($2::uuid IS NULL OR r.id = $2) AND r.id < $3\n         AND ($4::bool IS NULL OR (r.resolved_at IS NULL) = $4)\n       ORDER BY r.id DESC LIMIT $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "page_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "page_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "draft",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "draft"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "automatic",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "automatic"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "starts_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "ends_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "ends_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "published_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "published_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "resolved_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "resolved_at"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "updates!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 14,
+        "name": "hidden!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bool",
+        "Int8",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "4616f6a4e05fd1f2ea27f910b7fcc62c72978d5e7302f0d88cc9906d6586704f"
+}

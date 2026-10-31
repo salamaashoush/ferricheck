@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE status_reports SET title = coalesce($2, title), automatic = false, updated_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b6fe02a17d3dfa45fb19eda13ceca8a4c5078bbc94370e3f87496e38757cf169"
+}

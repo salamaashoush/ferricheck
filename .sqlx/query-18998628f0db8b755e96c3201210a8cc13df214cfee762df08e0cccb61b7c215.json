@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE status_reports SET draft = false, published_at = now(), updated_at = now() WHERE id = $1 AND draft",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "18998628f0db8b755e96c3201210a8cc13df214cfee762df08e0cccb61b7c215"
+}

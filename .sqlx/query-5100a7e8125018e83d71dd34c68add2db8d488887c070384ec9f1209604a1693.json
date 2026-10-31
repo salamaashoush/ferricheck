@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT sc.name, sc.last_message, sc.automation_notify FROM status_report_components rc\n         JOIN status_components sc ON sc.id = rc.component_id\n         WHERE rc.report_id = $1 ORDER BY sc.position",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "last_message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "last_message"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "automation_notify",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "automation_notify"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5100a7e8125018e83d71dd34c68add2db8d488887c070384ec9f1209604a1693"
+}

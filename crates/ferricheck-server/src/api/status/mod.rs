@@ -1,10 +1,11 @@
 //! Status pages: what customers read about the organization's services,
 //! the components they see, and what the team tells them.
 
+pub mod automation;
 pub mod components;
-pub mod notices;
 pub mod pages;
 pub mod public;
+pub mod reports;
 
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
@@ -21,7 +22,7 @@ pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .merge(pages::router())
     .merge(components::router())
-    .merge(notices::router())
+    .merge(reports::router())
     .merge(public::router())
 }
 

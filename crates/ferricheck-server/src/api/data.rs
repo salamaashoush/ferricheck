@@ -243,8 +243,8 @@ async fn export(State(state): State<AppState>, access: OrgAccess) -> ApiResult<R
            SELECT (jsonb_build_object('type', 'status_page',
                      'components', (SELECT coalesce(jsonb_agg((to_jsonb(sc) - 'page_id') || jsonb_build_object('check_ids', (SELECT coalesce(jsonb_agg(cc.check_id ORDER BY cc.check_id), '[]') FROM status_component_checks cc WHERE cc.component_id = sc.id)) ORDER BY sc.position), '[]')
                                     FROM status_components sc WHERE sc.page_id = sp.id),
-                     'notices', (SELECT coalesce(jsonb_agg(to_jsonb(n) - 'page_id' ORDER BY n.id), '[]')
-                                 FROM status_page_notices n WHERE n.page_id = sp.id))
+                     'reports', (SELECT coalesce(jsonb_agg((to_jsonb(r) - 'page_id') || jsonb_build_object('updates', (SELECT coalesce(jsonb_agg(to_jsonb(u) - 'report_id' ORDER BY u.id), '[]') FROM status_report_updates u WHERE u.report_id = r.id)) ORDER BY r.id), '[]')
+                                 FROM status_reports r WHERE r.page_id = sp.id))
                    || (to_jsonb(sp) - 'org_id'))::text
            FROM status_pages sp WHERE sp.org_id = $1
            UNION ALL

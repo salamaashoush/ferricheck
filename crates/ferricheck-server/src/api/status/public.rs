@@ -1,4 +1,6 @@
-//! What anyone may read about a published status page, without signing in.
+//! What anyone may read about a published status page, without signing in:
+//! its components with 90 days of history, the reports open now, upcoming
+//! maintenance, past reports and each report on its own.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -8,7 +10,7 @@ use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::header;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Days, NaiveDate, TimeZone, Utc};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -16,22 +18,74 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::api::types::{Cursor, Page};
 use crate::auth::{Actor, Auth};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
-use super::notices::Notice;
+use super::reports::{Impact, ReportKind, ReportState};
 
 #[must_use]
 pub fn router() -> OpenApiRouter<AppState> {
-  OpenApiRouter::new().routes(routes!(public_page))
+  OpenApiRouter::new()
+    .routes(routes!(public_page))
+    .routes(routes!(public_history))
+    .routes(routes!(public_report))
 }
 
+const DAYS: u64 = 90;
+
+/// One day of a component's history.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DayUptime {
   pub day: NaiveDate,
+  /// None before the component existed.
   pub uptime: Option<f64>,
+  /// The reports that touched it that day.
+  pub reports: Vec<DayReport>,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DayReport {
+  pub id: Uuid,
+  pub title: String,
+  /// The worst it suffered that day.
+  pub impact: Impact,
+}
+
+/// `operational`, or the worst impact an open report gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ComponentStatus {
+  Operational,
+  Degraded,
+  PartialOutage,
+  MajorOutage,
+  Maintenance,
+}
+
+impl ComponentStatus {
+  pub(crate) const fn of(impact: Option<Impact>) -> Self {
+    match impact {
+      None => Self::Operational,
+      Some(Impact::Degraded) => Self::Degraded,
+      Some(Impact::PartialOutage) => Self::PartialOutage,
+      Some(Impact::MajorOutage) => Self::MajorOutage,
+      Some(Impact::Maintenance) => Self::Maintenance,
+    }
+  }
+
+  const fn rank(self) -> u8 {
+    match self {
+      Self::Operational => 0,
+      Self::Maintenance => 1,
+      Self::Degraded => 2,
+      Self::PartialOutage => 3,
+      Self::MajorOutage => 4,
+    }
+  }
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -41,21 +95,62 @@ pub struct PublicComponent {
   pub name: String,
   pub description: String,
   pub group_name: String,
-  /// `operational`, `degraded`, `outage`, `unknown`.
-  pub status: String,
+  pub status: ComponentStatus,
   pub uptime_90d: Option<f64>,
+  /// Oldest first.
   pub days: Vec<DayUptime>,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicImpact {
+  pub name: String,
+  pub impact: Impact,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicUpdate {
+  pub state: ReportState,
+  pub message: String,
+  pub created_at: DateTime<Utc>,
+  pub edited_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicReport {
+  pub id: Uuid,
+  pub kind: ReportKind,
+  pub title: String,
+  pub state: ReportState,
+  /// What it says each component suffers now; empty once it closed.
+  pub components: Vec<PublicImpact>,
+  /// Every component it ever named, for a closed report.
+  pub affected: Vec<String>,
+  /// Newest first.
+  pub updates: Vec<PublicUpdate>,
+  pub starts_at: Option<DateTime<Utc>>,
+  pub ends_at: Option<DateTime<Utc>>,
+  pub published_at: DateTime<Utc>,
+  pub resolved_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicStatus {
+  pub slug: String,
   pub title: String,
   pub description: String,
   /// The worst component status.
-  pub status: String,
+  pub status: ComponentStatus,
   pub components: Vec<PublicComponent>,
-  pub notices: Vec<Notice>,
+  /// Incident reports open now, newest first.
+  pub reports: Vec<PublicReport>,
+  /// Maintenance scheduled or in progress, soonest first.
+  pub maintenance: Vec<PublicReport>,
+  /// Reports closed in the last 14 days, newest first.
+  pub recent: Vec<PublicReport>,
   /// A preview of a page that is not published, for its organization.
   pub preview: bool,
   pub generated_at: DateTime<Utc>,
@@ -71,44 +166,6 @@ pub struct PreviewQuery {
   /// people and keys of the page's organization; never cached.
   #[serde(default)]
   pub preview: bool,
-}
-
-/// The data behind a published status page. Cached for 30 seconds, here and
-/// by any CDN in front, because a status page sees its traffic during outages.
-#[utoipa::path(get, path = "/api/v1/public/status/{slug}", tag = "status-pages", params(("slug" = String, Path), PreviewQuery),
-  responses((status = 200, body = PublicStatus)))]
-async fn public_page(
-  State(state): State<AppState>,
-  Path(slug): Path<String>,
-  Query(query): Query<PreviewQuery>,
-  mut parts: Parts,
-) -> ApiResult<Response> {
-  if query.preview {
-    let page = sqlx::query!("SELECT id, org_id FROM status_pages WHERE slug = $1", slug)
-      .fetch_optional(&state.db)
-      .await?
-      .ok_or(ApiError::NotFound("status page"))?;
-    let Ok(Auth(actor)) = Auth::from_request_parts(&mut parts, &state).await else {
-      return Err(ApiError::NotFound("status page"));
-    };
-    if !member_of(&state, &actor, page.org_id).await? {
-      return Err(ApiError::NotFound("status page"));
-    }
-    let status = build_public(&state, page.id, true).await?;
-    return Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(status)).into_response());
-  }
-  if let Some((at, cached)) = state.status_cache.lock().get(&slug).cloned()
-    && at.elapsed() < CACHE_FOR
-  {
-    return Ok(cached_response(&cached));
-  }
-  let id = sqlx::query_scalar!("SELECT id FROM status_pages WHERE slug = $1 AND published", slug)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or(ApiError::NotFound("status page"))?;
-  let status = Arc::new(build_public(&state, id, false).await?);
-  state.status_cache.lock().insert(slug, (Instant::now(), status.clone()));
-  Ok(cached_response(&status))
 }
 
 /// Whether `actor` belongs to `org` other than as a guest: a page speaks
@@ -131,28 +188,218 @@ async fn member_of(state: &AppState, actor: &Actor, org: Uuid) -> ApiResult<bool
   })
 }
 
-fn cached_response(status: &PublicStatus) -> Response {
-  (
-    [(header::CACHE_CONTROL, "public, max-age=30, stale-while-revalidate=60")],
-    Json(status),
-  )
-    .into_response()
+/// The page `slug` names: published, or with `preview` any page of the
+/// caller's organization.
+async fn page_for(state: &AppState, slug: &str, preview: bool, parts: &mut Parts) -> ApiResult<Uuid> {
+  let page = sqlx::query!("SELECT id, org_id, published FROM status_pages WHERE slug = $1", slug)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound("status page"))?;
+  if !preview {
+    return if page.published {
+      Ok(page.id)
+    } else {
+      Err(ApiError::NotFound("status page"))
+    };
+  }
+  let Ok(Auth(actor)) = Auth::from_request_parts(parts, state).await else {
+    return Err(ApiError::NotFound("status page"));
+  };
+  if member_of(state, &actor, page.org_id).await? {
+    Ok(page.id)
+  } else {
+    Err(ApiError::NotFound("status page"))
+  }
 }
 
-async fn build_public(state: &AppState, page: Uuid, preview: bool) -> ApiResult<PublicStatus> {
-  let row = sqlx::query!("SELECT title, description FROM status_pages WHERE id = $1", page)
+fn cached<T: Serialize>(body: &T, preview: bool) -> Response {
+  let control = if preview {
+    "private, no-store"
+  } else {
+    "public, max-age=30, stale-while-revalidate=60"
+  };
+  ([(header::CACHE_CONTROL, control)], Json(body)).into_response()
+}
+
+/// The data behind a published status page. Cached for 30 seconds, here and
+/// by any CDN in front, because a status page sees its traffic during outages.
+#[utoipa::path(get, path = "/api/v1/public/status/{slug}", tag = "status-pages", params(("slug" = String, Path), PreviewQuery),
+  responses((status = 200, body = PublicStatus)))]
+async fn public_page(
+  State(state): State<AppState>,
+  Path(slug): Path<String>,
+  Query(query): Query<PreviewQuery>,
+  mut parts: Parts,
+) -> ApiResult<Response> {
+  if !query.preview
+    && let Some((at, status)) = state.status_cache.lock().get(&slug).cloned()
+    && at.elapsed() < CACHE_FOR
+  {
+    return Ok(cached(&*status, false));
+  }
+  let page = page_for(&state, &slug, query.preview, &mut parts).await?;
+  let status = Arc::new(build(&state, page, query.preview).await?);
+  if !query.preview {
+    state.status_cache.lock().insert(slug, (Instant::now(), status.clone()));
+  }
+  Ok(cached(&*status, query.preview))
+}
+
+/// The page's closed reports, newest first, a page at a time.
+#[utoipa::path(get, path = "/api/v1/public/status/{slug}/history", tag = "status-pages",
+  params(("slug" = String, Path), PreviewQuery, Cursor), responses((status = 200, body = Page<PublicReport>)))]
+async fn public_history(
+  State(state): State<AppState>,
+  Path(slug): Path<String>,
+  Query(query): Query<PreviewQuery>,
+  Query(cursor): Query<Cursor>,
+  mut parts: Parts,
+) -> ApiResult<Response> {
+  let page = page_for(&state, &slug, query.preview, &mut parts).await?;
+  let ids = sqlx::query_scalar!(
+    r#"SELECT id FROM status_reports WHERE page_id = $1 AND NOT draft AND resolved_at IS NOT NULL AND id < $2
+       ORDER BY id DESC LIMIT $3"#,
+    page,
+    cursor.before(),
+    cursor.limit() + 1,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let reports = public_reports(&state, &ids).await?;
+  Ok(cached(
+    &Page::from_overfetch(reports, cursor.limit(), |report| report.id),
+    query.preview,
+  ))
+}
+
+/// One published report of the page, with every update: what an email or
+/// a feed links to.
+#[utoipa::path(get, path = "/api/v1/public/status/{slug}/reports/{id}", tag = "status-pages",
+  params(("slug" = String, Path), ("id" = Uuid, Path), PreviewQuery), responses((status = 200, body = PublicReport)))]
+async fn public_report(
+  State(state): State<AppState>,
+  Path((slug, id)): Path<(String, Uuid)>,
+  Query(query): Query<PreviewQuery>,
+  mut parts: Parts,
+) -> ApiResult<Response> {
+  let page = page_for(&state, &slug, query.preview, &mut parts).await?;
+  let found = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM status_reports WHERE id = $1 AND page_id = $2 AND NOT draft) AS "e!""#,
+    id,
+    page,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if !found {
+    return Err(ApiError::NotFound("status report"));
+  }
+  let report = public_reports(&state, &[id])
+    .await?
+    .pop()
+    .ok_or(ApiError::NotFound("status report"))?;
+  Ok(cached(&report, query.preview))
+}
+
+fn parse<T: serde::de::DeserializeOwned>(text: &str) -> ApiResult<T> {
+  serde_json::from_value(serde_json::Value::String(text.to_owned()))
+    .map_err(|error| ApiError::Internal(anyhow::anyhow!("unreadable value {text}: {error}")))
+}
+
+/// The published reports `ids` names, in that order, with their updates.
+pub(crate) async fn public_reports(state: &AppState, ids: &[Uuid]) -> ApiResult<Vec<PublicReport>> {
+  let rows = sqlx::query!(
+    r#"SELECT r.id, r.kind, r.title, r.state, r.starts_at, r.ends_at, r.published_at AS "published_at!", r.resolved_at
+       FROM status_reports r WHERE r.id = ANY($1) AND NOT r.draft"#,
+    ids,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let impacts = sqlx::query!(
+    r#"SELECT rc.report_id, sc.name, rc.impact FROM status_report_components rc
+       JOIN status_components sc ON sc.id = rc.component_id
+       WHERE rc.report_id = ANY($1) ORDER BY sc.position"#,
+    ids,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let affected = sqlx::query!(
+    r#"SELECT ph.report_id, sc.name FROM status_component_phases ph
+       JOIN status_components sc ON sc.id = ph.component_id
+       WHERE ph.report_id = ANY($1) GROUP BY ph.report_id, sc.name, sc.position ORDER BY sc.position"#,
+    ids,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let updates = sqlx::query!(
+    r#"SELECT report_id, state, message, created_at, edited_at FROM status_report_updates
+       WHERE report_id = ANY($1) ORDER BY id DESC"#,
+    ids,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let mut by_id: FxHashMap<Uuid, PublicReport> = FxHashMap::default();
+  for row in rows {
+    by_id.insert(
+      row.id,
+      PublicReport {
+        id: row.id,
+        kind: parse(&row.kind)?,
+        title: row.title,
+        state: parse(&row.state)?,
+        components: impacts
+          .iter()
+          .filter(|i| i.report_id == row.id)
+          .filter_map(|i| {
+            i.impact.parse().ok().map(|impact| PublicImpact {
+              name: i.name.clone(),
+              impact,
+            })
+          })
+          .collect(),
+        affected: affected
+          .iter()
+          .filter(|a| a.report_id == row.id)
+          .map(|a| a.name.clone())
+          .collect(),
+        updates: updates
+          .iter()
+          .filter(|u| u.report_id == row.id)
+          .filter_map(|u| {
+            parse::<ReportState>(&u.state).ok().map(|state| PublicUpdate {
+              state,
+              message: u.message.clone(),
+              created_at: u.created_at,
+              edited_at: u.edited_at,
+            })
+          })
+          .collect(),
+        starts_at: row.starts_at,
+        ends_at: row.ends_at,
+        published_at: row.published_at,
+        resolved_at: row.resolved_at,
+      },
+    );
+  }
+  Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
+}
+
+struct Phase {
+  component: Uuid,
+  report: Uuid,
+  title: String,
+  impact: Impact,
+  start: DateTime<Utc>,
+  end: Option<DateTime<Utc>>,
+}
+
+async fn build(state: &AppState, page: Uuid, preview: bool) -> ApiResult<PublicStatus> {
+  let row = sqlx::query!("SELECT slug, title, description FROM status_pages WHERE id = $1", page)
     .fetch_one(&state.db)
     .await?;
+  let now = Utc::now();
+  let since = now - chrono::Duration::days(i64::try_from(DAYS).unwrap_or(90));
   let components = sqlx::query!(
-    r#"SELECT sc.id, sc.name, sc.description, sc.group_name,
-              coalesce((SELECT array_agg(c.id) FROM status_component_checks cc JOIN checks c ON c.id = cc.check_id
-                        JOIN projects p ON p.id = c.project_id
-                        WHERE cc.component_id = sc.id AND p.deleted_at IS NULL), '{}') AS "checks!",
-              (SELECT CASE WHEN bool_or(s.status IN ('failed', 'error')) THEN 'outage'
-                           WHEN bool_or(s.status = 'degraded') THEN 'degraded'
-                           WHEN count(*) > 0 THEN 'operational' ELSE 'unknown' END
-               FROM status_component_checks cc JOIN check_state s ON s.check_id = cc.check_id
-               WHERE cc.component_id = sc.id) AS "status!"
+    r#"SELECT sc.id, sc.name, sc.description, sc.group_name, sc.created_at
        FROM status_components sc
        WHERE sc.page_id = $1
          AND (NOT EXISTS (SELECT 1 FROM status_component_checks cc WHERE cc.component_id = sc.id) OR EXISTS (
@@ -163,96 +410,201 @@ async fn build_public(state: &AppState, page: Uuid, preview: bool) -> ApiResult<
   )
   .fetch_all(&state.db)
   .await?;
-  let checks: Vec<Uuid> = components.iter().flat_map(|c| c.checks.iter().copied()).collect();
-  let history = daily_history(state, &checks).await?;
+  let phases: Vec<Phase> = sqlx::query!(
+    r#"SELECT ph.component_id, ph.report_id, r.title, ph.impact, ph.started_at, ph.ended_at
+       FROM status_component_phases ph JOIN status_reports r ON r.id = ph.report_id
+       JOIN status_components sc ON sc.id = ph.component_id
+       WHERE sc.page_id = $1 AND (ph.ended_at IS NULL OR ph.ended_at > $2)"#,
+    page,
+    since,
+  )
+  .fetch_all(&state.db)
+  .await?
+  .into_iter()
+  .filter_map(|row| {
+    row.impact.parse().ok().map(|impact| Phase {
+      component: row.component_id,
+      report: row.report_id,
+      title: row.title,
+      impact,
+      start: row.started_at,
+      end: row.ended_at,
+    })
+  })
+  .collect();
   let components: Vec<PublicComponent> = components
     .into_iter()
     .map(|component| {
-      let (days, uptime_90d) = uptime(&history, &component.checks);
+      let mine: Vec<&Phase> = phases.iter().filter(|p| p.component == component.id).collect();
+      let current = mine
+        .iter()
+        .filter(|p| p.end.is_none())
+        .map(|p| p.impact)
+        .max_by_key(|impact| impact.rank());
+      let (days, uptime_90d) = history(&mine, component.created_at, now);
       PublicComponent {
         id: component.id,
         name: component.name,
         description: component.description,
         group_name: component.group_name,
-        status: component.status,
+        status: ComponentStatus::of(current),
         uptime_90d,
         days,
       }
     })
     .collect();
-  let status = ["outage", "degraded", "operational"]
-    .into_iter()
-    .find(|level| components.iter().any(|c| c.status == *level))
-    .unwrap_or("unknown")
-    .to_owned();
-  let notices = sqlx::query_as!(
-    Notice,
-    "SELECT id, title, status, impact, body, created_at, updated_at, resolved_at FROM status_page_notices
-     WHERE page_id = $1 AND (resolved_at IS NULL OR resolved_at > now() - interval '14 days')
-     ORDER BY id DESC LIMIT 20",
+  let status = components
+    .iter()
+    .map(|c| c.status)
+    .max_by_key(|s| s.rank())
+    .unwrap_or(ComponentStatus::Operational);
+  let open = sqlx::query_scalar!(
+    r#"SELECT id FROM status_reports WHERE page_id = $1 AND NOT draft AND kind = 'incident' AND resolved_at IS NULL
+       ORDER BY id DESC"#,
+    page
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let maintenance = sqlx::query_scalar!(
+    r#"SELECT id FROM status_reports WHERE page_id = $1 AND NOT draft AND kind = 'maintenance' AND resolved_at IS NULL
+       ORDER BY starts_at NULLS LAST, id"#,
+    page
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let recent = sqlx::query_scalar!(
+    r#"SELECT id FROM status_reports WHERE page_id = $1 AND NOT draft AND resolved_at > now() - interval '14 days'
+       ORDER BY id DESC LIMIT 50"#,
     page
   )
   .fetch_all(&state.db)
   .await?;
   Ok(PublicStatus {
+    slug: row.slug,
     title: row.title,
     description: row.description,
     status,
     components,
-    notices,
+    reports: public_reports(state, &open).await?,
+    maintenance: public_reports(state, &maintenance).await?,
+    recent: public_reports(state, &recent).await?,
     preview,
-    generated_at: Utc::now(),
+    generated_at: now,
   })
 }
 
-type History = FxHashMap<Uuid, FxHashMap<NaiveDate, (i64, i64)>>;
-
-/// Judged runs and failures per check per UTC day over 90 days, leaving
-/// out runs inside maintenance windows as the SLA report does.
-async fn daily_history(state: &AppState, checks: &[Uuid]) -> ApiResult<History> {
-  let days = sqlx::query!(
-    r#"SELECT check_id, (hour AT TIME ZONE 'utc')::date AS "day!",
-              sum(runs - maintenance_runs)::bigint AS "runs!", sum(failures - maintenance_failures)::bigint AS "failures!"
-       FROM check_stats_hourly WHERE check_id = ANY($1) AND hour >= date_trunc('day', now() - interval '89 days')
-       GROUP BY check_id, 2 ORDER BY 2"#,
-    checks
-  )
-  .fetch_all(&state.db)
-  .await?;
-  let mut by_check: History = FxHashMap::default();
-  for row in days {
-    by_check
-      .entry(row.check_id)
-      .or_default()
-      .insert(row.day, (row.runs, row.failures));
-  }
-  Ok(by_check)
-}
-
-/// A component's 90 days, oldest first, and its uptime over them.
-fn uptime(history: &History, checks: &[Uuid]) -> (Vec<DayUptime>, Option<f64>) {
-  let ratio = |runs: i64, failures: i64| -> Option<f64> {
-    let runs = u32::try_from(runs).ok().filter(|&r| r > 0)?;
-    let failures = u32::try_from(failures).unwrap_or(runs).min(runs);
-    Some(100.0 * f64::from(runs - failures) / f64::from(runs))
-  };
-  let today = Utc::now().date_naive();
-  let (mut runs, mut failures) = (0, 0);
-  let days = (0..90_u64)
+/// A component's last 90 UTC days, oldest first, and its uptime over them:
+/// each instant counts against it by the worst impact any report gave it
+/// then (a major outage fully, a partial outage 30%), and days before it
+/// existed have no uptime.
+fn history(phases: &[&Phase], created: DateTime<Utc>, now: DateTime<Utc>) -> (Vec<DayUptime>, Option<f64>) {
+  let today = now.date_naive();
+  let (mut total, mut down) = (0.0_f64, 0.0_f64);
+  let days = (0..DAYS)
     .rev()
     .map(|back| {
-      let day = today - chrono::Days::new(back);
-      let (r, f) = checks
-        .iter()
-        .filter_map(|check| history.get(check).and_then(|h| h.get(&day)))
-        .fold((0, 0), |(r, f), (runs, failures)| (r + runs, f + failures));
-      runs += r;
-      failures += f;
+      let day = today - Days::new(back);
+      let midnight = Utc.from_utc_datetime(&day.and_hms_opt(0, 0, 0).unwrap_or_default());
+      let end = (midnight + chrono::Duration::days(1)).min(now);
+      let start = midnight.max(created);
+      if end <= start {
+        return DayUptime {
+          day,
+          uptime: None,
+          reports: Vec::new(),
+        };
+      }
+      let lost = downtime(phases, start, end, now);
+      let length = millis(start, end);
+      total += length;
+      down += lost;
+      let mut reports: Vec<DayReport> = Vec::new();
+      for phase in phases.iter().filter(|p| p.start < end && p.end.unwrap_or(now) > start) {
+        match reports.iter_mut().find(|r| r.id == phase.report) {
+          Some(seen) if phase.impact.rank() > seen.impact.rank() => seen.impact = phase.impact,
+          Some(_) => {},
+          None => reports.push(DayReport {
+            id: phase.report,
+            title: phase.title.clone(),
+            impact: phase.impact,
+          }),
+        }
+      }
       DayUptime {
         day,
-        uptime: ratio(r, f),
+        uptime: Some(100.0 * (1.0 - lost / length)),
+        reports,
       }
     })
     .collect();
-  (days, ratio(runs, failures))
+  let uptime = (total > 0.0).then(|| 100.0 * (1.0 - down / total));
+  (days, uptime)
+}
+
+/// Milliseconds from `from` to `to`, as a float for ratios.
+fn millis(from: DateTime<Utc>, to: DateTime<Utc>) -> f64 {
+  let ms = (to - from).num_milliseconds();
+  // A span of a day at most, well inside f64's exact integers.
+  f64::from(u32::try_from(ms).unwrap_or(u32::MAX))
+}
+
+/// Milliseconds of `[start, end)` lost, weighting each instant by the worst
+/// impact of the phases covering it, so overlapping reports count once.
+fn downtime(phases: &[&Phase], start: DateTime<Utc>, end: DateTime<Utc>, now: DateTime<Utc>) -> f64 {
+  let clipped: Vec<(DateTime<Utc>, DateTime<Utc>, f64)> = phases
+    .iter()
+    .filter(|p| p.impact.downtime() > 0.0)
+    .map(|p| (p.start.max(start), p.end.unwrap_or(now).min(end), p.impact.downtime()))
+    .filter(|(from, to, _)| from < to)
+    .collect();
+  let mut edges: Vec<DateTime<Utc>> = clipped.iter().flat_map(|(from, to, _)| [*from, *to]).collect();
+  edges.sort_unstable();
+  edges.dedup();
+  edges
+    .windows(2)
+    .map(|pair| {
+      let worst = clipped
+        .iter()
+        .filter(|(from, to, _)| *from <= pair[0] && *to >= pair[1])
+        .map(|(_, _, weight)| *weight)
+        .fold(0.0, f64::max);
+      worst * millis(pair[0], pair[1])
+    })
+    .sum()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn at(hour: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 10, 1, hour, 0, 0).unwrap()
+  }
+
+  fn phase(impact: Impact, from: u32, to: u32) -> Phase {
+    Phase {
+      component: Uuid::nil(),
+      report: Uuid::now_v7(),
+      title: "Card payments".to_owned(),
+      impact,
+      start: at(from),
+      end: Some(at(to)),
+    }
+  }
+
+  #[test]
+  fn overlapping_reports_count_the_worst_impact_once() {
+    let major = phase(Impact::MajorOutage, 1, 3);
+    let partial = phase(Impact::PartialOutage, 2, 5);
+    let lost = downtime(&[&major, &partial], at(0), at(10), at(12));
+    let hour = 3_600_000.0;
+    assert!((lost - (2.0 * hour + 2.0 * 0.3 * hour)).abs() < 1.0, "{lost}");
+  }
+
+  #[test]
+  fn degraded_and_maintenance_cost_no_uptime() {
+    let degraded = phase(Impact::Degraded, 1, 3);
+    let maintenance = phase(Impact::Maintenance, 4, 6);
+    assert!(downtime(&[&degraded, &maintenance], at(0), at(10), at(12)).abs() < f64::EPSILON);
+  }
 }

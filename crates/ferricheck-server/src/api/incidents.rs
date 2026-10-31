@@ -10,9 +10,9 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::access::ProjectAction;
-use crate::api::audit;
+use crate::access::{OrgAction, ProjectAction};
 use crate::api::types::{Cursor, Page, non_empty, required};
+use crate::api::{audit, status};
 use crate::auth::{Actor, OrgAccess, ProjectAccess, reached_projects};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
@@ -79,6 +79,8 @@ pub enum IncidentAction {
   /// Rename it, change its severity and assignee.
   Edit,
   Comment,
+  /// Write a status report about it, or post an update to one.
+  Publish,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -247,7 +249,8 @@ pub struct IncidentEvent {
   pub id: Uuid,
   /// `opened`, `location_failing`, `location_recovered`, `escalated`, `reminded`, `acknowledged`,
   /// `assigned` (body: the assignee's name, empty when unassigned),
-  /// `severity` (body: the new severity), `renamed`, `comment`, `resolved`.
+  /// `severity` (body: the new severity), `renamed`, `comment`,
+  /// `status_update` (body: the status page's title), `resolved`.
   pub kind: String,
   pub body: String,
   pub author: Option<String>,
@@ -261,6 +264,8 @@ pub struct IncidentDetail {
   #[serde(flatten)]
   pub incident: Incident,
   pub events: Vec<IncidentEvent>,
+  /// The status reports telling its story, on any page of the organization.
+  pub reports: Vec<crate::api::status::reports::IncidentReport>,
   pub can: Vec<IncidentAction>,
 }
 
@@ -298,7 +303,13 @@ async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<I
   .fetch_all(&state.db)
   .await?;
   let can = actions(access, &incident);
-  Ok(IncidentDetail { incident, events, can })
+  let reports = crate::api::status::reports::of_incident(state, id).await?;
+  Ok(IncidentDetail {
+    incident,
+    events,
+    reports,
+    can,
+  })
 }
 
 /// What the caller may do with `incident` now.
@@ -314,6 +325,9 @@ fn actions(access: &ProjectAccess, incident: &Incident) -> Vec<IncidentAction> {
     can.push(IncidentAction::Resolve);
   }
   can.extend([IncidentAction::Edit, IncidentAction::Comment]);
+  if access.require(OrgAction::StatusReportsPost).is_ok() {
+    can.push(IncidentAction::Publish);
+  }
   can
 }
 
@@ -438,6 +452,7 @@ async fn create(
     .await?;
   }
   alerts::enqueue(&mut tx, id, "opened").await?;
+  status::automation::incident_opened(&mut tx, id).await?;
   audit::record(
     &mut *tx,
     &access,
@@ -687,6 +702,7 @@ async fn resolve(
   .await?;
   alerts::enqueue(&mut tx, id, "resolved").await?;
   alerts::stop(&mut tx, id, true).await?;
+  status::automation::incident_resolved(&mut tx, id).await?;
   audit::record(
     &mut *tx,
     &access,

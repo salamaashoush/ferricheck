@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT component_id, impact FROM status_report_components WHERE report_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "component_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_report_components",
+            "name": "component_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "impact",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_report_components",
+            "name": "impact"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "c4202dc845531d02d2b649c5d5b4203b1f92d47cb4df84ddbaeb9d55f148ae6d"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT EXISTS (SELECT 1 FROM status_pages WHERE id = $1 AND org_id = $2) AS \"e!\"",
+  "query": "SELECT EXISTS (SELECT 1 FROM status_reports WHERE id = $1 AND page_id = $2 AND NOT draft) AS \"e!\"",
   "describe": {
     "columns": [
       {
@@ -20,5 +20,5 @@
       null
     ]
   },
-  "hash": "21f279d8f60a76ab548696ebd997ca834fd3d0b5780ee1bc47eba1cf1bae8d6e"
+  "hash": "a5c28db856621b31d1fca1ef07f7cf8dbb6151d0998f2e99dc57205396f7fc61"
 }

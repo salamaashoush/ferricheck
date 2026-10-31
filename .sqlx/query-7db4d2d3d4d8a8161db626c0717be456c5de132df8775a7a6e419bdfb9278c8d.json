@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO status_component_phases (component_id, report_id, impact, started_at)\n       SELECT rc.component_id, rc.report_id, rc.impact, now() FROM status_report_components rc\n       WHERE rc.report_id = $1 AND NOT EXISTS (\n         SELECT 1 FROM status_component_phases ph\n         WHERE ph.report_id = $1 AND ph.component_id = rc.component_id AND ph.ended_at IS NULL)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7db4d2d3d4d8a8161db626c0717be456c5de132df8775a7a6e419bdfb9278c8d"
+}

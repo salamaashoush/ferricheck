@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE status_component_phases ph SET ended_at = now()\n       WHERE ph.report_id = $1 AND ph.ended_at IS NULL AND NOT EXISTS (\n         SELECT 1 FROM status_report_components rc\n         WHERE rc.report_id = $1 AND rc.component_id = ph.component_id AND rc.impact = ph.impact)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "42cc6ab269e44a0f73d90273861e033795c7d956f4d9812930de9b58ebf77bc3"
+}

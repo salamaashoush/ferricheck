@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT n.id, n.title, n.status, n.impact, n.body, n.created_at, n.updated_at, n.resolved_at\n     FROM status_page_notices n JOIN status_pages p ON p.id = n.page_id\n     WHERE n.page_id = $1 AND p.org_id = $2 ORDER BY n.id DESC LIMIT 100",
+  "query": "SELECT u.id, u.state, u.message, u.impacts, u.notify, u.created_at, u.edited_at, a.name AS \"author?\"\n       FROM status_report_updates u LEFT JOIN users a ON a.id = u.author_id\n       WHERE u.report_id = $1 ORDER BY u.id DESC",
   "describe": {
     "columns": [
       {
@@ -9,52 +9,52 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "status_page_notices",
+            "table": "status_report_updates",
             "name": "id"
           }
         }
       },
       {
         "ordinal": 1,
-        "name": "title",
+        "name": "state",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "status_page_notices",
-            "name": "title"
+            "table": "status_report_updates",
+            "name": "state"
           }
         }
       },
       {
         "ordinal": 2,
-        "name": "status",
+        "name": "message",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "status_page_notices",
-            "name": "status"
+            "table": "status_report_updates",
+            "name": "message"
           }
         }
       },
       {
         "ordinal": 3,
-        "name": "impact",
-        "type_info": "Text",
+        "name": "impacts",
+        "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "status_page_notices",
-            "name": "impact"
+            "table": "status_report_updates",
+            "name": "impacts"
           }
         }
       },
       {
         "ordinal": 4,
-        "name": "body",
-        "type_info": "Text",
+        "name": "notify",
+        "type_info": "Bool",
         "origin": {
           "Table": {
-            "table": "status_page_notices",
-            "name": "body"
+            "table": "status_report_updates",
+            "name": "notify"
           }
         }
       },
@@ -64,37 +64,36 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "status_page_notices",
+            "table": "status_report_updates",
             "name": "created_at"
           }
         }
       },
       {
         "ordinal": 6,
-        "name": "updated_at",
+        "name": "edited_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "status_page_notices",
-            "name": "updated_at"
+            "table": "status_report_updates",
+            "name": "edited_at"
           }
         }
       },
       {
         "ordinal": 7,
-        "name": "resolved_at",
-        "type_info": "Timestamptz",
+        "name": "author?",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "status_page_notices",
-            "name": "resolved_at"
+            "table": "users",
+            "name": "name"
           }
         }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
         "Uuid"
       ]
     },
@@ -105,9 +104,9 @@
       false,
       false,
       false,
-      false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "d985d2a424382cba747b34b86ea52ac29be4f1e95b16925f6e3965de9d0909de"
+  "hash": "58a9611f1b22a2df3da6cea247a1eb67d792b2064eee29a828b622f6840d2fd4"
 }

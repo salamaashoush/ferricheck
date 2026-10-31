@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id FROM status_reports r JOIN status_report_components rc ON rc.report_id = r.id\n         WHERE r.page_id = $1 AND r.resolved_at IS NULL AND r.kind = 'incident' AND rc.component_id = ANY($2)\n         ORDER BY r.id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "af97b37bd57a1eea0bd4e20da8cb840a5edcea3687d8c9b6df6746178273042b"
+}
