@@ -6,6 +6,7 @@ import { Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
 import { StatusBadge, statusLabel } from "#/components/app/status";
+import { useRights } from "#/hooks/use-rights";
 import { StatusPageActions } from "../-editor";
 
 export const Route = createFileRoute("/_app/$org/status-pages/$pageId/_detail")({
@@ -16,6 +17,7 @@ export const Route = createFileRoute("/_app/$org/status-pages/$pageId/_detail")(
 function StatusPageDetail() {
   const { org, pageId } = Route.useParams();
   const { data: page } = useSuspenseQuery(statusPageQuery(org, pageId));
+  const edit = useRights(org).org("status_pages.edit");
   const params = { org, pageId };
   const down = page.status === "major_outage" ? "bad" : page.status === "operational" ? undefined : "warn";
   return (
@@ -38,8 +40,16 @@ function StatusPageDetail() {
               value: page.status === "operational" ? "All operational" : statusLabel(page.status),
               tone: down,
             },
-            { label: "Open reports", value: page.openReports, tone: page.openReports > 0 ? "warn" : undefined },
-            { label: "Drafts", value: page.drafts, tone: page.drafts > 0 ? "warn" : undefined },
+            {
+              label: "Open reports",
+              value: page.openReports,
+              tone: page.openReports > 0 ? "warn" : undefined,
+              sub:
+                page.drafts > 0
+                  ? `${page.drafts} ${page.drafts === 1 ? "draft waits" : "drafts wait"} for you`
+                  : undefined,
+            },
+            { label: "Subscribers", value: page.subscribers },
             { label: "Components", value: page.components },
           ]}
         />
@@ -54,6 +64,13 @@ function StatusPageDetail() {
             count: page.openReports + page.drafts || undefined,
           },
           { label: "Components", to: "/$org/status-pages/$pageId/components", params, count: page.components },
+          {
+            label: "Subscribers",
+            to: "/$org/status-pages/$pageId/subscribers",
+            params,
+            count: page.subscribers,
+            hidden: !edit,
+          },
           { label: "Settings", to: "/$org/status-pages/$pageId/settings", params },
         ]}
       >

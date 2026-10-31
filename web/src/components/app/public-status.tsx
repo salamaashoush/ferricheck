@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { SubscribeDialog } from "#/components/app/subscribe";
 import type { ReactNode } from "react";
 import { CircleAlert, CircleCheck, TriangleAlert, Wrench } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -19,6 +20,7 @@ export function PublicFrame({
   description,
   preview,
   generatedAt,
+  subscriptions,
   children,
 }: {
   slug: string;
@@ -26,8 +28,11 @@ export function PublicFrame({
   description?: string;
   preview: boolean;
   generatedAt?: string;
+  /** What readers may subscribe with; the Subscribe button shows when any is on. */
+  subscriptions?: Schemas["PublicSubscriptions"];
   children: ReactNode;
 }) {
+  const canSubscribe = subscriptions && (subscriptions.email || subscriptions.webhook || subscriptions.feeds);
   const search = preview ? { preview: true } : {};
   return (
     <div className="min-h-svh bg-background">
@@ -37,13 +42,16 @@ export function PublicFrame({
             A preview for your organization. This page is not published, so nobody else can see it.
           </p>
         )}
-        <header>
-          <h1 className="type-stat">
-            <Link to="/status/$slug" params={{ slug }} search={search} className="hover:underline">
-              {title}
-            </Link>
-          </h1>
-          {description && <p className="mt-1 type-prose text-muted-foreground">{description}</p>}
+        <header className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h1 className="type-stat">
+              <Link to="/status/$slug" params={{ slug }} search={search} className="hover:underline">
+                {title}
+              </Link>
+            </h1>
+            {description && <p className="mt-1 type-prose text-muted-foreground">{description}</p>}
+          </div>
+          {canSubscribe && <SubscribeDialog slug={slug} subscriptions={subscriptions} preview={preview} />}
           <Hydrated />
         </header>
         {children}

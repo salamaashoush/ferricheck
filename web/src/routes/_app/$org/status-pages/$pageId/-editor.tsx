@@ -123,11 +123,76 @@ export function Settings({ org, page }: { org: string; page: Schemas["StatusPage
           </form.AppField>
         </FieldGroup>
       </SettingsCard>
+      <SubscriptionsCard org={org} page={page} edit={edit} />
       <LeaveGuard
         shouldBlock={() => dirty && !saved.current}
         description="The changes to this page's settings are lost if you leave now."
       />
     </>
+  );
+}
+
+/** What readers may subscribe with: email, webhooks, feeds. */
+function SubscriptionsCard({ org, page, edit }: { org: string; page: Schemas["StatusPageDetail"]; edit: boolean }) {
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string>();
+  const form = useAppForm({
+    defaultValues: {
+      emailSubscriptions: page.subscriptions.email,
+      webhookSubscriptions: page.subscriptions.webhook,
+      feeds: page.subscriptions.feeds,
+    },
+    onSubmit: async ({ value }) => {
+      setError(undefined);
+      try {
+        await unwrap(
+          api.PATCH("/api/v1/orgs/{org}/status-pages/{id}", { params: { path: { org, id: page.id } }, body: value }),
+        );
+        await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "status-pages"] });
+        form.reset(value);
+        toast.success("Saved");
+      } catch (cause) {
+        setError(placeError(form, cause));
+      }
+    },
+  });
+  const dirty = useStore(form.store, (state) => state.isDirty);
+  const submitting = useStore(form.store, (state) => state.isSubmitting);
+  return (
+    <SettingsCard
+      title="Subscriptions"
+      description="How readers hear about reports without reloading the page."
+      hint={dirty ? "Unsaved changes" : undefined}
+      readOnly={!edit}
+      save={{ dirty, pending: submitting, onSave: () => form.handleSubmit() }}
+    >
+      {error && (
+        <InlineAlert tone="bad" title="Not saved">
+          {error}
+        </InlineAlert>
+      )}
+      <FieldGroup className="max-w-[720px]">
+        <form.AppField name="emailSubscriptions">
+          {(field) => (
+            <field.SwitchField
+              label="Email"
+              description="Readers confirm by a link, choose components, and unsubscribe in one click."
+            />
+          )}
+        </form.AppField>
+        <form.AppField name="webhookSubscriptions">
+          {(field) => (
+            <field.SwitchField
+              label="Webhooks"
+              description="Signed JSON to a URL the reader gives, once it answers a test delivery."
+            />
+          )}
+        </form.AppField>
+        <form.AppField name="feeds">
+          {(field) => <field.SwitchField label="Atom and RSS feeds" description="No subscription to manage." />}
+        </form.AppField>
+      </FieldGroup>
+    </SettingsCard>
   );
 }
 

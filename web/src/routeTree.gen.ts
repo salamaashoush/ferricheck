@@ -48,6 +48,7 @@ import { Route as AppOnboardingOrgRouteImport } from './routes/_app/onboarding/$
 import { Route as AuthLoginMfaRouteImport } from './routes/_auth/login_.mfa'
 import { Route as StatusSlugIndexRouteImport } from './routes/status.$slug.index'
 import { Route as StatusSlugHistoryRouteImport } from './routes/status.$slug.history'
+import { Route as StatusSlugSubscriptionRouteImport } from './routes/status.$slug.subscription'
 import { Route as AppOrgProjectIndexRouteImport } from './routes/_app/$org/$project/index'
 import { Route as AppOrgProjectAlertsRouteRouteImport } from './routes/_app/$org/$project/alerts/route'
 import { Route as AppOrgProjectChecksRouteRouteImport } from './routes/_app/$org/$project/checks/route'
@@ -174,6 +175,7 @@ import { Route as AppOrgStatusPagesPageIdDetailIndexRouteImport } from './routes
 import { Route as AppOrgStatusPagesPageIdDetailSplatRouteImport } from './routes/_app/$org/status-pages/$pageId/_detail/$'
 import { Route as AppOrgStatusPagesPageIdDetailComponentsRouteImport } from './routes/_app/$org/status-pages/$pageId/_detail/components'
 import { Route as AppOrgStatusPagesPageIdDetailSettingsRouteImport } from './routes/_app/$org/status-pages/$pageId/_detail/settings'
+import { Route as AppOrgStatusPagesPageIdDetailSubscribersRouteImport } from './routes/_app/$org/status-pages/$pageId/_detail/subscribers'
 import { Route as AppOrgStatusPagesPageIdReportsReportIdRouteImport } from './routes/_app/$org/status-pages/$pageId/reports/$reportId'
 import { Route as AppOrgProjectChecksCheckIdDetailIndexRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/index'
 import { Route as AppOrgProjectChecksCheckIdDetailSplatRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/$'
@@ -390,6 +392,11 @@ const StatusSlugIndexRoute = StatusSlugIndexRouteImport.update({
 const StatusSlugHistoryRoute = StatusSlugHistoryRouteImport.update({
   id: '/status/$slug/history',
   path: '/status/$slug/history',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StatusSlugSubscriptionRoute = StatusSlugSubscriptionRouteImport.update({
+  id: '/status/$slug/subscription',
+  path: '/status/$slug/subscription',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppOrgProjectIndexRoute = AppOrgProjectIndexRouteImport.update({
@@ -1106,6 +1113,12 @@ const AppOrgStatusPagesPageIdDetailSettingsRoute =
     path: '/settings',
     getParentRoute: () => AppOrgStatusPagesPageIdDetailRouteRoute,
   } as any)
+const AppOrgStatusPagesPageIdDetailSubscribersRoute =
+  AppOrgStatusPagesPageIdDetailSubscribersRouteImport.update({
+    id: '/subscribers',
+    path: '/subscribers',
+    getParentRoute: () => AppOrgStatusPagesPageIdDetailRouteRoute,
+  } as any)
 const AppOrgStatusPagesPageIdReportsReportIdRoute =
   AppOrgStatusPagesPageIdReportsReportIdRouteImport.update({
     id: '/reports/$reportId',
@@ -1286,6 +1299,7 @@ export interface FileRoutesByFullPath {
   '/onboarding/$org': typeof AppOnboardingOrgRoute
   '/login/mfa': typeof AuthLoginMfaRoute
   '/status/$slug/history': typeof StatusSlugHistoryRoute
+  '/status/$slug/subscription': typeof StatusSlugSubscriptionRoute
   '/$org/': typeof AppOrgIndexRoute
   '/onboarding/': typeof AppOnboardingIndexRoute
   '/status/$slug/': typeof StatusSlugIndexRoute
@@ -1404,6 +1418,7 @@ export interface FileRoutesByFullPath {
   '/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdDetailSplatRoute
   '/$org/status-pages/$pageId/components': typeof AppOrgStatusPagesPageIdDetailComponentsRoute
   '/$org/status-pages/$pageId/settings': typeof AppOrgStatusPagesPageIdDetailSettingsRoute
+  '/$org/status-pages/$pageId/subscribers': typeof AppOrgStatusPagesPageIdDetailSubscribersRoute
   '/$org/status-pages/$pageId/reports/$reportId': typeof AppOrgStatusPagesPageIdReportsReportIdRoute
   '/$org/$project/runs/$runId/': typeof AppOrgProjectRunsRunIdIndexRoute
   '/$org/$project/sessions/$sessionId/': typeof AppOrgProjectSessionsSessionIdIndexRoute
@@ -1453,6 +1468,7 @@ export interface FileRoutesByTo {
   '/onboarding/$org': typeof AppOnboardingOrgRoute
   '/login/mfa': typeof AuthLoginMfaRoute
   '/status/$slug/history': typeof StatusSlugHistoryRoute
+  '/status/$slug/subscription': typeof StatusSlugSubscriptionRoute
   '/$org': typeof AppOrgIndexRoute
   '/onboarding': typeof AppOnboardingIndexRoute
   '/status/$slug': typeof StatusSlugIndexRoute
@@ -1555,6 +1571,7 @@ export interface FileRoutesByTo {
   '/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdDetailSplatRoute
   '/$org/status-pages/$pageId/components': typeof AppOrgStatusPagesPageIdDetailComponentsRoute
   '/$org/status-pages/$pageId/settings': typeof AppOrgStatusPagesPageIdDetailSettingsRoute
+  '/$org/status-pages/$pageId/subscribers': typeof AppOrgStatusPagesPageIdDetailSubscribersRoute
   '/$org/status-pages/$pageId/reports/$reportId': typeof AppOrgStatusPagesPageIdReportsReportIdRoute
   '/$org/$project/runs/$runId': typeof AppOrgProjectRunsRunIdIndexRoute
   '/$org/$project/sessions/$sessionId': typeof AppOrgProjectSessionsSessionIdIndexRoute
@@ -1617,6 +1634,7 @@ export interface FileRoutesById {
   '/_app/onboarding/$org': typeof AppOnboardingOrgRoute
   '/_auth/login_/mfa': typeof AuthLoginMfaRoute
   '/status/$slug/history': typeof StatusSlugHistoryRoute
+  '/status/$slug/subscription': typeof StatusSlugSubscriptionRoute
   '/_app/$org/': typeof AppOrgIndexRoute
   '/_app/onboarding/': typeof AppOnboardingIndexRoute
   '/status/$slug/': typeof StatusSlugIndexRoute
@@ -1741,6 +1759,7 @@ export interface FileRoutesById {
   '/_app/$org/status-pages/$pageId/_detail/$': typeof AppOrgStatusPagesPageIdDetailSplatRoute
   '/_app/$org/status-pages/$pageId/_detail/components': typeof AppOrgStatusPagesPageIdDetailComponentsRoute
   '/_app/$org/status-pages/$pageId/_detail/settings': typeof AppOrgStatusPagesPageIdDetailSettingsRoute
+  '/_app/$org/status-pages/$pageId/_detail/subscribers': typeof AppOrgStatusPagesPageIdDetailSubscribersRoute
   '/_app/$org/status-pages/$pageId/reports/$reportId': typeof AppOrgStatusPagesPageIdReportsReportIdRoute
   '/_app/$org/$project/runs/$runId/': typeof AppOrgProjectRunsRunIdIndexRoute
   '/_app/$org/$project/sessions/$sessionId/': typeof AppOrgProjectSessionsSessionIdIndexRoute
@@ -1808,6 +1827,7 @@ export interface FileRouteTypes {
     | '/onboarding/$org'
     | '/login/mfa'
     | '/status/$slug/history'
+    | '/status/$slug/subscription'
     | '/$org/'
     | '/onboarding/'
     | '/status/$slug/'
@@ -1926,6 +1946,7 @@ export interface FileRouteTypes {
     | '/$org/status-pages/$pageId/$'
     | '/$org/status-pages/$pageId/components'
     | '/$org/status-pages/$pageId/settings'
+    | '/$org/status-pages/$pageId/subscribers'
     | '/$org/status-pages/$pageId/reports/$reportId'
     | '/$org/$project/runs/$runId/'
     | '/$org/$project/sessions/$sessionId/'
@@ -1975,6 +1996,7 @@ export interface FileRouteTypes {
     | '/onboarding/$org'
     | '/login/mfa'
     | '/status/$slug/history'
+    | '/status/$slug/subscription'
     | '/$org'
     | '/onboarding'
     | '/status/$slug'
@@ -2077,6 +2099,7 @@ export interface FileRouteTypes {
     | '/$org/status-pages/$pageId/$'
     | '/$org/status-pages/$pageId/components'
     | '/$org/status-pages/$pageId/settings'
+    | '/$org/status-pages/$pageId/subscribers'
     | '/$org/status-pages/$pageId/reports/$reportId'
     | '/$org/$project/runs/$runId'
     | '/$org/$project/sessions/$sessionId'
@@ -2138,6 +2161,7 @@ export interface FileRouteTypes {
     | '/_app/onboarding/$org'
     | '/_auth/login_/mfa'
     | '/status/$slug/history'
+    | '/status/$slug/subscription'
     | '/_app/$org/'
     | '/_app/onboarding/'
     | '/status/$slug/'
@@ -2262,6 +2286,7 @@ export interface FileRouteTypes {
     | '/_app/$org/status-pages/$pageId/_detail/$'
     | '/_app/$org/status-pages/$pageId/_detail/components'
     | '/_app/$org/status-pages/$pageId/_detail/settings'
+    | '/_app/$org/status-pages/$pageId/_detail/subscribers'
     | '/_app/$org/status-pages/$pageId/reports/$reportId'
     | '/_app/$org/$project/runs/$runId/'
     | '/_app/$org/$project/sessions/$sessionId/'
@@ -2299,6 +2324,7 @@ export interface RootRouteChildren {
   AuthRoute: typeof AuthRouteWithChildren
   DesignRoute: typeof DesignRouteWithChildren
   StatusSlugHistoryRoute: typeof StatusSlugHistoryRoute
+  StatusSlugSubscriptionRoute: typeof StatusSlugSubscriptionRoute
   StatusSlugIndexRoute: typeof StatusSlugIndexRoute
   StatusSlugIncidentsReportIdRoute: typeof StatusSlugIncidentsReportIdRoute
 }
@@ -2576,6 +2602,13 @@ declare module '@tanstack/react-router' {
       path: '/status/$slug/history'
       fullPath: '/status/$slug/history'
       preLoaderRoute: typeof StatusSlugHistoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/status/$slug/subscription': {
+      id: '/status/$slug/subscription'
+      path: '/status/$slug/subscription'
+      fullPath: '/status/$slug/subscription'
+      preLoaderRoute: typeof StatusSlugSubscriptionRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app/$org/$project/': {
@@ -3458,6 +3491,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/$org/status-pages/$pageId/settings'
       preLoaderRoute: typeof AppOrgStatusPagesPageIdDetailSettingsRouteImport
+      parentRoute: typeof AppOrgStatusPagesPageIdDetailRouteRoute
+    }
+    '/_app/$org/status-pages/$pageId/_detail/subscribers': {
+      id: '/_app/$org/status-pages/$pageId/_detail/subscribers'
+      path: '/subscribers'
+      fullPath: '/$org/status-pages/$pageId/subscribers'
+      preLoaderRoute: typeof AppOrgStatusPagesPageIdDetailSubscribersRouteImport
       parentRoute: typeof AppOrgStatusPagesPageIdDetailRouteRoute
     }
     '/_app/$org/status-pages/$pageId/reports/$reportId': {
@@ -4364,6 +4404,7 @@ interface AppOrgStatusPagesPageIdDetailRouteRouteChildren {
   AppOrgStatusPagesPageIdDetailSplatRoute: typeof AppOrgStatusPagesPageIdDetailSplatRoute
   AppOrgStatusPagesPageIdDetailComponentsRoute: typeof AppOrgStatusPagesPageIdDetailComponentsRoute
   AppOrgStatusPagesPageIdDetailSettingsRoute: typeof AppOrgStatusPagesPageIdDetailSettingsRoute
+  AppOrgStatusPagesPageIdDetailSubscribersRoute: typeof AppOrgStatusPagesPageIdDetailSubscribersRoute
   AppOrgStatusPagesPageIdDetailIndexRoute: typeof AppOrgStatusPagesPageIdDetailIndexRoute
 }
 
@@ -4375,6 +4416,8 @@ const AppOrgStatusPagesPageIdDetailRouteRouteChildren: AppOrgStatusPagesPageIdDe
       AppOrgStatusPagesPageIdDetailComponentsRoute,
     AppOrgStatusPagesPageIdDetailSettingsRoute:
       AppOrgStatusPagesPageIdDetailSettingsRoute,
+    AppOrgStatusPagesPageIdDetailSubscribersRoute:
+      AppOrgStatusPagesPageIdDetailSubscribersRoute,
     AppOrgStatusPagesPageIdDetailIndexRoute:
       AppOrgStatusPagesPageIdDetailIndexRoute,
   }
@@ -4568,6 +4611,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthRoute: AuthRouteWithChildren,
   DesignRoute: DesignRouteWithChildren,
   StatusSlugHistoryRoute: StatusSlugHistoryRoute,
+  StatusSlugSubscriptionRoute: StatusSlugSubscriptionRoute,
   StatusSlugIndexRoute: StatusSlugIndexRoute,
   StatusSlugIncidentsReportIdRoute: StatusSlugIncidentsReportIdRoute,
 }

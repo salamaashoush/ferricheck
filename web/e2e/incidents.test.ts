@@ -264,3 +264,61 @@ test("a component drafts a report when its check fails, for a person to publish"
   await expect(page.getByRole("status")).toHaveText("Card payments is partly down");
   await expect(page.getByText("We are investigating problems with Card payments.")).toBeVisible();
 });
+
+/** The last link to `pattern` in mail sent to `email`, once one arrives. */
+async function mailedLink(page: Page, email: string, pattern: RegExp, count = 1) {
+  let link = "";
+  await expect
+    .poll(
+      async () => {
+        const messages = (await (await page.request.get(`${mailUrl}/messages?to=${email}`)).json()) as {
+          text: string;
+        }[];
+        if (messages.length < count) return "";
+        link = messages.at(-1)?.text.match(pattern)?.[0] ?? "";
+        return link;
+      },
+      { timeout: 30000 },
+    )
+    .not.toBe("");
+  return link;
+}
+
+test("a reader subscribes by email, confirms, hears an update and unsubscribes in one place", async ({ page }) => {
+  const org = await signUp(page, "Subscribing");
+  const statusPage = await send<{ id: string; slug: string }>(page, "post", `/api/v1/orgs/${org}/status-pages`, {
+    title: `Subscribing status ${unique()}`,
+  });
+  await send(page, "patch", `/api/v1/orgs/${org}/status-pages/${statusPage.id}`, { published: true });
+  const reader = `reader-${unique()}@example.com`;
+
+  await open(page, `/status/${statusPage.slug}`);
+  await page.getByRole("button", { name: "Subscribe" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Email address").fill(reader);
+  await dialog.getByRole("button", { name: "Subscribe" }).click();
+  await expect(dialog.getByText("Check your inbox for a link to confirm.")).toBeVisible();
+
+  const manage = await mailedLink(page, reader, /http\S+\/subscription\?token=\S+/);
+  await open(page, new URL(manage).pathname + new URL(manage).search);
+  await page.getByRole("button", { name: "Confirm subscription" }).click();
+  await expect(page.getByText("Confirm to start getting updates")).toHaveCount(0);
+
+  await open(page, `/${org}/status-pages/${statusPage.id}/subscribers`);
+  const row = page.getByRole("table", { name: "Subscribers" }).getByRole("row").filter({ hasText: reader });
+  await expect(row.getByText("Confirmed")).toBeVisible();
+
+  await send(page, "post", `/api/v1/orgs/${org}/status-pages/${statusPage.id}/reports`, {
+    title: "Card payments failing",
+    state: "investigating",
+    message: "We are looking into failed card payments.",
+  });
+  const update = await mailedLink(page, reader, /We are looking into failed card payments\./, 2);
+  expect(update).toBeTruthy();
+
+  await open(page, new URL(manage).pathname + new URL(manage).search);
+  await page.getByRole("button", { name: "Unsubscribe" }).click();
+  await expect(page.getByText("You are unsubscribed")).toBeVisible();
+  await open(page, `/${org}/status-pages/${statusPage.id}/subscribers`);
+  await expect(page.getByText("No subscribers yet")).toBeVisible();
+});

@@ -1020,6 +1020,32 @@ export const statusReportsQuery = (org: string, page: string, open?: boolean) =>
     getNextPageParam: (result) => result.nextCursor ?? undefined,
   });
 
+export const subscribersQuery = (
+  org: string,
+  page: string,
+  filter: { state?: Schemas["SubscriberState"]; kind?: Schemas["SubscriberKind"]; q?: string } = {},
+) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.org(org), "status-pages", page, "subscribers", filter],
+    queryFn: ({ pageParam }) =>
+      load(
+        api.GET("/api/v1/orgs/{org}/status-pages/{id}/subscribers", {
+          params: {
+            path: { org, id: page },
+            query: { before: pageParam, limit: 50, ...filter, q: filter.q || undefined },
+          },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (result) => result.nextCursor ?? undefined,
+  });
+
+export const subscriptionQuery = (token: string) =>
+  queryOptions({
+    queryKey: ["subscription", token],
+    queryFn: () => load(api.GET("/api/v1/public/subscriptions/{token}", { params: { path: { token } } })),
+  });
+
 export const statusReportQuery = (org: string, page: string, report: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "status-pages", page, "reports", "detail", report],
