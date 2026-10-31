@@ -415,8 +415,8 @@ the person may make anything. It makes things in the scope the page is in:
   project's form inside a project, the organization-wide one at
   organization level), New alert route… (inside a project the project's;
   at organization level its dialog asks whether it covers every project or
-  one), New channel…, New escalation policy… (the organization's at both
-  levels).
+  one), New channel… and New escalation policy, the policy's page (the
+  organization's at both levels).
 - Testing: New session…, New recording…, New AI draft…, New tunnel….
 - Configuration: New variable…, New secret… (the project's inside a
   project, the organization's shared one at organization level), New
@@ -472,6 +472,24 @@ projects the person reaches and take `?project=` repeated.
   none, or the project's own. The tabs sit under a pathless `_tabs`
   layout so a channel's own page (`/$org/alerts/channels/$channelId`)
   has a header of its own under the same section.
+- **Routes** lead with what each covers as a phrase ("Critical or major
+  incidents tagged payments in every project"), then the project, where it
+  sends (a bell for a channel, a siren for a policy) and when, with one
+  actions menu. The fallback route is a TableNote under the routes ("Incidents
+  no route covers go to …, the fallback", with Change at organization
+  level), never a row, since it is never deleted. The route dialog's For
+  holds every check, a tag, one check, or infrastructure ("Locations,
+  runners and tunnels"; "Its tunnels' alerts" inside a project), then
+  Severities and When.
+- **An escalation policy** is a full-page form (`/$org/alerts/escalation/new`
+  and its own page), since its steps are repeating rows: Details, Steps
+  (each a delay after the step before and a picker of whom it pages, as
+  chips with a searchable list), Repeat and Acknowledgement. Its page's
+  header says how many steps, whether it repeats and how many routes use
+  it, with Delete in the overflow. The list's rows open it.
+- **A check's Alerts tab** (last, after History) lists the routes covering
+  it at its severity, or the fallback when none does, and whom each pages
+  first.
 - **A channel's page** is a detail page: its health as the lead, kind,
   summary and use in the meta row, Send test, Edit and an overflow (Turn
   off, Delete…) as actions; the one condition (Failing since, Switched
@@ -1047,7 +1065,7 @@ Decide by the size of the input and what it changes:
      warm-floor window;
    - upload a browser file or replace its content, replace a secret's
      value;
-   - add or edit an alert channel, a route, an escalation policy;
+   - add or edit an alert channel or a route;
    - create a project, a tunnel, a status page (which then opens its editor);
    - open an incident, start an AI draft or a recording (which then open
      their own pages).
@@ -1055,7 +1073,7 @@ Decide by the size of the input and what it changes:
    fields, sections, or repeating rows such as conditions), needs a preview
    or a test run, or is worth linking to:
    - a check (new and edit), a status page's editor, a maintenance window,
-     the identity provider, a CI trust policy;
+     an escalation policy, the identity provider, a CI trust policy;
    - adding a runner to a location. It is an exception to "a few fields":
      the form is one key name, but the page around it is instructions, a
      key shown once, install commands per platform, and a connection state

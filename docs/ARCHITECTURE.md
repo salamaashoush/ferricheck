@@ -1168,7 +1168,7 @@ over a fifth of the last 15 minutes' connections (at least 5) ended
 unreachable or timed out, `offline` once it had one, else
 `never_connected`. `attention` (checks use it) decides whether offline is
 a problem. The same loop sends the offline alert, on by default at 5
-minutes, to the organization's platform alert channels: once for a tunnel
+minutes, through the routes covering infrastructure: once for a tunnel
 whose checks have had no agent for its delay, or never had one that long
 after it was made, and a recovery when an agent returns.
 
@@ -1283,8 +1283,9 @@ a runner calling in again clears it with a recovery message sharing the
 alert's deduplication key. Paused and deleted locations are not reported.
 A runner older than the control plane is reported once per pair of
 versions, saying it takes no work when it is also older than the
-operator's minimum. These alerts go through the outbox to the channels the
-organization picked for them, or by email to its owners and admins.
+operator's minimum. These alerts go through the outbox to the channels of
+the routes covering infrastructure (the organization's, and for a tunnel
+its project's), or as the fallback route says when none does.
 
 A runner calling in after two minutes of silence opens a row in
 `runner_connections` (the claim's update returns the previous
@@ -1315,8 +1316,16 @@ path, still succeeds, and a stray hard delete of a location fails.
 
 A route is a project's, covering its checks (every one, those carrying any
 of its tags, or one check), or the organization's, covering every project's
-(every one, or those with its tags); an incident is announced through its
-project's routes and the organization's, every matching route applying. The
+(every one, or those with its tags), narrowed by severity; an incident is
+announced through its project's routes and the organization's, every
+matching route applying. When none matches, the organization's fallback
+route takes it: one per organization (a trigger makes it with the
+organization), never deleted, sending to a channel, a policy, or with
+neither the owners and admins by email. A route's subject is incidents or
+infrastructure: an infrastructure route sends alerts about locations,
+runners and (the organization's, or a project's for its own) tunnels to a
+channel, announced but not escalated, and the fallback takes them when no
+such route does. The
 schema holds the shape: a route names a check only beside its project,
 through a foreign key to the check in that project, and its channel or
 escalation policy through keys that refuse their delete. A policy is

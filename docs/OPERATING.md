@@ -480,8 +480,9 @@ runners never connected, once that delay has passed since it was made. A
 paused location is not reported: pause one (its Settings tab) for planned
 network work, and its scheduled checks are skipped rather than failed. A runner older than the
 control plane is reported once per version. The reports go to the channels
-chosen under Settings, Observability, Location alerts; with none chosen,
-the organization's owners and admins are emailed. PagerDuty and other
+of the routes that cover locations, runners and tunnels (Alerts, Routes,
+For "Locations, runners and tunnels"); with none, the fallback route takes
+them, which emails the owners and admins until it is changed. PagerDuty and other
 incident tools receive an offline report and its recovery under one
 deduplication key, so the recovery resolves the page.
 
@@ -1189,9 +1190,9 @@ were unreachable or timed out, Offline once its agents are gone, Never
 connected before the first, and Closed for a run's tunnel that ended.
 Online says nothing about whether hosts answer; Traffic shows that. A
 tunnel whose checks have had no agent for its offline alert's delay (5
-minutes unless changed, off with `null`) is reported once to the platform
-alert channels chosen under Observability, or by email to owners and
-admins, and again when an agent is back; so is one with checks that never
+minutes unless changed, off with `null`) is reported once through the
+routes covering infrastructure (the project's "Its tunnels' alerts" and
+the organization's), or the fallback route, and again when an agent is back; so is one with checks that never
 had an agent, once the delay has passed since it was made. A tunnel no
 check uses never alerts.
 

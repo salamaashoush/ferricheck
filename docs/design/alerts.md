@@ -72,9 +72,9 @@ and Rootly were read from their own docs.
 2. **Channels and deliveries** (built): the channel page, health, a
    delivery per attempt at both levels, the incident's Paging section,
    admins told once when a channel starts failing.
-3. **Routing and escalation**: severities, infrastructure routes replacing
-   the Observability card, the fallback route, the policy page, the check's
-   Alerts tab.
+3. **Routing and escalation** (built): severities, infrastructure routes
+   replacing the Observability card, the fallback route, the policy page,
+   the check's Alerts tab.
 4. **On call**: schedules, people as targets, contact methods, rules, the
    calendar feed.
 5. **Acknowledge anywhere**: links in emails and push, inbound sync from
