@@ -838,6 +838,18 @@ export const agentsQuery = (org: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/agents", { params: { path: { org } } })),
   });
 
+/** The agents the person connected, in every organization. */
+export const myAgentsQuery = queryOptions({
+  queryKey: ["me", "agents"],
+  queryFn: () => load(api.GET("/api/v1/me/agents")),
+});
+
+export const agentPolicyQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "agents", "policy"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/agent-policy", { params: { path: { org } } })),
+  });
+
 export const authorizationRequestQuery = (id: string) =>
   queryOptions({
     queryKey: ["oauth-request", id],

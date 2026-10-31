@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE organizations SET agents_allowed = $2, agent_scopes = $3, agent_clients_limited = $4,\n       agent_client_hosts = $5, agent_client_ids = $6 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool",
+        "TextArray",
+        "Bool",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4109053b92fae6aff103ff0c3642be843f784bfe1101b356444017074b53105c"
+}

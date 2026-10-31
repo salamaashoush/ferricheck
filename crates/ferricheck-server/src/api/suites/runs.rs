@@ -564,10 +564,16 @@ async fn settings(
   })
 }
 
-/// The pool a run goes to: the one asked for, else a location the project
-/// may use with a worker online that runs suites, the organization's own
-/// before public ones.
-async fn location_for(state: &AppState, org: Uuid, project: Uuid, slug: Option<&str>) -> ApiResult<Uuid> {
+/// The location a run (or a listing, by `kind`) goes to: the one asked for,
+/// else a location the project may use with a worker online that runs
+/// `kind`, the organization's own before public ones.
+pub(crate) async fn location_for(
+  state: &AppState,
+  org: Uuid,
+  project: Uuid,
+  slug: Option<&str>,
+  kind: ferricheck_core::JobKind,
+) -> ApiResult<Uuid> {
   if let Some(slug) = slug {
     let slugs = BTreeSet::from([slug]);
     let found = crate::api::deploy::location_ids(state, org, &slugs)
@@ -586,11 +592,12 @@ async fn location_for(state: &AppState, org: Uuid, project: Uuid, slug: Option<&
          AND location_grants(l.id, $3)
          AND EXISTS (SELECT 1 FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL
                        AND r.last_seen_at > now() - interval '2 minutes'
-                       AND r.capabilities->'kinds' ? 'suite')
+                       AND r.capabilities->'kinds' ? $4)
        ORDER BY l.org_id NULLS LAST, l.slug LIMIT 1"#,
     org,
     CONTROL_PLANE_LOCATION,
     project,
+    kind.as_str(),
   )
   .fetch_optional(&state.db)
   .await?
@@ -803,7 +810,14 @@ async fn new_run(
   };
   access.release_environment(environment)?;
   check_env(state, access.org_id, project, environment, &settings.env).await?;
-  let location = location_for(state, access.org_id, access.project_id, settings.location.as_deref()).await?;
+  let location = location_for(
+    state,
+    access.org_id,
+    access.project_id,
+    settings.location.as_deref(),
+    ferricheck_core::JobKind::Suite,
+  )
+  .await?;
   let known = sqlx::query_scalar!(
     "UPDATE manifests SET used_at = now() WHERE org_id = $1 AND digest = $2 RETURNING digest",
     access.org_id,
@@ -842,6 +856,14 @@ async fn new_run(
     run.rerun_of = Some(previous);
   }
   let listing = read_listing(state, access.org_id, &run.settings.listing).await?;
+  take_tests(&mut run, listing)?;
+  Ok(run)
+}
+
+/// The listed tests the run runs: those without a final pass before when
+/// it reruns failures, each once. A re-attempt left nothing is answered
+/// with the run before it.
+fn take_tests(run: &mut NewRun, listing: Listing) -> ApiResult<()> {
   let mut seen = BTreeSet::new();
   run.tests = listing
     .tests
@@ -857,7 +879,7 @@ async fn new_run(
     .collect();
   if run.tests.is_empty() && run.settings.previous_attempt {
     run.settled_by = run.rerun_of;
-    return Ok(run);
+    return Ok(());
   }
   if run.tests.is_empty() {
     return Err(match run.settings.only {
@@ -871,7 +893,7 @@ async fn new_run(
       format!("a run has at most {MAX_TESTS} tests"),
     ));
   }
-  Ok(run)
+  Ok(())
 }
 
 /// The suite a run's source names, made by its first run, which also

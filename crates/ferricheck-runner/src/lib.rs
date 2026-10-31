@@ -934,7 +934,7 @@ fn browser_of(task: &Task) -> Option<BrowserName> {
       _ => None,
     },
     Task::Suite(task) => Some(task.browser),
-    Task::Session(_) => None,
+    Task::Session(_) | Task::Listing(_) => None,
   }
 }
 
@@ -955,7 +955,7 @@ fn carried_trace(task: &Task, outcome: &Outcome) -> bool {
       CheckConfig::Browser(config) => !config.trace_hosts.is_empty() && !outcome.detail.tests.is_empty(),
       _ => false,
     },
-    Task::Session(_) | Task::Suite(_) => false,
+    Task::Session(_) | Task::Suite(_) | Task::Listing(_) => false,
   }
 }
 
@@ -1158,6 +1158,7 @@ async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &Cancell
       () = stop.cancelled() => tracing::info!(job = %job.id, "session stopped"),
     },
     Task::Suite(task) => run_unit(runner, &ctx, plane, job, task, stop).await,
+    Task::Listing(task) => run_listing(runner, &ctx, plane, job, task).await,
     Task::Check { .. } => run_check(runner, &ctx, plane, job, egress.as_ref(), stop).await,
   }
   if let Some(container) = sandbox {
@@ -1215,6 +1216,18 @@ async fn unstarted(plane: &ControlPlane, job: &Job, error: &str) {
             error: Some(error.to_owned()),
             snapshot: None,
             evidence: None,
+          },
+        )
+        .await
+    },
+    Task::Listing(_) => {
+      plane
+        .listing(
+          job.id,
+          &ferricheck_core::suite::ListingOutcome {
+            cause: Some(ferricheck_core::ErrorCause::Platform),
+            error: Some(error.to_owned()),
+            ..Default::default()
           },
         )
         .await
@@ -1470,6 +1483,23 @@ async fn run_unit(
   tracing::info!(job = %job.id, exit = ?outcome.exit_code, cause = ?outcome.cause, "unit finished");
   if let Err(error) = plane.outcome(job.id, &outcome).await {
     tracing::error!(job = %job.id, error = %format!("{error:#}"), "reporting the unit failed; its lease will expire and its tests go out again");
+  }
+}
+
+/// Lists a suite from its shipped files, in its sandbox where the runner
+/// has one, and reports the listing.
+async fn run_listing(
+  runner: &Runner,
+  ctx: &exec::Context,
+  plane: &ControlPlane,
+  job: &Job,
+  task: &ferricheck_core::suite::ListingTask,
+) {
+  let plan = plan(runner, ctx, job, 1);
+  let outcome = exec::suite::list(ctx, &runner.suites, plane, job, task, plan.as_ref()).await;
+  tracing::info!(job = %job.id, tests = outcome.tests, cause = ?outcome.cause, "suite listed");
+  if let Err(error) = plane.listing(job.id, &outcome).await {
+    tracing::error!(job = %job.id, error = %format!("{error:#}"), "reporting the listing failed");
   }
 }
 

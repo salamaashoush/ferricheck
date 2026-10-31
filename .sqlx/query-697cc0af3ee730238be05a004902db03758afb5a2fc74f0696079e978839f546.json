@@ -1,33 +1,34 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM oauth_requests WHERE id = $1 AND expires_at > now() RETURNING redirect_uri, state",
+  "query": "SELECT status, result FROM jobs WHERE id = $1 AND project_id = $2 AND kind = 'listing'",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "redirect_uri",
+        "name": "status",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "oauth_requests",
-            "name": "redirect_uri"
+            "table": "jobs",
+            "name": "status"
           }
         }
       },
       {
         "ordinal": 1,
-        "name": "state",
-        "type_info": "Text",
+        "name": "result",
+        "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "oauth_requests",
-            "name": "state"
+            "table": "jobs",
+            "name": "result"
           }
         }
       }
     ],
     "parameters": {
       "Left": [
+        "Uuid",
         "Uuid"
       ]
     },
@@ -36,5 +37,5 @@
       true
     ]
   },
-  "hash": "4e4e21e506f61b3ec76bffdfcc63f22b3611ce4683eac6e9a96c1c13d7d0af13"
+  "hash": "697cc0af3ee730238be05a004902db03758afb5a2fc74f0696079e978839f546"
 }

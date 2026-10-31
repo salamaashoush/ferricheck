@@ -80,6 +80,7 @@ pub fn router() -> Router<AppState> {
       post(suite_events).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
     )
     .route("/runner/v1/jobs/{job}/outcome", post(suite_outcome))
+    .route("/runner/v1/jobs/{job}/listing", post(listing_outcome))
     .route("/runner/v1/jobs/{job}/baselines", get(job_baselines))
     .route(
       "/runner/v1/jobs/{job}/blobs/missing",
@@ -1151,6 +1152,19 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
       let task = crate::api::sessions::task(state, session).await?;
       (Task::Session(task), Values::default())
     },
+    JobKind::Listing => {
+      let payload = row
+        .payload
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("listing without payload"))?;
+      (
+        Task::Listing(Box::new(serde_json::from_value(payload)?)),
+        Values {
+          project: Some(row.project_id),
+          ..Values::default()
+        },
+      )
+    },
     JobKind::Suite => {
       let unit = row
         .suite_unit_id
@@ -1265,7 +1279,7 @@ fn capture_for(kind: JobKind, task: &Task, row: &Claimed, attempt: u16) -> Captu
         since_baseline: seconds(row.since_baseline),
       })
     }),
-    Task::Session(_) | Task::Suite(_) => None,
+    Task::Session(_) | Task::Suite(_) | Task::Listing(_) => None,
   };
   // Held to the organization's data controls as they stand now, tests
   // included: a check saved before they tightened keeps no more than they
@@ -1671,6 +1685,11 @@ async fn report(
         "a suite unit reports how it ended through its outcome endpoint".to_owned(),
       ));
     },
+    JobKind::Listing => {
+      return Err(ApiError::BadRequest(
+        "a listing reports what it listed through its listing endpoint".to_owned(),
+      ));
+    },
     JobKind::Trial => {
       let mut tx = state.db.begin().await?;
       let project = sqlx::query_scalar!(
@@ -1706,19 +1725,43 @@ async fn suite_manifest(
   Path(job): Path<Uuid>,
 ) -> ApiResult<axum::response::Response> {
   let leased = leased_job(&state, &token, job).await?;
-  let unit = leased.unit(job)?;
-  let digest = sqlx::query_scalar!("SELECT manifest FROM suite_runs WHERE id = $1", unit.run)
+  let digest = if leased.kind == JobKind::Listing.as_str() {
+    sqlx::query_scalar!(
+      r#"SELECT payload->>'manifest' AS "manifest!" FROM jobs WHERE id = $1"#,
+      job
+    )
     .fetch_one(&state.db)
-    .await?;
+    .await?
+  } else {
+    let unit = leased.unit(job)?;
+    sqlx::query_scalar!("SELECT manifest FROM suite_runs WHERE id = $1", unit.run)
+      .fetch_one(&state.db)
+      .await?
+  };
   let object = state
     .storage
-    .get(&Storage::manifest_key(unit.org, &digest))
+    .get(&Storage::manifest_key(leased.org_id, &digest))
     .await
     .map_err(|_| ApiError::NotFound("manifest"))?;
   axum::response::Response::builder()
     .header(header::CONTENT_TYPE, "application/json")
     .body(Body::from_stream(object.into_stream()))
     .map_err(|e| ApiError::Internal(e.into()))
+}
+
+/// What a worker listed for a listing job (`api/suite_listings.rs`).
+async fn listing_outcome(
+  State(state): State<AppState>,
+  token: JobToken,
+  Path(job): Path<Uuid>,
+  Json(outcome): Json<ferricheck_core::suite::ListingOutcome>,
+) -> ApiResult<StatusCode> {
+  let leased = leased_job(&state, &token, job).await?;
+  if leased.kind != JobKind::Listing.as_str() {
+    return Err(ApiError::BadRequest("this job lists no suite".to_owned()));
+  }
+  crate::api::suite_listings::finish(&state, leased.org_id, job, &outcome).await?;
+  Ok(StatusCode::NO_CONTENT)
 }
 
 /// The blobs a worker lacks, as one pack, in the order asked: a suite's

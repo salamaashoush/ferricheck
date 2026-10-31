@@ -27,7 +27,7 @@ Every control-plane loop is safe to run in every replica: work is claimed with
 `FOR UPDATE SKIP LOCKED`, so replicas share it rather than duplicate it, and a
 replica that dies mid-claim leaves a lease that expires and is retaken. The
 MCP endpoint keeps no session either: each tool call forwards to the API
-in-process with the caller's key, so any replica answers it.
+in-process with the caller's credential, so any replica answers it.
 
 Runners only make outbound connections to the control plane (HTTPS
 requests, and a WebSocket while a browser session runs or a job's
@@ -79,9 +79,10 @@ for the platform it is deployed on; the control plane never calls it.
 
 Users belong to organizations through memberships with a role (`owner`,
 `admin`, `member`, `viewer`, `guest`). A request is authenticated by a
-session cookie (browser), a bearer API key (CI, CLI, agents) or, at `/mcp`
-only, an OAuth access token a person granted an MCP client; each resolves
-to a principal with a role in one organization. Tokens are stored as
+session cookie (browser), a bearer API key (CI, CLI, agents) or an OAuth
+access token a person granted a client: an MCP client's, accepted only
+through `/mcp`, or the CLI's, accepted only on the API. Each resolves to a
+principal with a role in one organization. Tokens are stored as
 SHA-256 hashes, passwords as Argon2id. Cookie-authenticated writes must
 carry a matching `Origin`.
 
@@ -257,11 +258,12 @@ secrets are resolved; a unit refused there is given up with the reason.
 Deleting a policy revokes its tokens; maintenance deletes exchanged keys 30
 days after they expire. Exchanged tokens do not appear among API keys.
 
-### OAuth for MCP clients
+### OAuth for agents and the CLI
 
 ferricheck is the OAuth 2.1 authorization server for its own MCP endpoint,
-following the MCP authorization specification (`api/authorize.rs`,
-`api/agents.rs`, `oauth_client.rs`). `/mcp` answers a request without a
+following the MCP authorization specification, and for its API, which
+the CLI signs in to (`api/authorize.rs`, `api/agents.rs`,
+`oauth_client.rs`). `/mcp` answers a request without a
 live token with `401` and a `WWW-Authenticate` challenge naming its
 protected resource metadata (RFC 9728), which names the server's own
 authorization server metadata (RFC 8414); the issuer is the public URL.
@@ -275,30 +277,96 @@ authorization server metadata (RFC 8414); the issuer is the public URL.
   for 2025-06-18 register instead (RFC 7591, deprecated in 2026-07-28 but
   still what many clients send); registered clients may be public or hold
   a secret, stored hashed, and unapproved registrations are swept after a
-  day.
+  day. The CLI is a first-party public client, `ferricheck-cli`, seeded
+  by a migration with loopback redirects on any port (RFC 8252) and the
+  device grant; the consent screen names the server itself as vouching
+  for it.
+- **Resources.** Every grant is for one resource (RFC 8707): the MCP
+  endpoint (`{public}/mcp`, what a request naming none gets, as clients
+  built before RFC 8707 send) or the API (`{public}/api`). Each has its
+  protected resource metadata (RFC 9728, `/.well-known/oauth-protected-resource/mcp`
+  and `/api`). An MCP token is accepted only on requests `/mcp` forwards
+  in-process and the session endpoints its tools hand the agent; an API
+  token on the API directly, and `/mcp` answers it with a 401 challenge as
+  it would any token not issued for it. A token request naming another
+  resource than its grant's is `invalid_target`, so neither kind can be
+  renewed into the other. The two never share a grant, so a token copied
+  out of an MCP client's store cannot drive the API, and the CLI's cannot
+  be handed to an MCP client.
 - **Authorization.** The authorization endpoint validates the client, the
   exact redirect URI (any port for a loopback address), PKCE `S256` and the
-  `resource` (RFC 8707), parks the request in `oauth_requests` for ten
-  minutes and sends the browser to the web app's consent screen. An
+  `resource`, parks the request in `oauth_requests` for ten minutes with
+  the `device_name` a native client gives its machine, and sends the
+  browser to the web app's consent screen. An
   unverifiable client or redirect is explained there; everything else goes
   back to the client as an OAuth error with `iss` (RFC 9207). Approving
   holds the session to the organization's two-factor and single sign-on
   policies and the scopes to what the person's role allows, then writes
   the grant (`oauth_grants`, a connected agent), a one-minute single-use
   code, the audit entry and an `agent.updated` event in one transaction.
+- **Device authorization** (RFC 8628). `POST /api/v1/oauth/device`, for a
+  client whose metadata allows the grant, parks a request under the
+  SHA-256 of a device code and an eight-letter user code from RFC 8628's
+  base-20 alphabet (`BCDF-GHJK`), for ten minutes. The person types the
+  code at `/device` (or follows the link carrying it); a lookup is limited
+  to ten a minute per person, and the consent screen shows the code to
+  check against the terminal before anything is allowed (section 5.4).
+  Approving attaches the grant to the request; the client's next poll of
+  the token endpoint redeems it once, earlier polls answer
+  `authorization_pending`, one sooner than its interval `slow_down` (and
+  five seconds more from then on), a denial `access_denied` and an expired
+  request `expired_token`.
 - **Tokens.** Codes, access tokens (an hour) and refresh tokens (30 days)
   are stored as SHA-256 hashes, rows locked while redeemed so two replicas
   cannot both spend one. Refresh tokens rotate; a code or refresh token
   presented a second time revokes the whole grant. Revocation follows
   RFC 7009, a refresh token taking its grant with it.
-- **Access.** An access token is accepted only on requests the MCP endpoint
-  forwards in-process (marked by an extension, never a header) and only
-  for the resource it was issued for. It resolves to `Actor::Agent`: the
+- **Access.** An access token is accepted only where its resource is, as
+  above; a forwarded request is marked by an extension, never a header.
+  It resolves to `Actor::Agent`: the
   person, in the grant's organization, with the granted scopes intersected
   with what their role and project access allow at that moment, so
   demotion narrows it and leaving the organization deletes the grant with
   the membership. The audit log records the person, method `mcp`, and the
   client's registered name rather than the name it reports.
+- **Agent policy.** An organization's admins decide whether agents may
+  connect at all, the most scope one may hold, and which clients may
+  connect, by a metadata document's host or a client id
+  (`agent_policy.rs`, columns on `organizations`). It is read in the same
+  query that loads a token and applied like the role: off or a client off
+  the list refuses the token (`/mcp` answers 403 with the reason, since
+  signing in again cannot help), and the cap is intersected with the
+  granted scopes and the role. The token endpoint refuses codes and
+  refreshes under a refusing policy, consent offers no more than the cap
+  and explains a refusal, and an agent's event stream ends with it. Grants
+  are kept, so undoing a change reopens them. Every change is audited
+  (`agent.policy_updated`) and announced as `agent.updated`.
+- **Scopes offered.** The challenge `/mcp` answers with and its resource
+  metadata name every scope a tool needs (`mcp::offered_scopes`, read from
+  the route table, with a test that fails when a tool's scope is left
+  out), and a client asking for nothing is offered the same. The consent
+  screen ticks what was asked within the person's role and the policy. A
+  tool refused for a scope answers `insufficient_scope` naming it, and a
+  policy refusal is `denied`, apart from `forbidden` for a role.
+- **The CLI's login** (`crates/ferricheck/src/login.rs`). `ferricheck
+  login` discovers the API resource and its authorization server from the
+  well-known metadata, then either listens on `127.0.0.1` at a port the
+  system picks and opens the browser (PKCE, `state`, the answer's `iss`
+  checked), or, over SSH or with no display, uses the device grant. It
+  stores the tokens per server and organization in
+  `credentials.json` in the user's config directory (`$XDG_CONFIG_HOME` or
+  `~/.config/ferricheck`, `%APPDATA%` on Windows, `FERRICHECK_CONFIG_DIR`
+  above both), created 0600 in a 0700 directory and replaced through a
+  temporary file. Commands take, first found, `--api-key`,
+  `FERRICHECK_API_KEY`, a CI job's exchanged id token, then the login,
+  which also names the server and organization. An access token due within
+  a minute is renewed under a lock on `credentials.lock`, reading the file
+  again inside it, so two commands never both spend one refresh token,
+  which would revoke the grant. `ferricheck logout` revokes the refresh
+  token, ending the grant, and forgets the login.
+- **Who sees grants.** A person lists and disconnects their own, in every
+  organization, at `/api/v1/me/agents`; `/orgs/{org}/agents` is every
+  member's, for admins (`agents.manage`), who may disconnect any.
 
 ## Checks
 
@@ -632,6 +700,20 @@ then names the tree: every path, its blob and its executable bit, as
 compact JSON sorted by path whose SHA-256 is the digest, refused unless
 every blob it names is present. Blobs and manifests no client names for 30
 days are swept.
+
+**Listing on a worker.** A client with no ferridriver of its own (an agent
+that only speaks MCP, through `run_suite_files`) ships the files the same
+way and asks `POST .../suite-listings` for a listing. That queues a job of
+kind `listing` (`api/suite_listings.rs`) at a location with a worker that
+advertises it, which builds the tree from the manifest as for a unit, runs
+`ferridriver test --list` (or `bdd`) in it, sandboxed where the location
+requires it since listing loads the specs, uploads the listing as a blob
+and reports its digest, test count and problems
+(`/runner/v1/jobs/{job}/listing`). `GET .../suite-listings/{id}` waits
+for it like a job; the run then names that listing as `ferricheck run`
+names its own, and joins the suite its `source` names like any run
+(`default` when the agent gives none). Listing never runs in the control plane, which runs no
+customer code.
 
 **Runs and units.** `POST /suite-runs` names the manifest, the listing, the
 mode (`test` or `bdd`), the suite's directory inside the tree and its CI

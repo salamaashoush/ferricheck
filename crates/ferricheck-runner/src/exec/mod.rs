@@ -220,5 +220,6 @@ pub async fn execute(
     },
     Task::Session(_) => Outcome::platform_error(0, "a session is not run as a check".to_owned()),
     Task::Suite(_) => Outcome::platform_error(0, "a suite unit is not run as a check".to_owned()),
+    Task::Listing(_) => Outcome::platform_error(0, "a listing is not run as a check".to_owned()),
   }
 }

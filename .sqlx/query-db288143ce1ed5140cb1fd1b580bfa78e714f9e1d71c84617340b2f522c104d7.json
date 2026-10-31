@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO oauth_requests (client_id, redirect_uri, state, code_challenge, scopes, resource, expires_at)\n     VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7)) RETURNING id",
+  "query": "INSERT INTO oauth_requests (client_id, redirect_uri, state, code_challenge, scopes, resource, device_name,\n                                 expires_at)\n     VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8)) RETURNING id",
   "describe": {
     "columns": [
       {
@@ -23,6 +23,7 @@
         "Text",
         "TextArray",
         "Text",
+        "Text",
         "Float8"
       ]
     },
@@ -30,5 +31,5 @@
       false
     ]
   },
-  "hash": "bda64633d5a55c1c1ab486240be5c70e91aef46a9a995260cffdb67c019450c8"
+  "hash": "db288143ce1ed5140cb1fd1b580bfa78e714f9e1d71c84617340b2f522c104d7"
 }

@@ -19,6 +19,7 @@ use ferricheck_core::{ProjectRole, Role};
 use uuid::Uuid;
 
 use crate::access::{self, OrgAction, ProjectAction, Reach};
+use crate::agent_policy::AgentPolicy;
 use crate::crypto::hash_token;
 use crate::error::ApiError;
 use crate::federation::{CiProvider, Condition};
@@ -28,7 +29,7 @@ use crate::state::AppState;
 
 pub const SESSION_COOKIE: &str = "fc_session";
 pub const API_KEY_PREFIX: &str = "fck";
-/// OAuth access tokens, issued for the MCP endpoint.
+/// OAuth access tokens, for the MCP endpoint or the API by their grant.
 pub const AGENT_TOKEN_PREFIX: &str = "fcoa";
 
 /// How a session was started.
@@ -84,9 +85,10 @@ pub enum Actor {
     /// Set for a token a CI job exchanged its OIDC id token for.
     federation: Option<Box<Federation>>,
   },
-  /// An MCP client a person authorized over OAuth. It acts as that person
-  /// in the one organization they picked, with the scopes they granted cut
-  /// down to what their role there still allows.
+  /// An OAuth client a person authorized: an MCP client, or the CLI. It
+  /// acts as that person in the one organization they picked, with the
+  /// scopes they granted cut down to what their role there and the
+  /// organization's agent policy still allow.
   Agent {
     grant_id: Uuid,
     user_id: Uuid,
@@ -180,13 +182,20 @@ impl FromRequestParts<AppState> for Auth {
     }
     let (actor, buckets) = if let Some(token) = bearer(parts) {
       if token.starts_with(AGENT_TOKEN_PREFIX) {
-        // An access token's audience is the MCP endpoint, so only the
-        // requests it forwards in-process may carry one, and the session
-        // endpoints its tools hand the agent.
-        if parts.extensions.get::<McpClient>().is_none() && parts.extensions.get::<AgentAudience>().is_none() {
-          return Err(ApiError::Unauthenticated);
-        }
-        agent(state, token).await?
+        // A token's audience is the resource its grant names (RFC 8707):
+        // an MCP token only on what `/mcp` forwards in-process and the
+        // session endpoints its tools hand the agent, an API token on the
+        // API but never through `/mcp`.
+        let mcp = state.config.mcp_resource();
+        let api = state.config.api_resource();
+        let audiences = if parts.extensions.get::<McpClient>().is_some() {
+          vec![mcp]
+        } else if parts.extensions.get::<AgentAudience>().is_some() {
+          vec![mcp, api]
+        } else {
+          vec![api]
+        };
+        agent(state, token, &audiences).await?
       } else {
         api_key(state, token).await?
       }
@@ -290,32 +299,50 @@ fn touch_session(state: &AppState, id: Uuid, last_seen: DateTime<Utc>) {
   });
 }
 
+/// What a bearer token is worth before any route looks at it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Bearer {
+  /// It could authenticate.
+  Live,
+  /// Unknown, expired, revoked, or issued for another audience.
+  Dead,
+  /// Live, but the organization's agent policy refuses it, for this reason.
+  Refused(String),
+}
+
 /// Whether a bearer token could authenticate at all: an API key or an OAuth
 /// access token for this server's MCP endpoint, unexpired and unrevoked.
 /// The MCP endpoint challenges any other, so its client signs in again.
-pub async fn bearer_live(state: &AppState, token: &str) -> sqlx::Result<bool> {
+pub async fn bearer_live(state: &AppState, token: &str) -> sqlx::Result<Bearer> {
   if token.starts_with(AGENT_TOKEN_PREFIX) {
-    sqlx::query_scalar!(
-      r#"SELECT EXISTS (
-           SELECT 1 FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id
-           WHERE t.token_hash = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()
-             AND g.revoked_at IS NULL AND g.resource = $2) AS "e!""#,
+    let grant = sqlx::query_scalar!(
+      "SELECT g.id FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id
+       WHERE t.token_hash = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()
+         AND g.revoked_at IS NULL AND g.resource = $2",
       hash_token(token),
       state.config.mcp_resource(),
     )
-    .fetch_one(&state.db)
-    .await
+    .fetch_optional(&state.db)
+    .await?;
+    let Some(grant) = grant else {
+      return Ok(Bearer::Dead);
+    };
+    Ok(match crate::agent_policy::grant_refusal(&state.db, grant).await? {
+      Some(reason) => Bearer::Refused(reason),
+      None => Bearer::Live,
+    })
   } else if token.starts_with(API_KEY_PREFIX) {
-    sqlx::query_scalar!(
+    let live = sqlx::query_scalar!(
       r#"SELECT EXISTS (
            SELECT 1 FROM api_keys WHERE token_hash = $1 AND revoked_at IS NULL
              AND (expires_at IS NULL OR expires_at > now())) AS "e!""#,
       hash_token(token),
     )
     .fetch_one(&state.db)
-    .await
+    .await?;
+    Ok(if live { Bearer::Live } else { Bearer::Dead })
   } else {
-    Ok(false)
+    Ok(Bearer::Dead)
   }
 }
 
@@ -453,28 +480,41 @@ fn federated(key: Uuid, org: Uuid, claims: serde_json::Value, policy: FederatedP
   })
 }
 
-/// An MCP client's OAuth access token: live, issued for this server's MCP
-/// endpoint, under a grant that still stands, for a person still an active
+/// An OAuth access token: live, issued for one of `audiences`, under a
+/// grant that still stands, for a person still an active
 /// member of the grant's organization. The organization's two-factor policy
-/// applies as it does to the person's own sessions.
-async fn agent(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Quota)>), ApiError> {
+/// applies as it does to the person's own sessions, and its agent policy as
+/// it stands now: off or a client off its list refuses the token, and its
+/// scope cap narrows it like the person's role.
+async fn agent(state: &AppState, token: &str, audiences: &[String]) -> Result<(Actor, Vec<(String, Quota)>), ApiError> {
   let row = sqlx::query!(
-    r#"SELECT g.id, g.user_id, g.org_id, g.client_name, g.sso_org_id, g.last_used_at, t.scopes,
-              o.plan, o.require_mfa, m.role, u.totp_enabled_at IS NOT NULL AS "mfa!"
+    r#"SELECT g.id, g.user_id, g.org_id, g.client_id, g.client_name, g.sso_org_id, g.last_used_at, t.scopes,
+              o.name AS org_name, o.plan, o.require_mfa, o.agents_allowed, o.agent_scopes, o.agent_clients_limited,
+              o.agent_client_hosts, o.agent_client_ids, m.role, u.totp_enabled_at IS NOT NULL AS "mfa!"
        FROM oauth_tokens t
-       JOIN oauth_grants g ON g.id = t.grant_id AND g.revoked_at IS NULL AND g.resource = $2
+       JOIN oauth_grants g ON g.id = t.grant_id AND g.revoked_at IS NULL AND g.resource = ANY($2)
        JOIN organizations o ON o.id = g.org_id AND o.deletion_requested_at IS NULL
        JOIN memberships m ON m.org_id = g.org_id AND m.user_id = g.user_id AND m.suspended_at IS NULL
        JOIN users u ON u.id = g.user_id
        WHERE t.token_hash = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()"#,
     hash_token(token),
-    state.config.mcp_resource(),
+    audiences,
   )
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::Unauthenticated)?;
   if row.require_mfa && !row.mfa && row.sso_org_id != Some(row.org_id) {
     return Err(ApiError::MfaRequired);
+  }
+  let policy = AgentPolicy::from_columns(
+    row.agents_allowed,
+    row.agent_scopes.as_deref(),
+    row.agent_clients_limited,
+    row.agent_client_hosts,
+    row.agent_client_ids,
+  );
+  if let Some(refusal) = policy.refusal(&row.org_name, &row.client_id, &row.client_name) {
+    return Err(ApiError::Denied(refusal));
   }
   if row
     .last_used_at
@@ -495,7 +535,9 @@ async fn agent(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Quo
     .iter()
     .map(|name| name.parse::<Scope>())
     .collect::<Result<Vec<_>, _>>()?;
-  let scopes = Scopes::of(&granted).intersection(Scopes::for_role(access::highest(member, &reach)));
+  let scopes = Scopes::of(&granted)
+    .intersection(Scopes::for_role(access::highest(member, &reach)))
+    .intersection(policy.cap());
   let limits = crate::plans::limits(&row.plan);
   Ok((
     Actor::Agent {

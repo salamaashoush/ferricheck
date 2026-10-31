@@ -319,6 +319,7 @@ fn refuse(status: StatusCode, code: &'static str, message: String) -> Response {
         message,
         field: None,
         confirmation: None,
+        scope: None,
       },
     }),
   )

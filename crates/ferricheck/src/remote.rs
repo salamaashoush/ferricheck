@@ -1,6 +1,8 @@
 //! The control plane as the CLI's commands reach it: a URL, a credential
-//! and the organization it belongs to. The credential is an API key, or in
-//! a CI job given none, the token the job's OIDC id token is exchanged for.
+//! and the organization it belongs to. The credential is, first found:
+//! `--api-key`, `FERRICHECK_API_KEY`, in a CI job the token its OIDC id
+//! token is exchanged for, then the login `ferricheck login` stored, which
+//! also names the URL and organization when the command does not.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,19 +11,24 @@ use anyhow::Context;
 use reqwest::{Method, StatusCode};
 use serde_json::Value;
 
+use crate::credentials::{self, Login, Store};
+
 #[derive(Debug, Clone, clap::Args)]
 pub struct Remote {
-  /// The control plane's URL.
-  #[arg(long, env = "FERRICHECK_URL", default_value = "http://localhost:8080")]
-  url: url::Url,
+  /// The control plane's URL. Left out, the one last signed in to with
+  /// `ferricheck login`, else `http://localhost:8080`.
+  #[arg(long, env = "FERRICHECK_URL")]
+  url: Option<url::Url>,
   /// An API key with the member role or above. Without one, a job on
   /// GitHub Actions, GitLab CI or Buildkite exchanges its OIDC id token for
-  /// a short-lived token under one of the project's trust policies.
+  /// a short-lived token under one of the project's trust policies, and
+  /// anywhere else the login `ferricheck login` stored is used.
   #[arg(long, env = "FERRICHECK_API_KEY", hide_env_values = true)]
   api_key: Option<String>,
-  /// The organization's slug.
+  /// The organization's slug. With a stored login, the one signed in to
+  /// when left out.
   #[arg(long, env = "FERRICHECK_ORG")]
-  org: String,
+  org: Option<String>,
   /// The audience to ask the CI provider's id token for; the control
   /// plane's URL when left out. It must be the trust policy's audience.
   #[arg(long, env = "FERRICHECK_OIDC_AUDIENCE")]
@@ -32,13 +39,67 @@ pub struct Remote {
   trust_policy: Option<String>,
   #[arg(skip)]
   client: reqwest::Client,
-  /// The token an id token was exchanged for, shared by clones.
+  /// Where requests go and with what, decided once.
+  #[arg(skip)]
+  target: Arc<std::sync::OnceLock<Result<Target, String>>>,
+  /// The token an id token was exchanged for, or the stored login as last
+  /// refreshed, shared by clones.
   #[arg(skip)]
   exchanged: Arc<tokio::sync::Mutex<Option<String>>>,
+  #[arg(skip)]
+  login: Arc<tokio::sync::Mutex<Option<Login>>>,
   /// Warnings the control plane gave, each printed once.
   #[arg(skip)]
   warned: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 }
+
+/// Where a command's credential comes from, in the order they are tried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+  /// `--api-key`, or `FERRICHECK_API_KEY`.
+  ApiKey,
+  /// A CI job's OIDC id token, exchanged.
+  Federation,
+  /// What `ferricheck login` stored.
+  Login,
+}
+
+impl Source {
+  #[must_use]
+  pub const fn describe(self) -> &'static str {
+    match self {
+      Self::ApiKey => "an API key",
+      Self::Federation => "the CI job's id token",
+      Self::Login => "the stored login",
+    }
+  }
+
+  /// The first credential there is: an API key, then a CI job's id token,
+  /// then a stored login.
+  #[must_use]
+  pub const fn first(api_key: bool, ci_job: bool, stored: bool) -> Option<Self> {
+    if api_key {
+      Some(Self::ApiKey)
+    } else if ci_job {
+      Some(Self::Federation)
+    } else if stored {
+      Some(Self::Login)
+    } else {
+      None
+    }
+  }
+}
+
+#[derive(Debug, Clone)]
+struct Target {
+  url: url::Url,
+  org: String,
+  source: Source,
+}
+
+const DEFAULT_URL: &str = "http://localhost:8080";
+/// A stored access token is renewed this long before it expires.
+const RENEW_BEFORE_SECONDS: i64 = 60;
 
 #[derive(Debug, clap::Args)]
 pub struct Idempotency {
@@ -95,11 +156,74 @@ enum Payload<'a> {
 }
 
 impl Remote {
-  /// The bearer token: the API key, or a token exchanged for the CI job's
-  /// id token, exchanged once and again only when `fresh`.
+  /// Decides once where requests go and with which credential.
+  fn target(&self) -> anyhow::Result<&Target> {
+    self
+      .target
+      .get_or_init(|| self.resolve().map_err(|error| format!("{error:#}")))
+      .as_ref()
+      .map_err(|message| anyhow::anyhow!("{message}"))
+  }
+
+  fn resolve(&self) -> anyhow::Result<Target> {
+    let ci_job = crate::oidc::detect(|name| std::env::var(name).ok()).is_some();
+    // A command given its URL and a key or CI token never reads the store.
+    let store = if self.url.is_some() && (self.api_key.is_some() || ci_job) {
+      Store::default()
+    } else {
+      Store::load()?
+    };
+    let url = match &self.url {
+      Some(url) => url.clone(),
+      None => store.default.as_deref().unwrap_or(DEFAULT_URL).parse()?,
+    };
+    let stored = store.login(&credentials::server_key(&url), self.org.as_deref());
+    let source = Source::first(self.api_key.is_some(), ci_job, stored.is_some());
+    let named = || {
+      self
+        .org
+        .clone()
+        .context("name the organization with --org or FERRICHECK_ORG; an API key or CI token belongs to one")
+    };
+    let org = match (source, stored) {
+      (Some(Source::Login), Some((org, login))) => {
+        if let Ok(mut held) = self.login.try_lock() {
+          *held = Some(login.clone());
+        }
+        org
+      },
+      (Some(_), _) => named()?,
+      (None, _) => match &self.org {
+        Some(org) if store.servers.contains_key(&credentials::server_key(&url)) => anyhow::bail!(
+          "not signed in to {org} on {url}: run `ferricheck login --url {url}` and pick {org}, or set FERRICHECK_API_KEY"
+        ),
+        _ => anyhow::bail!(
+          "not signed in to {url}: run `ferricheck login`, set FERRICHECK_API_KEY, or run in a CI job that has an OIDC id token"
+        ),
+      },
+    };
+    Ok(Target {
+      url,
+      org,
+      source: source.unwrap_or(Source::Login),
+    })
+  }
+
+  /// The control plane's URL, the organization and where the credential
+  /// came from, as this command resolved them.
+  pub fn resolved(&self) -> anyhow::Result<(url::Url, String, Source)> {
+    let target = self.target()?;
+    Ok((target.url.clone(), target.org.clone(), target.source))
+  }
+
+  /// The bearer token: the API key, a token exchanged for the CI job's id
+  /// token, or the stored login's, renewed when it is about to expire, or
+  /// at once when `fresh`.
   async fn bearer(&self, fresh: bool) -> anyhow::Result<String> {
-    if let Some(key) = &self.api_key {
-      return Ok(key.clone());
+    match self.target()?.source {
+      Source::ApiKey => return Ok(self.api_key.clone().unwrap_or_default()),
+      Source::Login => return self.stored(fresh).await,
+      Source::Federation => {},
     }
     let mut exchanged = self.exchanged.lock().await;
     if let Some(token) = exchanged.as_ref().filter(|_| !fresh) {
@@ -111,19 +235,20 @@ impl Remote {
   }
 
   async fn exchange(&self) -> anyhow::Result<String> {
+    let target = self.target()?.clone();
     let Some(source) = crate::oidc::detect(|name| std::env::var(name).ok()) else {
       anyhow::bail!("no API key: set FERRICHECK_API_KEY, or run in a CI job that has an OIDC id token");
     };
     let audience = self
       .oidc_audience
       .clone()
-      .unwrap_or_else(|| self.url.as_str().trim_end_matches('/').to_owned());
+      .unwrap_or_else(|| credentials::server_key(&target.url));
     let id_token = crate::oidc::id_token(&source, &self.client, &audience).await?;
     let response = self
       .client
-      .post(self.url.join("api/v1/auth/oidc/token")?)
+      .post(target.url.join("api/v1/auth/oidc/token")?)
       .json(&serde_json::json!({
-        "organization": self.org,
+        "organization": target.org,
         "token": id_token,
         "policy": self.trust_policy,
       }))
@@ -152,10 +277,115 @@ impl Remote {
       .context("the exchange answered without a token")
   }
 
+  /// The stored login's access token, renewed first when it expires within
+  /// a minute or `fresh` asks. The store's lock is held across the renewal
+  /// and the store read again under it, so of two commands renewing at once
+  /// the second takes the first's tokens rather than spending the rotated
+  /// refresh token, which would revoke the login.
+  async fn stored(&self, fresh: bool) -> anyhow::Result<String> {
+    let target = self.target()?.clone();
+    let mut held = self.login.lock().await;
+    let now = unix_now();
+    if let Some(login) = held
+      .as_ref()
+      .filter(|login| !fresh && login.expires_at - now > RENEW_BEFORE_SECONDS)
+    {
+      return Ok(login.access_token.clone());
+    }
+    let dir = credentials::dir()?;
+    let _locked = tokio::task::spawn_blocking({
+      let dir = dir.clone();
+      move || credentials::lock(&dir)
+    })
+    .await??;
+    let mut store = Store::load_from(&dir)?;
+    let server = credentials::server_key(&target.url);
+    let (_, current) = store.login(&server, Some(&target.org)).with_context(|| {
+      format!(
+        "the login for {} on {} is gone; run `ferricheck login`",
+        target.org, target.url
+      )
+    })?;
+    let renewed_elsewhere = held
+      .as_ref()
+      .is_some_and(|ours| ours.access_token != current.access_token);
+    if renewed_elsewhere && current.expires_at - now > RENEW_BEFORE_SECONDS {
+      *held = Some(current.clone());
+      return Ok(current.access_token.clone());
+    }
+    let current = current.clone();
+    let Some(refresh) = current.refresh_token.clone() else {
+      anyhow::bail!(
+        "the login for {} on {} expired; run `ferricheck login` again",
+        target.org,
+        target.url
+      );
+    };
+    let answer = self
+      .client
+      .post(target.url.join("api/v1/oauth/token")?)
+      .form(&[
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh.as_str()),
+        ("client_id", current.client_id.as_str()),
+        ("resource", current.resource.as_str()),
+      ])
+      .send()
+      .await
+      .context("reaching the control plane")?;
+    let status = answer.status();
+    let body: Value = answer.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+      anyhow::bail!(
+        "the login for {} on {} could not be renewed ({}); run `ferricheck login` again",
+        target.org,
+        target.url,
+        body["error_description"].as_str().unwrap_or("refused")
+      );
+    }
+    let renewed = Login {
+      access_token: body["access_token"].as_str().context("no access token")?.to_owned(),
+      refresh_token: body["refresh_token"]
+        .as_str()
+        .map(str::to_owned)
+        .or(current.refresh_token.clone()),
+      expires_at: now + body["expires_in"].as_i64().unwrap_or(3600),
+      ..current
+    };
+    store.put(&server, &target.org, renewed.clone());
+    store.save_to(&dir)?;
+    let token = renewed.access_token.clone();
+    *held = Some(renewed);
+    Ok(token)
+  }
+
+  /// Who the credential belongs to (`GET /api/v1/whoami`).
+  pub async fn whoami(&self) -> anyhow::Result<Value> {
+    let url = self.target()?.url.join("api/v1/whoami")?;
+    let mut fresh = false;
+    loop {
+      let response = self
+        .client
+        .get(url.clone())
+        .bearer_auth(self.bearer(fresh).await?)
+        .send()
+        .await
+        .context("reaching the control plane")?;
+      let status = response.status();
+      if self.reexchange(status, &mut fresh) {
+        continue;
+      }
+      let answer: Value = response.json().await.unwrap_or(Value::Null);
+      if !status.is_success() {
+        return Err(failure(status, &answer).into());
+      }
+      return Ok(answer);
+    }
+  }
+
   /// The control plane's URL.
-  #[must_use]
-  pub const fn base(&self) -> &url::Url {
-    &self.url
+  pub fn base(&self) -> anyhow::Result<url::Url> {
+    Ok(self.target()?.url.clone())
   }
 
   /// Sends a request under `/api/v1/orgs/{org}/` and returns the answer, or
@@ -189,7 +419,8 @@ impl Remote {
 
   /// A `GET` whose answer is text rather than JSON, such as JSON Lines.
   pub async fn text(&self, path: &str) -> anyhow::Result<String> {
-    let url = self.url.join(&format!("api/v1/orgs/{}/{path}", self.org))?;
+    let target = self.target()?;
+    let url = target.url.join(&format!("api/v1/orgs/{}/{path}", target.org))?;
     let mut fresh = false;
     let (status, text) = loop {
       let response = self
@@ -247,10 +478,12 @@ impl Remote {
     }
   }
 
-  /// An exchanged token the control plane no longer accepts (expired, or
-  /// its policy changed) is exchanged again, once.
+  /// An exchanged token or a stored login the control plane no longer
+  /// accepts (expired, or its policy changed) is exchanged or renewed
+  /// again, once.
   fn reexchange(&self, status: StatusCode, fresh: &mut bool) -> bool {
-    if status == StatusCode::UNAUTHORIZED && self.api_key.is_none() && !*fresh {
+    let renewable = self.target().is_ok_and(|target| target.source != Source::ApiKey);
+    if status == StatusCode::UNAUTHORIZED && renewable && !*fresh {
       *fresh = true;
       return true;
     }
@@ -285,7 +518,8 @@ impl Remote {
     key: Option<&str>,
     fresh: bool,
   ) -> anyhow::Result<Value> {
-    let url = self.url.join(&format!("api/v1/orgs/{}/{path}", self.org))?;
+    let target = self.target()?;
+    let url = target.url.join(&format!("api/v1/orgs/{}/{path}", target.org))?;
     let mut request = self.client.request(method, url).bearer_auth(self.bearer(fresh).await?);
     if let Some(key) = key {
       request = request.header("idempotency-key", key);
@@ -354,5 +588,29 @@ fn retryable(outcome: &anyhow::Result<Value>) -> bool {
         .downcast_ref::<reqwest::Error>()
         .is_some_and(|e| e.is_connect() || e.is_timeout() || e.is_request()),
     },
+  }
+}
+
+/// Seconds since the Unix epoch.
+#[must_use]
+pub fn unix_now() -> i64 {
+  std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::Source;
+
+  /// `--api-key` and `FERRICHECK_API_KEY` first, then a CI job's id token,
+  /// then the stored login.
+  #[test]
+  fn credentials_are_tried_in_order() {
+    assert_eq!(Source::first(true, true, true), Some(Source::ApiKey));
+    assert_eq!(Source::first(false, true, true), Some(Source::Federation));
+    assert_eq!(Source::first(false, false, true), Some(Source::Login));
+    assert_eq!(Source::first(true, false, false), Some(Source::ApiKey));
+    assert_eq!(Source::first(false, false, false), None);
   }
 }

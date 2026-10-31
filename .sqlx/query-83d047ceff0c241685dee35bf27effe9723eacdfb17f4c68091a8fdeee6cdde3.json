@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM oauth_requests WHERE id = $1 AND expires_at > now()\n     RETURNING client_id, redirect_uri, state, code_challenge, resource",
+  "query": "SELECT client_id, redirect_uri, state, code_challenge, resource, device_name FROM oauth_requests\n     WHERE id = $1 AND expires_at > now() AND grant_id IS NULL AND denied_at IS NULL FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,17 @@
             "name": "resource"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "device_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oauth_requests",
+            "name": "device_name"
+          }
+        }
       }
     ],
     "parameters": {
@@ -66,11 +77,12 @@
     },
     "nullable": [
       false,
-      false,
+      true,
+      true,
       true,
       false,
-      false
+      true
     ]
   },
-  "hash": "efcba81f009f85892d245a69f00e3e8ee893012f857ba44cbb23790aa5085581"
+  "hash": "83d047ceff0c241685dee35bf27effe9723eacdfb17f4c68091a8fdeee6cdde3"
 }

@@ -393,6 +393,43 @@ export interface paths {
         patch: operations["auth_update_me"];
         trace?: never;
     };
+    "/api/v1/me/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The person's own agents, in every organization they belong to. */
+        get: operations["agents_list_mine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/agents/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnects one of the person's own agents, in whichever organization
+         *     it acts.
+         */
+        delete: operations["agents_revoke_mine"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/mfa": {
         parameters: {
             query?: never;
@@ -535,6 +572,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/oauth/device/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The device authorization a user code names, for the consent screen. */
+        post: operations["agents_look_up_device"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/oauth/requests/{id}": {
         parameters: {
             query?: never;
@@ -627,6 +681,27 @@ export interface paths {
         patch: operations["organizations_update_org"];
         trace?: never;
     };
+    "/api/v1/orgs/{org}/agent-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's agent policy, with the clients its list may name. */
+        get: operations["agents_get_policy"];
+        /**
+         * Replaces the organization's agent policy. It applies to every grant at
+         *     once, at its next use.
+         */
+        put: operations["agents_put_policy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/agents": {
         parameters: {
             query?: never;
@@ -635,8 +710,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Admins see every agent connected to the organization; anyone else sees
-         *     their own.
+         * Every agent connected to the organization, whoever authorized it: the
+         *     admin's view. A person's own agents, in every organization, are at
+         *     `/me/agents`.
          */
         get: operations["agents_list"];
         put?: never;
@@ -658,8 +734,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Disconnects an agent at once: its tokens stop working on the next
-         *     request. Anyone may disconnect their own; an admin, anyone's.
+         * Disconnects any member's agent at once: its tokens stop working on the
+         *     next request.
          */
         delete: operations["agents_revoke"];
         options?: never;
@@ -3202,6 +3278,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/suite-listings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Asks a worker to list a suite whose files and manifest are uploaded. */
+        post: operations["suites_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/suite-listings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A listing at once, or with `waitSeconds` once a worker has made it. */
+        get: operations["suites_read"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/suite-runs": {
         parameters: {
             query?: never;
@@ -4565,6 +4675,33 @@ export interface components {
             nodeCount: number;
             nodes: components["schemas"]["AccessibilityNode"][];
         };
+        AgentClients: {
+            /**
+             * @description Hosts serving Client ID Metadata Documents, such as `claude.ai`: any
+             *     client whose `client_id` is a document there.
+             */
+            hosts: string[];
+            /** @description Client ids: a registered client's, or the ferricheck CLI's. */
+            ids: string[];
+        };
+        AgentOrganization: {
+            slug: string;
+            name: string;
+        };
+        AgentPolicy: {
+            /** @description Whether agents may connect at all. */
+            allowed: boolean;
+            /**
+             * @description The most scope an agent may hold; `null` leaves it to each person's
+             *     role.
+             */
+            scopes?: components["schemas"]["Scope"][] | null;
+            clients?: components["schemas"]["AgentClients"] | null;
+        };
+        AgentPolicyView: {
+            policy: components["schemas"]["AgentPolicy"];
+            clients: components["schemas"]["KnownClient"][];
+        };
         /**
          * @description How an agent stands.
          * @enum {string}
@@ -4748,14 +4885,23 @@ export interface components {
             /** Format: uuid */
             id: string;
             client: components["schemas"]["ConsentClient"];
-            redirectUri: string;
+            /** @description `null` for a device authorization, which returns nowhere. */
+            redirectUri?: string | null;
             /** @description Where the browser goes back to. */
-            redirectHost: string;
+            redirectHost?: string | null;
             /**
              * @description The redirect stays on this computer (a loopback address or an app's
              *     own scheme), which any program there could be listening on.
              */
             local: boolean;
+            /**
+             * @description For a device authorization: the code the client shows, for the person
+             *     to check against it (RFC 8628 section 5.4).
+             */
+            userCode?: string | null;
+            /** @description The name the client gives the machine it runs on; its own claim. */
+            deviceName?: string | null;
+            resource: components["schemas"]["GrantResource"];
             /** @description What the client asked for. */
             scopes: components["schemas"]["Scope"][];
             /** Format: date-time */
@@ -5765,11 +5911,22 @@ export interface components {
             clientName: string;
             /** @description As for [`ConsentClient::host`]. */
             clientHost?: string | null;
-            redirectHost: string;
+            /** @description `null` for a device authorization. */
+            redirectHost?: string | null;
+            /**
+             * @description The name the client gave the machine it runs on, such as the CLI's
+             *     host name; its own claim.
+             */
+            deviceName?: string | null;
+            resource: components["schemas"]["GrantResource"];
             scopes: components["schemas"]["Scope"][];
+            /** @description The organization it acts in. */
+            organization: components["schemas"]["AgentOrganization"];
             /** @description Who authorized it. */
             user: components["schemas"]["AgentUser"];
             mine: boolean;
+            /** @description Why the organization's agent policy stops it now, if it does. */
+            blocked?: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -5787,9 +5944,12 @@ export interface components {
             defaultRole?: components["schemas"]["Role"];
             groupsClaim?: string | null;
         };
-        /** @description Where the browser goes next: back to the client. */
+        /**
+         * @description Where the browser goes next: back to the client, or for a device
+         *     authorization nowhere, since the client is polling.
+         */
         ConsentAnswer: {
-            redirectTo: string;
+            redirectTo?: string | null;
         };
         ConsentClient: {
             id: string;
@@ -5806,8 +5966,13 @@ export interface components {
             slug: string;
             name: string;
             role: string;
-            /** @description The scopes the person may grant here: no more than their role holds. */
+            /**
+             * @description The scopes the person may grant here: no more than their role holds
+             *     and the organization's agent policy allows.
+             */
             allowed: components["schemas"]["Scope"][];
+            /** @description Why the organization's agent policy keeps this client out, if it does. */
+            blocked?: string | null;
         };
         ConsoleEntry: {
             /** Format: int32 */
@@ -6140,6 +6305,17 @@ export interface components {
             /** @description The engine the real device uses: `chromium`, `firefox` or `webkit`. */
             defaultBrowserType: string;
         };
+        DeviceLookup: {
+            /** @description As the device shows it; case, spaces and the dash do not matter. */
+            userCode: string;
+        };
+        DeviceRequest: {
+            /**
+             * Format: uuid
+             * @description The authorization request to answer on the consent screen.
+             */
+            request: string;
+        };
         Diagnosis: {
             category: components["schemas"]["FailureCategory"];
             /** @description One or two sentences a person on call can act on. */
@@ -6352,6 +6528,7 @@ export interface components {
             /** @description The input field at fault, as a dotted path (`config.assertions.2`). */
             field?: string | null;
             confirmation?: components["schemas"]["Confirmation"] | null;
+            scope?: components["schemas"]["Scope"] | null;
         };
         EscalationPolicy: {
             /** Format: uuid */
@@ -6525,6 +6702,11 @@ export interface components {
              */
             accuracy?: number | null;
         };
+        /**
+         * @description What the tokens of a grant are for (RFC 8707).
+         * @enum {string}
+         */
+        GrantResource: "mcp" | "api";
         GrantedProject: {
             /** Format: uuid */
             id: string;
@@ -6873,7 +7055,7 @@ export interface components {
          */
         Isolation: "process" | "sandbox";
         /** @enum {string} */
-        JobKind: "run" | "trial" | "suite" | "session";
+        JobKind: "run" | "trial" | "suite" | "session" | "listing";
         JobView: {
             /** Format: uuid */
             id: string;
@@ -6945,6 +7127,18 @@ export interface components {
              */
             platformJobs: number;
         };
+        /**
+         * @description A client the policy's list may name: one that connected here, one the
+         *     list names already, or ferricheck's own.
+         */
+        KnownClient: {
+            kind: components["schemas"]["KnownClientKind"];
+            /** @description The host, or the client id. */
+            value: string;
+            name: string;
+        };
+        /** @enum {string} */
+        KnownClientKind: "host" | "client";
         Limits: {
             /** Format: int64 */
             maxChecks: number;
@@ -7043,6 +7237,22 @@ export interface components {
             /** Format: int32 */
             repeatEachIndex?: number;
         };
+        ListingRequest: {
+            /** @description The manifest's digest, uploaded first. */
+            manifest: string;
+            mode?: components["schemas"]["SuiteMode"] | null;
+            /** @description The config's directory inside the tree; empty for its root. */
+            workdir?: string | null;
+            /** @description The config file in `workdir`, when ferridriver is not to find it. */
+            config?: string | null;
+            /**
+             * @description A location's slug; the first the project may use with a worker
+             *     online that runs suites when left out.
+             */
+            location?: string | null;
+        };
+        /** @enum {string} */
+        ListingStatus: "pending" | "listed" | "failed";
         /** @enum {string} */
         LiveStatus: "running" | "passed" | "failed";
         /** @description A step of a test as it runs, for someone watching it from the editor. */
@@ -7751,7 +7961,7 @@ export interface components {
          * @description Something a caller may do across the organization.
          * @enum {string}
          */
-        OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "sso.manage" | "billing.manage" | "locations.manage" | "values.edit" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "notices.post" | "audit.read";
+        OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "agents.manage" | "sso.manage" | "billing.manage" | "locations.manage" | "values.edit" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "notices.post" | "audit.read";
         OrgRow: {
             /** Format: uuid */
             id: string;
@@ -10067,6 +10277,18 @@ export interface components {
              */
             pending: number;
         };
+        SuiteListing: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["ListingStatus"];
+            /** @description The listing's digest, for `listing` when starting the suite run. */
+            listing?: string | null;
+            /** Format: int32 */
+            tests: number;
+            /** @description What keeps the suite from running as listed, one line each. */
+            problems: string[];
+            error?: string | null;
+        };
         /**
          * @description Which ferridriver command runs a suite: `test` for JS/TS specs, `bdd`
          *     for Cucumber features.
@@ -11526,8 +11748,14 @@ export interface components {
          */
         WebhookEvent: "incident.opened" | "incident.acknowledged" | "incident.resolved" | "check.created" | "check.updated" | "check.deleted" | "run.failed" | "run.recovered" | "deploy.completed" | "session.started" | "session.ended" | "audit.recorded";
         WhoAmI: {
-            /** @description `user`, `api_key`, or `agent` for an MCP client's OAuth token. */
+            /**
+             * @description `user`, `api_key`, or `agent` for an OAuth token (an MCP client's, or
+             *     the CLI's).
+             */
             kind: string;
+            user?: components["schemas"]["WhoAmIUser"] | null;
+            /** @description For an agent: its client's registered name. */
+            client?: string | null;
             /** @description For an API key or agent: the organization it acts in. */
             org?: string | null;
             role?: string | null;
@@ -11538,6 +11766,10 @@ export interface components {
              *     each; `null` when it reaches every one as an admin.
              */
             projects?: components["schemas"]["ProjectGrant"][] | null;
+        };
+        WhoAmIUser: {
+            name: string;
+            email: string;
         };
         Window: {
             /** Format: uuid */
@@ -12158,6 +12390,44 @@ export interface operations {
             };
         };
     };
+    agents_list_mine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectedAgent"][];
+                };
+            };
+        };
+    };
+    agents_revoke_mine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     auth_status: {
         parameters: {
             query?: never;
@@ -12357,6 +12627,29 @@ export interface operations {
             };
         };
     };
+    agents_look_up_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceLookup"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceRequest"];
+                };
+            };
+        };
+    };
     agents_request: {
         parameters: {
             query?: never;
@@ -12527,6 +12820,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Organization"];
+                };
+            };
+        };
+    };
+    agents_get_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentPolicyView"];
+                };
+            };
+        };
+    };
+    agents_put_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentPolicy"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentPolicyView"];
                 };
             };
         };
@@ -17401,6 +17740,61 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    suites_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListingRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteListing"];
+                };
+            };
+        };
+    };
+    suites_read: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Hold the request until it has settled, for up to this many seconds
+                 *     (at most 25), instead of answering at once.
+                 */
+                waitSeconds?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteListing"];
+                };
             };
         };
     };

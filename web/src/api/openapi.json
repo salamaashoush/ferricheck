@@ -684,6 +684,52 @@
         }
       }
     },
+    "/api/v1/me/agents": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "The person's own agents, in every organization they belong to.",
+        "operationId": "agents_list_mine",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ConnectedAgent"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/agents/{id}": {
+      "delete": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Disconnects one of the person's own agents, in whichever organization\nit acts.",
+        "operationId": "agents_revoke_mine",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
     "/api/v1/me/mfa": {
       "get": {
         "tags": [
@@ -893,6 +939,36 @@
         ],
         "responses": {
           "204": {}
+        }
+      }
+    },
+    "/api/v1/oauth/device/lookup": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "The device authorization a user code names, for the consent screen.",
+        "operationId": "agents_look_up_device",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceLookup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceRequest"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -1132,12 +1208,80 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/agent-policy": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "The organization's agent policy, with the clients its list may name.",
+        "operationId": "agents_get_policy",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPolicyView"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Replaces the organization's agent policy. It applies to every grant at\nonce, at its next use.",
+        "operationId": "agents_put_policy",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPolicyView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/agents": {
       "get": {
         "tags": [
           "agents"
         ],
-        "summary": "Admins see every agent connected to the organization; anyone else sees\ntheir own.",
+        "summary": "Every agent connected to the organization, whoever authorized it: the\nadmin's view. A person's own agents, in every organization, are at\n`/me/agents`.",
         "operationId": "agents_list",
         "parameters": [
           {
@@ -1170,7 +1314,7 @@
         "tags": [
           "agents"
         ],
-        "summary": "Disconnects an agent at once: its tokens stop working on the next\nrequest. Anyone may disconnect their own; an admin, anyone's.",
+        "summary": "Disconnects any member's agent at once: its tokens stop working on the\nnext request.",
         "operationId": "agents_revoke",
         "parameters": [
           {
@@ -10142,6 +10286,112 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/suite-listings": {
+      "post": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Asks a worker to list a suite whose files and manifest are uploaded.",
+        "operationId": "suites_start",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteListing"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/suite-listings/{id}": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "A listing at once, or with `waitSeconds` once a worker has made it.",
+        "operationId": "suites_read",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "waitSeconds",
+            "in": "query",
+            "description": "Hold the request until it has settled, for up to this many seconds\n(at most 25), instead of answering at once.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteListing"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/suite-runs": {
       "get": {
         "tags": [
@@ -15069,6 +15319,95 @@
           }
         }
       },
+      "AgentClients": {
+        "type": "object",
+        "required": [
+          "hosts",
+          "ids"
+        ],
+        "properties": {
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Hosts serving Client ID Metadata Documents, such as `claude.ai`: any\nclient whose `client_id` is a document there."
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Client ids: a registered client's, or the ferricheck CLI's."
+          }
+        }
+      },
+      "AgentOrganization": {
+        "type": "object",
+        "required": [
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "AgentPolicy": {
+        "type": "object",
+        "required": [
+          "allowed"
+        ],
+        "properties": {
+          "allowed": {
+            "type": "boolean",
+            "description": "Whether agents may connect at all."
+          },
+          "scopes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            },
+            "description": "The most scope an agent may hold; `null` leaves it to each person's\nrole."
+          },
+          "clients": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentClients",
+                "description": "The only clients that may connect; `null` for any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AgentPolicyView": {
+        "type": "object",
+        "required": [
+          "policy",
+          "clients"
+        ],
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/AgentPolicy"
+          },
+          "clients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnownClient"
+            }
+          }
+        }
+      },
       "AgentStatus": {
         "type": "string",
         "description": "How an agent stands.",
@@ -15603,9 +15942,8 @@
         "required": [
           "id",
           "client",
-          "redirectUri",
-          "redirectHost",
           "local",
+          "resource",
           "scopes",
           "expiresAt",
           "organizations"
@@ -15619,15 +15957,39 @@
             "$ref": "#/components/schemas/ConsentClient"
           },
           "redirectUri": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` for a device authorization, which returns nowhere."
           },
           "redirectHost": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "Where the browser goes back to."
           },
           "local": {
             "type": "boolean",
             "description": "The redirect stays on this computer (a loopback address or an app's\nown scheme), which any program there could be listening on."
+          },
+          "userCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a device authorization: the code the client shows, for the person\nto check against it (RFC 8628 section 5.4)."
+          },
+          "deviceName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name the client gives the machine it runs on; its own claim."
+          },
+          "resource": {
+            "$ref": "#/components/schemas/GrantResource"
           },
           "scopes": {
             "type": "array",
@@ -18749,8 +19111,9 @@
           "id",
           "clientId",
           "clientName",
-          "redirectHost",
+          "resource",
           "scopes",
+          "organization",
           "user",
           "mine",
           "createdAt"
@@ -18774,7 +19137,21 @@
             "description": "As for [`ConsentClient::host`]."
           },
           "redirectHost": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` for a device authorization."
+          },
+          "deviceName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name the client gave the machine it runs on, such as the CLI's\nhost name; its own claim."
+          },
+          "resource": {
+            "$ref": "#/components/schemas/GrantResource"
           },
           "scopes": {
             "type": "array",
@@ -18782,12 +19159,23 @@
               "$ref": "#/components/schemas/Scope"
             }
           },
+          "organization": {
+            "$ref": "#/components/schemas/AgentOrganization",
+            "description": "The organization it acts in."
+          },
           "user": {
             "$ref": "#/components/schemas/AgentUser",
             "description": "Who authorized it."
           },
           "mine": {
             "type": "boolean"
+          },
+          "blocked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the organization's agent policy stops it now, if it does."
           },
           "createdAt": {
             "type": "string",
@@ -18845,13 +19233,13 @@
       },
       "ConsentAnswer": {
         "type": "object",
-        "description": "Where the browser goes next: back to the client.",
-        "required": [
-          "redirectTo"
-        ],
+        "description": "Where the browser goes next: back to the client, or for a device\nauthorization nowhere, since the client is polling.",
         "properties": {
           "redirectTo": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -18906,7 +19294,14 @@
             "items": {
               "$ref": "#/components/schemas/Scope"
             },
-            "description": "The scopes the person may grant here: no more than their role holds."
+            "description": "The scopes the person may grant here: no more than their role holds\nand the organization's agent policy allows."
+          },
+          "blocked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the organization's agent policy keeps this client out, if it does."
           }
         }
       },
@@ -19778,6 +20173,31 @@
           }
         }
       },
+      "DeviceLookup": {
+        "type": "object",
+        "required": [
+          "userCode"
+        ],
+        "properties": {
+          "userCode": {
+            "type": "string",
+            "description": "As the device shows it; case, spaces and the dash do not matter."
+          }
+        }
+      },
+      "DeviceRequest": {
+        "type": "object",
+        "required": [
+          "request"
+        ],
+        "properties": {
+          "request": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The authorization request to answer on the consent screen."
+          }
+        }
+      },
       "Diagnosis": {
         "type": "object",
         "required": [
@@ -20351,6 +20771,17 @@
                 "type": "null"
               }
             ]
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Scope",
+                "description": "`insufficient_scope`: the scope the credentials lack."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -20784,6 +21215,14 @@
             "description": "Metres."
           }
         }
+      },
+      "GrantResource": {
+        "type": "string",
+        "description": "What the tokens of a grant are for (RFC 8707).",
+        "enum": [
+          "mcp",
+          "api"
+        ]
       },
       "GrantedProject": {
         "type": "object",
@@ -21826,7 +22265,8 @@
           "run",
           "trial",
           "suite",
-          "session"
+          "session",
+          "listing"
         ]
       },
       "JobView": {
@@ -22054,6 +22494,34 @@
           }
         }
       },
+      "KnownClient": {
+        "type": "object",
+        "description": "A client the policy's list may name: one that connected here, one the\nlist names already, or ferricheck's own.",
+        "required": [
+          "kind",
+          "value",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/KnownClientKind"
+          },
+          "value": {
+            "type": "string",
+            "description": "The host, or the client id."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "KnownClientKind": {
+        "type": "string",
+        "enum": [
+          "host",
+          "client"
+        ]
+      },
       "Limits": {
         "type": "object",
         "required": [
@@ -22257,6 +22725,58 @@
             "minimum": 0
           }
         }
+      },
+      "ListingRequest": {
+        "type": "object",
+        "required": [
+          "manifest"
+        ],
+        "properties": {
+          "manifest": {
+            "type": "string",
+            "description": "The manifest's digest, uploaded first."
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SuiteMode",
+                "description": "`test` for specs (the default), `bdd` for Cucumber features."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workdir": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The config's directory inside the tree; empty for its root."
+          },
+          "config": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The config file in `workdir`, when ferridriver is not to find it."
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A location's slug; the first the project may use with a worker\nonline that runs suites when left out."
+          }
+        }
+      },
+      "ListingStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "listed",
+          "failed"
+        ]
       },
       "LiveStatus": {
         "type": "string",
@@ -23997,6 +24517,7 @@
           "members.manage",
           "owners.manage",
           "keys.manage",
+          "agents.manage",
           "sso.manage",
           "billing.manage",
           "locations.manage",
@@ -30472,6 +30993,49 @@
           }
         }
       },
+      "SuiteListing": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "tests",
+          "problems"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ListingStatus"
+          },
+          "listing": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The listing's digest, for `listing` when starting the suite run."
+          },
+          "tests": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What keeps the suite from running as listed, one line each."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "SuiteMode": {
         "type": "string",
         "description": "Which ferridriver command runs a suite: `test` for JS/TS specs, `bdd`\nfor Cucumber features.",
@@ -34191,7 +34755,25 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "`user`, `api_key`, or `agent` for an MCP client's OAuth token."
+            "description": "`user`, `api_key`, or `agent` for an OAuth token (an MCP client's, or\nthe CLI's)."
+          },
+          "user": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WhoAmIUser",
+                "description": "For a person or an agent: who."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "client": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For an agent: its client's registered name."
           },
           "org": {
             "type": [
@@ -34225,6 +34807,21 @@
               "$ref": "#/components/schemas/ProjectGrant"
             },
             "description": "For an API key or agent: the projects it reaches and its role in\neach; `null` when it reaches every one as an admin."
+          }
+        }
+      },
+      "WhoAmIUser": {
+        "type": "object",
+        "required": [
+          "name",
+          "email"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
           }
         }
       },

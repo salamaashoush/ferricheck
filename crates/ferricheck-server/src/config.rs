@@ -202,11 +202,19 @@ impl ServerConfig {
     self.link("")
   }
 
-  /// The MCP endpoint's resource identifier (RFC 8707, RFC 9728), the only
-  /// audience OAuth access tokens are issued for.
+  /// The MCP endpoint's resource identifier (RFC 8707, RFC 9728): the
+  /// audience of the tokens MCP clients hold, accepted only on what `/mcp`
+  /// forwards.
   #[must_use]
   pub fn mcp_resource(&self) -> String {
     self.link("/mcp")
+  }
+
+  /// The HTTP API's resource identifier: the audience of the tokens the CLI
+  /// holds, accepted by the API directly and refused at `/mcp`.
+  #[must_use]
+  pub fn api_resource(&self) -> String {
+    self.link("/api")
   }
 }
 

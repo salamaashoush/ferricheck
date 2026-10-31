@@ -17,7 +17,7 @@ pub enum ApiError {
   /// Authenticated, and refused by a policy that says why in its own words.
   #[error("{0}")]
   Denied(String),
-  #[error("this API key lacks the {0} scope")]
+  #[error("these credentials lack the {0} scope")]
   MissingScope(crate::scopes::Scope),
   #[error("this organization requires two-factor authentication; turn it on in your account's security settings")]
   MfaRequired,
@@ -90,6 +90,9 @@ pub struct ErrorDetail {
   /// lets the same request go ahead.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub confirmation: Option<Box<Confirmation>>,
+  /// `insufficient_scope`: the scope the credentials lack.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub scope: Option<crate::scopes::Scope>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -132,7 +135,8 @@ impl ApiError {
     match self {
       Self::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
       Self::Unauthenticated => (StatusCode::UNAUTHORIZED, "unauthenticated"),
-      Self::Forbidden(_) | Self::Denied(_) => (StatusCode::FORBIDDEN, "forbidden"),
+      Self::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
+      Self::Denied(_) => (StatusCode::FORBIDDEN, "denied"),
       Self::InvalidToken(_) => (StatusCode::UNAUTHORIZED, "invalid_token"),
       Self::MissingScope(_) => (StatusCode::FORBIDDEN, "insufficient_scope"),
       Self::MfaRequired => (StatusCode::FORBIDDEN, "mfa_required"),
@@ -170,6 +174,10 @@ impl IntoResponse for ApiError {
       } => Some(*seconds),
       _ => None,
     };
+    let scope = match &self {
+      Self::MissingScope(scope) => Some(*scope),
+      _ => None,
+    };
     let (field, confirmation) = match self {
       Self::Invalid { field, .. } | Self::ConflictOn { field, .. } => (Some(field), None),
       Self::ConfirmationRequired { confirmation, .. } => (None, Some(confirmation)),
@@ -183,6 +191,7 @@ impl IntoResponse for ApiError {
           message,
           field,
           confirmation,
+          scope,
         },
       }),
     )

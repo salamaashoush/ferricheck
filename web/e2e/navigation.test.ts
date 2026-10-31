@@ -1,10 +1,12 @@
 import type { Browser, Page } from "@ferridriver/test";
 import {
+  ACCOUNT_SETTINGS,
   FOOT,
   ORG_SETTINGS,
   PROJECT_SETTINGS,
   SETTINGS,
   SIDEBAR,
+  accountPath,
   entryLabel,
   entryPath,
   settingsPath,
@@ -498,6 +500,8 @@ function declaredPaths(org: string, project: string | null) {
     ...(inProject ? PROJECT_SETTINGS : ORG_SETTINGS).flatMap((group) =>
       group.items.map((item) => settingsPath(item, org, project)),
     ),
+    // The account's pages open in the frame of the organization last open.
+    ...(inProject ? [] : ACCOUNT_SETTINGS.flatMap((group) => group.items.map(accountPath))),
   ];
 }
 

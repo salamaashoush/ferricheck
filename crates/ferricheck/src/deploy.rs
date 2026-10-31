@@ -405,7 +405,7 @@ pub async fn export(args: ExportArgs, out: Output) -> anyhow::Result<Value> {
     .send(Method::POST, &projects::path(&project, "export"), Some(&body))
     .await?;
   if out.human() {
-    print!("{}", to_toml(&declaration)?);
+    crate::output::print(to_toml(&declaration)?);
   }
   Ok(declaration)
 }

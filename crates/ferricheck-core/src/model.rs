@@ -194,15 +194,17 @@ text_enum!(JobKind {
   /// A browser kept alive for someone elsewhere to drive (see
   /// `crate::session`).
   Session = "session",
+  /// A suite's tests listed from its shipped files.
+  Listing = "listing",
 });
 
 impl JobKind {
   /// What a current runner runs.
-  pub const CURRENT: &'static [Self] = &[Self::Run, Self::Trial, Self::Suite, Self::Session];
+  pub const CURRENT: &'static [Self] = &[Self::Run, Self::Trial, Self::Suite, Self::Session, Self::Listing];
 
   /// Whether a job of this kind runs code its organization chose, and so
   /// needs a sandbox on a pool shared between organizations. A suite runs
-  /// its specs; a session hands its browser to whoever drives it, over CDP
+  /// its specs, and listing one loads them; a session hands its browser to whoever drives it, over CDP
   /// or MCP as freely as a script; every other job with a browser loads a
   /// page the organization picked, whose JavaScript can read `file://`
   /// URLs and open sockets (WebRTC) no proxy setting covers. The checks a
@@ -211,7 +213,7 @@ impl JobKind {
   #[must_use]
   pub const fn runs_customer_code(self, uses_browser: bool) -> bool {
     match self {
-      Self::Suite | Self::Session => true,
+      Self::Suite | Self::Session | Self::Listing => true,
       Self::Run | Self::Trial => uses_browser,
     }
   }

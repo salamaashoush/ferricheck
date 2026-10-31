@@ -133,7 +133,7 @@ export function tabPath(entry: Pick<Entry, "path">, tab: Pick<Tab, "path">, org:
   return tab.path ? `${section}/${tab.path}` : section;
 }
 
-export type SettingsKind = Level;
+export type SettingsKind = Level | "account";
 
 export type SettingsItem = { key: string; label: string; path: string; gate?: Gate };
 export type SettingsGroup = { label: string; items: SettingsItem[] };
@@ -158,7 +158,7 @@ export const ORG_SETTINGS: readonly SettingsGroup[] = [
     label: "Security",
     items: [
       { key: "api-keys", label: "API keys", path: "api-keys", gate: { org: "keys.manage" } },
-      { key: "agents", label: "Connected agents", path: "agents", gate: { member: true } },
+      { key: "agents", label: "Connected agents", path: "agents", gate: { org: "agents.manage" } },
       { key: "sso", label: "Single sign-on", path: "sso", gate: { org: "sso.manage" } },
       { key: "audit", label: "Audit log", path: "audit", gate: { org: "audit.read" } },
     ],
@@ -177,8 +177,30 @@ export const PROJECT_SETTINGS: readonly SettingsGroup[] = [
   },
 ];
 
+/**
+ * The person's own settings, at `/account`, whatever organization is
+ * open: who they are, how they sign in, and the agents they connected in
+ * every organization.
+ */
+export const ACCOUNT_SETTINGS: readonly SettingsGroup[] = [
+  {
+    label: "Account",
+    items: [
+      { key: "profile", label: "Profile", path: "" },
+      { key: "security", label: "Security", path: "security" },
+      { key: "agents", label: "Connected agents", path: "agents" },
+    ],
+  },
+];
+
 export function settingsGroups(kind: SettingsKind): readonly SettingsGroup[] {
+  if (kind === "account") return ACCOUNT_SETTINGS;
   return kind === "project" ? PROJECT_SETTINGS : ORG_SETTINGS;
+}
+
+/** An account settings page's path: `/account/security`, or `/account` for Profile. */
+export function accountPath(item: Pick<SettingsItem, "path">): string {
+  return item.path ? `/account/${item.path}` : "/account";
 }
 
 /** A settings page's path: `/acme/settings/members`, or `/acme/web/settings` for General. */

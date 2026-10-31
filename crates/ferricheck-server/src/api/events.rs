@@ -106,14 +106,20 @@ async fn still_allowed(state: &AppState, access: &OrgAccess) -> bool {
       .await
     },
     Actor::Agent { grant_id, .. } => {
-      sqlx::query_scalar!(
+      let standing = sqlx::query_scalar!(
         r#"SELECT EXISTS (SELECT 1 FROM oauth_grants g
                           JOIN memberships m ON m.org_id = g.org_id AND m.user_id = g.user_id
                           WHERE g.id = $1 AND g.revoked_at IS NULL AND m.suspended_at IS NULL) AS "e!""#,
         grant_id,
       )
       .fetch_one(&state.db)
-      .await
+      .await;
+      match standing {
+        Ok(true) => crate::agent_policy::grant_refusal(&state.db, *grant_id)
+          .await
+          .map(|refusal| refusal.is_none()),
+        other => other,
+      }
     },
   };
   // A database hiccup is not a revocation; the next check decides.

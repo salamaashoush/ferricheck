@@ -63,7 +63,10 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
         [...keys.org(org), "browser-files"],
       ];
     case "agent.updated":
-      return [[...keys.org(org), "agents"]];
+      return [
+        [...keys.org(org), "agents"],
+        ["me", "agents"],
+      ];
     case "project.updated":
       return [
         [...keys.org(org), "detail"],

@@ -186,6 +186,7 @@ const JOB_KINDS: Record<Schemas["JobKind"], string> = {
   trial: "Check test",
   suite: "Suite unit",
   session: "Browser session",
+  listing: "Suite listing",
 };
 
 const BROWSERS: Record<string, string> = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
