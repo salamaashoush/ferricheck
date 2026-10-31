@@ -1,6 +1,6 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { ArrowRight, FileCode, Plus, Sparkles, Video } from "lucide-react";
+import { ArrowRight, FileChartColumn, FileCode, Plus, Sparkles, Video } from "lucide-react";
 import { checksQuery, locationsQuery, overviewQuery, projectsQuery, suiteRunsQuery } from "#/api/queries";
 import type { Schemas } from "#/api/client";
 import { ChartLegend, RunsChart, runsLegend } from "#/components/app/charts";
@@ -132,7 +132,17 @@ function Overview() {
 
   return (
     <Page>
-      <PageHeader title="Overview" meta={[plural(counts.total, "check"), plural(locations.length, "location")]} />
+      <PageHeader
+        title="Overview"
+        meta={[plural(counts.total, "check"), plural(locations.length, "location")]}
+        actions={
+          <Button variant="outline" asChild>
+            <Link to="/$org/reports" params={{ org }} search={{ project: [project] }}>
+              <FileChartColumn /> SLA report
+            </Link>
+          </Button>
+        }
+      />
 
       {attention.length > 0 ? (
         <InlineAlert

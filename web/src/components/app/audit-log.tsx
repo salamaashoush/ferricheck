@@ -5,7 +5,7 @@ import { Bot, Download, ScrollText, X } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { apiKeysQuery, auditQuery, channelsQuery, keys, membersQuery } from "#/api/queries";
+import { apiKeysQuery, auditQuery, channelsQuery, keys, membersQuery, projectsQuery } from "#/api/queries";
 import type { AuditFilter } from "#/api/queries";
 import { ACTION_GROUPS, METHODS, actionLabel, actorName, changes, useTargetNames } from "#/components/app/audit";
 import type { AuditEntry, ResolvedTarget } from "#/components/app/audit";
@@ -30,6 +30,7 @@ export const auditSearch = z.object({
   from: z.string().optional(),
   to: z.string().optional(),
   entry: z.string().optional(),
+  project: z.array(z.string()).optional().catch(undefined),
 });
 
 export type AuditSearch = z.infer<typeof auditSearch>;
@@ -42,10 +43,11 @@ function dayBound(day: string | undefined, after = false): string | undefined {
   return date.toISOString();
 }
 
-function exportUrl(org: string, project: string | null, filter: AuditFilter): string {
-  const query = new URLSearchParams(
-    Object.entries(filter).filter((entry): entry is [string, string] => Boolean(entry[1])),
-  ).toString();
+function exportUrl(org: string, project: string | null, filter: AuditFilter, projects: readonly string[]): string {
+  const query = new URLSearchParams([
+    ...Object.entries(filter).filter((entry): entry is [string, string] => Boolean(entry[1])),
+    ...projects.map((slug): [string, string] => ["project", slug]),
+  ]).toString();
   const base = project ? `/api/v1/orgs/${org}/projects/${project}/audit` : `/api/v1/orgs/${org}/audit`;
   return `${base}/export${query ? `?${query}` : ""}`;
 }
@@ -105,12 +107,17 @@ export function AuditLog({
     from: dayBound(search.from),
     to: dayBound(search.to ?? search.from, true),
   };
-  const audit = useInfiniteQuery(auditQuery(org, filter, project));
+  const facet = project ? [] : (search.project ?? []);
+  const audit = useInfiniteQuery(auditQuery(org, filter, project, facet));
   const members = useQuery(membersQuery(org));
+  const projects = useQuery({ ...projectsQuery(org), enabled: !project });
   const apiKeys = useQuery(apiKeysQuery(org));
   const entries = audit.data?.pages.flatMap((page) => page.items);
   const resolve = useTargetNames(org, entries ?? []);
-  const active = [search.actor, search.action, search.target, search.from || search.to].filter(Boolean).length;
+  const active = [search.actor, search.action, search.target, search.from || search.to, facet.length].filter(
+    Boolean,
+  ).length;
+  const projectName = new Map((projects.data ?? []).map((p) => [p.slug, p.name]));
   const set = (change: Partial<AuditSearch>) => onSearch({ ...search, ...change });
   const index = entries?.findIndex((e) => e.id === search.entry) ?? -1;
   const open = index >= 0 ? entries![index] : undefined;
@@ -156,6 +163,20 @@ export function AuditLog({
       hideBelow: "md",
       cell: (e) => <Target org={org} target={resolve(e)} />,
     },
+    ...(project
+      ? []
+      : [
+          {
+            id: "project",
+            header: "Project",
+            width: "w-40 max-w-40",
+            hideBelow: "lg",
+            cell: (e: AuditEntry) =>
+              e.projectSlug && (
+                <Truncate className="text-muted-foreground">{projectName.get(e.projectSlug) ?? e.projectSlug}</Truncate>
+              ),
+          } satisfies Column<AuditEntry>,
+        ]),
   ];
 
   return (
@@ -166,7 +187,7 @@ export function AuditLog({
         onClear={() => onSearch({})}
         end={
           <Button variant="outline" asChild>
-            <a href={exportUrl(org, project, filter)} download>
+            <a href={exportUrl(org, project, filter, facet)} download>
               <Download /> Export
             </a>
           </Button>
@@ -186,6 +207,14 @@ export function AuditLog({
           value={search.action ? [search.action] : []}
           onChange={([action]) => set({ action })}
         />
+        {!project && (projects.data?.length ?? 0) > 1 && (
+          <FacetFilter
+            title="Project"
+            options={(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name }))}
+            value={facet}
+            onChange={(value) => set({ project: value.length > 0 ? value : undefined })}
+          />
+        )}
         <DateRangeFilter value={{ from: search.from, to: search.to }} onChange={(range) => set(range)} />
         {search.target && (
           <Button variant="outline" className="shrink-0 gap-1.5 px-3" onClick={() => set({ target: undefined })}>

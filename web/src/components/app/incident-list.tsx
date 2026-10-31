@@ -10,7 +10,7 @@ import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/componen
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FormDialog } from "#/components/app/dialog";
-import { retireServerError, useAppForm } from "#/components/app/form";
+import { retireServerError, useAppForm, withForm } from "#/components/app/form";
 import { Page, PageHeader } from "#/components/app/page";
 import { KindIcon, SEVERITIES, StatusBadge, statusLabel } from "#/components/app/status";
 import type { CheckKind, Severity } from "#/components/app/status";
@@ -20,7 +20,7 @@ import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
-import { Field, FieldGroup, FieldLabel } from "#/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
 export const incidentsSearch = z.object({
@@ -30,6 +30,7 @@ export const incidentsSearch = z.object({
     .array(z.enum(["critical", "major", "minor"]))
     .optional()
     .catch(undefined),
+  project: z.array(z.string()).optional().catch(undefined),
   create: z.boolean().optional(),
 });
 
@@ -111,30 +112,50 @@ function columns(org: string, projectName: Map<string, string> | null): Column<I
 
 const NONE = "none";
 
-type OpenValues = { title: string; checkId: string; severity: Severity | "default"; assigneeId: string; note: string };
+type OpenValues = {
+  project: string;
+  title: string;
+  checkId: string;
+  severity: Severity | "default";
+  assigneeId: string;
+  note: string;
+};
 
 /** Only the text inputs show their own errors; the rest go to the form's alert. */
 const openField = (field: string) => (field === "title" || field === "note" ? field : undefined);
 
+/**
+ * Opens an incident in a project: the page's, or in the inbox one of
+ * `projects` picked in the dialog.
+ */
 function OpenIncidentDialog({
   org,
   project,
+  projects,
   open,
   onOpenChange,
 }: {
   org: string;
   project: string;
+  projects: Schemas["Project"][];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const checks = useQuery({ ...checksQuery(org, project), enabled: open });
   const members = useQuery({ ...membersQuery(org), enabled: open });
   const form = useAppForm({
-    defaultValues: { title: "", checkId: NONE, severity: "default", assigneeId: NONE, note: "" } as OpenValues,
+    defaultValues: {
+      project,
+      title: "",
+      checkId: NONE,
+      severity: "default",
+      assigneeId: NONE,
+      note: "",
+    } as OpenValues,
     listeners: { onChange: retireServerError },
     onSubmit: async ({ value }) => {
+      const project = value.project;
       const incident = await unwrap(
         api.POST("/api/v1/orgs/{org}/projects/{project}/incidents", {
           params: { path: { org, project } },
@@ -169,26 +190,31 @@ function OpenIncidentDialog({
         >
           {(field) => <field.TextField label="Title" placeholder="Card payments fail for EU customers" />}
         </form.AppField>
-        <form.Field name="checkId">
-          {(field) => (
-            <Field>
-              <FieldLabel>Check</FieldLabel>
-              <Select value={field.state.value} onValueChange={field.handleChange}>
-                <SelectTrigger aria-label="Check">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NONE}>No check</SelectItem>
-                  {checks.data?.map((check) => (
-                    <SelectItem key={check.id} value={check.id}>
-                      {check.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-          )}
-        </form.Field>
+        {projects.length > 1 && (
+          <form.Field name="project" listeners={{ onChange: () => form.setFieldValue("checkId", NONE) }}>
+            {(field) => (
+              <Field>
+                <FieldLabel>Project</FieldLabel>
+                <Select value={field.state.value} onValueChange={field.handleChange}>
+                  <SelectTrigger aria-label="Project">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {projects.map((p) => (
+                      <SelectItem key={p.id} value={p.slug}>
+                        {p.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FieldDescription>Whose incident it is: its routes announce it, and it opens there.</FieldDescription>
+              </Field>
+            )}
+          </form.Field>
+        )}
+        <form.Subscribe selector={(state) => state.values.project}>
+          {(chosen) => <CheckField org={org} project={chosen} open={open} form={form} />}
+        </form.Subscribe>
         <div className="grid gap-4 sm:grid-cols-2">
           <form.Field name="severity">
             {(field) => (
@@ -248,9 +274,40 @@ function OpenIncidentDialog({
   );
 }
 
+const CheckField = withForm({
+  defaultValues: {} as OpenValues,
+  props: { org: "", project: "", open: false },
+  render: function CheckField({ form, org, project, open }) {
+    const checks = useQuery({ ...checksQuery(org, project), enabled: open && Boolean(project) });
+    return (
+      <form.Field name="checkId">
+        {(field) => (
+          <Field>
+            <FieldLabel>Check</FieldLabel>
+            <Select value={field.state.value} onValueChange={field.handleChange}>
+              <SelectTrigger aria-label="Check">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE}>No check</SelectItem>
+                {checks.data?.map((check) => (
+                  <SelectItem key={check.id} value={check.id}>
+                    {check.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        )}
+      </form.Field>
+    );
+  },
+});
+
 /**
  * A project's incidents, or with `project` null the inbox of every project
- * the caller reaches, each row linking to its project's incident.
+ * the caller reaches, each row linking to its project's incident, with a
+ * facet narrowing it to some projects.
  */
 export function IncidentList({
   org,
@@ -264,11 +321,16 @@ export function IncidentList({
   onSearch: (patch: Partial<IncidentsSearch>) => void;
 }) {
   const { status, q, severity } = search;
+  const facet = project ? [] : (search.project ?? []);
   const can = useRights(org);
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const [opening, setOpening] = useCreateDialog();
   const [query, setQuery] = useState(q ?? "");
-  const incidents = useInfiniteQuery(incidentsQuery(org, project, status === "all" ? undefined : status));
+  const incidents = useInfiniteQuery(
+    incidentsQuery(org, project, status === "all" ? undefined : status, undefined, facet),
+  );
+  const responders = can.projectsWhere("incidents.respond").filter((p) => !p.archivedAt);
+  const openIn = project ?? (facet.length === 1 ? facet[0] : responders[0]?.slug);
   const all = incidents.data?.pages.flatMap((page) => page.items);
   const needle = q?.toLowerCase();
   const items = all?.filter(
@@ -276,7 +338,12 @@ export function IncidentList({
       (!severity?.length || severity.includes(i.severity)) &&
       (!needle || [i.title, i.checkName, i.cause].some((text) => text?.toLowerCase().includes(needle))),
   );
-  const active = [q, severity?.length].filter(Boolean).length;
+  const active = [q, severity?.length, facet.length].filter(Boolean).length;
+  const clear = () => {
+    setQuery("");
+    set({ q: undefined, severity: undefined, project: undefined });
+  };
+  const reach = projects.length === 1 ? "the project you reach" : `the ${projects.length} projects you reach`;
   return (
     <Page>
       <PageHeader
@@ -287,22 +354,25 @@ export function IncidentList({
             : "Every project's incidents you can see, newest first. Each opens in its project."
         }
         actions={
-          project &&
-          can.project(project, "incidents.respond") && (
+          openIn &&
+          can.project(openIn, "incidents.respond") && (
             <Button onClick={() => setOpening(true)}>
               <Plus /> Open incident
             </Button>
           )
         }
       />
-      {project && <OpenIncidentDialog org={org} project={project} open={opening} onOpenChange={setOpening} />}
-      <FilterBar
-        active={active}
-        onClear={() => {
-          setQuery("");
-          set({ q: undefined, severity: undefined });
-        }}
-      >
+      {openIn && (
+        <OpenIncidentDialog
+          key={openIn}
+          org={org}
+          project={openIn}
+          projects={project ? [] : responders}
+          open={opening}
+          onOpenChange={setOpening}
+        />
+      )}
+      <FilterBar active={active} onClear={clear}>
         <SegmentedControl
           label="Status"
           value={status}
@@ -328,6 +398,14 @@ export function IncidentList({
           value={severity ?? []}
           onChange={(value) => set({ severity: value.length > 0 ? value : undefined })}
         />
+        {!project && projects.length > 1 && (
+          <FacetFilter
+            title="Project"
+            options={projects.map((p) => ({ value: p.slug, label: p.name }))}
+            value={facet}
+            onChange={(value) => set({ project: value.length > 0 ? value : undefined })}
+          />
+        )}
       </FilterBar>
       <DataTable
         label="Incidents"
@@ -354,14 +432,7 @@ export function IncidentList({
               title={q ? `No incidents match "${q}"` : "No incidents match these filters"}
               description="Clear the filters to see every incident."
               action={
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setQuery("");
-                    set({ q: undefined, severity: undefined });
-                  }}
-                >
+                <Button variant="outline" size="sm" onClick={clear}>
                   Clear filters
                 </Button>
               }
@@ -372,7 +443,9 @@ export function IncidentList({
               title={status === "open" ? "All clear" : "No incidents"}
               description={
                 status === "open"
-                  ? "Nothing is failing right now. Incidents open when a check keeps failing."
+                  ? project
+                    ? "Nothing is failing right now. Incidents open when a check keeps failing."
+                    : `No open incidents in ${reach}. Incidents open when a check keeps failing.`
                   : "Nothing has failed long enough to open an incident."
               }
             />

@@ -1,9 +1,9 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Download, ListChecks } from "lucide-react";
 import { useMemo } from "react";
 import { z } from "zod";
-import { slaReportQuery } from "#/api/queries";
+import { projectsQuery, slaReportQuery } from "#/api/queries";
 import type { SlaParams, SlaReport } from "#/api/queries";
 import { DataTable, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
@@ -30,6 +30,7 @@ const searchSchema = z.object({
   to: z.string().regex(DATE).optional(),
   target: z.number().min(0).max(100).optional(),
   tz: z.string().optional(),
+  project: z.array(z.string()).optional().catch(undefined),
 });
 
 type Search = z.infer<typeof searchSchema>;
@@ -50,15 +51,17 @@ const dayAfter = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + 86
 function query(search: Search): SlaParams {
   const timezone = search.tz ?? "UTC";
   const target = search.target ?? 99.9;
+  const project = search.project?.length ? search.project : undefined;
   if (search.from && search.to && search.from <= search.to) {
     return {
       from: fromZonedInput(`${search.from}T00:00`, timezone),
       to: fromZonedInput(`${dayAfter(search.to)}T00:00`, timezone),
       target,
       timezone,
+      project,
     };
   }
-  return { month: search.month ?? currentMonth(), target, timezone };
+  return { month: search.month ?? currentMonth(), target, timezone, project };
 }
 
 function currentMonth(now = new Date()): string {
@@ -139,9 +142,17 @@ function Reports() {
   const months = recentMonths();
   const zones = useMemo(() => timeZones().map((zone) => ({ value: zone, label: zone })), []);
   const period = custom ? "custom" : (search.month ?? months[0]!.value);
+  const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const csv = `/api/v1/orgs/${org}/reports/sla.csv?${new URLSearchParams(
-    Object.entries(params).map(([key, value]) => [key, String(value)]),
+    Object.entries(params).flatMap(([key, value]): [string, string][] =>
+      value === undefined ? [] : Array.isArray(value) ? value.map((v) => [key, v]) : [[key, String(value)]],
+    ),
   )}`;
+  const scope = search.project?.length
+    ? new Intl.ListFormat("en").format(
+        search.project.map((slug) => projects.find((p) => p.slug === slug)?.name ?? slug),
+      )
+    : null;
   const set = (change: Partial<Search>) => navigate({ search: (prev) => ({ ...prev, ...change }), replace: true });
 
   const withRuns = data?.checks.filter((check) => check.availability != null) ?? [];
@@ -191,7 +202,11 @@ function Reports() {
     <Page>
       <PageHeader
         title="Reports"
-        description="Availability from every check's runs, with maintenance windows left out, against a target."
+        description={
+          scope
+            ? `Availability of ${scope}'s checks, with maintenance windows left out, against a target.`
+            : "Availability from every check's runs, with maintenance windows left out, against a target."
+        }
         actions={
           <Button variant="outline" asChild>
             <a href={csv} download>
@@ -224,6 +239,14 @@ function Reports() {
           value={[String(params.target)]}
           onChange={([target]) => set({ target: target ? Number(target) : undefined })}
         />
+        {projects.length > 1 && (
+          <FacetFilter
+            title="Project"
+            options={projects.map((p) => ({ value: p.slug, label: p.name }))}
+            value={search.project ?? []}
+            onChange={(value) => set({ project: value.length > 0 ? value : undefined })}
+          />
+        )}
         <FacetFilter
           title="Time zone"
           multiple={false}

@@ -242,6 +242,8 @@ function targetRoute(entry: AuditEntry): TargetRoute | undefined {
       return { to: "/$org/status-pages/$pageId", params: { pageId: id } };
     case "maintenance":
       return { to: "/$org/maintenance/$windowId", params: { windowId: id } };
+    case "alert_route":
+      return { to: "/$org/settings/alerts", params: {} };
     case "location":
       return { to: "/$org/settings/locations/$locationId", params: { locationId: id } };
     default:
@@ -258,6 +260,8 @@ function projectRoute(prefix: string, id: string): { to: string; params: Record<
       return { to: "/$org/$project/incidents/$incidentId", params: { incidentId: id } };
     case "maintenance":
       return { to: "/$org/$project/maintenance/$windowId", params: { windowId: id } };
+    case "alert_route":
+      return { to: "/$org/$project/settings/alerts", params: {} };
     case "draft":
       return { to: "/$org/$project/drafts/$draftId", params: { draftId: id } };
     case "run":
