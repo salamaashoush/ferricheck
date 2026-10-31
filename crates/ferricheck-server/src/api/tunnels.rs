@@ -1809,6 +1809,16 @@ async fn hold(state: &AppState, tunnel: &AgentTunnel, hello: &Hello<'_>) -> anyh
 /// lost.
 async fn release(state: &AppState, tunnel: &AgentTunnel, agent: Uuid, row: Uuid) -> anyhow::Result<()> {
   let mut tx = state.db.begin().await?;
+  // `hold` updates this row before adding a socket, so waiting on its lock
+  // lets the check below see a socket the agent reopened meanwhile instead
+  // of marking a connected agent lost.
+  sqlx::query!(
+    "SELECT 1 AS locked FROM tunnel_agent_sessions WHERE tunnel_id = $1 AND agent_id = $2 FOR UPDATE",
+    tunnel.id,
+    agent,
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
   sqlx::query!("DELETE FROM tunnel_agents WHERE id = $1", row)
     .execute(&mut *tx)
     .await?;
