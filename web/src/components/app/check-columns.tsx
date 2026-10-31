@@ -4,6 +4,7 @@ import type { Check } from "#/api/queries";
 import { CheckMenu } from "#/components/app/check-actions";
 import { Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
+import { DeployBadge } from "#/components/app/managed-by-deploy";
 import { FLAKY_PERCENT, FlakyMark, KindIcon, StatusBadge } from "#/components/app/status";
 import { Badge } from "#/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
@@ -99,6 +100,7 @@ export function checkColumns({
                 {environmentName.get(check.environmentId)}
               </Badge>
             )}
+            {check.deployKey && <DeployBadge deployKey={check.deployKey} />}
             {muted && (
               <Tooltip>
                 <TooltipTrigger asChild>
