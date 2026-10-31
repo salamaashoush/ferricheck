@@ -2874,6 +2874,85 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/follow-ups": {
+      "get": {
+        "tags": [
+          "incidents"
+        ],
+        "summary": "Follow-ups of every project the caller reaches: open ones first, the\nsoonest due first.",
+        "operationId": "incidents_org_follow_ups",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FollowUpState"
+            }
+          },
+          {
+            "name": "owner",
+            "in": "query",
+            "description": "The owner's user id.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than one.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_FollowUp"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/group-roles": {
       "get": {
         "tags": [
@@ -6982,6 +7061,80 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/follow-ups": {
+      "get": {
+        "tags": [
+          "incidents"
+        ],
+        "operationId": "incidents_project_follow_ups",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FollowUpState"
+            }
+          },
+          {
+            "name": "owner",
+            "in": "query",
+            "description": "The owner's user id.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_FollowUp"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/impact": {
       "get": {
         "tags": [
@@ -7381,6 +7534,441 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/IncidentEvent"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/events/{event}/key": {
+      "put": {
+        "tags": [
+          "incidents"
+        ],
+        "summary": "Marks a timeline event as key, or not: the postmortem lists key events.",
+        "operationId": "incidents_mark_key",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "event",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/follow-ups": {
+      "get": {
+        "tags": [
+          "incidents"
+        ],
+        "operationId": "incidents_list_incident_follow_ups",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FollowUp"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "incidents"
+        ],
+        "operationId": "incidents_add_follow_up",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowUpInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FollowUp"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/follow-ups/{follow_up}": {
+      "delete": {
+        "tags": [
+          "incidents"
+        ],
+        "operationId": "incidents_delete_follow_up",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "follow_up",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      },
+      "patch": {
+        "tags": [
+          "incidents"
+        ],
+        "operationId": "incidents_change_follow_up",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "follow_up",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowUpChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FollowUp"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/postmortem": {
+      "get": {
+        "tags": [
+          "incidents"
+        ],
+        "operationId": "incidents_get_postmortem",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Postmortem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "incidents"
+        ],
+        "summary": "Saves the postmortem. A completed one is read-only until it is reopened\nas a draft or in review.",
+        "operationId": "incidents_save_postmortem",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostmortemInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Postmortem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/postmortem/publish": {
+      "post": {
+        "tags": [
+          "incidents"
+        ],
+        "summary": "Publishes the public postmortem on every published status report of the\nincident: readers see it under the report.",
+        "operationId": "incidents_publish_postmortem",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishPostmortem"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Postmortem"
                 }
               }
             }
@@ -21321,6 +21909,165 @@
           }
         }
       },
+      "FollowUp": {
+        "type": "object",
+        "required": [
+          "id",
+          "incidentId",
+          "incidentNumber",
+          "incidentTitle",
+          "projectSlug",
+          "title",
+          "state",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "incidentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "incidentNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "incidentTitle": {
+            "type": "string"
+          },
+          "projectSlug": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "ownerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dueOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "state": {
+            "$ref": "#/components/schemas/FollowUpState"
+          },
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "closedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "FollowUpChange": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Omit to keep the owner; `null` leaves it without one."
+          },
+          "dueOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FollowUpState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "FollowUpInput": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "ownerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Someone who reaches the project."
+          },
+          "dueOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An issue elsewhere that tracks it."
+          }
+        }
+      },
+      "FollowUpState": {
+        "type": "string",
+        "enum": [
+          "open",
+          "done",
+          "wont_do"
+        ]
+      },
       "ForgotPassword": {
         "type": "object",
         "required": [
@@ -22069,7 +22816,8 @@
           "title",
           "manual",
           "openedAt",
-          "failingLocations"
+          "failingLocations",
+          "postmortem"
         ],
         "properties": {
           "id": {
@@ -22194,6 +22942,10 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          "postmortem": {
+            "$ref": "#/components/schemas/PostmortemState",
+            "description": "`none` until someone starts one."
           }
         }
       },
@@ -22293,6 +23045,7 @@
           "id",
           "kind",
           "body",
+          "key",
           "createdAt"
         ],
         "properties": {
@@ -22302,7 +23055,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`opened`, `location_failing`, `location_recovered`, `escalated`, `reminded`, `acknowledged`,\n`assigned` (body: the assignee's name, empty when unassigned),\n`severity` (body: the new severity), `renamed`, `comment`,\n`status_update` (body: the status page's title), `resolved`."
+            "description": "`opened`, `location_failing`, `location_recovered`, `escalated`, `reminded`, `acknowledged`,\n`assigned` (body: the assignee's name, empty when unassigned),\n`severity` (body: the new severity), `renamed`, `comment`,\n`status_update` (body: the status page's title), `postmortem` (body:\nits new state, or `published`), `resolved`."
           },
           "body": {
             "type": "string"
@@ -22319,6 +23072,10 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "key": {
+            "type": "boolean",
+            "description": "Marked as key, for the postmortem."
           },
           "createdAt": {
             "type": "string",
@@ -22727,50 +23484,47 @@
           }
         }
       },
-      "KeyInput": {
+      "KeyEvent": {
         "type": "object",
-        "description": "A key has an organization role and, like a person, any number of\nproject memberships; a guest key reaches only those. Explicit scopes\nlimit what it may do further; without them it holds every scope its\nrole and memberships imply, and without a role it takes the one its\nscopes amount to.",
         "required": [
-          "name"
+          "id",
+          "kind",
+          "body",
+          "createdAt"
         ],
         "properties": {
-          "name": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
             "type": "string"
           },
-          "role": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Role"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "body": {
+            "type": "string"
           },
-          "scopes": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "$ref": "#/components/schemas/Scope"
-            }
-          },
-          "projects": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ProjectGrant"
-            }
-          },
-          "expiresAt": {
+          "author": {
             "type": [
               "string",
               "null"
-            ],
+            ]
+          },
+          "createdAt": {
+            "type": "string",
             "format": "date-time"
           }
-        },
-        "additionalProperties": false
+        }
+      },
+      "KeyInput": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "boolean"
+          }
+        }
       },
       "KindUsage": {
         "type": "object",
@@ -25634,6 +26388,100 @@
           }
         }
       },
+      "Page_FollowUp": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "incidentId",
+                "incidentNumber",
+                "incidentTitle",
+                "projectSlug",
+                "title",
+                "state",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "incidentId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "incidentNumber": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "incidentTitle": {
+                  "type": "string"
+                },
+                "projectSlug": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "ownerId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "owner": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "dueOn": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date"
+                },
+                "state": {
+                  "$ref": "#/components/schemas/FollowUpState"
+                },
+                "link": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "closedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "Page_Incident": {
         "type": "object",
         "required": [
@@ -25654,7 +26502,8 @@
                 "title",
                 "manual",
                 "openedAt",
-                "failingLocations"
+                "failingLocations",
+                "postmortem"
               ],
               "properties": {
                 "id": {
@@ -25779,6 +26628,10 @@
                     "type": "string",
                     "format": "uuid"
                   }
+                },
+                "postmortem": {
+                  "$ref": "#/components/schemas/PostmortemState",
+                  "description": "`none` until someone starts one."
                 }
               }
             }
@@ -25866,6 +26719,20 @@
                   "format": "date-time"
                 },
                 "resolvedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "postmortem": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "What the team learned, once it published a postmortem."
+                },
+                "postmortemAt": {
                   "type": [
                     "string",
                     "null"
@@ -26614,6 +27481,97 @@
             "description": "Slots held on average over the period, weighted by time."
           }
         }
+      },
+      "Postmortem": {
+        "type": "object",
+        "required": [
+          "state",
+          "body",
+          "publicBody",
+          "keyEvents",
+          "followUps",
+          "reports"
+        ],
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/PostmortemState"
+          },
+          "body": {
+            "type": "string",
+            "description": "Markdown; the template until someone saves."
+          },
+          "publicBody": {
+            "type": "string",
+            "description": "What readers of the incident's status reports may see."
+          },
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "completedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "keyEvents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeyEvent"
+            }
+          },
+          "followUps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FollowUp"
+            }
+          },
+          "reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublishedOn"
+            },
+            "description": "The incident's published status reports, and when each got the public postmortem."
+          }
+        }
+      },
+      "PostmortemInput": {
+        "type": "object",
+        "required": [
+          "body",
+          "state"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PostmortemState",
+            "description": "`draft`, `in_review` or `completed`. Saving a completed postmortem\nneeds it set back to `draft` or `in_review` first."
+          },
+          "publicBody": {
+            "type": "string"
+          }
+        }
+      },
+      "PostmortemState": {
+        "type": "string",
+        "enum": [
+          "none",
+          "draft",
+          "in_review",
+          "completed"
+        ]
       },
       "Preferences": {
         "type": "object",
@@ -27461,6 +28419,20 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "postmortem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the team learned, once it published a postmortem."
+          },
+          "postmortemAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -27586,6 +28558,44 @@
           "notify": {
             "type": "boolean",
             "description": "Tell the page's subscribers; true unless false."
+          }
+        }
+      },
+      "PublishPostmortem": {
+        "type": "object",
+        "properties": {
+          "notify": {
+            "type": "boolean",
+            "description": "Tell each report's subscribers; true unless false."
+          }
+        }
+      },
+      "PublishedOn": {
+        "type": "object",
+        "description": "Where the public postmortem went.",
+        "required": [
+          "pageId",
+          "pageTitle",
+          "reportId"
+        ],
+        "properties": {
+          "pageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pageTitle": {
+            "type": "string"
+          },
+          "reportId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "publishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         }
       },

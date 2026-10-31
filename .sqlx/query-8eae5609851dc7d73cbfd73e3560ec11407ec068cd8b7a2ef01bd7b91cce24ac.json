@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO incident_postmortems (incident_id, body, state, public_body, author_id, completed_at)\n       VALUES ($1, $2, $3, $4, $5, CASE WHEN $3 = 'completed' THEN now() END)\n       ON CONFLICT (incident_id) DO UPDATE SET body = $2, state = $3, public_body = $4, updated_at = now(),\n         completed_at = CASE WHEN $3 = 'completed' THEN now() END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8eae5609851dc7d73cbfd73e3560ec11407ec068cd8b7a2ef01bd7b91cce24ac"
+}

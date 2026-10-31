@@ -39,6 +39,7 @@ struct Claimed {
   attempts: i16,
   subscriber: Uuid,
   update: Option<Uuid>,
+  report: Option<Uuid>,
 }
 
 /// Sends the deliveries that are due, returning how many it claimed.
@@ -52,7 +53,7 @@ pub async fn deliver_due(state: &AppState) -> anyhow::Result<usize> {
          SELECT id FROM status_deliveries WHERE status = 'pending' AND next_attempt_at <= now()
          ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, kind, attempts, subscriber_id AS subscriber, update_id AS update"#,
+       RETURNING id, kind, attempts, subscriber_id AS subscriber, update_id AS update, report_id AS report"#,
     BATCH,
   )
   .fetch_all(&state.db)
@@ -163,95 +164,159 @@ async fn target(state: &AppState, subscriber: Uuid) -> anyhow::Result<Option<Tar
   }))
 }
 
+/// The links every message carries: the manage page, the one-click
+/// unsubscribe, and the page.
+struct Links {
+  manage: String,
+  unsubscribe: String,
+  page: String,
+}
+
 async fn send(state: &AppState, delivery: &Claimed) -> anyhow::Result<()> {
   // A subscriber who left, or a page no longer published, is owed nothing.
   let Some(target) = target(state, delivery.subscriber).await? else {
     return Ok(());
   };
-  let manage = state.config.link(&format!(
-    "/status/{}/subscription?token={}",
-    target.page_slug, target.token
-  ));
-  let unsubscribe = state
-    .config
-    .link(&format!("/api/v1/public/subscriptions/{}/unsubscribe", target.token));
-  let page_url = state.config.link(&format!("/status/{}", target.page_slug));
-  match (delivery.kind.as_str(), delivery.update) {
-    ("confirm", _) => {
-      if let Some(email) = &target.email {
-        state
-          .mailer
-          .send(Mail {
-            to: email.clone(),
-            subject: format!("Confirm your subscription to {}", target.page_title),
-            text: format!(
-              "Someone, hopefully you, asked to hear about {title} at {page_url}.\n\n\
-               Confirm to get an email when they post about an outage or maintenance:\n{manage}\n\n\
-               If it was not you, ignore this email and nothing more is sent.\n",
-              title = target.page_title,
-            ),
-            html: None,
-          })
-          .await
-      } else {
-        let body = json!({
-          "meta": { "unsubscribe": unsubscribe, "type": "subscription.confirmation" },
-          "page": { "id": target.page_id, "name": target.page_title, "url": page_url },
-        });
-        post(state, &target, delivery.id, &body).await
-      }
-    },
-    (_, Some(update)) => {
-      let Some(report) = report_of(state, update).await? else {
-        return Ok(());
-      };
-      let link = state
-        .config
-        .link(&format!("/status/{}/incidents/{}", target.page_slug, report.id));
-      if let Some(email) = &target.email {
-        let affected = if report.components.is_empty() {
-          String::new()
-        } else {
-          format!("Affects {}.\n\n", report.components.join(", "))
-        };
-        state
-          .mailer
-          .send_subscribed(
-            Mail {
-              to: email.clone(),
-              subject: format!("[{}] {}: {}", target.page_title, report.title, report.state_label),
-              text: format!(
-                "{state}: {message}\n\n{affected}Follow it at {link}\n\n\
-                 You get this because you subscribed to {title}. Choose what you hear about or \
-                 unsubscribe: {manage}\n",
-                state = report.state_label,
-                message = report.message,
-                title = target.page_title,
-              ),
-              html: None,
-            },
-            &unsubscribe,
-          )
-          .await
-      } else {
-        let body = json!({
-          "meta": { "unsubscribe": unsubscribe, "type": "report.updated" },
-          "page": { "id": target.page_id, "name": target.page_title, "url": page_url },
-          "incident": {
-            "id": report.id,
-            "name": report.title,
-            "kind": report.kind,
-            "status": report.state,
-            "shortlink": link,
-            "components": report.impacts,
-            "incident_updates": [{ "status": report.state, "body": report.message, "created_at": report.created_at }],
-          },
-        });
-        post(state, &target, delivery.id, &body).await
-      }
-    },
+  let links = Links {
+    manage: state.config.link(&format!(
+      "/status/{}/subscription?token={}",
+      target.page_slug, target.token
+    )),
+    unsubscribe: state
+      .config
+      .link(&format!("/api/v1/public/subscriptions/{}/unsubscribe", target.token)),
+    page: state.config.link(&format!("/status/{}", target.page_slug)),
+  };
+  match (delivery.kind.as_str(), delivery.update, delivery.report) {
+    ("confirm", _, _) => confirm(state, &target, &links, delivery.id).await,
+    ("update", Some(update), _) => update_message(state, &target, &links, delivery.id, update).await,
+    ("postmortem", _, Some(report)) => postmortem(state, &target, &links, delivery.id, report).await,
     _ => Ok(()),
   }
+}
+
+async fn confirm(state: &AppState, target: &Target, links: &Links, id: Uuid) -> anyhow::Result<()> {
+  if let Some(email) = &target.email {
+    return state
+      .mailer
+      .send(Mail {
+        to: email.clone(),
+        subject: format!("Confirm your subscription to {}", target.page_title),
+        text: format!(
+          "Someone, hopefully you, asked to hear about {title} at {page}.\n\n\
+           Confirm to get an email when they post about an outage or maintenance:\n{manage}\n\n\
+           If it was not you, ignore this email and nothing more is sent.\n",
+          title = target.page_title,
+          page = links.page,
+          manage = links.manage,
+        ),
+        html: None,
+      })
+      .await;
+  }
+  let body = json!({
+    "meta": { "unsubscribe": links.unsubscribe, "type": "subscription.confirmation" },
+    "page": { "id": target.page_id, "name": target.page_title, "url": links.page },
+  });
+  post(state, target, id, &body).await
+}
+
+async fn update_message(
+  state: &AppState,
+  target: &Target,
+  links: &Links,
+  id: Uuid,
+  update: Uuid,
+) -> anyhow::Result<()> {
+  let Some(report) = report_of(state, update).await? else {
+    return Ok(());
+  };
+  let link = state
+    .config
+    .link(&format!("/status/{}/incidents/{}", target.page_slug, report.id));
+  if let Some(email) = &target.email {
+    let affected = if report.components.is_empty() {
+      String::new()
+    } else {
+      format!("Affects {}.\n\n", report.components.join(", "))
+    };
+    return state
+      .mailer
+      .send_subscribed(
+        Mail {
+          to: email.clone(),
+          subject: format!("[{}] {}: {}", target.page_title, report.title, report.state_label),
+          text: format!(
+            "{state}: {message}\n\n{affected}Follow it at {link}\n\n\
+             You get this because you subscribed to {title}. Choose what you hear about or \
+             unsubscribe: {manage}\n",
+            state = report.state_label,
+            message = report.message,
+            title = target.page_title,
+            manage = links.manage,
+          ),
+          html: None,
+        },
+        &links.unsubscribe,
+      )
+      .await;
+  }
+  let body = json!({
+    "meta": { "unsubscribe": links.unsubscribe, "type": "report.updated" },
+    "page": { "id": target.page_id, "name": target.page_title, "url": links.page },
+    "incident": {
+      "id": report.id,
+      "name": report.title,
+      "kind": report.kind,
+      "status": report.state,
+      "shortlink": link,
+      "components": report.impacts,
+      "incident_updates": [{ "status": report.state, "body": report.message, "created_at": report.created_at }],
+    },
+  });
+  post(state, target, id, &body).await
+}
+
+async fn postmortem(state: &AppState, target: &Target, links: &Links, id: Uuid, report: Uuid) -> anyhow::Result<()> {
+  let Some(row) = sqlx::query!(
+    "SELECT title, postmortem FROM status_reports WHERE id = $1 AND postmortem_at IS NOT NULL",
+    report
+  )
+  .fetch_optional(&state.db)
+  .await?
+  else {
+    return Ok(());
+  };
+  let link = state
+    .config
+    .link(&format!("/status/{}/incidents/{report}", target.page_slug));
+  if let Some(email) = &target.email {
+    return state
+      .mailer
+      .send_subscribed(
+        Mail {
+          to: email.clone(),
+          subject: format!("[{}] What we learned: {}", target.page_title, row.title),
+          text: format!(
+            "{postmortem}\n\nRead it with the incident at {link}\n\n\
+             You get this because you subscribed to {title}. Choose what you hear about or \
+             unsubscribe: {manage}\n",
+            postmortem = row.postmortem,
+            title = target.page_title,
+            manage = links.manage,
+          ),
+          html: None,
+        },
+        &links.unsubscribe,
+      )
+      .await;
+  }
+  let body = json!({
+    "meta": { "unsubscribe": links.unsubscribe, "type": "report.postmortem" },
+    "page": { "id": target.page_id, "name": target.page_title, "url": links.page },
+    "incident": { "id": report, "name": row.title, "shortlink": link, "postmortem_body": row.postmortem },
+  });
+  post(state, target, id, &body).await
 }
 
 struct UpdateOf {

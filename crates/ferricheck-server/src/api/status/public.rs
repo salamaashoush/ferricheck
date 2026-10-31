@@ -134,6 +134,9 @@ pub struct PublicReport {
   pub ends_at: Option<DateTime<Utc>>,
   pub published_at: DateTime<Utc>,
   pub resolved_at: Option<DateTime<Utc>>,
+  /// What the team learned, once it published a postmortem.
+  pub postmortem: Option<String>,
+  pub postmortem_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -318,7 +321,8 @@ fn parse<T: serde::de::DeserializeOwned>(text: &str) -> ApiResult<T> {
 /// The published reports `ids` names, in that order, with their updates.
 pub(crate) async fn public_reports(state: &AppState, ids: &[Uuid]) -> ApiResult<Vec<PublicReport>> {
   let rows = sqlx::query!(
-    r#"SELECT r.id, r.kind, r.title, r.state, r.starts_at, r.ends_at, r.published_at AS "published_at!", r.resolved_at
+    r#"SELECT r.id, r.kind, r.title, r.state, r.starts_at, r.ends_at, r.published_at AS "published_at!", r.resolved_at,
+              r.postmortem, r.postmortem_at
        FROM status_reports r WHERE r.id = ANY($1) AND NOT r.draft"#,
     ids,
   )
@@ -387,6 +391,8 @@ pub(crate) async fn public_reports(state: &AppState, ids: &[Uuid]) -> ApiResult<
         ends_at: row.ends_at,
         published_at: row.published_at,
         resolved_at: row.resolved_at,
+        postmortem: row.postmortem_at.map(|_| row.postmortem.clone()),
+        postmortem_at: row.postmortem_at,
       },
     );
   }

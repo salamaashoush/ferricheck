@@ -661,3 +661,161 @@ async fn a_person_writing_takes_a_report_out_of_automation(pool: PgPool) {
   let still = reports_of(&org, &page).await;
   assert_eq!(still[0]["state"], "monitoring", "a person closes what a person touched");
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_postmortem_is_written_followed_up_and_published(pool: PgPool) {
+  let org = Org::new(pool).await;
+  let owner: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'salama@example.com'")
+    .fetch_one(&org.app.state.db)
+    .await
+    .unwrap();
+  let incident = org.incident("Card declines spiking", "critical").await;
+  let id = incident["id"].as_str().unwrap();
+  let base = format!("projects/{}/incidents/{id}", common::PROJECT);
+  let fresh = org
+    .send(&org.owner, Method::GET, &format!("{base}/postmortem"), None)
+    .await;
+  assert_eq!(fresh.body["state"], "none");
+  assert!(fresh.body["body"].as_str().unwrap().contains("## Root cause"));
+
+  let event = incident["events"][0]["id"].as_str().unwrap();
+  let keyed = org
+    .send(
+      &org.owner,
+      Method::PUT,
+      &format!("{base}/events/{event}/key"),
+      Some(json!({ "key": true })),
+    )
+    .await;
+  assert_eq!(keyed.status, StatusCode::NO_CONTENT, "{}", keyed.body);
+  let saved = org
+    .send(
+      &org.owner,
+      Method::PUT,
+      &format!("{base}/postmortem"),
+      Some(json!({ "body": "## Summary\n\nThe acquirer failed.", "state": "draft" })),
+    )
+    .await;
+  assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+  assert_eq!(saved.body["keyEvents"][0]["kind"], "opened");
+
+  let added = org
+    .send(
+      &org.owner,
+      Method::POST,
+      &format!("{base}/follow-ups"),
+      Some(json!({ "title": "Alert on the acquirer's error rate", "ownerId": owner, "dueOn": "2026-11-07" })),
+    )
+    .await;
+  assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+  let follow_up = added.body[0]["id"].as_str().unwrap();
+  let open = org.send(&org.owner, Method::GET, "follow-ups?state=open", None).await;
+  assert_eq!(open.body["items"][0]["incidentNumber"], 1);
+  let done = org
+    .send(
+      &org.owner,
+      Method::PATCH,
+      &format!("{base}/follow-ups/{follow_up}"),
+      Some(json!({ "state": "done", "dueOn": null })),
+    )
+    .await;
+  assert_eq!(done.body[0]["state"], "done", "{}", done.body);
+  assert!(done.body[0]["dueOn"].is_null());
+  assert_eq!(done.body[0]["owner"], "Salama", "an omitted owner stays");
+  let open = org.send(&org.owner, Method::GET, "follow-ups?state=open", None).await;
+  assert_eq!(open.body["items"], json!([]));
+
+  let nothing = org
+    .send(
+      &org.owner,
+      Method::POST,
+      &format!("{base}/postmortem/publish"),
+      Some(json!({})),
+    )
+    .await;
+  assert_eq!(nothing.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", nothing.body);
+  org
+    .send(
+      &org.owner,
+      Method::PUT,
+      &format!("{base}/postmortem"),
+      Some(
+        json!({ "body": "## Summary\n\nThe acquirer failed.", "state": "completed",
+                   "publicBody": "Our card acquirer failed; we now fail over to a second one." }),
+      ),
+    )
+    .await;
+  let nowhere = org
+    .send(
+      &org.owner,
+      Method::POST,
+      &format!("{base}/postmortem/publish"),
+      Some(json!({})),
+    )
+    .await;
+  assert_eq!(nowhere.status, StatusCode::CONFLICT, "no report to put it on");
+  let page = org.created("status-pages", json!({ "title": "Acme status" })).await;
+  let page_id = page["id"].as_str().unwrap();
+  org
+    .send(
+      &org.owner,
+      Method::PATCH,
+      &format!("status-pages/{page_id}"),
+      Some(json!({ "published": true })),
+    )
+    .await;
+  let report = org
+    .created(
+      &format!("status-pages/{page_id}/reports"),
+      json!({ "title": "Card payments failing", "state": "resolved", "message": "Fixed.", "incidentIds": [id] }),
+    )
+    .await;
+  let published = org
+    .send(
+      &org.owner,
+      Method::POST,
+      &format!("{base}/postmortem/publish"),
+      Some(json!({})),
+    )
+    .await;
+  assert_eq!(published.status, StatusCode::OK, "{}", published.body);
+  let public = org
+    .app
+    .request(
+      Method::GET,
+      &format!(
+        "/api/v1/public/status/{}/reports/{}",
+        page["slug"].as_str().unwrap(),
+        report["id"].as_str().unwrap()
+      ),
+      None,
+      None,
+    )
+    .await;
+  assert_eq!(
+    public.body["postmortem"],
+    "Our card acquirer failed; we now fail over to a second one."
+  );
+  let locked = org
+    .send(
+      &org.owner,
+      Method::PUT,
+      &format!("{base}/postmortem"),
+      Some(json!({ "body": "changed", "state": "completed" })),
+    )
+    .await;
+  assert_eq!(
+    locked.status,
+    StatusCode::CONFLICT,
+    "a completed postmortem is reopened first"
+  );
+  let listed = org
+    .send(
+      &org.owner,
+      Method::GET,
+      &format!("projects/{}/incidents", common::PROJECT),
+      None,
+    )
+    .await;
+  assert_eq!(listed.body["items"][0]["postmortem"], "completed");
+}

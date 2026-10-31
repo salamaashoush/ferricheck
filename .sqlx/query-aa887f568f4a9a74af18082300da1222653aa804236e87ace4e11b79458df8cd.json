@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE incident_follow_ups SET\n         title = coalesce($3, title),\n         owner_id = CASE WHEN $4 THEN $5 ELSE owner_id END,\n         due_on = CASE WHEN $6 THEN $7 ELSE due_on END,\n         state = coalesce($8, state),\n         closed_at = CASE WHEN coalesce($8, state) = 'open' THEN NULL ELSE coalesce(closed_at, now()) END,\n         link = CASE WHEN $9 THEN $10 ELSE link END\n       WHERE id = $1 AND incident_id = $2 RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incident_follow_ups",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bool",
+        "Uuid",
+        "Bool",
+        "Date",
+        "Text",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "aa887f568f4a9a74af18082300da1222653aa804236e87ace4e11b79458df8cd"
+}

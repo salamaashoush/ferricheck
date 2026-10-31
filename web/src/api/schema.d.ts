@@ -1171,6 +1171,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/follow-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Follow-ups of every project the caller reaches: open ones first, the
+         *     soonest due first.
+         */
+        get: operations["incidents_org_follow_ups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/group-roles": {
         parameters: {
             query?: never;
@@ -2268,6 +2288,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/follow-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["incidents_project_follow_ups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/impact": {
         parameters: {
             query?: never;
@@ -2352,6 +2388,95 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["incidents_comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/events/{event}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Marks a timeline event as key, or not: the postmortem lists key events. */
+        put: operations["incidents_mark_key"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/follow-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["incidents_list_incident_follow_ups"];
+        put?: never;
+        post: operations["incidents_add_follow_up"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/follow-ups/{follow_up}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["incidents_delete_follow_up"];
+        options?: never;
+        head?: never;
+        patch: operations["incidents_change_follow_up"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/postmortem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["incidents_get_postmortem"];
+        /**
+         * Saves the postmortem. A completed one is read-only until it is reopened
+         *     as a draft or in review.
+         */
+        put: operations["incidents_save_postmortem"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/postmortem/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publishes the public postmortem on every published status report of the
+         *     incident: readers see it under the report.
+         */
+        post: operations["incidents_publish_postmortem"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6735,6 +6860,54 @@ export interface components {
             id: string;
             name: string;
         };
+        FollowUp: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            incidentId: string;
+            /** Format: int32 */
+            incidentNumber: number;
+            incidentTitle: string;
+            projectSlug: string;
+            title: string;
+            /** Format: uuid */
+            ownerId?: string | null;
+            owner?: string | null;
+            /** Format: date */
+            dueOn?: string | null;
+            state: components["schemas"]["FollowUpState"];
+            link?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            closedAt?: string | null;
+        };
+        FollowUpChange: {
+            title?: string | null;
+            /**
+             * Format: uuid
+             * @description Omit to keep the owner; `null` leaves it without one.
+             */
+            ownerId?: string | null;
+            /** Format: date */
+            dueOn?: string | null;
+            state?: components["schemas"]["FollowUpState"] | null;
+            link?: string | null;
+        };
+        FollowUpInput: {
+            title: string;
+            /**
+             * Format: uuid
+             * @description Someone who reaches the project.
+             */
+            ownerId?: string | null;
+            /** Format: date */
+            dueOn?: string | null;
+            /** @description An issue elsewhere that tracks it. */
+            link?: string | null;
+        };
+        /** @enum {string} */
+        FollowUpState: "open" | "done" | "wont_do";
         ForgotPassword: {
             email: string;
         };
@@ -7032,6 +7205,8 @@ export interface components {
             /** Format: uuid */
             lastRunId?: string | null;
             failingLocations: string[];
+            /** @description `none` until someone starts one. */
+            postmortem: components["schemas"]["PostmortemState"];
         };
         /**
          * @description What the caller may do with an incident now.
@@ -7064,13 +7239,16 @@ export interface components {
              * @description `opened`, `location_failing`, `location_recovered`, `escalated`, `reminded`, `acknowledged`,
              *     `assigned` (body: the assignee's name, empty when unassigned),
              *     `severity` (body: the new severity), `renamed`, `comment`,
-             *     `status_update` (body: the status page's title), `resolved`.
+             *     `status_update` (body: the status page's title), `postmortem` (body:
+             *     its new state, or `published`), `resolved`.
              */
             kind: string;
             body: string;
             author?: string | null;
             /** Format: uuid */
             runId?: string | null;
+            /** @description Marked as key, for the postmortem. */
+            key: boolean;
             /** Format: date-time */
             createdAt: string;
         };
@@ -7209,20 +7387,17 @@ export interface components {
             /** @description Shown once. */
             token: string;
         };
-        /**
-         * @description A key has an organization role and, like a person, any number of
-         *     project memberships; a guest key reaches only those. Explicit scopes
-         *     limit what it may do further; without them it holds every scope its
-         *     role and memberships imply, and without a role it takes the one its
-         *     scopes amount to.
-         */
-        KeyInput: {
-            name: string;
-            role?: components["schemas"]["Role"] | null;
-            scopes?: components["schemas"]["Scope"][] | null;
-            projects?: components["schemas"]["ProjectGrant"][];
+        KeyEvent: {
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            body: string;
+            author?: string | null;
             /** Format: date-time */
-            expiresAt?: string | null;
+            createdAt: string;
+        };
+        KeyInput: {
+            key: boolean;
         };
         KindUsage: {
             kind: string;
@@ -8345,6 +8520,32 @@ export interface components {
             /** Format: uuid */
             nextCursor?: string | null;
         };
+        Page_FollowUp: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                incidentId: string;
+                /** Format: int32 */
+                incidentNumber: number;
+                incidentTitle: string;
+                projectSlug: string;
+                title: string;
+                /** Format: uuid */
+                ownerId?: string | null;
+                owner?: string | null;
+                /** Format: date */
+                dueOn?: string | null;
+                state: components["schemas"]["FollowUpState"];
+                link?: string | null;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                closedAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
         Page_Incident: {
             items: {
                 /** Format: uuid */
@@ -8389,6 +8590,8 @@ export interface components {
                 /** Format: uuid */
                 lastRunId?: string | null;
                 failingLocations: string[];
+                /** @description `none` until someone starts one. */
+                postmortem: components["schemas"]["PostmortemState"];
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -8414,6 +8617,10 @@ export interface components {
                 publishedAt: string;
                 /** Format: date-time */
                 resolvedAt?: string | null;
+                /** @description What the team learned, once it published a postmortem. */
+                postmortem?: string | null;
+                /** Format: date-time */
+                postmortemAt?: string | null;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -8664,6 +8871,33 @@ export interface components {
              */
             averageSlots: number;
         };
+        Postmortem: {
+            state: components["schemas"]["PostmortemState"];
+            /** @description Markdown; the template until someone saves. */
+            body: string;
+            /** @description What readers of the incident's status reports may see. */
+            publicBody: string;
+            author?: string | null;
+            /** Format: date-time */
+            updatedAt?: string | null;
+            /** Format: date-time */
+            completedAt?: string | null;
+            keyEvents: components["schemas"]["KeyEvent"][];
+            followUps: components["schemas"]["FollowUp"][];
+            /** @description The incident's published status reports, and when each got the public postmortem. */
+            reports: components["schemas"]["PublishedOn"][];
+        };
+        PostmortemInput: {
+            body: string;
+            /**
+             * @description `draft`, `in_review` or `completed`. Saving a completed postmortem
+             *     needs it set back to `draft` or `in_review` first.
+             */
+            state: components["schemas"]["PostmortemState"];
+            publicBody?: string;
+        };
+        /** @enum {string} */
+        PostmortemState: "none" | "draft" | "in_review" | "completed";
         Preferences: {
             /** @description Receives the weekly digest email. */
             weeklyDigest: boolean;
@@ -9004,6 +9238,10 @@ export interface components {
             publishedAt: string;
             /** Format: date-time */
             resolvedAt?: string | null;
+            /** @description What the team learned, once it published a postmortem. */
+            postmortem?: string | null;
+            /** Format: date-time */
+            postmortemAt?: string | null;
         };
         PublicStatus: {
             slug: string;
@@ -9041,6 +9279,20 @@ export interface components {
         PublishInput: {
             /** @description Tell the page's subscribers; true unless false. */
             notify?: boolean;
+        };
+        PublishPostmortem: {
+            /** @description Tell each report's subscribers; true unless false. */
+            notify?: boolean;
+        };
+        /** @description Where the public postmortem went. */
+        PublishedOn: {
+            /** Format: uuid */
+            pageId: string;
+            pageTitle: string;
+            /** Format: uuid */
+            reportId: string;
+            /** Format: date-time */
+            publishedAt?: string | null;
         };
         /** @enum {string} */
         QualityCategory: "seo" | "best_practices";
@@ -13916,6 +14168,35 @@ export interface operations {
             };
         };
     };
+    incidents_org_follow_ups: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                state?: components["schemas"]["FollowUpState"];
+                /** @description The owner's user id. */
+                owner?: string;
+                /** @description Only these projects', each by slug or id; repeat it for more than one. */
+                project?: string[];
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_FollowUp"];
+                };
+            };
+        };
+    };
     sso_list_group_roles: {
         parameters: {
             query?: never;
@@ -16130,6 +16411,34 @@ export interface operations {
             };
         };
     };
+    incidents_project_follow_ups: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                state?: components["schemas"]["FollowUpState"];
+                /** @description The owner's user id. */
+                owner?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_FollowUp"];
+                };
+            };
+        };
+    };
     projects_impact: {
         parameters: {
             query?: never;
@@ -16314,6 +16623,209 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IncidentEvent"];
+                };
+            };
+        };
+    };
+    incidents_mark_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                event: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeyInput"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    incidents_list_incident_follow_ups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUp"][];
+                };
+            };
+        };
+    };
+    incidents_add_follow_up: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowUpInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUp"][];
+                };
+            };
+        };
+    };
+    incidents_delete_follow_up: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                follow_up: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    incidents_change_follow_up: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                follow_up: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowUpChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUp"][];
+                };
+            };
+        };
+    };
+    incidents_get_postmortem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Postmortem"];
+                };
+            };
+        };
+    };
+    incidents_save_postmortem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostmortemInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Postmortem"];
+                };
+            };
+        };
+    };
+    incidents_publish_postmortem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishPostmortem"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Postmortem"];
                 };
             };
         };

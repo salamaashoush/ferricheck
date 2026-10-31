@@ -1965,6 +1965,20 @@ const ROWS: &[Row] = &[
   ),
   (
     Some("incidents.respond"),
+    "PUT",
+    "/projects/{project}/incidents/{id}/postmortem",
+    "/projects/{project}/incidents/{incident}/postmortem",
+    Some(r#"{"body": "What happened", "state": "draft"}"#),
+  ),
+  (
+    Some("incidents.respond"),
+    "POST",
+    "/projects/{project}/incidents/{id}/follow-ups",
+    "/projects/{project}/incidents/{incident}/follow-ups",
+    Some(r#"{"title": "Alert sooner"}"#),
+  ),
+  (
+    Some("incidents.respond"),
     "POST",
     "/projects/{project}/runs/{id}/diagnose",
     "/projects/{project}/runs/{run}/diagnose",
@@ -2405,7 +2419,7 @@ fn fill(text: &str, fx: &Fixture, opened: &Opened) -> String {
 /// Routes no row above takes, and the row that shows the same check: they
 /// differ only in a body this test cannot send as JSON or in creating the
 /// session or recording the rows then act on.
-const ALSO: [(&str, &str, &str); 5] = [
+const ALSO: [(&str, &str, &str); 9] = [
   ("POST", "/blobs", "/blobs/missing"),
   // Revoking a key and dropping an agent ask for the right making a key
   // does, and each works once, so the key row shows them.
@@ -2428,6 +2442,31 @@ const ALSO: [(&str, &str, &str); 5] = [
     "POST",
     "/projects/{project}/tunnels/ephemeral",
     "/projects/{project}/tunnels/ephemeral/{id}",
+  ),
+  // Marking a key event, and changing or deleting a follow-up, ask for the
+  // right writing the postmortem or adding the follow-up does.
+  (
+    "PUT",
+    "/projects/{project}/incidents/{id}/events/{event}/key",
+    "/projects/{project}/incidents/{id}/postmortem",
+  ),
+  (
+    "PATCH",
+    "/projects/{project}/incidents/{id}/follow-ups/{follow_up}",
+    "/projects/{project}/incidents/{id}/follow-ups",
+  ),
+  (
+    "DELETE",
+    "/projects/{project}/incidents/{id}/follow-ups/{follow_up}",
+    "/projects/{project}/incidents/{id}/follow-ups",
+  ),
+  // Publishing the public postmortem asks for the postmortem's right and,
+  // since it speaks on status pages, the organization's status_reports.post;
+  // tests/incidents.rs covers it.
+  (
+    "POST",
+    "/projects/{project}/incidents/{id}/postmortem/publish",
+    "/projects/{project}/incidents/{id}/postmortem",
   ),
 ];
 
@@ -2943,14 +2982,18 @@ async fn mcp_hides_tools_a_key_cannot_call(pool: PgPool) {
     tools,
     vec![
       "acknowledge_incident",
+      "add_follow_up",
       "comment_on_incident",
       "diagnose_run",
       "get_incident",
+      "get_postmortem",
+      "list_follow_ups",
       "list_incidents",
       "list_org_incidents",
       "open_incident",
       "resolve_incident",
-      "update_incident"
+      "update_incident",
+      "write_postmortem"
     ]
   );
   assert_eq!(mcp_tools(&app, "fck_not-a-key").await, Vec::<String>::new());

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT public_body FROM incident_postmortems WHERE incident_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "public_body",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "incident_postmortems",
+            "name": "public_body"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2b1bb9f9117dde52a91b2ab981d682a02459e3db13f3cab19d53d9f1568e5ed4"
+}

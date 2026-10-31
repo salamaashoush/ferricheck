@@ -278,7 +278,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     // Uploading a suite's files is part of running it; nothing reads them back.
     ["blobs" | "manifests", ..] => Need::Scope(SuitesRun),
     ["overview" | "events" | "resolve"] | ["usage", ..] | ["reports", _] => Need::Scope(ChecksRead),
-    ["incidents"] if read => Need::Scope(IncidentsRead),
+    ["incidents" | "follow-ups"] if read => Need::Scope(IncidentsRead),
     // Each project section's list across the projects the caller reaches.
     ["checks" | "runs" | "suite-runs" | "sessions" | "drafts" | "tunnels" | "environments" | "browser-files"]
       if read =>
@@ -333,7 +333,7 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     ["visit" | "runs" | "usage"] | ["runs" | "batches" | "jobs", "{id}", ..] => Need::Scope(ChecksRead),
     ["locations"] if read => Need::Scope(ChecksRead),
     ["secrets" | "variables" | "environments" | "browser-files", ..] => pick(ChecksRead, SecretsWrite),
-    ["incidents", ..] => pick(IncidentsRead, IncidentsWrite),
+    ["incidents" | "follow-ups", ..] => pick(IncidentsRead, IncidentsWrite),
     ["maintenance" | "alert-routes", ..] => pick(AlertingRead, AlertingWrite),
     _ => return None,
   };

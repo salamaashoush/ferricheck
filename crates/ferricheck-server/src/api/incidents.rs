@@ -115,6 +115,9 @@ pub struct Incident {
   pub first_run_id: Option<Uuid>,
   pub last_run_id: Option<Uuid>,
   pub failing_locations: Vec<Uuid>,
+  /// `none` until someone starts one.
+  #[schema(value_type = crate::api::postmortems::PostmortemState)]
+  pub postmortem: String,
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
@@ -196,7 +199,9 @@ async fn page(
               i.status AS "status!", i.resolution, i.severity AS "severity!", i.title AS "title!", i.cause,
               i.manual AS "manual!", i.assignee_id, assignee.name AS "assignee?", i.opened_at AS "opened_at!",
               i.acknowledged_at, ack.name AS "acknowledged_by?", i.resolved_at, i.first_run_id, i.last_run_id,
-              i.failing_locations AS "failing_locations!"
+              i.failing_locations AS "failing_locations!",
+              coalesce((SELECT pm.state FROM incident_postmortems pm WHERE pm.incident_id = i.id), 'none')
+                AS "postmortem!"
        FROM incidents i
        JOIN projects p ON p.id = i.project_id
        LEFT JOIN checks c ON c.id = i.check_id
@@ -250,11 +255,14 @@ pub struct IncidentEvent {
   /// `opened`, `location_failing`, `location_recovered`, `escalated`, `reminded`, `acknowledged`,
   /// `assigned` (body: the assignee's name, empty when unassigned),
   /// `severity` (body: the new severity), `renamed`, `comment`,
-  /// `status_update` (body: the status page's title), `resolved`.
+  /// `status_update` (body: the status page's title), `postmortem` (body:
+  /// its new state, or `published`), `resolved`.
   pub kind: String,
   pub body: String,
   pub author: Option<String>,
   pub run_id: Option<Uuid>,
+  /// Marked as key, for the postmortem.
+  pub key: bool,
   pub created_at: DateTime<Utc>,
 }
 
@@ -280,7 +288,9 @@ async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<I
               i.status AS "status!", i.resolution, i.severity AS "severity!", i.title AS "title!", i.cause,
               i.manual AS "manual!", i.assignee_id, assignee.name AS "assignee?", i.opened_at AS "opened_at!",
               i.acknowledged_at, ack.name AS "acknowledged_by?", i.resolved_at, i.first_run_id, i.last_run_id,
-              i.failing_locations AS "failing_locations!"
+              i.failing_locations AS "failing_locations!",
+              coalesce((SELECT pm.state FROM incident_postmortems pm WHERE pm.incident_id = i.id), 'none')
+                AS "postmortem!"
        FROM incidents i
        JOIN projects p ON p.id = i.project_id
        LEFT JOIN checks c ON c.id = i.check_id
@@ -295,7 +305,7 @@ async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<I
   .ok_or(ApiError::NotFound("incident"))?;
   let events = sqlx::query_as!(
     IncidentEvent,
-    r#"SELECT e.id, e.kind, e.body, u.name AS "author?", e.run_id, e.created_at
+    r#"SELECT e.id, e.kind, e.body, u.name AS "author?", e.run_id, e.key, e.created_at
        FROM incident_events e LEFT JOIN users u ON u.id = e.author_id
        WHERE e.incident_id = $1 ORDER BY e.id"#,
     id,
@@ -755,9 +765,10 @@ async fn comment(
     IncidentEvent,
     r#"WITH inserted AS (
          INSERT INTO incident_events (incident_id, kind, body, author_id) VALUES ($1, 'comment', $2, $3)
-         RETURNING id, kind, body, author_id, run_id, created_at
+         RETURNING id, kind, body, author_id, run_id, key, created_at
        )
-       SELECT i.id AS "id!", i.kind AS "kind!", i.body AS "body!", u.name AS "author?", i.run_id, i.created_at AS "created_at!"
+       SELECT i.id AS "id!", i.kind AS "kind!", i.body AS "body!", u.name AS "author?", i.run_id, i.key AS "key!",
+              i.created_at AS "created_at!"
        FROM inserted i LEFT JOIN users u ON u.id = i.author_id"#,
     id,
     text,

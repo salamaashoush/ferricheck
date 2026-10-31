@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO status_deliveries (subscriber_id, kind, report_id)\n           SELECT s.id, 'postmortem', $1 FROM status_subscribers s\n           WHERE s.page_id = $2 AND s.confirmed_at IS NOT NULL AND s.disabled_at IS NULL\n             AND (s.all_components OR EXISTS (\n               SELECT 1 FROM status_subscriber_components x JOIN status_component_phases ph\n               ON ph.component_id = x.component_id WHERE x.subscriber_id = s.id AND ph.report_id = $1))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "69791f6f1ca8ef4fdb324f106c1b33208e042711a2e699ad964b576a5e946c7b"
+}

@@ -38,6 +38,7 @@ pub mod observability;
 pub mod orgs;
 pub mod owner;
 pub mod ping;
+pub mod postmortems;
 pub mod projects;
 pub mod reports;
 pub mod runner;
@@ -162,6 +163,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(usage::router())
     .merge(reports::router())
     .merge(incidents::router())
+    .merge(postmortems::router())
     .merge(channels::router())
     .merge(alert_routes::router())
     .merge(escalation::router())

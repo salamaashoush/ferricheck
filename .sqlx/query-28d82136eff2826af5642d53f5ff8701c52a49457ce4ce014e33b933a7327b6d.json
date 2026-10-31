@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE status_deliveries SET next_attempt_at = now() + interval '2 minutes', attempts = attempts + 1\n       WHERE id IN (\n         SELECT id FROM status_deliveries WHERE status = 'pending' AND next_attempt_at <= now()\n         ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, kind, attempts, subscriber_id AS subscriber, update_id AS update, report_id AS report",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_deliveries",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_deliveries",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "attempts",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "status_deliveries",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "subscriber",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_deliveries",
+            "name": "subscriber_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "update",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_deliveries",
+            "name": "update_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "report",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_deliveries",
+            "name": "report_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "28d82136eff2826af5642d53f5ff8701c52a49457ce4ce014e33b933a7327b6d"
+}
