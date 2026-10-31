@@ -692,7 +692,9 @@ async fn shifts(
     .map(|row| (row.id, row.name))
     .collect::<HashMap<_, _>>();
   let on_call = oncall::final_shifts(&layers, &overrides, span.from, span.to);
-  let gaps = oncall::gaps(&on_call, span.from, span.to)
+  // A gap is a coverage problem ahead: before now, nobody can be paged
+  // anyway, and the schedule may not have existed yet.
+  let gaps = oncall::gaps(&on_call, span.from.max(Utc::now()).min(span.to), span.to)
     .into_iter()
     .map(|(starts_at, ends_at)| Gap { starts_at, ends_at })
     .collect();

@@ -921,15 +921,15 @@ async fn schedules_rotate_stack_and_let_members_take_cover(pool: PgPool) {
     .post(
       "schedules",
       json!({ "name": "Payments primary", "timeZone": "UTC", "layers": [
-        { "name": "Days", "startsAt": "2026-11-02T09:00:00Z", "shiftMinutes": 1440, "members": [me, ana_id] },
-        { "name": "Evenings", "startsAt": "2026-11-02T09:00:00Z", "shiftMinutes": 10080, "members": [ana_id],
+        { "name": "Days", "startsAt": "2037-11-02T09:00:00Z", "shiftMinutes": 1440, "members": [me, ana_id] },
+        { "name": "Evenings", "startsAt": "2037-11-02T09:00:00Z", "shiftMinutes": 10080, "members": [ana_id],
           "hours": [{ "day": 0, "from": "18:00", "to": "22:00" }] },
       ] }),
     )
     .await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
   let schedule = created.body["id"].as_str().unwrap().to_owned();
-  sqlx::query("UPDATE on_call_layers SET effective_from = '2026-11-01T00:00:00Z' WHERE schedule_id = $1::uuid")
+  sqlx::query("UPDATE on_call_layers SET effective_from = '2037-11-01T00:00:00Z' WHERE schedule_id = $1::uuid")
     .bind(&schedule)
     .execute(&org.app.state.db)
     .await
@@ -937,7 +937,7 @@ async fn schedules_rotate_stack_and_let_members_take_cover(pool: PgPool) {
 
   let shifts = org
     .get(&format!(
-      "schedules/{schedule}/shifts?from=2026-11-02T08:00:00Z&to=2026-11-04T09:00:00Z"
+      "schedules/{schedule}/shifts?from=2037-11-02T08:00:00Z&to=2037-11-04T09:00:00Z"
     ))
     .await;
   assert_eq!(shifts.status, StatusCode::OK, "{}", shifts.body);
@@ -956,16 +956,16 @@ async fn schedules_rotate_stack_and_let_members_take_cover(pool: PgPool) {
   assert_eq!(
     who,
     vec![
-      at(&me, "2026-11-02T09:00:00Z"),
-      at(&ana_id, "2026-11-02T18:00:00Z"),
-      at(&me, "2026-11-02T22:00:00Z"),
-      at(&ana_id, "2026-11-03T09:00:00Z"),
+      at(&me, "2037-11-02T09:00:00Z"),
+      at(&ana_id, "2037-11-02T18:00:00Z"),
+      at(&me, "2037-11-02T22:00:00Z"),
+      at(&ana_id, "2037-11-03T09:00:00Z"),
     ],
     "days take turns and the evening layer wins on Monday evening"
   );
   assert_eq!(
     shifts.body["gaps"],
-    json!([{ "startsAt": "2026-11-02T08:00:00Z", "endsAt": "2026-11-02T09:00:00Z" }]),
+    json!([{ "startsAt": "2037-11-02T08:00:00Z", "endsAt": "2037-11-02T09:00:00Z" }]),
     "nobody is on call before the first handoff"
   );
 
@@ -1049,7 +1049,7 @@ async fn someone_leaving_leaves_the_rotations_and_the_admins_hear_of_it(pool: Pg
     .post(
       "schedules",
       json!({ "name": "Payments primary", "layers": [
-        { "name": "Weekly", "startsAt": "2026-11-02T09:00:00Z", "shiftMinutes": 10080, "members": [me, ana] },
+        { "name": "Weekly", "startsAt": "2037-11-02T09:00:00Z", "shiftMinutes": 10080, "members": [me, ana] },
       ] }),
     )
     .await;
