@@ -161,15 +161,19 @@ fn context_time(test: &TestTrace<'_>, at: f64) -> f64 {
 fn headers(headers: &[ferridriver_trace::model::Header], secrets: &Secrets) -> Vec<(String, String)> {
   headers
     .iter()
-    .map(|header| {
-      let value = if CREDENTIAL_HEADERS.contains(&header.name.to_ascii_lowercase().as_str()) {
-        CREDENTIALS.to_owned()
-      } else {
-        secrets.redact(&header.value)
-      };
-      (header.name.clone(), value)
-    })
+    .map(|header| (header.name.clone(), redact_header(&header.name, &header.value, secrets)))
     .collect()
+}
+
+/// A header's value as a network log keeps it: a credential header's is
+/// always replaced, since it carries the site's credentials whether or not
+/// a secret of ours is in it; any other has the secrets redacted.
+pub(crate) fn redact_header(name: &str, value: &str, secrets: &Secrets) -> String {
+  if CREDENTIAL_HEADERS.contains(&name.to_ascii_lowercase().as_str()) {
+    CREDENTIALS.to_owned()
+  } else {
+    secrets.redact(value)
+  }
 }
 
 fn frames(test: &TestTrace<'_>) -> Vec<Frame> {

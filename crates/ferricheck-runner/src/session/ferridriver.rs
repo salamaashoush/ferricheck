@@ -1,48 +1,46 @@
-//! A `ferridriver` session: a headless browser opened as a ferridriver
-//! session listening on loopback, whose screencast streams up to the
-//! control plane and whose input comes back down; with the recorder on, the
-//! steps it records go up too and its spec is reported at the end.
+//! A recording's recorder: a ferridriver session host connected to the
+//! session's served browser, listening on loopback, whose recorder writes
+//! the steps a person takes in the live view. The steps go up as they are
+//! recorded and the spec is reported at the end.
 //!
 //! ferridriver's session socket answers a connection's commands in order
-//! and a stream holds its connection, so the screencast, the recorder and
-//! the commands each get a connection of their own.
+//! and a stream holds its connection, so the recorder and the recorder's
+//! controls each get a connection of their own.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use base64::Engine as _;
-use ferricheck_core::Viewport;
 use ferricheck_core::recording::{RecordedStep, RecorderCommand, RecorderMode, RunnerEvent};
-use ferricheck_core::session::{SessionTask, encode_tagged_frame};
+use ferricheck_core::session::SessionTask;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
-use super::{Driver, Live, Shared, registry};
+use super::Shared;
 use crate::exec::Context;
 use crate::exec::browser::{Ferridriver, command, first_lines, job_dir, run_child};
 use crate::secrets::Secrets;
 
-/// Time for `session open` to launch the browser and publish it.
+/// Time for `session open` to attach to the browser and publish it.
 const STARTUP: Duration = Duration::from_secs(90);
 /// The longest one command to the browser may take.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 /// Time for the recorder to hand back the spec once stopped.
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
-const SCREENCAST_QUALITY: u8 = 70;
-/// The largest frame the session may send; a screencast JPEG is far below.
+/// The largest frame the session may send.
 const MAX_SESSION_FRAME: usize = 32 * 1024 * 1024;
 const MAX_LOG: usize = 16 * 1024;
 
 // ── the ferridriver session ──
 
-/// A ferridriver session this runner opened, or tried to. Dropped without
-/// [`Session::close`] (the job was taken away mid-session, or it never
-/// fully started), it closes itself in the background.
+/// A ferridriver session this runner opened on a served browser, or tried
+/// to. Dropped without [`Session::close`] (the job was taken away
+/// mid-session, or it never fully started), it closes itself in the
+/// background.
 pub(crate) struct Session {
   ctx: Context,
   /// The session's registry: one per job, so ids never collide and
@@ -63,19 +61,12 @@ struct Descriptor {
   pid: u32,
 }
 
-/// The run's ferridriver config: a headless browser in the session's
-/// viewport, with the emulated device's user agent, leaving through the
-/// job's egress proxy when it has one.
-fn session_config(task: &SessionTask, egress: Option<&crate::egress::Settings>) -> serde_json::Value {
+/// The recorder's ferridriver config: the page it opens takes the
+/// session's viewport, as a check's would.
+fn host_config(task: &SessionTask) -> serde_json::Value {
   let mut browser = json!({ "headless": true });
-  if let Some(egress) = egress {
-    browser["proxy"] = egress.browser(ferricheck_core::BrowserName::Chromium);
-  }
   if let Some(viewport) = task.viewport {
     browser["viewport"] = json!({ "width": viewport.width, "height": viewport.height });
-  }
-  if let Some(agent) = &task.user_agent {
-    browser["chromeArgs"] = json!([format!("--user-agent={agent}")]);
   }
   json!({ "mcp": { "browser": browser } })
 }
@@ -104,15 +95,19 @@ impl Session {
     command
   }
 
-  pub(crate) async fn open(ctx: &Context, job: Uuid, task: &SessionTask) -> anyhow::Result<Self> {
+  /// Opens a session host on the browser at `browser`, a `DevTools`
+  /// endpoint as the session's own processes reach it.
+  pub(crate) async fn open(
+    ctx: &Context,
+    job: Uuid,
+    task: &SessionTask,
+    registry: &Path,
+    browser: &str,
+  ) -> anyhow::Result<Self> {
     let dir = job_dir(ctx, job);
-    let registry = registry(ctx, job).await?;
+    let registry = registry.to_path_buf();
     tokio::fs::create_dir_all(&dir).await?;
-    tokio::fs::write(
-      dir.join("ferridriver.json"),
-      session_config(task, ctx.egress.as_ref()).to_string(),
-    )
-    .await?;
+    tokio::fs::write(dir.join("recorder.json"), host_config(task).to_string()).await?;
     let mut session = Self {
       ctx: ctx.clone(),
       registry,
@@ -129,18 +124,15 @@ impl Session {
       "open",
       &session.id,
       "--config",
-      "ferridriver.json",
+      "recorder.json",
       "--no-inherit",
-      "--headless",
+      "--connect",
+      browser,
       "--host",
       "127.0.0.1",
       "--port",
       "0",
     ]);
-    // The recorder opens the page itself, so the spec starts with it.
-    if let Some(url) = task.url.as_deref().filter(|_| !task.recorder) {
-      open.arg(url);
-    }
     let opened = run_child(open, STARTUP, MAX_LOG)
       .await
       .map_err(|(_, error)| anyhow::anyhow!("could not start the browser: {error}"))?;
@@ -158,7 +150,7 @@ impl Session {
     let descriptor = serde_json::from_str::<Vec<Descriptor>>(&listed.stdout)
       .ok()
       .and_then(|all| all.into_iter().find(|descriptor| descriptor.id == session.id))
-      .ok_or_else(|| anyhow::anyhow!("the browser's session was not published"))?;
+      .ok_or_else(|| anyhow::anyhow!("the recorder's session was not published"))?;
     session.pid = descriptor.pid;
     let address = endpoint_address(&descriptor.endpoint)
       .ok_or_else(|| anyhow::anyhow!("the browser's session has no TCP endpoint"))?;
@@ -169,41 +161,29 @@ impl Session {
     Ok(session)
   }
 
+  /// The process hosting the session, for the runner to end with it.
+  pub(crate) const fn pid(&self) -> u32 {
+    self.pid
+  }
+
   async fn connect(&self) -> anyhow::Result<Connection> {
     Connection::open(&self.address, &self.token).await
   }
 
-  /// The live view over the session: the screencast, the commands
-  /// connection and, for a recording, the recorder.
-  pub(crate) async fn live(&self, task: &SessionTask) -> anyhow::Result<Live> {
-    let commands = self.connect().await?;
-    let (frames_tx, frames) = watch::channel(None);
-    tokio::spawn(screencast(self.connect().await?, frames_tx));
-    let history = Shared::default();
-    let (updates_tx, updates) = mpsc::unbounded_channel();
-    let notices = updates_tx.clone();
-    let done = if task.recorder {
-      let (done_tx, done) = oneshot::channel();
-      tokio::spawn(recorder(
-        self.connect().await?,
-        task.clone(),
-        history.clone(),
-        updates_tx,
-        done_tx,
-      ));
-      Some(done)
-    } else {
-      None
-    };
-    Ok(Live::new(
-      task,
-      frames,
-      history,
-      (notices, updates),
-      Driver::Session(commands),
-      done,
-      None,
-    ))
+  /// Starts the recorder, which opens the task's page itself so the spec
+  /// starts with it, writing what it records into `history` and telling
+  /// `updates`; `done` hears when it ends on its own. Answers the
+  /// connection its controls go through.
+  pub(crate) async fn record(
+    &self,
+    task: &SessionTask,
+    history: Shared,
+    updates: mpsc::UnboundedSender<(u64, RunnerEvent)>,
+    done: oneshot::Sender<anyhow::Result<()>>,
+  ) -> anyhow::Result<Connection> {
+    let controls = self.connect().await?;
+    tokio::spawn(recorder(self.connect().await?, task.clone(), history, updates, done));
+    Ok(controls)
   }
 
   /// Closes the browser, killing the session's host if it does not go.
@@ -297,11 +277,6 @@ enum ServerFrame {
 #[derive(Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 enum EventPayload {
-  Frame {
-    data: String,
-    viewport_width: u32,
-    viewport_height: u32,
-  },
   Recorded {
     action: serde_json::Value,
     code: String,
@@ -389,7 +364,7 @@ impl Connection {
     }
   }
 
-  /// Carries out a person's command on the page.
+  /// Carries out one of the recorder's controls.
   pub(crate) async fn dispatch(&mut self, command: &RecorderCommand) -> anyhow::Result<()> {
     let Some((verb, args)) = session_call(command) else {
       return Ok(());
@@ -446,35 +421,10 @@ fn session_call(command: &RecorderCommand) -> Option<(&'static str, serde_json::
     RecorderCommand::InsertText { text } => input(json!({ "type": "insert_text", "text": text })),
     RecorderCommand::Mode { mode } => Some(("recorder.mode", json!({ "mode": mode.as_str() }))),
     RecorderCommand::Assert { kind } => Some(("recorder.assert", json!({ "kind": kind }))),
-    RecorderCommand::Stop | RecorderCommand::Cancel => None,
-  }
-}
-
-/// Reads the screencast, keeping only the newest frame.
-async fn screencast(mut connection: Connection, frames: watch::Sender<Option<Vec<u8>>>) {
-  if connection
-    .send("screencast", json!({ "quality": SCREENCAST_QUALITY }))
-    .await
-    .is_err()
-  {
-    return;
-  }
-  while let Ok(Some(frame)) = connection.read().await {
-    if let ServerFrame::Event {
-      payload: EventPayload::Frame {
-        data,
-        viewport_width,
-        viewport_height,
-      },
-    } = frame
-      && let Ok(jpeg) = base64::engine::general_purpose::STANDARD.decode(data)
-    {
-      let viewport = Viewport {
-        width: viewport_width,
-        height: viewport_height,
-      };
-      frames.send_replace(Some(encode_tagged_frame(viewport, &jpeg)));
-    }
+    RecorderCommand::Stop
+    | RecorderCommand::Cancel
+    | RecorderCommand::Extend { .. }
+    | RecorderCommand::SaveState { .. } => None,
   }
 }
 
@@ -557,7 +507,6 @@ struct RecorderResult {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use ferricheck_core::SessionKind;
   use ferricheck_core::recording::{MouseButton, PageAssertion};
 
   #[test]
@@ -614,6 +563,8 @@ mod tests {
 
   #[test]
   fn reads_the_session_events_it_relays() {
+    // The live view's frames come from the runner's own DevTools
+    // connection, so the session's are passed over.
     let frame: ServerFrame = serde_json::from_value(json!({
       "type": "event", "id": 1, "event": "frame", "data": "/9j/", "timestamp_ms": 1_730_000_000_500_u64,
       "viewport_width": 390, "viewport_height": 844,
@@ -622,10 +573,7 @@ mod tests {
     assert!(matches!(
       frame,
       ServerFrame::Event {
-        payload: EventPayload::Frame {
-          viewport_width: 390,
-          ..
-        }
+        payload: EventPayload::Other
       }
     ));
     let recorded: ServerFrame = serde_json::from_value(json!({
@@ -653,42 +601,6 @@ mod tests {
         payload: EventPayload::Other
       }
     ));
-  }
-
-  #[test]
-  fn the_session_config_carries_the_device() {
-    let task = SessionTask {
-      session_id: Uuid::nil(),
-      kind: SessionKind::Ferridriver,
-      url: Some("https://example.com".into()),
-      recorder: true,
-      title: "recorded on example.com".into(),
-      style: ferricheck_core::ScriptStyle::Script,
-      viewport: Some(Viewport {
-        width: 390,
-        height: 844,
-      }),
-      user_agent: Some("Mozilla/5.0 (iPhone)".into()),
-      max_seconds: 900,
-      idle_seconds: 300,
-    };
-    let config = session_config(&task, None);
-    assert_eq!(config["mcp"]["browser"]["viewport"]["width"], 390);
-    assert_eq!(
-      config["mcp"]["browser"]["chromeArgs"][0],
-      "--user-agent=Mozilla/5.0 (iPhone)"
-    );
-    assert_eq!(config["mcp"]["browser"]["headless"], true);
-    assert!(config["mcp"]["browser"].get("proxy").is_none());
-    let egress = crate::egress::Settings {
-      address: "127.0.0.1:4100".parse().unwrap(),
-      username: "job".into(),
-      password: "secret".into(),
-    };
-    let proxied = session_config(&task, Some(&egress));
-    assert_eq!(proxied["mcp"]["browser"]["proxy"]["server"], "http://127.0.0.1:4100");
-    assert_eq!(proxied["mcp"]["browser"]["proxy"]["username"], "job");
-    assert_eq!(proxied["mcp"]["browser"]["proxy"]["bypass"], "<-loopback>");
   }
 
   #[test]

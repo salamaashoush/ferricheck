@@ -1,0 +1,749 @@
+//! A session's replay, recorded on the runner: frames of the page the live
+//! view watches, at most one per interval unless input came between, and
+//! from a `DevTools` connection of its own the pages every target opened,
+//! their console and their network, without bodies. Everything it keeps is
+//! redacted: the storage state's values and credential headers. At the end
+//! the frames are one stored zip and the rest one gzipped JSON document,
+//! uploaded through the job's artifact routes.
+
+use std::collections::HashMap;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use ferricheck_core::Viewport;
+use ferricheck_core::detail::{ConsoleEntry, ConsoleSource, Frame, NetworkEntry, RequestPhases};
+use ferricheck_core::session::{
+  EVIDENCE_LOG, EvidenceLog, PageEvent, PageEventKind, REPLAY_CONTENT_TYPE, REPLAY_FRAMES, ReplayLimits,
+  SessionEvidence, frame_entry,
+};
+use futures::{SinkExt as _, StreamExt as _};
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+use tokio_tungstenite::tungstenite::Message;
+use uuid::Uuid;
+
+use crate::client::ControlPlane;
+use crate::secrets::Secrets;
+
+const MAX_REQUESTS: usize = 5000;
+const MAX_CONSOLE: usize = 2000;
+const MAX_PAGES: usize = 1000;
+const MAX_TEXT: usize = 4000;
+
+/// What the recorder has kept so far.
+#[derive(Default)]
+struct Kept {
+  frames: Vec<Frame>,
+  frame_bytes: u64,
+  last_frame: Option<Instant>,
+  input_since: bool,
+  /// The newest frame not kept yet, kept once the interval passes, so the
+  /// replay ends on what the page settled on rather than mid-change.
+  pending: Option<(Viewport, Vec<u8>, u32)>,
+  truncated: bool,
+  pages: Vec<PageEvent>,
+  /// Each page target, numbered in the order the session opened them.
+  targets: HashMap<String, u32>,
+  /// `DevTools` sessions of this connection, by the target they attach.
+  sessions: HashMap<String, String>,
+  console: Vec<ConsoleEntry>,
+  network: Vec<NetworkEntry>,
+  /// Requests under way: their place in `network` and when they began on
+  /// the browser's clock.
+  requests: HashMap<String, (usize, f64)>,
+}
+
+/// One frame to write into the zip.
+struct Written {
+  entry: String,
+  jpeg: Vec<u8>,
+}
+
+pub(crate) struct Recorder {
+  kept: Arc<Mutex<Kept>>,
+  limits: ReplayLimits,
+  started: Instant,
+  started_at: chrono::DateTime<chrono::Utc>,
+  secrets: Arc<Secrets>,
+  /// Where kept frames go to be written; taken at the end, which closes
+  /// the writer's channel though the live view still holds the tap.
+  frames: Arc<Mutex<Option<std::sync::mpsc::Sender<Written>>>>,
+  writer: std::thread::JoinHandle<std::io::Result<()>>,
+  dir: PathBuf,
+  watcher: tokio::task::JoinHandle<()>,
+  flusher: tokio::task::JoinHandle<()>,
+}
+
+/// Where the live view's frames reach the recorder.
+pub(crate) type FrameTap = Arc<dyn Fn(Viewport, &[u8]) + Send + Sync>;
+/// What tells the recorder input reached the page.
+pub(crate) type InputMark = Arc<dyn Fn() + Send + Sync>;
+
+fn ms_since(started: Instant) -> u32 {
+  u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX)
+}
+
+fn cut(text: &str) -> String {
+  if text.len() <= MAX_TEXT {
+    return text.to_owned();
+  }
+  let mut end = MAX_TEXT;
+  while !text.is_char_boundary(end) {
+    end -= 1;
+  }
+  format!("{}…", &text[..end])
+}
+
+impl Recorder {
+  /// Starts recording into `dir`, watching every page of the browser at
+  /// `endpoint` over a connection of its own. `secrets` are the values it
+  /// redacts.
+  pub(crate) async fn start(
+    endpoint: &str,
+    local: &reqwest::Client,
+    dir: &Path,
+    limits: ReplayLimits,
+    secrets: Secrets,
+  ) -> anyhow::Result<Self> {
+    tokio::fs::create_dir_all(dir).await?;
+    let file = std::fs::File::create(dir.join(REPLAY_FRAMES))?;
+    let (frames, written) = std::sync::mpsc::channel::<Written>();
+    let writer = std::thread::spawn(move || {
+      let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
+      let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+      for frame in written {
+        zip.start_file(frame.entry, options).map_err(std::io::Error::other)?;
+        zip.write_all(&frame.jpeg)?;
+      }
+      zip.finish().map_err(std::io::Error::other)?.flush()
+    });
+    let kept = Arc::new(Mutex::new(Kept::default()));
+    let started = Instant::now();
+    let secrets = Arc::new(secrets);
+    let socket = ferricheck_core::recording::websocket(local.get(endpoint.replacen("ws://", "http://", 1))).await?;
+    let watcher = tokio::spawn(watch(socket, kept.clone(), started, secrets.clone()));
+    let frames = Arc::new(Mutex::new(Some(frames)));
+    let flusher = {
+      let (kept, frames) = (kept.clone(), frames.clone());
+      tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_millis(u64::from(limits.frame_interval_ms)));
+        loop {
+          tick.tick().await;
+          let mut kept = kept.lock();
+          let due = kept
+            .last_frame
+            .is_some_and(|last| last.elapsed() >= Duration::from_millis(u64::from(limits.frame_interval_ms)));
+          if due && let Some((viewport, jpeg, at_ms)) = kept.pending.take() {
+            keep(&mut kept, &frames, limits, viewport, jpeg, at_ms);
+          }
+        }
+      })
+    };
+    Ok(Self {
+      kept,
+      limits,
+      started,
+      started_at: chrono::Utc::now(),
+      secrets,
+      frames,
+      writer,
+      dir: dir.to_path_buf(),
+      watcher,
+      flusher,
+    })
+  }
+
+  /// Where the live view hands the recorder its frames: kept when the
+  /// interval passed or input came since the last one, until the frames
+  /// reach the size limit.
+  pub(crate) fn tap(&self) -> FrameTap {
+    let (kept, frames, limits, started) = (self.kept.clone(), self.frames.clone(), self.limits, self.started);
+    Arc::new(move |viewport: Viewport, jpeg: &[u8]| {
+      let mut kept = kept.lock();
+      let due = kept.last_frame.is_none_or(|last| {
+        kept.input_since || last.elapsed() >= Duration::from_millis(u64::from(limits.frame_interval_ms))
+      });
+      let at_ms = ms_since(started);
+      if due {
+        kept.pending = None;
+        keep(&mut kept, &frames, limits, viewport, jpeg.to_vec(), at_ms);
+      } else {
+        kept.pending = Some((viewport, jpeg.to_vec(), at_ms));
+      }
+    })
+  }
+
+  /// What to call when a person's input reached the page: the next frame
+  /// is kept whatever the interval, so the replay shows what it did.
+  pub(crate) fn marker(&self) -> InputMark {
+    let kept = self.kept.clone();
+    Arc::new(move || kept.lock().input_since = true)
+  }
+
+  /// Ends the recording and uploads it as the job's artifacts; `None` when
+  /// nothing could be kept.
+  pub(crate) async fn finish(self, plane: &ControlPlane, job: Uuid) -> Option<SessionEvidence> {
+    self.watcher.abort();
+    self.flusher.abort();
+    {
+      let mut kept = self.kept.lock();
+      if let Some((viewport, jpeg, at_ms)) = kept.pending.take() {
+        keep(&mut kept, &self.frames, self.limits, viewport, jpeg, at_ms);
+      }
+    }
+    self.frames.lock().take();
+    let written = tokio::task::spawn_blocking(move || self.writer.join()).await;
+    let frames_ok = matches!(written, Ok(Ok(Ok(()))));
+    let kept = std::mem::take(&mut *self.kept.lock());
+    let duration_ms = u64::from(ms_since(self.started));
+    let mut log = EvidenceLog {
+      started_at: self.started_at,
+      frames: if frames_ok { kept.frames } else { Vec::new() },
+      truncated: kept.truncated,
+      pages: kept.pages,
+      console: kept.console,
+      network: kept.network,
+    };
+    for entry in &mut log.network {
+      entry.url = self.secrets.redact(&entry.url);
+    }
+    let mut artifacts = Vec::new();
+    if !log.frames.is_empty() {
+      match plane
+        .upload(job, REPLAY_FRAMES, REPLAY_CONTENT_TYPE, &self.dir.join(REPLAY_FRAMES))
+        .await
+      {
+        Ok(artifact) => artifacts.push(artifact),
+        Err(error) => {
+          tracing::warn!(%job, error = %error, "could not upload a session's frames");
+          log.frames.clear();
+        },
+      }
+    }
+    let path = self.dir.join(EVIDENCE_LOG);
+    let packed = serde_json::to_vec(&log).ok().and_then(|json| {
+      let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+      gz.write_all(&json).ok()?;
+      gz.finish().ok()
+    })?;
+    tokio::fs::write(&path, packed).await.ok()?;
+    match plane.upload(job, EVIDENCE_LOG, "application/gzip", &path).await {
+      Ok(artifact) => artifacts.push(artifact),
+      Err(error) => {
+        tracing::warn!(%job, error = %error, "could not upload a session's replay");
+        return None;
+      },
+    }
+    Some(SessionEvidence {
+      artifacts,
+      frames: u32::try_from(log.frames.len()).unwrap_or(u32::MAX),
+      truncated: log.truncated,
+      pages: u32::try_from(log.pages.len()).unwrap_or(u32::MAX),
+      console: u32::try_from(log.console.len()).unwrap_or(u32::MAX),
+      requests: u32::try_from(log.network.len()).unwrap_or(u32::MAX),
+      duration_ms,
+    })
+  }
+}
+
+/// Keeps a frame: written into the zip and named in the index, until the
+/// frames reach the size limit.
+fn keep(
+  kept: &mut Kept,
+  frames: &Mutex<Option<std::sync::mpsc::Sender<Written>>>,
+  limits: ReplayLimits,
+  viewport: Viewport,
+  jpeg: Vec<u8>,
+  at_ms: u32,
+) {
+  if kept.truncated {
+    return;
+  }
+  if kept.frame_bytes + jpeg.len() as u64 > limits.max_bytes {
+    kept.truncated = true;
+    return;
+  }
+  let n = u32::try_from(kept.frames.len()).unwrap_or(u32::MAX);
+  let entry = frame_entry(n);
+  let size = jpeg.len() as u64;
+  let sent = frames.lock().as_ref().is_some_and(|frames| {
+    frames
+      .send(Written {
+        entry: entry.clone(),
+        jpeg,
+      })
+      .is_ok()
+  });
+  if !sent {
+    return;
+  }
+  kept.frame_bytes += size;
+  kept.last_frame = Some(Instant::now());
+  kept.input_since = false;
+  kept.frames.push(Frame {
+    trace: REPLAY_FRAMES.to_owned(),
+    entry,
+    at_ms,
+    width: viewport.width,
+    height: viewport.height,
+  });
+}
+
+/// Reads the browser's targets and their pages' events into `kept` until
+/// the connection closes or the recording ends.
+async fn watch(
+  socket: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>,
+  kept: Arc<Mutex<Kept>>,
+  started: Instant,
+  secrets: Arc<Secrets>,
+) {
+  let (mut sink, mut stream) = socket.split();
+  let next = AtomicU64::new(1);
+  let message = |method: &str, params: Value, session: Option<&str>| {
+    let mut message = json!({ "id": next.fetch_add(1, Ordering::Relaxed), "method": method, "params": params });
+    if let Some(session) = session {
+      message["sessionId"] = json!(session);
+    }
+    Message::Text(message.to_string().into())
+  };
+  let setup = [
+    message("Target.setDiscoverTargets", json!({ "discover": true }), None),
+    message(
+      "Target.setAutoAttach",
+      json!({ "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true }),
+      None,
+    ),
+    message("Target.getTargets", json!({}), None),
+  ];
+  for message in setup {
+    if sink.send(message).await.is_err() {
+      return;
+    }
+  }
+  while let Some(Ok(frame)) = stream.next().await {
+    let Message::Text(text) = frame else {
+      continue;
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+      continue;
+    };
+    // The answer to `Target.getTargets`: pages already open, attached now.
+    if let Some(infos) = value["result"]["targetInfos"].as_array() {
+      for info in infos.iter().filter(|info| info["type"] == "page") {
+        if let Some(target) = info["targetId"].as_str() {
+          let attach = message(
+            "Target.attachToTarget",
+            json!({ "targetId": target, "flatten": true }),
+            None,
+          );
+          if sink.send(attach).await.is_err() {
+            return;
+          }
+        }
+      }
+      continue;
+    }
+    let follow_up = take(&value, &kept, started, &secrets);
+    for (method, session) in follow_up {
+      if sink.send(message(method, json!({}), Some(&session))).await.is_err() {
+        return;
+      }
+    }
+  }
+}
+
+/// Takes one event into `kept`; answers the calls a newly attached page
+/// needs for its events to flow.
+fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) -> Vec<(&'static str, String)> {
+  let params = &value["params"];
+  let at_ms = ms_since(started);
+  let mut kept = kept.lock();
+  let method = value["method"].as_str().unwrap_or_default();
+  if method.starts_with("Runtime.") {
+    console(&mut kept, method, params, at_ms, secrets);
+    return Vec::new();
+  }
+  if method.starts_with("Network.") {
+    network(&mut kept, method, params, at_ms, secrets);
+    return Vec::new();
+  }
+  let page_of = |kept: &Kept| {
+    value["sessionId"]
+      .as_str()
+      .and_then(|session| kept.sessions.get(session))
+      .and_then(|target| kept.targets.get(target).copied())
+  };
+  match value["method"].as_str() {
+    Some("Target.attachedToTarget") if params["targetInfo"]["type"] == "page" => {
+      let (Some(session), Some(target)) = (params["sessionId"].as_str(), params["targetInfo"]["targetId"].as_str())
+      else {
+        return Vec::new();
+      };
+      kept.sessions.insert(session.to_owned(), target.to_owned());
+      if !kept.targets.contains_key(target) {
+        let page = u32::try_from(kept.targets.len()).unwrap_or(u32::MAX);
+        kept.targets.insert(target.to_owned(), page);
+        if kept.pages.len() < MAX_PAGES {
+          let url = secrets.redact(params["targetInfo"]["url"].as_str().unwrap_or_default());
+          kept.pages.push(PageEvent {
+            at_ms,
+            kind: PageEventKind::Opened,
+            page,
+            url,
+            title: None,
+          });
+        }
+      }
+      return ["Page.enable", "Network.enable", "Runtime.enable"]
+        .into_iter()
+        .map(|method| (method, session.to_owned()))
+        .collect();
+    },
+    Some("Target.targetDestroyed") => {
+      if let Some(page) = params["targetId"]
+        .as_str()
+        .and_then(|target| kept.targets.get(target).copied())
+        && kept.pages.len() < MAX_PAGES
+      {
+        kept.pages.push(PageEvent {
+          at_ms,
+          kind: PageEventKind::Closed,
+          page,
+          url: String::new(),
+          title: None,
+        });
+      }
+    },
+    Some("Target.targetInfoChanged") => {
+      let info = &params["targetInfo"];
+      if let (Some(page), Some(title)) = (
+        info["targetId"]
+          .as_str()
+          .and_then(|target| kept.targets.get(target).copied()),
+        info["title"].as_str().filter(|title| !title.is_empty()),
+      ) && let Some(last) = kept
+        .pages
+        .iter_mut()
+        .rev()
+        .find(|event| event.page == page && event.kind != PageEventKind::Closed)
+        && info["url"].as_str().is_some_and(|url| secrets.redact(url) == last.url)
+      {
+        last.title = Some(secrets.redact(title));
+      }
+    },
+    Some("Page.frameNavigated") if params["frame"]["parentId"].is_null() => {
+      if let Some(page) = page_of(&kept) {
+        let url = secrets.redact(params["frame"]["url"].as_str().unwrap_or_default());
+        navigated(&mut kept, page, url, at_ms);
+      }
+    },
+    _ => {},
+  }
+  Vec::new()
+}
+
+/// A tab's top frame loaded `url`. A tab opened on its URL reports loading
+/// it once more, and so does a reload; neither is a new page on the
+/// replay's ruler.
+fn navigated(kept: &mut Kept, page: u32, url: String, at_ms: u32) {
+  if kept.pages.len() >= MAX_PAGES {
+    return;
+  }
+  let last = kept
+    .pages
+    .iter()
+    .rev()
+    .find(|event| event.page == page && event.kind != PageEventKind::Closed);
+  if last.is_some_and(|last| last.url == url) {
+    return;
+  }
+  kept.pages.push(PageEvent {
+    at_ms,
+    kind: PageEventKind::Navigated,
+    page,
+    url,
+    title: None,
+  });
+}
+
+/// A page's console message or uncaught error.
+fn console(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &Secrets) {
+  match method {
+    "Runtime.consoleAPICalled" if kept.console.len() < MAX_CONSOLE => {
+      let text = params["args"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|arg| match &arg["value"] {
+          Value::String(text) => text.clone(),
+          Value::Null => arg["description"].as_str().unwrap_or_default().to_owned(),
+          other => other.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+      let level = match params["type"].as_str() {
+        Some("warning") => "warning",
+        Some("error" | "assert") => "error",
+        Some("debug") => "debug",
+        Some("info") => "info",
+        _ => "log",
+      };
+      let location = params["stackTrace"]["callFrames"][0]["url"]
+        .as_str()
+        .filter(|url| !url.is_empty())
+        .map(|url| {
+          let line = params["stackTrace"]["callFrames"][0]["lineNumber"]
+            .as_u64()
+            .unwrap_or(0)
+            + 1;
+          secrets.redact(&format!("{url}:{line}"))
+        });
+      kept.console.push(ConsoleEntry {
+        at_ms: Some(at_ms),
+        source: ConsoleSource::Page,
+        level: level.to_owned(),
+        text: secrets.redact(&cut(&text)),
+        location,
+      });
+    },
+    "Runtime.exceptionThrown" if kept.console.len() < MAX_CONSOLE => {
+      let details = &params["exceptionDetails"];
+      let text = details["exception"]["description"]
+        .as_str()
+        .or(details["text"].as_str())
+        .unwrap_or("uncaught exception");
+      kept.console.push(ConsoleEntry {
+        at_ms: Some(at_ms),
+        source: ConsoleSource::Page,
+        level: "error".to_owned(),
+        text: secrets.redact(&cut(text)),
+        location: details["url"].as_str().map(|url| secrets.redact(url)),
+      });
+    },
+    _ => {},
+  }
+}
+
+/// A step of one of the pages' requests.
+fn network(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &Secrets) {
+  match method {
+    "Network.requestWillBeSent" => {
+      let id = params["requestId"].as_str().unwrap_or_default().to_owned();
+      let time = params["timestamp"].as_f64().unwrap_or(0.0);
+      // A redirect answers the request before it with the hop's status.
+      if let Some(redirect) = params.get("redirectResponse").filter(|redirect| redirect.is_object())
+        && let Some((index, began)) = kept.requests.remove(&id)
+      {
+        let entry = &mut kept.network[index];
+        entry.status = u16::try_from(redirect["status"].as_u64().unwrap_or(0)).unwrap_or(0);
+        entry.duration_ms = ((time - began) * 1000.0).max(0.0);
+        entry.response_headers = headers(&redirect["headers"], secrets);
+      }
+      if kept.network.len() >= MAX_REQUESTS {
+        return;
+      }
+      let request = &params["request"];
+      let index = kept.network.len();
+      kept.network.push(NetworkEntry {
+        id: id.clone(),
+        method: request["method"].as_str().unwrap_or("GET").to_owned(),
+        url: request["url"].as_str().unwrap_or_default().to_owned(),
+        status: 0,
+        failure: None,
+        mime_type: String::new(),
+        size_bytes: None,
+        start_ms: at_ms,
+        duration_ms: 0.0,
+        phases: RequestPhases::default(),
+        protocol: None,
+        server_ip: None,
+        step_id: None,
+        request_headers: headers(&request["headers"], secrets),
+        response_headers: Vec::new(),
+      });
+      kept.requests.insert(id, (index, time));
+    },
+    "Network.responseReceived" => {
+      let response = &params["response"];
+      let Some(&(index, _)) = params["requestId"].as_str().and_then(|id| kept.requests.get(id)) else {
+        return;
+      };
+      let entry = &mut kept.network[index];
+      entry.status = u16::try_from(response["status"].as_u64().unwrap_or(0)).unwrap_or(0);
+      response["mimeType"]
+        .as_str()
+        .unwrap_or_default()
+        .clone_into(&mut entry.mime_type);
+      entry.protocol = response["protocol"].as_str().map(str::to_owned);
+      entry.server_ip = response["remoteIPAddress"].as_str().map(str::to_owned);
+      entry.response_headers = headers(&response["headers"], secrets);
+      entry.phases = phases(&response["timing"]);
+    },
+    "Network.loadingFinished" => {
+      if let Some((index, began)) = params["requestId"].as_str().and_then(|id| kept.requests.remove(id)) {
+        let entry = &mut kept.network[index];
+        entry.size_bytes = params["encodedDataLength"].as_u64();
+        entry.duration_ms = ((params["timestamp"].as_f64().unwrap_or(began) - began) * 1000.0).max(0.0);
+      }
+    },
+    "Network.loadingFailed" => {
+      if let Some((index, began)) = params["requestId"].as_str().and_then(|id| kept.requests.remove(id)) {
+        let entry = &mut kept.network[index];
+        entry.failure = params["errorText"].as_str().map(str::to_owned);
+        entry.status = 0;
+        entry.duration_ms = ((params["timestamp"].as_f64().unwrap_or(began) - began) * 1000.0).max(0.0);
+      }
+    },
+    _ => {},
+  }
+}
+
+/// A request's or response's headers, credentials and secrets redacted.
+fn headers(headers: &Value, secrets: &Secrets) -> Vec<(String, String)> {
+  let mut list: Vec<(String, String)> = headers
+    .as_object()
+    .into_iter()
+    .flatten()
+    .map(|(name, value)| {
+      let value = value.as_str().unwrap_or_default();
+      (name.clone(), crate::exec::evidence::redact_header(name, value, secrets))
+    })
+    .collect();
+  list.sort();
+  list
+}
+
+/// The phases of a request from the response's timing, in milliseconds.
+fn phases(timing: &Value) -> RequestPhases {
+  let span = |start: &str, end: &str| {
+    let (start, end) = (timing[start].as_f64()?, timing[end].as_f64()?);
+    (start >= 0.0 && end >= start).then_some(end - start)
+  };
+  RequestPhases {
+    dns: span("dnsStart", "dnsEnd"),
+    connect: span("connectStart", "connectEnd"),
+    tls: span("sslStart", "sslEnd"),
+    wait: span("sendEnd", "receiveHeadersStart").or_else(|| span("sendEnd", "receiveHeadersEnd")),
+    receive: None,
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn kept() -> Mutex<Kept> {
+    Mutex::new(Kept::default())
+  }
+
+  fn event(method: &str, session: Option<&str>, params: &Value) -> Value {
+    json!({ "method": method, "sessionId": session, "params": params })
+  }
+
+  #[test]
+  fn pages_console_and_requests_are_kept_redacted() {
+    let kept = kept();
+    let started = Instant::now();
+    let secrets = Secrets::new(Vec::new()).redacting("STORAGE_STATE", vec!["cookie-value-123".into()]);
+    let enable = take(
+      &event(
+        "Target.attachedToTarget",
+        None,
+        &json!({ "sessionId": "s1", "targetInfo": { "type": "page", "targetId": "t1", "url": "about:blank" } }),
+      ),
+      &kept,
+      started,
+      &secrets,
+    );
+    assert_eq!(enable.len(), 3, "the page's events are turned on");
+    take(
+      &event(
+        "Page.frameNavigated",
+        Some("s1"),
+        &json!({ "frame": { "url": "https://shop.example.com/cart?sid=cookie-value-123" } }),
+      ),
+      &kept,
+      started,
+      &secrets,
+    );
+    take(
+      &event(
+        "Page.frameNavigated",
+        Some("s1"),
+        &json!({ "frame": { "url": "https://shop.example.com/cart?sid=cookie-value-123" } }),
+      ),
+      &kept,
+      started,
+      &secrets,
+    );
+    take(
+      &event(
+        "Runtime.consoleAPICalled",
+        Some("s1"),
+        &json!({ "type": "warning", "args": [{ "type": "string", "value": "token cookie-value-123" }, { "type": "number", "value": 3 }] }),
+      ),
+      &kept,
+      started,
+      &secrets,
+    );
+    take(
+      &event(
+        "Network.requestWillBeSent",
+        Some("s1"),
+        &json!({ "requestId": "r1", "timestamp": 10.0,
+                "request": { "method": "GET", "url": "https://shop.example.com/api",
+                             "headers": { "Authorization": "Bearer abc", "Accept": "application/json" } } }),
+      ),
+      &kept,
+      started,
+      &secrets,
+    );
+    take(
+      &event(
+        "Network.responseReceived",
+        Some("s1"),
+        &json!({ "requestId": "r1", "response": { "status": 200, "mimeType": "application/json",
+                "headers": { "Set-Cookie": "sid=x" } } }),
+      ),
+      &kept,
+      started,
+      &secrets,
+    );
+    take(
+      &event(
+        "Network.loadingFinished",
+        Some("s1"),
+        &json!({ "requestId": "r1", "timestamp": 10.25, "encodedDataLength": 512 }),
+      ),
+      &kept,
+      started,
+      &secrets,
+    );
+    let kept = kept.lock();
+    assert_eq!(kept.pages.len(), 2);
+    assert_eq!(kept.pages[1].kind, PageEventKind::Navigated);
+    assert_eq!(
+      kept.pages[1].url,
+      "https://shop.example.com/cart?sid=<secret>STORAGE_STATE</secret>"
+    );
+    assert_eq!(kept.console[0].level, "warning");
+    assert_eq!(kept.console[0].text, "token <secret>STORAGE_STATE</secret> 3");
+    let request = &kept.network[0];
+    assert_eq!(request.status, 200);
+    assert_eq!(request.size_bytes, Some(512));
+    assert!((request.duration_ms - 250.0).abs() < 0.01);
+    assert!(
+      request
+        .request_headers
+        .contains(&("Authorization".to_owned(), "<secret>credentials</secret>".to_owned()))
+    );
+    assert!(
+      request
+        .response_headers
+        .contains(&("Set-Cookie".to_owned(), "<secret>credentials</secret>".to_owned()))
+    );
+  }
+}

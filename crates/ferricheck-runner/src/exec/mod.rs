@@ -218,7 +218,6 @@ pub async fn execute(
         },
       }
     },
-    Task::Explore { url, browser } => browser::explore(url, *browser, ctx, job).await,
     Task::Session(_) => Outcome::platform_error(0, "a session is not run as a check".to_owned()),
     Task::Suite(_) => Outcome::platform_error(0, "a suite unit is not run as a check".to_owned()),
   }

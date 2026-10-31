@@ -35,7 +35,6 @@ use ferricheck_core::{
   BrowserConfig, BrowserContext, BrowserName, ErrorCause, Network, RunStatus, ScriptStyle, TraceContext,
 };
 use ferridriver_trace::model::{TraceModel, TraceSource};
-use serde::Deserialize;
 use serde_json::json;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
@@ -1473,80 +1472,6 @@ fn collect(listing: &Listing, finished: &[ForwardedEvent]) -> Vec<Collected> {
       }
     })
     .collect()
-}
-
-const EXPLORE: &str = r"
-const browser = await BROWSER().launch({ headless: true });
-const page = await browser.newPage(args[1] ? { proxy: JSON.parse(args[1]) } : {});
-await page.goto(args[0], { waitUntil: 'load' });
-const snapshot = await page.locator('body').ariaSnapshot();
-const result = { title: await page.title(), url: page.url(), snapshot };
-await browser.close();
-return result;
-";
-
-#[derive(Deserialize)]
-struct RunOutput {
-  status: String,
-  #[serde(default)]
-  value: serde_json::Value,
-  #[serde(default)]
-  error: serde_json::Value,
-}
-
-/// Opens `url` and reports its title and accessibility snapshot, which is
-/// what the AI author writes a check from.
-pub async fn explore(url: &str, browser: BrowserName, ctx: &Context, job: Uuid) -> Outcome {
-  let started = Instant::now();
-  if let Err(error) = allowed_target(url, ctx).await {
-    return Outcome::failed(0, error, RunDetail::default());
-  }
-  let dir = job_dir(ctx, job);
-  let script = EXPLORE.replace("BROWSER", browser.as_str());
-  if let Err(error) = async {
-    tokio::fs::create_dir_all(&dir).await?;
-    tokio::fs::write(dir.join("explore.js"), script).await
-  }
-  .await
-  {
-    return Outcome::platform_error(0, format!("could not prepare the run: {error}"));
-  }
-  let mut command = command(ctx, &dir, &Secrets::default());
-  command.args(["run", "--no-inherit", "--json", "explore.js", "--", url]);
-  if let Some(egress) = &ctx.egress {
-    command.arg(egress.browser(browser).to_string());
-  }
-  let finished = match run_child(command, Duration::from_secs(60), MAX_LOG).await {
-    Ok(finished) => finished,
-    Err((cause, error)) => return Outcome::error_from(cause, elapsed_ms(started), error),
-  };
-  let duration = elapsed_ms(started);
-  match serde_json::from_str::<RunOutput>(&finished.stdout) {
-    Ok(output) if output.status == "ok" => {
-      let snapshot = format!(
-        "Title: {}\nURL: {}\n\n{}",
-        output.value["title"].as_str().unwrap_or(""),
-        output.value["url"].as_str().unwrap_or(url),
-        output.value["snapshot"].as_str().unwrap_or("")
-      );
-      Outcome::passed(
-        duration,
-        RunDetail {
-          snapshot: Some(snapshot),
-          ..RunDetail::default()
-        },
-      )
-    },
-    Ok(output) => Outcome::failed(
-      duration,
-      format!("could not open the page: {}", output.error),
-      RunDetail::default(),
-    ),
-    Err(_) => Outcome::platform_error(
-      duration,
-      format!("ferridriver run failed:\n{}", first_lines(&finished.stderr, 20)),
-    ),
-  }
 }
 
 pub(crate) async fn allowed_target(url: &str, ctx: &Context) -> Result<(), String> {

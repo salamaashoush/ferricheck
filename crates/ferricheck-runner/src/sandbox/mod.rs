@@ -405,9 +405,9 @@ pub fn job_limit(task: &Task) -> Duration {
         _ => timeout,
       }
     },
-    Task::Explore { .. } => Duration::from_mins(1),
     Task::Suite(task) => Duration::from_millis(task.timeout_ms.max(60_000)),
-    Task::Session(task) => Duration::from_secs(u64::from(task.max_seconds)),
+    // A session may be extended while it runs, up to the plan's longest.
+    Task::Session(task) => Duration::from_secs(u64::from(task.max_seconds.max(task.extendable_to))),
   }
 }
 
@@ -429,10 +429,21 @@ mod tests {
     }))
     .unwrap();
     assert_eq!(job_limit(&audit), Duration::from_secs(60));
-    let explore = Task::Explore {
-      url: "https://example.com".into(),
-      browser: ferricheck_core::BrowserName::Chromium,
-    };
+    let explore: Task = serde_json::from_value(serde_json::json!({
+      "type": "session", "sessionId": uuid::Uuid::nil(), "kind": "ferridriver", "url": "https://example.com",
+      "maxSeconds": 60, "idleSeconds": 30, "explore": true,
+    }))
+    .unwrap();
     assert_eq!(job_limit(&explore), Duration::from_secs(60));
+    let extendable: Task = serde_json::from_value(serde_json::json!({
+      "type": "session", "sessionId": uuid::Uuid::nil(), "kind": "cdp", "maxSeconds": 600, "idleSeconds": 300,
+      "extendableTo": 3600,
+    }))
+    .unwrap();
+    assert_eq!(
+      job_limit(&extendable),
+      Duration::from_secs(3600),
+      "it may be extended while it runs"
+    );
   }
 }

@@ -947,7 +947,6 @@ fn browser_of(task: &Task) -> Option<BrowserName> {
       CheckConfig::Performance(_) | CheckConfig::Accessibility(_) => Some(BrowserName::Chromium),
       _ => None,
     },
-    Task::Explore { browser, .. } => Some(*browser),
     Task::Suite(task) => Some(task.browser),
     Task::Session(_) => None,
   }
@@ -970,7 +969,7 @@ fn carried_trace(task: &Task, outcome: &Outcome) -> bool {
       CheckConfig::Browser(config) => !config.trace_hosts.is_empty() && !outcome.detail.tests.is_empty(),
       _ => false,
     },
-    Task::Explore { .. } | Task::Session(_) | Task::Suite(_) => false,
+    Task::Session(_) | Task::Suite(_) => false,
   }
 }
 
@@ -1007,7 +1006,7 @@ fn take_offer(runner: &Arc<Runner>, offer: &Offer) {
 
 fn needs_browser(task: &Task) -> bool {
   matches!(task, Task::Check { spec } if spec.config.kind().uses_browser())
-    || matches!(task, Task::Explore { .. } | Task::Session(_) | Task::Suite(_))
+    || matches!(task, Task::Session(_) | Task::Suite(_))
 }
 
 async fn run_job(
@@ -1173,7 +1172,7 @@ async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &Cancell
       () = stop.cancelled() => tracing::info!(job = %job.id, "session stopped"),
     },
     Task::Suite(task) => run_unit(runner, &ctx, plane, job, task, stop).await,
-    Task::Check { .. } | Task::Explore { .. } => run_check(runner, &ctx, plane, job, egress.as_ref(), stop).await,
+    Task::Check { .. } => run_check(runner, &ctx, plane, job, egress.as_ref(), stop).await,
   }
   if let Some(container) = sandbox {
     container.destroy().await;
@@ -1228,11 +1227,13 @@ async fn unstarted(plane: &ControlPlane, job: &Job, error: &str) {
             spec: None,
             actions: Vec::new(),
             error: Some(error.to_owned()),
+            snapshot: None,
+            evidence: None,
           },
         )
         .await
     },
-    Task::Suite(_) | Task::Check { .. } | Task::Explore { .. } => {
+    Task::Suite(_) | Task::Check { .. } => {
       let outcome = Outcome::platform_error(0, error.to_owned());
       let report = RunReport {
         status: outcome.status,

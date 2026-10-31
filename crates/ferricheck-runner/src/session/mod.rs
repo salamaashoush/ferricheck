@@ -1,21 +1,26 @@
-//! Hosting a browser session for someone elsewhere. The runner starts the
-//! browser the session's kind needs, opens a socket out to the control
-//! plane, and serves over it: the screencast and input of the live view,
-//! the recorder for a recording, and a byte stream to the browser's local
-//! endpoint for each client connected to the session (see
-//! `ferricheck_core::session`). Every local endpoint listens on loopback
-//! behind a token; nothing is reachable from outside the machine except
-//! through the control plane.
+//! Hosting a browser session for someone elsewhere. The runner serves a
+//! browser, adds what the session's kind needs (an MCP server, a recorder),
+//! opens a socket out to the control plane, and serves over it: the
+//! screencast and input of the live view, the recorder's steps for a
+//! recording, and a byte stream to the browser's local endpoint for each
+//! client connected to the session (see `ferricheck_core::session`). Every
+//! local endpoint listens on loopback behind a token; nothing is reachable
+//! from outside the machine except through the control plane. Unless told
+//! not to, it records a replay while it runs (`evidence`).
 //!
 //! The session ends when the control plane says so, when it goes unused for
-//! its idle timeout (no client connected and nothing sent to it), or at its
-//! hard limit, and the runner reports how it ended.
+//! its idle timeout (no client connected and nothing sent to it), at its
+//! hard limit, or, for a draft, once its page was read, and the runner
+//! reports how it ended with the replay it kept.
 
 mod bridge;
 mod cdp;
 mod credentials;
+mod evidence;
 mod ferridriver;
+mod scripts;
 mod served;
+mod tether;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,7 +30,9 @@ use bytes::Bytes;
 use ferricheck_core::SessionKind;
 use ferricheck_core::mux::{Chunk, Control, Outgoing, Streams};
 use ferricheck_core::recording::{RecordedStep, RecorderCommand, RecorderMode, RunnerEvent};
-use ferricheck_core::session::{Binary, MAX_STREAMS, SessionEnd, SessionOutcome, SessionTask, decode_binary};
+use ferricheck_core::session::{
+  Binary, MAX_STREAMS, SavedState, SessionEnd, SessionOutcome, SessionTask, decode_binary,
+};
 use futures::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -47,6 +54,11 @@ const CHILDREN: &str = "children.pid";
 /// Stream messages waiting for the control plane's socket, across every
 /// stream; each stream's own window keeps any one from filling it.
 const STREAM_QUEUE: usize = 256;
+
+/// How often the runner looks at whether its deadlines moved.
+const DEADLINE_TICK: Duration = Duration::from_secs(5);
+/// How far the idle deadline moves before the control plane hears of it.
+const DEADLINE_SLACK: Duration = Duration::from_secs(5);
 
 /// Hosts `task` and reports how it ended.
 pub async fn host(ctx: &Context, plane: &ControlPlane, job: Uuid, task: &SessionTask) {
@@ -70,26 +82,17 @@ fn failed(error: impl Into<String>) -> SessionOutcome {
     spec: None,
     actions: Vec::new(),
     error: Some(error.into()),
+    snapshot: None,
+    evidence: None,
   }
 }
 
-/// The browser a session runs, which outlives the live view to be closed
-/// after the outcome is reported.
-enum Browser {
-  Ferridriver(ferridriver::Session),
-  Served(served::Served),
-}
-
-impl Browser {
-  async fn close(self) {
-    match self {
-      Self::Ferridriver(session) => session.close().await,
-      Self::Served(served) => served.close().await,
-    }
-  }
-}
-
-async fn run(ctx: &Context, plane: &ControlPlane, job: Uuid, task: &SessionTask) -> (SessionOutcome, Option<Browser>) {
+async fn run(
+  ctx: &Context,
+  plane: &ControlPlane,
+  job: Uuid,
+  task: &SessionTask,
+) -> (SessionOutcome, Option<served::Served>) {
   if let Some(url) = &task.url
     && let Err(error) = allowed_target(url, ctx).await
   {
@@ -99,31 +102,151 @@ async fn run(ctx: &Context, plane: &ControlPlane, job: Uuid, task: &SessionTask)
     Ok(client) => client,
     Err(error) => return (failed(format!("{error:#}")), None),
   };
-  let started = match task.kind {
-    SessionKind::Ferridriver => match ferridriver::Session::open(ctx, job, task).await {
-      Ok(session) => {
-        let live = session.live(task).await;
-        (Browser::Ferridriver(session), live)
-      },
-      Err(error) => return (failed(format!("{error:#}")), None),
-    },
-    SessionKind::Cdp | SessionKind::Mcp => match served::Served::start(ctx, job, task).await {
-      Ok(served) => {
-        let live = served.live(task, &local).await;
-        (Browser::Served(served), live)
-      },
-      Err(error) => return (failed(format!("{error:#}")), None),
-    },
+  let served = match served::Served::start(ctx, job, task).await {
+    Ok(served) => served,
+    Err(error) => return (failed(format!("{error:#}")), None),
   };
-  let (browser, live) = started;
-  let outcome = match live {
+  // The state's values sign the page in, so they are redacted from the
+  // replay as a check's are from its run.
+  let mut redacted = Vec::new();
+  if let Some(state) = &task.storage_state {
+    if let Err(error) = scripts::set_state(ctx, job, &served.inside_url, state).await {
+      return (failed(format!("{error:#}")), Some(served));
+    }
+    redacted = ferricheck_core::browser::storage_state_values(&state.to_string());
+  }
+  let recorder = match task.replay {
+    Some(limits) => {
+      let secrets = crate::secrets::Secrets::new(Vec::new()).redacting("STORAGE_STATE", redacted);
+      let dir = crate::exec::browser::job_dir(ctx, job).join("replay");
+      match evidence::Recorder::start(&served.cdp_url, &local, &dir, limits, secrets).await {
+        Ok(recorder) => Some(recorder),
+        Err(error) => {
+          tracing::warn!(%job, error = %format!("{error:#}"), "the session keeps no replay");
+          None
+        },
+      }
+    },
+    None => None,
+  };
+  let state = StateReader {
+    ctx: ctx.clone(),
+    plane: plane.clone(),
+    job,
+    browser: served.inside_url.clone(),
+  };
+  let mut outcome = match live(&served, task, &local, recorder.as_ref(), state).await {
     Ok(live) => match drive(plane, job, live, local).await {
       Ok(outcome) => outcome,
       Err(error) => failed(format!("{error:#}")),
     },
     Err(error) => failed(format!("{error:#}")),
   };
-  (outcome, Some(browser))
+  if let Some(recorder) = recorder
+    && outcome.end != SessionEnd::Cancelled
+  {
+    outcome.evidence = recorder.finish(plane, job).await;
+  }
+  (outcome, Some(served))
+}
+
+/// The live view over a served browser: the runner's own `DevTools`
+/// connection watching the page opened last, input through it (or, for a
+/// recording, through the recorder's session), and for a draft, the look at
+/// its page.
+async fn live(
+  served: &served::Served,
+  task: &SessionTask,
+  local: &reqwest::Client,
+  recorder: Option<&evidence::Recorder>,
+  state: StateReader,
+) -> anyhow::Result<Live> {
+  let (frames_tx, frames) = watch::channel(None);
+  let (watched_tx, watched) = oneshot::channel();
+  let history = Shared::default();
+  let (updates_tx, updates) = mpsc::unbounded_channel::<(u64, RunnerEvent)>();
+  let notices = updates_tx.clone();
+  // A recording's page is the recorder's to open, so its spec starts with it.
+  let url = task.url.as_deref().filter(|_| !task.recorder);
+  let input = cdp::watch(
+    &served.cdp_url,
+    local,
+    frames_tx,
+    cdp::Watching {
+      url,
+      viewport: task.viewport,
+      tap: recorder.map(evidence::Recorder::tap),
+    },
+    watched_tx,
+  )
+  .await?;
+  let (session, done) = match &served.recorder {
+    Some(host) => {
+      let (done_tx, done) = oneshot::channel();
+      let controls = host.record(task, history.clone(), updates_tx, done_tx).await?;
+      (Some(controls), done)
+    },
+    None => (None, watched),
+  };
+  let explored = match (task.explore, task.url.clone()) {
+    (true, Some(url)) => {
+      let (explored_tx, explored) = oneshot::channel();
+      let (ctx, job, browser) = (state.ctx.clone(), state.job, state.browser.clone());
+      tokio::spawn(async move {
+        let _ = explored_tx.send(scripts::explore(&ctx, job, &browser, &url).await);
+      });
+      Some(explored)
+    },
+    _ => None,
+  };
+  let mut live = Live::new(
+    task,
+    frames,
+    history,
+    (notices, updates),
+    Driver { input, session },
+    Some(done),
+    served.endpoint(),
+  );
+  live.explored = explored;
+  live.mark = recorder.map(evidence::Recorder::marker);
+  live.state = Some(state);
+  Ok(live)
+}
+
+/// What reads the browser's storage state when the control plane asks.
+#[derive(Clone)]
+struct StateReader {
+  ctx: Context,
+  plane: ControlPlane,
+  job: Uuid,
+  /// The browser, as the session's processes reach it.
+  browser: String,
+}
+
+impl StateReader {
+  /// Reads the state for `request` and hands it to the control plane, off
+  /// the session's loop: the script takes a moment.
+  fn read(&self, request: Uuid) {
+    let reader = self.clone();
+    tokio::spawn(async move {
+      let saved = match scripts::get_state(&reader.ctx, reader.job, &reader.browser).await {
+        Ok(state) => SavedState {
+          request,
+          state: Some(state),
+          error: None,
+        },
+        Err(error) => SavedState {
+          request,
+          state: None,
+          error: Some(format!("{error:#}")),
+        },
+      };
+      if let Err(error) = reader.plane.saved_state(reader.job, &saved).await {
+        tracing::warn!(job = %reader.job, error = %format!("{error:#}"), "could not hand over a session's state");
+      }
+    });
+  }
 }
 
 /// For the session's own endpoints on loopback: HTTP/1.1, since a
@@ -271,19 +394,19 @@ struct History {
 
 type Shared = Arc<Mutex<History>>;
 
-/// How a person's input reaches the page.
-enum Driver {
-  /// Through ferridriver's session protocol.
-  Session(ferridriver::Connection),
-  /// Through the browser's `DevTools` Protocol, on the page being watched.
-  Cdp(cdp::Input),
+/// How a person's input reaches the page: through the browser's `DevTools`
+/// Protocol on the page being watched, or for a recording through the
+/// recorder's session, which records it.
+struct Driver {
+  input: cdp::Input,
+  session: Option<ferridriver::Connection>,
 }
 
 impl Driver {
   async fn dispatch(&mut self, command: &RecorderCommand) -> anyhow::Result<()> {
-    match self {
-      Self::Session(connection) => connection.dispatch(command).await,
-      Self::Cdp(input) => input.dispatch(command.clone()).await,
+    match &mut self.session {
+      Some(connection) => connection.dispatch(command).await,
+      None => self.input.dispatch(command.clone()).await,
     }
   }
 }
@@ -291,6 +414,8 @@ impl Driver {
 /// Why the loop stopped.
 enum Ending {
   End(SessionEnd),
+  /// A draft's page was read.
+  Explored(String),
   Failed(anyhow::Error),
 }
 
@@ -309,12 +434,20 @@ struct Live {
   /// Where clients' streams go on this machine.
   endpoint: Option<bridge::Endpoint>,
   recorder: bool,
+  started: Instant,
   limit: Instant,
   idle: Instant,
   idle_for: Duration,
   /// The streams of the connection in use; open ones keep the session
   /// from going idle.
   streams: Option<Arc<Streams>>,
+  /// A draft's look at its page, once taken.
+  explored: Option<oneshot::Receiver<anyhow::Result<String>>>,
+  /// Tells the replay input reached the page.
+  mark: Option<evidence::InputMark>,
+  state: Option<StateReader>,
+  /// The deadlines last reported: idle (none while busy) and the limit.
+  reported: Option<(Option<Instant>, Instant)>,
 }
 
 type Updates = (
@@ -343,15 +476,49 @@ impl Live {
       done,
       endpoint,
       recorder: task.recorder,
+      started: now,
       limit: now + Duration::from_secs(u64::from(task.max_seconds)),
       idle: now + idle_for,
       idle_for,
       streams: None,
+      explored: None,
+      mark: None,
+      state: None,
+      reported: None,
     }
   }
 
   fn active(&mut self) {
     self.idle = Instant::now() + self.idle_for;
+  }
+
+  /// Tells the control plane when the session will end by itself, when
+  /// that moved since it last heard, or at once with `force`.
+  fn report_deadlines(&mut self, force: bool) {
+    let now = Instant::now();
+    let busy = self.streams.as_ref().is_some_and(|streams| !streams.is_empty());
+    let idle = (!busy).then_some(self.idle);
+    let moved = match self.reported {
+      None => true,
+      Some((was_idle, was_limit)) => {
+        let slack = |a: Instant, b: Instant| a.max(b) - a.min(b) > DEADLINE_SLACK;
+        was_limit != self.limit
+          || match (was_idle, idle) {
+            (Some(was), Some(now)) => slack(was, now),
+            (None, None) => false,
+            _ => true,
+          }
+      },
+    };
+    if !force && !moved {
+      return;
+    }
+    self.reported = Some((idle, self.limit));
+    let millis = |at: Instant| u64::try_from(at.saturating_duration_since(now).as_millis()).unwrap_or(u64::MAX);
+    self.event(RunnerEvent::Deadlines {
+      idle_ms: idle.map(millis),
+      limit_ms: millis(self.limit),
+    });
   }
 
   /// Resolves when a limit is reached or the browser ends on its own. A
@@ -375,6 +542,16 @@ impl Live {
         } => return match result {
           Ok(Err(error)) => Ending::Failed(error),
           Ok(Ok(())) | Err(_) => Ending::Failed(anyhow::anyhow!("the browser stopped on its own")),
+        },
+        explored = async {
+          match &mut self.explored {
+            Some(explored) => explored.await,
+            None => std::future::pending().await,
+          }
+        } => return match explored {
+          Ok(Ok(snapshot)) => Ending::Explored(snapshot),
+          Ok(Err(error)) => Ending::Failed(error),
+          Err(_) => Ending::Failed(anyhow::anyhow!("the page was never read")),
         },
       }
     }
@@ -429,12 +606,18 @@ impl Live {
       outgoing,
       stop.clone(),
     ));
+    self.report_deadlines(true);
+    let mut tick = tokio::time::interval(DEADLINE_TICK);
     let ending = loop {
       let message = tokio::select! {
         ending = self.ended() => break Some(ending),
         message = stream.next() => message,
         // Finished bridges are reaped as they go, so the set stays small.
         Some(_) = bridges.join_next(), if !bridges.is_empty() => continue,
+        _ = tick.tick() => {
+          self.report_deadlines(false);
+          continue;
+        },
       };
       match message {
         Some(Ok(Message::Binary(message))) => {
@@ -466,7 +649,19 @@ impl Live {
           match command {
             RecorderCommand::Stop => break Some(Ending::End(SessionEnd::Stopped)),
             RecorderCommand::Cancel => break Some(Ending::End(SessionEnd::Cancelled)),
+            RecorderCommand::Extend { max_seconds } => {
+              self.limit = self.started + Duration::from_secs(u64::from(max_seconds));
+              self.report_deadlines(true);
+            },
+            RecorderCommand::SaveState { request } => {
+              if let Some(state) = &self.state {
+                state.read(request);
+              }
+            },
             command => {
+              if let Some(mark) = &self.mark {
+                mark();
+              }
               if let Err(error) = self.driver.dispatch(&command).await {
                 self.notice(format!("{error:#}"));
               }
@@ -492,12 +687,16 @@ impl Live {
   /// connection or lost with it: a notice is about the moment it happened,
   /// and no snapshot holds it.
   fn notice(&self, message: String) {
+    self.event(RunnerEvent::Notice { message });
+  }
+
+  fn event(&self, event: RunnerEvent) {
     let sequence = {
       let mut history = self.history.lock();
       history.sequence += 1;
       history.sequence
     };
-    let _ = self.notices.send((sequence, RunnerEvent::Notice { message }));
+    let _ = self.notices.send((sequence, event));
   }
 
   /// The outcome: for a recording that ran its course, what the recorder
@@ -505,11 +704,21 @@ impl Live {
   async fn finish(mut self, ending: Ending) -> anyhow::Result<SessionOutcome> {
     let end = match ending {
       Ending::End(end) => end,
+      Ending::Explored(snapshot) => {
+        return Ok(SessionOutcome {
+          end: SessionEnd::Stopped,
+          spec: None,
+          actions: Vec::new(),
+          error: None,
+          snapshot: Some(snapshot),
+          evidence: None,
+        });
+      },
       Ending::Failed(error) => return Err(error),
     };
     let recorded = matches!(end, SessionEnd::Stopped | SessionEnd::TimeLimit | SessionEnd::Idle) && self.recorder;
-    let (spec, actions) = match &mut self.driver {
-      Driver::Session(connection) if recorded => {
+    let (spec, actions) = match &mut self.driver.session {
+      Some(connection) if recorded => {
         let (spec, actions) = connection.stop_recorder().await?;
         (Some(spec), actions)
       },
@@ -520,6 +729,8 @@ impl Live {
       spec,
       actions,
       error: None,
+      snapshot: None,
+      evidence: None,
     })
   }
 }

@@ -365,6 +365,24 @@ impl ControlPlane {
     bail!("gave up reporting the session after 5 attempts")
   }
 
+  /// Hands the control plane the storage state it asked a session for.
+  pub async fn saved_state(&self, job: Uuid, saved: &ferricheck_core::session::SavedState) -> anyhow::Result<()> {
+    let url = self.url(&format!("runner/v1/sessions/{job}/state"))?;
+    let response = self
+      .authed(self.http.post(url))
+      .timeout(Duration::from_secs(30))
+      .json(saved)
+      .send()
+      .await?;
+    if !response.status().is_success() {
+      bail!(
+        "the control plane refused the session's state: {}",
+        response.text().await.unwrap_or_default()
+      );
+    }
+    Ok(())
+  }
+
   /// The manifest of the tree a suite unit runs in, as stored.
   pub async fn manifest(&self, job: Uuid) -> anyhow::Result<bytes::Bytes> {
     let response = self

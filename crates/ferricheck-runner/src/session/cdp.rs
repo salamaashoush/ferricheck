@@ -105,17 +105,15 @@ async fn open_pages(cdp: &Cdp, url: Option<&str>, viewport: Option<Viewport>) ->
     .filter_map(|info| info["targetId"].as_str().map(str::to_owned))
     .collect();
   if url.is_some() || pages.is_empty() {
+    // Opened blank and then navigated: a page created on its URL starts
+    // loading it before the runner's other connections (the proxy's
+    // credentials, the replay) have attached to it, and behind an egress
+    // proxy that first load never arrives.
     let created = cdp
-      .call(
-        "Target.createTarget",
-        json!({ "url": url.unwrap_or("about:blank") }),
-        None,
-      )
+      .call("Target.createTarget", json!({ "url": "about:blank" }), None)
       .await?;
     if let Some(target) = created["targetId"].as_str() {
-      if let Some(viewport) = viewport {
-        emulate(cdp, target, viewport).await?;
-      }
+      prepare(cdp, target, url, viewport).await?;
       pages.retain(|page| page != target);
       pages.push(target.to_owned());
     }
@@ -123,17 +121,26 @@ async fn open_pages(cdp: &Cdp, url: Option<&str>, viewport: Option<Viewport>) ->
   Ok(pages)
 }
 
-/// Connects to the browser at `endpoint`, opens `url` (or a blank page when
-/// there is none to watch) in `viewport`, and starts watching. `done` is
+/// How the live view watches a browser.
+pub(crate) struct Watching<'a> {
+  /// The page to open, or none to watch what is there.
+  pub url: Option<&'a str>,
+  pub viewport: Option<Viewport>,
+  /// Where every frame of the watched page also goes: the replay.
+  pub tap: Option<super::evidence::FrameTap>,
+}
+
+/// Connects to the browser at `endpoint`, opens the page it is to watch (a
+/// blank one when there is nothing to watch) and starts watching. `done` is
 /// told when the browser goes.
 pub(crate) async fn watch(
   endpoint: &str,
   local: &reqwest::Client,
   frames: watch::Sender<Option<Vec<u8>>>,
-  url: Option<&str>,
-  viewport: Option<Viewport>,
+  watching: Watching<'_>,
   done: oneshot::Sender<anyhow::Result<()>>,
 ) -> anyhow::Result<Input> {
+  let Watching { url, viewport, tap } = watching;
   let http = endpoint.replacen("ws://", "http://", 1);
   let socket = ferricheck_core::recording::websocket(local.get(http)).await?;
   let (mut sink, mut stream) = socket.split();
@@ -175,7 +182,7 @@ pub(crate) async fn watch(
           continue;
         }
         if value["method"] == "Page.screencastFrame" {
-          frame(&value, &watched, &frames, &writer);
+          frame(&value, &watched, &frames, &writer, tap.as_ref());
           continue;
         }
         // A target event lost to a full queue only delays following a page.
@@ -219,7 +226,11 @@ pub(crate) async fn watch(
 /// Gives the session's own page its viewport, on a `DevTools` session kept
 /// for as long as the page lives: an override ends with the session that
 /// set it, and the watching one moves from page to page.
-async fn emulate(cdp: &Cdp, target: &str, viewport: Viewport) -> anyhow::Result<()> {
+/// Sizes the new page to `viewport` and sends it to `url`.
+async fn prepare(cdp: &Cdp, target: &str, url: Option<&str>, viewport: Option<Viewport>) -> anyhow::Result<()> {
+  if url.is_none() && viewport.is_none() {
+    return Ok(());
+  }
   let attached = cdp
     .call(
       "Target.attachToTarget",
@@ -230,13 +241,23 @@ async fn emulate(cdp: &Cdp, target: &str, viewport: Viewport) -> anyhow::Result<
   let session = attached["sessionId"]
     .as_str()
     .ok_or_else(|| anyhow::anyhow!("the browser did not attach to the page"))?;
-  cdp
-    .call(
-      "Emulation.setDeviceMetricsOverride",
-      json!({ "width": viewport.width, "height": viewport.height, "deviceScaleFactor": 1, "mobile": false }),
-      Some(session),
-    )
-    .await?;
+  if let Some(viewport) = viewport {
+    cdp
+      .call(
+        "Emulation.setDeviceMetricsOverride",
+        json!({ "width": viewport.width, "height": viewport.height, "deviceScaleFactor": 1, "mobile": false }),
+        Some(session),
+      )
+      .await?;
+  }
+  if let Some(url) = url {
+    // A page that does not load is the person's to see, not a failure of
+    // the session.
+    let navigated = cdp.call("Page.navigate", json!({ "url": url }), Some(session)).await?;
+    if let Some(error) = navigated["errorText"].as_str() {
+      tracing::debug!(%url, %error, "the session's first page did not load");
+    }
+  }
   Ok(())
 }
 
@@ -258,6 +279,7 @@ fn frame(
   watched: &Mutex<Watched>,
   frames: &watch::Sender<Option<Vec<u8>>>,
   writer: &mpsc::Sender<Message>,
+  tap: Option<&super::evidence::FrameTap>,
 ) {
   let Some(session) = value["sessionId"].as_str() else {
     return;
@@ -288,6 +310,9 @@ fn frame(
     width: dimension("deviceWidth"),
     height: dimension("deviceHeight"),
   });
+  if let Some(tap) = tap {
+    tap(viewport, &jpeg);
+  }
   frames.send_replace(Some(encode_tagged_frame(viewport, &jpeg)));
 }
 
@@ -480,7 +505,12 @@ async fn dispatch(cdp: &Cdp, session: &str, command: &RecorderCommand) -> anyhow
       )
     },
     RecorderCommand::InsertText { text } => ("Input.insertText", json!({ "text": text })),
-    RecorderCommand::Mode { .. } | RecorderCommand::Assert { .. } | RecorderCommand::Stop | RecorderCommand::Cancel => {
+    RecorderCommand::Mode { .. }
+    | RecorderCommand::Assert { .. }
+    | RecorderCommand::Stop
+    | RecorderCommand::Cancel
+    | RecorderCommand::Extend { .. }
+    | RecorderCommand::SaveState { .. } => {
       return Ok(());
     },
   };
@@ -515,7 +545,7 @@ mod tests {
       json!({ "method": "Page.screencastFrame", "sessionId": session,
               "params": { "data": jpeg, "sessionId": 7, "metadata": { "deviceWidth": 800.0, "deviceHeight": 600.0 } } })
     };
-    frame(&event("session-2"), &watched, &frames, &writer);
+    frame(&event("session-2"), &watched, &frames, &writer, None);
     assert!(!seen.has_changed().unwrap(), "another page's frame is not shown");
     let ack: Value = match sent.try_recv().unwrap() {
       Message::Text(text) => serde_json::from_str(&text).unwrap(),
@@ -526,7 +556,7 @@ mod tests {
       ack["params"]["sessionId"], 7,
       "every frame is acknowledged, shown or not"
     );
-    frame(&event("session-1"), &watched, &frames, &writer);
+    frame(&event("session-1"), &watched, &frames, &writer, None);
     let tagged = seen.borrow_and_update().clone().unwrap();
     let Some(ferricheck_core::session::Binary::Frame(untagged)) = ferricheck_core::session::decode_binary(&tagged)
     else {
