@@ -1,5 +1,6 @@
-//! `ferricheck locations`: where checks run, and the keys runners join a
-//! private location with. The same API the web app's location pages use.
+//! `ferricheck locations`: where checks run, which projects a private
+//! location runs the work of, and the keys runners join one with. The same
+//! API the web app's location pages use.
 
 use anyhow::Context;
 use reqwest::Method;
@@ -22,8 +23,31 @@ enum LocationsCommand {
   ferricheck locations list
   ferricheck locations list --output json")]
   List(ListArgs),
+  /// Show which projects a location runs the work of, or set it: every
+  /// project, or the ones named. Limiting it is refused while checks of a
+  /// project left out run there.
+  #[command(after_help = "Examples:
+  ferricheck locations projects office
+  ferricheck locations projects office --project payments --project storefront
+  ferricheck locations projects office --all")]
+  Projects(ProjectsArgs),
   /// The keys runners join a private location with.
   Keys(KeysArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct ProjectsArgs {
+  /// The location's ID (its slug) or UUID.
+  location: String,
+  /// Let every project use it.
+  #[arg(long, conflicts_with = "projects")]
+  all: bool,
+  /// A project that may use it, by slug; repeat for more. The ones named
+  /// replace those chosen before.
+  #[arg(long = "project", value_name = "PROJECT")]
+  projects: Vec<String>,
+  #[command(flatten)]
+  remote: Remote,
 }
 
 #[derive(Debug, clap::Args)]
@@ -102,6 +126,7 @@ struct KeyRevokeArgs {
 pub async fn run(args: LocationsArgs, out: Output) -> anyhow::Result<Value> {
   match args.command {
     LocationsCommand::List(args) => list(&args.remote, out).await,
+    LocationsCommand::Projects(args) => projects(args, out).await,
     LocationsCommand::Keys(keys) => match keys.command {
       KeysCommand::List(args) => list_keys(args, out).await,
       KeysCommand::Create(args) => create_key(args, out).await,
@@ -149,15 +174,67 @@ async fn list(remote: &Remote, out: Output) -> anyhow::Result<Value> {
           "shared"
         }
         .to_owned(),
+        granted(&location["grant"]),
       ]
     })
     .collect();
   if rows.is_empty() {
     out.line("No locations.");
   } else {
-    out.line(table(&["ID", "NAME", "STATUS", "RUNNERS", "VERSIONS", "TYPE"], &rows));
+    out.line(table(
+      &["ID", "NAME", "STATUS", "RUNNERS", "VERSIONS", "TYPE", "PROJECTS"],
+      &rows,
+    ));
   }
   Ok(locations)
+}
+
+/// `every`, or the slugs of the projects chosen, with a count of those the
+/// credentials do not reach.
+fn granted(grant: &Value) -> String {
+  if grant["allProjects"] != false {
+    return "every".to_owned();
+  }
+  let mut named: Vec<String> = grant["projects"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(|project| project["slug"].as_str().map(str::to_owned))
+    .collect();
+  let hidden = grant["hiddenProjects"].as_i64().unwrap_or(0);
+  if hidden > 0 {
+    named.push(format!("{hidden} more"));
+  }
+  if named.is_empty() {
+    "none".to_owned()
+  } else {
+    named.join(",")
+  }
+}
+
+async fn projects(args: ProjectsArgs, out: Output) -> anyhow::Result<Value> {
+  let location = find(&args.remote, &args.location).await?;
+  let path = format!("locations/{}/grant", id(&location)?);
+  let slug = text(&location["slug"]);
+  let grant = if args.all || !args.projects.is_empty() {
+    let body = json!({ "allProjects": args.all, "projects": args.projects });
+    let grant = args.remote.send(Method::PUT, &path, Some(&body)).await?;
+    out.line(format!("{slug} now runs the work of {}.", described(&grant)));
+    grant
+  } else {
+    let grant = args.remote.send(Method::GET, &path, None).await?;
+    out.line(format!("{slug} runs the work of {}.", described(&grant)));
+    grant
+  };
+  Ok(grant)
+}
+
+fn described(grant: &Value) -> String {
+  match granted(grant).as_str() {
+    "every" => "every project".to_owned(),
+    "none" => "no project".to_owned(),
+    some => some.replace(',', ", "),
+  }
 }
 
 /// `0.9.0`, `0.8.2 to 0.9.0` across the online runners (the API lists them
@@ -305,12 +382,31 @@ async fn revoke_key(args: KeyRevokeArgs, out: Output) -> anyhow::Result<Value> {
 mod tests {
   use serde_json::json;
 
-  use super::version_spread;
+  use super::{granted, version_spread};
 
   #[test]
   fn the_version_spread_runs_from_oldest_to_newest() {
     assert_eq!(version_spread(&json!([])), "-");
     assert_eq!(version_spread(&json!(["0.9.0"])), "0.9.0");
     assert_eq!(version_spread(&json!(["0.8.2", "0.8.9", "0.9.0"])), "0.8.2 to 0.9.0");
+  }
+
+  #[test]
+  fn a_grant_reads_as_every_project_or_the_ones_chosen() {
+    assert_eq!(
+      granted(&json!({ "allProjects": true, "projects": [], "hiddenProjects": 0 })),
+      "every"
+    );
+    assert_eq!(
+      granted(&json!({ "allProjects": false, "projects": [], "hiddenProjects": 0 })),
+      "none"
+    );
+    assert_eq!(
+      granted(
+        &json!({ "allProjects": false, "projects": [{ "slug": "payments" }, { "slug": "web" }],
+                       "hiddenProjects": 2 })
+      ),
+      "payments,web,2 more"
+    );
   }
 }

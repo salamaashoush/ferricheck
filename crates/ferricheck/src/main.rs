@@ -155,9 +155,11 @@ enum Command {
   #[command(after_help = "Examples:
   ferricheck incidents list --project storefront")]
   Incidents(alerting::IncidentsArgs),
-  /// List locations, and manage the keys runners join a private one with.
+  /// List locations, choose which projects a private one runs, and manage
+  /// the keys runners join one with.
   #[command(after_help = "Examples:
   ferricheck locations list
+  ferricheck locations projects office --project payments
   ferricheck locations keys create office --name k8s")]
   Locations(locations::LocationsArgs),
   /// List the runners at private locations; pause, resume, drain or

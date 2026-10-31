@@ -177,6 +177,29 @@ async fn locations_and_runners_are_managed_from_the_cli(_: PgPoolOptions, connec
     .unwrap_or_else(|| panic!("{listed}"));
   assert_eq!(office["status"], "never_connected");
   assert_eq!(office["runnersTotal"], 0);
+  assert_eq!(office["grant"]["allProjects"], true);
+
+  post(api(&format!("/orgs/{org}/projects")), json!({ "name": "Payments" })).await;
+  let limited = cli
+    .json(&["locations", "projects", "office", "--project", "payments"])
+    .await;
+  assert_eq!(limited["allProjects"], false, "{limited}");
+  assert_eq!(limited["projects"][0]["slug"], "payments");
+  let shown = cli.run(&["locations", "projects", "office"]).await;
+  assert_eq!(shown.code, 0, "{}", shown.stderr);
+  assert!(
+    shown.stdout.contains("office runs the work of payments."),
+    "{}",
+    shown.stdout
+  );
+  let table = cli.run(&["locations", "list"]).await;
+  assert!(table.stdout.contains("PROJECTS"), "{}", table.stdout);
+  let unknown = cli
+    .run(&["locations", "projects", "office", "--project", "nowhere"])
+    .await;
+  assert_ne!(unknown.code, 0, "{}", unknown.stdout);
+  let every = cli.json(&["locations", "projects", "office", "--all"]).await;
+  assert_eq!(every["allProjects"], true, "{every}");
 
   let created = cli
     .json(&[
