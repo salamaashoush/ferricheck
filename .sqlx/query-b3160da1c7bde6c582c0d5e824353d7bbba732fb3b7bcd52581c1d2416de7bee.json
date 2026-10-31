@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE status_reports SET title = $2, updated_at = now() WHERE announcement_id = $1 AND resolved_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b3160da1c7bde6c582c0d5e824353d7bbba732fb3b7bcd52581c1d2416de7bee"
+}

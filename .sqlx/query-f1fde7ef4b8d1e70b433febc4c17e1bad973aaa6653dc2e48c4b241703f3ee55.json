@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE maintenance_announcements SET title = coalesce($3, title), message = coalesce($4, message),\n              notify = coalesce($5, notify)\n       WHERE id = $1 AND page_id = $2 RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "maintenance_announcements",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f1fde7ef4b8d1e70b433febc4c17e1bad973aaa6653dc2e48c4b241703f3ee55"
+}

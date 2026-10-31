@@ -429,10 +429,17 @@ pub(crate) async fn public_reports(state: &AppState, ids: &[Uuid]) -> ApiResult<
   )
   .fetch_all(&state.db)
   .await?;
+  // What a report ever named, and what announced maintenance plans to take
+  // down before it starts.
   let affected = sqlx::query!(
-    r#"SELECT ph.report_id, sc.name FROM status_component_phases ph
-       JOIN status_components sc ON sc.id = ph.component_id
-       WHERE ph.report_id = ANY($1) GROUP BY ph.report_id, sc.name, sc.position ORDER BY sc.position"#,
+    r#"SELECT x.report_id AS "report_id!", sc.name FROM (
+         SELECT ph.report_id, ph.component_id FROM status_component_phases ph WHERE ph.report_id = ANY($1)
+         UNION
+         SELECT r.id, m.component_id FROM status_reports r
+         JOIN maintenance_announcement_components m ON m.announcement_id = r.announcement_id
+         WHERE r.id = ANY($1)) x
+       JOIN status_components sc ON sc.id = x.component_id
+       GROUP BY x.report_id, sc.name, sc.position ORDER BY sc.position"#,
     ids,
   )
   .fetch_all(&state.db)

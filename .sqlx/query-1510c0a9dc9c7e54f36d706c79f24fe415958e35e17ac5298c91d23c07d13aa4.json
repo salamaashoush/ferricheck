@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT component_id FROM maintenance_announcement_components WHERE announcement_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "component_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "maintenance_announcement_components",
+            "name": "component_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1510c0a9dc9c7e54f36d706c79f24fe415958e35e17ac5298c91d23c07d13aa4"
+}

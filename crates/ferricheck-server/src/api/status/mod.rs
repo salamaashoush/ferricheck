@@ -1,6 +1,7 @@
 //! Status pages: what customers read about the organization's services,
 //! the components they see, and what the team tells them.
 
+pub mod announcements;
 pub mod automation;
 pub mod components;
 pub mod deliver;
@@ -26,6 +27,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .merge(pages::router())
     .merge(components::router())
     .merge(reports::router())
+    .merge(announcements::router())
     .merge(subscribers::router())
     .merge(feeds::router())
     .merge(public::router())

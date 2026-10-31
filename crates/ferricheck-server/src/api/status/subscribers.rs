@@ -685,7 +685,10 @@ pub(crate) async fn enqueue_update(tx: &mut Transaction<'_, Postgres>, update: U
            WHERE x.subscriber_id = s.id AND x.component_id = (e ->> 'componentId')::uuid)
            OR EXISTS (SELECT 1 FROM status_subscriber_components x JOIN status_component_phases ph
                       ON ph.component_id = x.component_id
-                      WHERE x.subscriber_id = s.id AND ph.report_id = r.id))"#,
+                      WHERE x.subscriber_id = s.id AND ph.report_id = r.id)
+           OR EXISTS (SELECT 1 FROM status_subscriber_components x JOIN maintenance_announcement_components m
+                      ON m.component_id = x.component_id
+                      WHERE x.subscriber_id = s.id AND m.announcement_id = r.announcement_id))"#,
     update,
   )
   .execute(&mut **tx)

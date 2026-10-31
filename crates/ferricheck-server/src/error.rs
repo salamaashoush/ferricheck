@@ -227,6 +227,10 @@ fn taken(constraint: Option<&str>) -> (Option<&'static str>, String) {
     Some("projects_org_id_slug_key") => (Some("slug"), "a project with that slug already exists"),
     Some("status_pages_slug_key") => (Some("slug"), "that status page address is taken"),
     Some("status_pages_custom_domain_key") => (Some("customDomain"), "another status page already uses that domain"),
+    Some("maintenance_announcements_window_id_page_id_key") => (
+      Some("windowId"),
+      "that maintenance window is already announced on this page",
+    ),
     Some("secrets_name") => (Some("name"), "a secret with that name already exists"),
     Some("variables_name") => (Some("name"), "a variable with that name already exists"),
     Some("environments_project_id_name_key") => (Some("name"), "the project already has an environment with that name"),

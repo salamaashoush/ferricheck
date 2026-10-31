@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT x.report_id AS \"report_id!\", sc.name FROM (\n         SELECT ph.report_id, ph.component_id FROM status_component_phases ph WHERE ph.report_id = ANY($1)\n         UNION\n         SELECT r.id, m.component_id FROM status_reports r\n         JOIN maintenance_announcement_components m ON m.announcement_id = r.announcement_id\n         WHERE r.id = ANY($1)) x\n       JOIN status_components sc ON sc.id = x.component_id\n       GROUP BY x.report_id, sc.name, sc.position ORDER BY sc.position",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "report_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null,
+      false
+    ]
+  },
+  "hash": "7e45e3dee77f9a212c800edb1a3e74eff0a4c6710b62a6c414813bb6dac3fc7d"
+}

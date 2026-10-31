@@ -14182,6 +14182,191 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/status-pages/{id}/announcements": {
+      "get": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "The maintenance windows announced on the page, soonest first.",
+        "operationId": "status_pages_list_announcements",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Announcement"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "Announces a maintenance window on the page: its next occurrence shows as\nscheduled at once, and subscribers hear of it.",
+        "operationId": "status_pages_announce",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnouncementInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Announcement"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/status-pages/{id}/announcements/{announcement}": {
+      "delete": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "Stops announcing the window; the occurrence told now is cancelled.",
+        "operationId": "status_pages_stop_announcing",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "announcement",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      },
+      "patch": {
+        "tags": [
+          "status-pages"
+        ],
+        "summary": "Changes what later steps say and take down; the report told now takes\na new title at once.",
+        "operationId": "status_pages_update_announcement",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "announcement",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnouncementUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Announcement"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/status-pages/{id}/components": {
       "get": {
         "tags": [
@@ -16547,6 +16732,150 @@
           "on_failure",
           "always"
         ]
+      },
+      "Announcement": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "message",
+          "componentIds",
+          "notify"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "windowId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "windowName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "projectSlug": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The project whose window it is; `null` for the organization's."
+          },
+          "title": {
+            "type": "string",
+            "description": "What readers see as the report's title."
+          },
+          "message": {
+            "type": "string",
+            "description": "The first update, posted when it is announced."
+          },
+          "componentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The components it takes down while it runs."
+          },
+          "notify": {
+            "type": "boolean",
+            "description": "Whether subscribers hear of each step."
+          },
+          "startsAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The occurrence it tells now, or the next."
+          },
+          "endsAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "reportId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The report telling that occurrence, until it completes."
+          }
+        }
+      },
+      "AnnouncementInput": {
+        "type": "object",
+        "required": [
+          "windowId",
+          "title",
+          "message"
+        ],
+        "properties": {
+          "windowId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "componentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "notify": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AnnouncementUpdate": {
+        "type": "object",
+        "description": "What to change; each one left out stays as it is.",
+        "properties": {
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first update of occurrences announced from now on."
+          },
+          "componentIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "notify": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
       },
       "AnswerInput": {
         "type": "object",

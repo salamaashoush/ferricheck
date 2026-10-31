@@ -1210,3 +1210,144 @@ async fn a_page_carries_its_logo_accent_and_time_zone(pool: PgPool) {
     .await;
   assert_eq!(removed.body["logoUrl"], Value::Null);
 }
+
+/// A window from `from` to `to` minutes from now, for every check.
+fn window_body(from: i64, to: i64, recurrence: &str) -> Value {
+  let now = Utc::now();
+  json!({ "name": "Database upgrade", "startsAt": now + chrono::Duration::minutes(from),
+          "endsAt": now + chrono::Duration::minutes(to), "recurrence": recurrence })
+}
+
+async fn announced_report(org: &Org, page: &str, report: &str) -> Value {
+  let detail = org
+    .send(
+      &org.owner,
+      Method::GET,
+      &format!("status-pages/{page}/reports/{report}"),
+      None,
+    )
+    .await;
+  assert_eq!(detail.status, StatusCode::OK, "{}", detail.body);
+  detail.body
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn announced_maintenance_is_scheduled_started_and_completed_with_its_window(pool: PgPool) {
+  let org = Org::new(pool).await;
+  let (page, slug, component) = page_with(&org, &[], "off").await;
+  let window = org.created("maintenance", window_body(120, 180, "none")).await;
+  let window_path = format!("maintenance/{}", window["id"].as_str().unwrap());
+  let announced = org
+    .created(
+      &format!("status-pages/{page}/announcements"),
+      json!({ "windowId": window["id"], "title": "Database upgrade", "componentIds": [component],
+              "message": "Card payments are read only for an hour." }),
+    )
+    .await;
+  let report = announced["reportId"].as_str().unwrap().to_owned();
+  assert_eq!(announced["startsAt"], window["startsAt"]);
+  let again = org
+    .send(
+      &org.owner,
+      Method::POST,
+      &format!("status-pages/{page}/announcements"),
+      Some(json!({ "windowId": window["id"], "title": "Twice", "message": "Twice." })),
+    )
+    .await;
+  assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.body);
+  assert_eq!(again.body["error"]["field"], "windowId");
+
+  let shown = public(&org, &slug).await;
+  assert_eq!(shown["maintenance"][0]["state"], "scheduled");
+  assert_eq!(shown["maintenance"][0]["affected"], json!(["Card payments"]));
+  assert_eq!(
+    shown["components"][0]["status"], "operational",
+    "nothing is down before it starts"
+  );
+
+  let started = org
+    .send(&org.owner, Method::PUT, &window_path, Some(window_body(-5, 55, "none")))
+    .await;
+  assert_eq!(started.status, StatusCode::OK, "{}", started.body);
+  ferricheck_server::api::status::announcements::advance_all(&org.app.state)
+    .await
+    .unwrap();
+  let running = public(&org, &slug).await;
+  assert_eq!(running["maintenance"][0]["state"], "in_progress");
+  assert_eq!(running["components"][0]["status"], "maintenance");
+
+  org
+    .send(&org.owner, Method::PUT, &window_path, Some(window_body(-5, -1, "none")))
+    .await;
+  ferricheck_server::api::status::announcements::advance_all(&org.app.state)
+    .await
+    .unwrap();
+  let states: Vec<String> = announced_report(&org, &page, &report).await["updatesList"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .rev()
+    .map(|update| update["state"].as_str().unwrap().to_owned())
+    .collect();
+  assert_eq!(states, vec!["scheduled", "scheduled", "in_progress", "completed"]);
+  let after = public(&org, &slug).await;
+  assert_eq!(after["maintenance"], json!([]));
+  assert_eq!(after["components"][0]["status"], "operational");
+  ferricheck_server::api::status::announcements::advance_all(&org.app.state)
+    .await
+    .unwrap();
+  assert_eq!(
+    reports_of(&org, &page).await.len(),
+    1,
+    "a completed one-off window is told once"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_repeating_window_is_told_one_occurrence_at_a_time_and_cancelled_with_it(pool: PgPool) {
+  let org = Org::new(pool).await;
+  let (page, slug, _) = page_with(&org, &[], "off").await;
+  let window = org
+    .created("maintenance", window_body(-24 * 60 - 30, -24 * 60 + 30, "daily"))
+    .await;
+  let announced = org
+    .created(
+      &format!("status-pages/{page}/announcements"),
+      json!({ "windowId": window["id"], "title": "Nightly backup", "message": "Exports pause." }),
+    )
+    .await;
+  let starts: chrono::DateTime<Utc> = serde_json::from_value(announced["startsAt"].clone()).unwrap();
+  let ago = Utc::now() - starts;
+  assert!(
+    ago > chrono::Duration::minutes(29) && ago < chrono::Duration::minutes(31),
+    "today's occurrence, not the first: {starts}"
+  );
+  assert_eq!(public(&org, &slug).await["maintenance"][0]["state"], "in_progress");
+
+  let deleted = org
+    .send(
+      &org.owner,
+      Method::DELETE,
+      &format!("maintenance/{}", window["id"].as_str().unwrap()),
+      None,
+    )
+    .await;
+  assert!(deleted.status.is_success(), "{}", deleted.body);
+  ferricheck_server::api::status::announcements::advance_all(&org.app.state)
+    .await
+    .unwrap();
+  assert_eq!(
+    public(&org, &slug).await["maintenance"],
+    json!([]),
+    "a deleted window's maintenance is cancelled"
+  );
+  let left = org
+    .send(
+      &org.owner,
+      Method::GET,
+      &format!("status-pages/{page}/announcements"),
+      None,
+    )
+    .await;
+  assert_eq!(left.body, json!([]));
+}

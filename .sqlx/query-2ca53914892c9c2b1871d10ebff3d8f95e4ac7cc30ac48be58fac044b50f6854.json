@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO status_deliveries (subscriber_id, kind, update_id)\n       SELECT s.id, 'update', u.id\n       FROM status_report_updates u\n       JOIN status_reports r ON r.id = u.report_id\n       JOIN status_subscribers s ON s.page_id = r.page_id\n       WHERE u.id = $1 AND s.confirmed_at IS NOT NULL AND s.disabled_at IS NULL\n         AND (s.all_components OR EXISTS (\n           SELECT 1 FROM status_subscriber_components x, jsonb_array_elements(u.impacts) e\n           WHERE x.subscriber_id = s.id AND x.component_id = (e ->> 'componentId')::uuid)\n           OR EXISTS (SELECT 1 FROM status_subscriber_components x JOIN status_component_phases ph\n                      ON ph.component_id = x.component_id\n                      WHERE x.subscriber_id = s.id AND ph.report_id = r.id)\n           OR EXISTS (SELECT 1 FROM status_subscriber_components x JOIN maintenance_announcement_components m\n                      ON m.component_id = x.component_id\n                      WHERE x.subscriber_id = s.id AND m.announcement_id = r.announcement_id))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2ca53914892c9c2b1871d10ebff3d8f95e4ac7cc30ac48be58fac044b50f6854"
+}

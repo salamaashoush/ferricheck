@@ -1,0 +1,109 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.org_id, a.page_id, a.title, a.message, a.notify, a.window_id,\n              o.starts_at AS \"starts_at?\", o.ends_at AS \"ends_at?\", now() AS \"now!\"\n       FROM maintenance_announcements a\n       LEFT JOIN maintenance_windows w ON w.id = a.window_id\n       LEFT JOIN LATERAL maintenance_occurrence(w, now()) o ON w.id IS NOT NULL\n       WHERE a.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "maintenance_announcements",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "page_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "maintenance_announcements",
+            "name": "page_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "maintenance_announcements",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "maintenance_announcements",
+            "name": "message"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "notify",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "maintenance_announcements",
+            "name": "notify"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "window_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "maintenance_announcements",
+            "name": "window_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "starts_at?",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "ends_at?",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "now!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "22a0cb5d13907bfe735559a1663612d325a8a3f4c0ee4cb0195acea2665c205c"
+}

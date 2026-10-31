@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT w.project_id, (w.recurrence = 'none' AND w.ends_at <= now()) AS \"over!\"\n       FROM maintenance_windows w LEFT JOIN projects p ON p.id = w.project_id\n       WHERE w.id = $1 AND w.org_id = $2 AND (p.id IS NULL OR p.deleted_at IS NULL)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "over!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      null
+    ]
+  },
+  "hash": "cee5bebc480262a50da8190e6bb6e6b01a325d668f5d9ab9e47335eabaafb06d"
+}

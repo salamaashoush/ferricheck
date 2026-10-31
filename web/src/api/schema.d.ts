@@ -4266,6 +4266,48 @@ export interface paths {
         patch: operations["status_pages_update"];
         trace?: never;
     };
+    "/api/v1/orgs/{org}/status-pages/{id}/announcements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The maintenance windows announced on the page, soonest first. */
+        get: operations["status_pages_list_announcements"];
+        put?: never;
+        /**
+         * Announces a maintenance window on the page: its next occurrence shows as
+         *     scheduled at once, and subscribers hear of it.
+         */
+        post: operations["status_pages_announce"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/status-pages/{id}/announcements/{announcement}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Stops announcing the window; the occurrence told now is cancelled. */
+        delete: operations["status_pages_stop_announcing"];
+        options?: never;
+        head?: never;
+        /**
+         * Changes what later steps say and take down; the report told now takes
+         *     a new title at once.
+         */
+        patch: operations["status_pages_update_announcement"];
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/status-pages/{id}/components": {
         parameters: {
             query?: never;
@@ -5030,6 +5072,51 @@ export interface components {
          * @enum {string}
          */
         Allowance: "never" | "on_failure" | "always";
+        Announcement: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            windowId?: string | null;
+            windowName?: string | null;
+            /** @description The project whose window it is; `null` for the organization's. */
+            projectSlug?: string | null;
+            /** @description What readers see as the report's title. */
+            title: string;
+            /** @description The first update, posted when it is announced. */
+            message: string;
+            /** @description The components it takes down while it runs. */
+            componentIds: string[];
+            /** @description Whether subscribers hear of each step. */
+            notify: boolean;
+            /**
+             * Format: date-time
+             * @description The occurrence it tells now, or the next.
+             */
+            startsAt?: string | null;
+            /** Format: date-time */
+            endsAt?: string | null;
+            /**
+             * Format: uuid
+             * @description The report telling that occurrence, until it completes.
+             */
+            reportId?: string | null;
+        };
+        AnnouncementInput: {
+            /** Format: uuid */
+            windowId: string;
+            title: string;
+            message: string;
+            componentIds?: string[];
+            notify?: boolean;
+        };
+        /** @description What to change; each one left out stays as it is. */
+        AnnouncementUpdate: {
+            title?: string | null;
+            /** @description The first update of occurrences announced from now on. */
+            message?: string | null;
+            componentIds?: string[] | null;
+            notify?: boolean | null;
+        };
         AnswerInput: {
             /** @description `done` or `gave_up`. */
             answer: components["schemas"]["PersonAnswer"];
@@ -20243,6 +20330,102 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatusPageDetail"];
+                };
+            };
+        };
+    };
+    status_pages_list_announcements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Announcement"][];
+                };
+            };
+        };
+    };
+    status_pages_announce: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnnouncementInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Announcement"];
+                };
+            };
+        };
+    };
+    status_pages_stop_announcing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                announcement: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    status_pages_update_announcement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                announcement: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnnouncementUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Announcement"];
                 };
             };
         };

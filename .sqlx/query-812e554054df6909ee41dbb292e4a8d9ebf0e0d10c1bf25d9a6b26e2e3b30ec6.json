@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM maintenance_announcements WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "812e554054df6909ee41dbb292e4a8d9ebf0e0d10c1bf25d9a6b26e2e3b30ec6"
+}

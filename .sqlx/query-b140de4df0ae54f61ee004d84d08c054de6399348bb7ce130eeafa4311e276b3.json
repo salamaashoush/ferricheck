@@ -1,0 +1,129 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id, a.window_id, w.name AS \"window_name?\", p.slug AS \"project_slug?\", a.title, a.message,\n                coalesce((SELECT array_agg(c.component_id) FROM maintenance_announcement_components c\n                          WHERE c.announcement_id = a.id), '{}') AS \"component_ids!\",\n                a.notify, o.starts_at AS \"starts_at?\", o.ends_at AS \"ends_at?\",\n                (SELECT r.id FROM status_reports r WHERE r.announcement_id = a.id AND r.resolved_at IS NULL\n                 LIMIT 1) AS report_id\n         FROM maintenance_announcements a\n         LEFT JOIN maintenance_windows w ON w.id = a.window_id\n         LEFT JOIN projects p ON p.id = w.project_id\n         LEFT JOIN LATERAL maintenance_occurrence(w, now()) o ON w.id IS NOT NULL\n         WHERE a.page_id = $1 AND ($2::uuid IS NULL OR a.id = $2)\n         ORDER BY o.starts_at NULLS LAST, a.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "maintenance_announcements",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "window_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "maintenance_announcements",
+            "name": "window_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "window_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "project_slug?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "maintenance_announcements",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "maintenance_announcements",
+            "name": "message"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "component_ids!",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "notify",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "maintenance_announcements",
+            "name": "notify"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "starts_at?",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "ends_at?",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "report_id",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      null,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "b140de4df0ae54f61ee004d84d08c054de6399348bb7ce130eeafa4311e276b3"
+}
