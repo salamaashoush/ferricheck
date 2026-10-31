@@ -297,9 +297,15 @@ async fn the_queue_orders_by_priority_then_fairness_then_deadline(pool: PgPool) 
   let b1 = queue(b, 20, 5, None).await;
   let late = queue(b, 30, 5, Some(-1)).await;
 
+  // A public pool's workers sandbox what they run.
+  let sandboxed = |cpu: u32| {
+    let mut capabilities = capabilities(&[], &[], cpu, 0);
+    capabilities["isolation"] = json!("sandbox");
+    capabilities
+  };
   let mut order = Vec::new();
   for _ in 0..5 {
-    let offers = claim(&app, &token, &capabilities(&[], &[], 1, 0)).await;
+    let offers = claim(&app, &token, &sandboxed(1)).await;
     order.extend(offered(&offers));
   }
   assert_eq!(
@@ -324,7 +330,7 @@ async fn the_queue_orders_by_priority_then_fairness_then_deadline(pool: PgPool) 
   for ago in [10, 5, 1] {
     globex.push(queue(b, 20, ago, None).await);
   }
-  let ids = offered(&claim(&app, &token, &capabilities(&[], &[], 4, 0)).await);
+  let ids = offered(&claim(&app, &token, &sandboxed(4)).await);
   assert_eq!(ids.iter().filter(|id| acme.contains(id)).count(), 2, "{ids:?}");
   assert_eq!(ids.iter().filter(|id| globex.contains(id)).count(), 2, "{ids:?}");
 
@@ -336,7 +342,7 @@ async fn the_queue_orders_by_priority_then_fairness_then_deadline(pool: PgPool) 
     .unwrap();
   let _relaxed = queue(a, 30, 60, Some(300)).await;
   let urgent = queue(a, 30, 10, Some(30)).await;
-  let ids = offered(&claim(&app, &token, &capabilities(&[], &[], 1, 0)).await);
+  let ids = offered(&claim(&app, &token, &sandboxed(1)).await);
   assert_eq!(ids, [urgent]);
 }
 

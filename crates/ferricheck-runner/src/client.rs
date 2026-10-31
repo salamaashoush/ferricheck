@@ -40,8 +40,9 @@ pub struct ControlPlane {
 /// The control plane turned the runner away.
 #[derive(Debug, thiserror::Error)]
 pub enum Refused {
-  /// The runner was removed, its key revoked or its location deleted. It
-  /// must stop rather than retry.
+  /// The runner was removed, its key revoked or its location deleted, or
+  /// it may not serve its pool as it is configured (a public pool without
+  /// a sandbox). It must stop rather than retry.
   #[error("{0}")]
   Gone(String),
   /// The runner is older than the control plane accepts. It must stop
@@ -570,7 +571,7 @@ impl ControlPlane {
 async fn refused(response: reqwest::Response) -> anyhow::Result<reqwest::Response> {
   match response.status() {
     reqwest::StatusCode::UNAUTHORIZED => Err(Refused::Unauthorized.into()),
-    reqwest::StatusCode::GONE => Err(Refused::Gone(refusal(response).await).into()),
+    reqwest::StatusCode::GONE | reqwest::StatusCode::FORBIDDEN => Err(Refused::Gone(refusal(response).await).into()),
     reqwest::StatusCode::UPGRADE_REQUIRED => Err(Refused::Unsupported(refusal(response).await).into()),
     status if !status.is_success() => bail!("{status}: {}", refusal(response).await),
     _ => Ok(response),

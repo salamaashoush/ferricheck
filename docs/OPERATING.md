@@ -49,6 +49,7 @@
 | `FERRICHECK_RETENTION_DAYS` | Raw runs kept at most, whatever an organization's plan or setting allows; hourly rollups are kept 400 days |
 | `FERRICHECK_RUNNER_PRUNE_DAYS` | Days a runner that registered with a location key may stay offline before it is removed (default 7); runners added with their own token are kept |
 | `FERRICHECK_MIN_RUNNER_VERSION` | The oldest runner version (`0.9.0`) allowed to register and claim work; older runners are answered `426` and stop. Unset by default: older runners only read Outdated. See Upgrading runners |
+| `FERRICHECK_METRICS_TOKEN`, `FERRICHECK_METRICS_BIND` | Who may read `/metrics`: a scraper presenting the token on the API's address, or anyone reaching an address of its own (Security notes); with neither it is not served |
 | `FERRICHECK_OPERATOR_ORG` | The organization, by slug, whose infrastructure routes hear the platform's own alerts (Watching ferricheck itself) |
 | `FERRICHECK_INTERNAL_URL` | How the other replicas reach this one directly (`http://10.0.3.7:8080`), for relaying a browser session between replicas; leave it unset with one replica |
 | `FERRICHECK_RECORDING_MAX_MINUTES`, `FERRICHECK_RECORDING_IDLE_SECONDS` | How long a recording may run (default 15 minutes), and how long any browser session may go unused unless it asks for another (default 300 seconds) |
@@ -168,8 +169,9 @@ helm install ferricheck deploy/helm/ferricheck \
   from Prometheus, one replica per desired worker, from zero.
 - **Tunnel agent** (`tunnel.enabled`): `ferricheck tunnel` with the key in
   `tunnel.keySecret`, ready once the control plane accepts its sockets.
-- **Monitoring**: `monitoring.serviceMonitor` scrapes every control plane
-  replica and runner; `monitoring.prometheusRule` and
+- **Monitoring**: each control plane pod serves `/metrics` on port 9464
+  (`FERRICHECK_METRICS_BIND`), not on the API's port, and
+  `monitoring.serviceMonitor` scrapes it and every runner; `monitoring.prometheusRule` and
   `monitoring.grafanaDashboard` install the rules and dashboard (Watching
   ferricheck itself), and `operatorOrg` names the organization that hears
   the platform's alerts.
@@ -699,10 +701,11 @@ performance and accessibility audits, the AI author's look at a page) run
 code an organization chose. On a public pool, which serves every
 organization, that work goes only to runners that sandbox it: each job in a
 fresh container of the job image, with no network but the job's own egress
-proxy, removed when the job ends. A runner without a sandbox at a public
-pool takes only HTTP, TCP, DNS, SSL and multistep checks, and browser work
-queued where no runner can take it is settled after 30 seconds as needing
-sandbox isolation. A private pool runs everything as processes unless its
+proxy, removed when the job ends. A public pool takes no other runner: one
+without a sandbox is refused (`403`, saying to set `FERRICHECK_SANDBOX`) when
+it registers and on every claim and heartbeat, and stops rather than
+retrying. Staff join the platform's runners to a public pool with its keys,
+which only they can make. A private pool runs everything as processes unless its
 admins turn on "Run customer code only in sandboxes" under Settings,
 Locations (or `PATCH /api/v1/orgs/{org}/locations/{id}` with
 `{ "isolation": "sandbox" }`); public pools always require it.
@@ -759,8 +762,11 @@ ferricheck runner
 
 `serve --embedded-runner` takes the same settings. Without them its pool
 `local` runs every organization's browser jobs in the control plane's own
-process and says so at startup: an install for organizations its operator
-trusts.
+process and says so at startup: a single-binary install for organizations
+its operator trusts, and nothing more. It refuses to start while another
+control plane replica uses the database, and a replica started beside it
+raises the platform's "replicas disagree" alert (critical). The database
+holds every other public pool to `sandbox`.
 
 #### The job image
 
@@ -1061,7 +1067,22 @@ them after the run's job is deleted.
 - Webhooks are delivered through a client that refuses private addresses,
   unless `FERRICHECK_ALLOW_PRIVATE_EGRESS` is set for a self-hosted install
   that alerts internal services.
-- `/metrics` is unauthenticated; expose it only to your scraper.
+- `/metrics` lists every pool and the platform's state, so it is never
+  served unguarded. With `FERRICHECK_METRICS_TOKEN` the API's address
+  answers it to a scraper sending `Authorization: Bearer <token>` and
+  `401` to anyone else; with `FERRICHECK_METRICS_BIND` (`0.0.0.0:9464`) it
+  is served on that address alone, which only the scraper's network should
+  reach (the Helm chart does this). With neither it is not served. A
+  runner's `/metrics` is on its own `FERRICHECK_RUNNER_LISTEN` address.
+- Every response carries `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: SAMEORIGIN` and a referrer policy, and HSTS when the
+  public URL is HTTPS. The web app's pages add a content security policy
+  that holds scripts, connections, frames and forms to its own origin and
+  forbids framing by any other. Files a run produced (screenshots, videos,
+  trace entries, visual baselines) are served under a `sandbox` policy, so
+  one a job crafted as HTML renders in an origin of its own with no script.
+  Session cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` behind
+  HTTPS.
 - Rotate `FERRICHECK_SECRET_KEY` in two deploys, as Operator key rotation
   describes; an organization's own data key is rotated by its admins.
 

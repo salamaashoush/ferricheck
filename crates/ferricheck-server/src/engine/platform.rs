@@ -114,6 +114,7 @@ pub struct Replica {
   pub operator_key: String,
   pub internal_url: Option<String>,
   pub clock_skew_ms: i32,
+  pub runs_jobs: bool,
 }
 
 pub async fn measure(state: &AppState) -> anyhow::Result<Measurements> {
@@ -167,7 +168,7 @@ pub async fn measure(state: &AppState) -> anyhow::Result<Measurements> {
   .fetch_one(db)
   .await?;
   let replicas = sqlx::query!(
-    r#"SELECT id, version, operator_key, internal_url, clock_skew_ms FROM replicas
+    r#"SELECT id, version, operator_key, internal_url, clock_skew_ms, runs_jobs FROM replicas
        WHERE seen_at > now() - make_interval(secs => $1) ORDER BY started_at, id"#,
     LIVE_SECONDS
   )
@@ -180,6 +181,7 @@ pub async fn measure(state: &AppState) -> anyhow::Result<Measurements> {
     operator_key: row.operator_key,
     internal_url: row.internal_url,
     clock_skew_ms: row.clock_skew_ms,
+    runs_jobs: row.runs_jobs,
   })
   .collect();
   Ok(Measurements {
@@ -323,13 +325,37 @@ fn disagreement(replicas: &[Replica]) -> Option<Bad> {
     );
     found.push(text);
   }
+  let shares_process = replicas.len() > 1 && replicas.iter().any(|replica| replica.runs_jobs);
+  if shares_process {
+    found.push(
+      "a replica runs every organization's jobs in its own process beside other replicas; give its embedded runner a sandbox"
+        .to_owned(),
+    );
+  }
   if replicas.len() > 1 && replicas.iter().any(|replica| replica.internal_url.is_none()) {
     found.push("a replica has no FERRICHECK_INTERNAL_URL, so browser sessions cannot be relayed to it".to_owned());
   }
   (!found.is_empty()).then(|| Bad {
     title: format!("Replicas disagree: {}.", found.join("; ")),
-    severity: if keys.len() > 1 { "critical" } else { "major" },
+    severity: if keys.len() > 1 || shares_process {
+      "critical"
+    } else {
+      "major"
+    },
   })
+}
+
+/// Whether a control plane other than one whose embedded runner runs jobs
+/// in its own process has called in lately: such a runner is for a
+/// single-binary install only, and a crashed one's row is still there for
+/// two minutes after it.
+pub async fn other_replicas(db: &sqlx::PgPool) -> sqlx::Result<i64> {
+  sqlx::query_scalar!(
+    r#"SELECT count(*) AS "n!" FROM replicas WHERE NOT runs_jobs AND seen_at > now() - make_interval(secs => $1)"#,
+    LIVE_SECONDS
+  )
+  .fetch_one(db)
+  .await
 }
 
 /// Says what this replica runs every 30 seconds, until it stops, and then
@@ -362,16 +388,18 @@ async fn heartbeat(state: &AppState, id: Uuid, started: DateTime<Utc>) -> sqlx::
   let local = before + (after - before) / 2;
   let skew = i32::try_from((database - local).num_milliseconds()).unwrap_or(i32::MAX);
   sqlx::query!(
-    "INSERT INTO replicas (id, version, operator_key, internal_url, clock_skew_ms, started_at, seen_at)
-     VALUES ($1, $2, $3, $4, $5, $6, now())
+    "INSERT INTO replicas (id, version, operator_key, internal_url, clock_skew_ms, started_at, runs_jobs, seen_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, now())
      ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version, operator_key = EXCLUDED.operator_key,
-       internal_url = EXCLUDED.internal_url, clock_skew_ms = EXCLUDED.clock_skew_ms, seen_at = now()",
+       internal_url = EXCLUDED.internal_url, clock_skew_ms = EXCLUDED.clock_skew_ms, runs_jobs = EXCLUDED.runs_jobs,
+       seen_at = now()",
     id,
     env!("CARGO_PKG_VERSION"),
     hex::encode(state.crypto.active_id()),
     state.config.internal_url.as_ref().map(ToString::to_string),
     skew,
     started,
+    state.config.runs_jobs,
   )
   .execute(&state.db)
   .await?;
@@ -616,6 +644,7 @@ mod tests {
       operator_key: key.to_owned(),
       internal_url: url.map(str::to_owned),
       clock_skew_ms: skew,
+      runs_jobs: false,
     }
   }
 
@@ -721,6 +750,22 @@ mod tests {
       rest.title,
       "Replicas disagree: they run different releases (0.2.0, 0.3.0); a clock is 4.5 seconds off the database's; \
        a replica has no FERRICHECK_INTERNAL_URL, so browser sessions cannot be relayed to it."
+    );
+    let embedded = Replica {
+      runs_jobs: true,
+      ..replica("0.2.0", "aa", Some("a"), 0)
+    };
+    assert_eq!(
+      disagreement(std::slice::from_ref(&embedded)),
+      None,
+      "a single-binary install"
+    );
+    let shared = disagreement(&[embedded, replica("0.2.0", "aa", Some("b"), 0)]).unwrap();
+    assert_eq!(shared.severity, "critical");
+    assert!(
+      shared.title.contains("in its own process beside other replicas"),
+      "{}",
+      shared.title
     );
   }
 }

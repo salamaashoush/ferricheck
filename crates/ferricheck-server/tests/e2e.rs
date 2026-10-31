@@ -549,6 +549,13 @@ test('signs up', async ({{ page }}) => {{
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers["content-type"], "image/jpeg");
     assert_eq!(&jpeg[..2], b"\xff\xd8");
+    assert!(
+      headers["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .starts_with("sandbox;"),
+      "a file the job made never renders as the app"
+    );
 
     // The request that failed, and the page's console, in the network log.
     let network = app.get(&format!("{runs}/network"), &cookie).await;
@@ -591,6 +598,13 @@ test('signs up', async ({{ page }}) => {{
     assert_eq!(status, StatusCode::PARTIAL_CONTENT);
     assert_eq!(part.len(), 100);
     assert!(headers["content-range"].to_str().unwrap().starts_with("bytes 0-99/"));
+    assert!(
+      headers["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .starts_with("sandbox;")
+    );
+    assert_eq!(headers["x-content-type-options"], "nosniff");
 
     // The secret appears nowhere: not in the run, not in any artifact.
     assert!(!run.body.to_string().contains(SECRET), "the run leaks the secret");

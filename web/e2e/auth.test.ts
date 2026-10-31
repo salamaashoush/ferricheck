@@ -27,3 +27,15 @@ test("unknown pages say so", async ({ page }) => {
   expect(response?.status()).toBe(404);
   await expect(page.getByText("Nothing here")).toBeVisible();
 });
+
+test("pages and the API behind them refuse sniffing, framing and outside scripts", async ({ page }) => {
+  const response = await page.goto("/login");
+  const headers = response!.headers();
+  expect(headers["content-security-policy"]).toContain("frame-ancestors 'self'");
+  expect(headers["content-security-policy"]).toContain("object-src 'none'");
+  expect(headers["x-content-type-options"]).toBe("nosniff");
+  expect(headers["x-frame-options"]).toBe("SAMEORIGIN");
+  const api = await page.request.get("/api/openapi.json");
+  expect(api.headers()["x-content-type-options"]).toBe("nosniff");
+  expect(api.headers()["content-security-policy"]).toBeUndefined();
+});

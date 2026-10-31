@@ -80,6 +80,7 @@ use tower_http::compression::CompressionLayer;
 use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate as _};
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
+use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 use utoipa::OpenApi;
@@ -246,7 +247,14 @@ fn name_operations(doc: &mut utoipa::openapi::OpenApi) {
   }
 }
 
+/// What a file a run or a job produced is served with: the job's code chose
+/// its bytes and could have chosen HTML, so a browser opening it renders it
+/// in an origin of its own with no script, never as the app's.
+pub(crate) const UNTRUSTED_CONTENT: &str =
+  "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'";
+
 pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
+  let https = state.config.public_url.scheme() == "https";
   let (api, mut doc) = request_router().split_for_parts();
   let (sockets, socket_doc) = socket_router().split_for_parts();
   doc.merge(socket_doc);
@@ -281,7 +289,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
     .merge(ping::router())
     .merge(schedules::calendar_router())
     .merge(trace_viewer::router())
-    .merge(health::router(metrics))
+    .merge(health::router(&state.config, metrics))
     .merge(crate::issuer::router())
     .layer(
       ServiceBuilder::new()
@@ -317,7 +325,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
 
   // Server-sent events, sockets and MCP's streams live as long as the
   // client stays, and must not sit in a compressor's buffer.
-  Router::new()
+  let app = Router::new()
     .merge(bounded)
     .merge(uploads)
     .merge(events::router())
@@ -345,7 +353,35 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
         )
         .layer(PropagateRequestIdLayer::new(REQUEST_ID))
         .layer(CatchPanicLayer::new()),
-    )
+    );
+  secured(app, https)
+}
+
+/// Headers every response carries unless it set its own (a status page's
+/// logo, an artifact): no sniffing, no framing by other origins (the web
+/// app frames the trace viewer from its own), and, behind HTTPS, HSTS.
+fn secured(app: Router, https: bool) -> Router {
+  let app = app
+    .layer(SetResponseHeaderLayer::if_not_present(
+      header::X_CONTENT_TYPE_OPTIONS,
+      header::HeaderValue::from_static("nosniff"),
+    ))
+    .layer(SetResponseHeaderLayer::if_not_present(
+      header::X_FRAME_OPTIONS,
+      header::HeaderValue::from_static("SAMEORIGIN"),
+    ))
+    .layer(SetResponseHeaderLayer::if_not_present(
+      header::REFERRER_POLICY,
+      header::HeaderValue::from_static("strict-origin-when-cross-origin"),
+    ));
+  if https {
+    app.layer(SetResponseHeaderLayer::if_not_present(
+      header::STRICT_TRANSPORT_SECURITY,
+      header::HeaderValue::from_static("max-age=31536000"),
+    ))
+  } else {
+    app
+  }
 }
 
 #[cfg(test)]

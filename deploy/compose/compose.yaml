@@ -36,6 +36,8 @@ x-control-plane: &control-plane
     FERRICHECK_MAIL_FROM:
     FERRICHECK_SIGNUP: ${FERRICHECK_SIGNUP:-invite}
     FERRICHECK_OPERATOR_ORG:
+    # /metrics answers only a scraper presenting this token.
+    FERRICHECK_METRICS_TOKEN:
     # Caddy is the only way in, and it sets X-Forwarded-For.
     FERRICHECK_TRUST_PROXY: "true"
     FERRICHECK_RUNNER_IMAGE: ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION}

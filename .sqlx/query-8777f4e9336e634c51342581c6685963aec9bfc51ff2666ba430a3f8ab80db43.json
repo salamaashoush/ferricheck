@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, version, operator_key, internal_url, clock_skew_ms FROM replicas\n       WHERE seen_at > now() - make_interval(secs => $1) ORDER BY started_at, id",
+  "query": "SELECT id, version, operator_key, internal_url, clock_skew_ms, runs_jobs FROM replicas\n       WHERE seen_at > now() - make_interval(secs => $1) ORDER BY started_at, id",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,17 @@
             "name": "clock_skew_ms"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "runs_jobs",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "replicas",
+            "name": "runs_jobs"
+          }
+        }
       }
     ],
     "parameters": {
@@ -69,8 +80,9 @@
       false,
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "c97b394f2f761bb1d502429e7fe0fd7c3b3ccf3191801e0d53235d6191f319df"
+  "hash": "8777f4e9336e634c51342581c6685963aec9bfc51ff2666ba430a3f8ab80db43"
 }

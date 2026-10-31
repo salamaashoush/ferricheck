@@ -334,6 +334,28 @@ fn validate(capabilities: &Capabilities) -> ApiResult<()> {
 /// telling whether any runner at its location can run a job. The labels of
 /// the key it joined with are merged into its own; the merged set is
 /// returned for matching.
+/// Refuses a runner that would serve a public pool without a sandbox: such
+/// a pool runs every organization's code. The embedded runner's own pool
+/// `local` requires only what its runner gives, so it is not refused here.
+async fn admits<'e, E>(executor: E, location: Uuid, isolation: ferricheck_core::Isolation) -> ApiResult<()>
+where
+  E: sqlx::PgExecutor<'e>,
+{
+  let requires = sqlx::query_scalar!(
+    r#"SELECT org_id IS NULL AND isolation = 'sandbox' AS "requires!" FROM locations WHERE id = $1"#,
+    location
+  )
+  .fetch_optional(executor)
+  .await?
+  .unwrap_or(false);
+  if requires && isolation != ferricheck_core::Isolation::Sandbox {
+    return Err(ApiError::Forbidden(
+      "a public pool runs every organization's code, so its runners must run each job in a sandbox: start this runner with FERRICHECK_SANDBOX",
+    ));
+  }
+  Ok(())
+}
+
 async fn advertise(
   state: &AppState,
   runner: RunnerAuth,
@@ -341,6 +363,7 @@ async fn advertise(
   protocol: u32,
   capabilities: &Capabilities,
 ) -> ApiResult<Vec<String>> {
+  admits(&state.db, runner.location, capabilities.isolation).await?;
   let slots = capabilities.slots.cpu;
   let before = sqlx::query!(
     r#"UPDATE runners r SET last_seen_at = now(), goodbye_at = NULL, version = $2, capacity = $3, slots = $4,
@@ -805,6 +828,7 @@ async fn register(
     return Err(ApiError::Gone(reason.to_owned()));
   }
   supported(&state, &request.version)?;
+  admits(&mut *tx, key.location_id, request.capabilities.isolation).await?;
   let session = new_token(SESSION_TOKEN_PREFIX);
   let registered = sqlx::query!(
     r#"INSERT INTO runners (location_id, name, key_id, instance, hostname, session_hash, session_expires_at)

@@ -170,6 +170,23 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_OPERATOR_ORG")]
   pub operator_org: Option<String>,
 
+  /// The token Prometheus presents (`Authorization: Bearer`) to read
+  /// `/metrics` on the API's address. Without it, or
+  /// `FERRICHECK_METRICS_BIND`, `/metrics` is not served at all.
+  #[arg(long, env = "FERRICHECK_METRICS_TOKEN", hide_env_values = true)]
+  pub metrics_token: Option<String>,
+
+  /// An address of its own to serve `/metrics` on (`0.0.0.0:9464`), for a
+  /// scraper inside the network; the API's address then serves none.
+  /// `FERRICHECK_METRICS_TOKEN`, when set, is asked for there too.
+  #[arg(long, env = "FERRICHECK_METRICS_BIND")]
+  pub metrics_bind: Option<SocketAddr>,
+
+  /// Whether this process's embedded runner runs jobs in the process
+  /// itself, without a sandbox: `serve` sets it.
+  #[arg(skip)]
+  pub runs_jobs: bool,
+
   /// The job image sandboxed runners use, filled into the same commands.
   /// `serve` sets it from its own `FERRICHECK_SANDBOX_IMAGE`.
   #[arg(skip)]

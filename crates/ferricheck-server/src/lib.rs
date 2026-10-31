@@ -74,6 +74,25 @@ pub async fn serve(
     engine::spawn_all(&state);
   }
   let shutdown = state.shutdown.clone();
+  match (&metrics, config.metrics_bind) {
+    (Some(handle), Some(address)) => {
+      let metrics = api::health::metrics_router(handle.clone(), config.metrics_token.clone()).with_state(state.clone());
+      let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .with_context(|| format!("binding {address} for metrics"))?;
+      tracing::info!(%address, "serving /metrics");
+      let stop = shutdown.clone();
+      tokio::spawn(async move {
+        let _ = axum::serve(listener, metrics)
+          .with_graceful_shutdown(stop.cancelled_owned())
+          .await;
+      });
+    },
+    (Some(_), None) if config.metrics_token.is_none() => tracing::info!(
+      "/metrics is not served: set FERRICHECK_METRICS_TOKEN, or FERRICHECK_METRICS_BIND for an address of its own"
+    ),
+    _ => {},
+  }
   let app = api::router(state, metrics);
   tokio::spawn({
     let shutdown = shutdown.clone();

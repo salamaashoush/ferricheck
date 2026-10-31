@@ -463,6 +463,13 @@ pub fn burn_password_check(password: &str) {
   }
 }
 
+/// Whether `a` and `b` are equal, in time that depends on their lengths
+/// only.
+#[must_use]
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+  a.len() == b.len() && a.iter().zip(b).fold(0_u8, |diff, (x, y)| diff | (x ^ y)) == 0
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

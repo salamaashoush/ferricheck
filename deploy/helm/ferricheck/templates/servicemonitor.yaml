@@ -12,7 +12,7 @@ spec:
       app.kubernetes.io/instance: {{ .Release.Name }}
       ferricheck.dev/scrape: "true"
   endpoints:
-    - port: http
+    - port: metrics
       path: /metrics
       interval: {{ .Values.monitoring.serviceMonitor.interval }}
     # Runners serve their own on their health port.

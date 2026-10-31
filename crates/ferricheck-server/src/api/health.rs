@@ -2,39 +2,72 @@ use std::sync::LazyLock;
 
 use axum::Router;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::IntoResponse as _;
 use axum::routing::get;
 use metrics_exporter_prometheus::PrometheusHandle;
 use parking_lot::Mutex;
 use rustc_hash::FxHashSet;
 
+use crate::config::ServerConfig;
 use crate::state::AppState;
 
-pub fn router(metrics: Option<PrometheusHandle>) -> Router<AppState> {
+/// Liveness and readiness, and `/metrics` when a token guards it on this
+/// address. `/metrics` is never served unguarded on the API's address: it
+/// names every pool and the platform's state.
+pub fn router(config: &ServerConfig, metrics: Option<PrometheusHandle>) -> Router<AppState> {
   let router = Router::new()
     .route("/healthz", get(|| async { "ok" }))
     .route("/readyz", get(ready));
-  match metrics {
-    Some(handle) => router.route(
-      "/metrics",
-      get(move |State(state): State<AppState>| async move {
-        if let Err(error) = export_queue(&state).await {
-          tracing::warn!(%error, "reading the queue for metrics failed");
-        }
-        let mut text = handle.render();
-        match crate::api::signals::signals(&state.db, None).await {
-          Ok(signals) => text.push_str(&crate::api::signals::render(&signals)),
-          Err(error) => tracing::warn!(%error, "reading the pools' signals for metrics failed"),
-        }
-        match crate::engine::platform::render(&state).await {
-          Ok(platform) => text.push_str(&platform),
-          Err(error) => tracing::warn!(%error, "reading the platform's health for metrics failed"),
-        }
-        text
-      }),
-    ),
-    None => router,
+  match (metrics, &config.metrics_token, config.metrics_bind) {
+    (Some(handle), Some(token), None) => router.merge(metrics_router(handle, Some(token.clone()))),
+    _ => router,
   }
+}
+
+/// `/metrics`, asking for `token` when there is one: on the API's address,
+/// or on `FERRICHECK_METRICS_BIND`.
+pub fn metrics_router(handle: PrometheusHandle, token: Option<String>) -> Router<AppState> {
+  Router::new().route(
+    "/metrics",
+    get(move |State(state): State<AppState>, headers: HeaderMap| {
+      let (handle, token) = (handle.clone(), token.clone());
+      async move {
+        if let Some(token) = token {
+          let given = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .unwrap_or_default();
+          if !crate::crypto::constant_time_eq(given.trim().as_bytes(), token.as_bytes()) {
+            return (
+              StatusCode::UNAUTHORIZED,
+              [(header::WWW_AUTHENTICATE, "Bearer")],
+              "send FERRICHECK_METRICS_TOKEN as a bearer token".to_owned(),
+            )
+              .into_response();
+          }
+        }
+        render(&state, &handle).await.into_response()
+      }
+    }),
+  )
+}
+
+async fn render(state: &AppState, handle: &PrometheusHandle) -> String {
+  if let Err(error) = export_queue(state).await {
+    tracing::warn!(%error, "reading the queue for metrics failed");
+  }
+  let mut text = handle.render();
+  match crate::api::signals::signals(&state.db, None).await {
+    Ok(signals) => text.push_str(&crate::api::signals::render(&signals)),
+    Err(error) => tracing::warn!(%error, "reading the pools' signals for metrics failed"),
+  }
+  match crate::engine::platform::render(state).await {
+    Ok(platform) => text.push_str(&platform),
+    Err(error) => tracing::warn!(%error, "reading the platform's health for metrics failed"),
+  }
+  text
 }
 
 /// Ready when the database answers.

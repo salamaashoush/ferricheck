@@ -39,6 +39,7 @@ spec:
           args: ["serve"]
           ports:
             - { name: http, containerPort: 8080 }
+            - { name: metrics, containerPort: 9464 }
           env:
             {{- include "ferricheck.controlPlaneEnv" . | nindent 12 }}
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "FERRICHECK_SMTP_URL" "key" "smtpUrl" "optional" true) | nindent 12 }}
@@ -46,6 +47,9 @@ spec:
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_ACCESS_KEY_ID" "key" "awsAccessKeyId" "optional" true) | nindent 12 }}
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_SECRET_ACCESS_KEY" "key" "awsSecretAccessKey" "optional" true) | nindent 12 }}
             - { name: FERRICHECK_BIND, value: "0.0.0.0:8080" }
+            # /metrics on a port of its own, which only the cluster reaches;
+            # the API's port serves none.
+            - { name: FERRICHECK_METRICS_BIND, value: "0.0.0.0:9464" }
             - { name: FERRICHECK_PUBLIC_URL, value: {{ .Values.publicUrl | quote }} }
             - { name: FERRICHECK_STORAGE, value: {{ .Values.storage.url | quote }} }
             - { name: FERRICHECK_DATABASE_POOL, value: {{ .Values.controlPlane.databasePool | quote }} }
@@ -138,7 +142,7 @@ spec:
   selector:
     {{- include "ferricheck.selector" (dict "root" . "component" "controlplane") | nindent 4 }}
   ports:
-    - { name: http, port: 8080, targetPort: http }
+    - { name: metrics, port: 9464, targetPort: metrics }
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

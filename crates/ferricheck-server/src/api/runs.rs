@@ -456,7 +456,8 @@ pub(crate) async fn serve_artifact(state: &AppState, artifact: Artifact, headers
     .header(header::ACCEPT_RANGES, "bytes")
     .header(header::CACHE_CONTROL, "private, max-age=86400, immutable")
     .header(header::CONTENT_DISPOSITION, format!("inline; filename=\"{name}\""))
-    .header("x-content-type-options", "nosniff");
+    .header("x-content-type-options", "nosniff")
+    .header(header::CONTENT_SECURITY_POLICY, crate::api::UNTRUSTED_CONTENT);
   response = if range.is_some() {
     response.status(StatusCode::PARTIAL_CONTENT).header(
       header::CONTENT_RANGE,
@@ -504,6 +505,7 @@ pub(crate) async fn serve_entry(state: &AppState, artifact: &Artifact, entry: &s
     .header(header::CONTENT_TYPE, content_type)
     .header(header::CACHE_CONTROL, "private, max-age=86400, immutable")
     .header("x-content-type-options", "nosniff")
+    .header(header::CONTENT_SECURITY_POLICY, crate::api::UNTRUSTED_CONTENT)
     .body(Body::from(bytes))
     .map_err(|e| ApiError::Internal(e.into()))
 }

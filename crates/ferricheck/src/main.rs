@@ -291,6 +291,7 @@ async fn serve(
   sandbox: ferricheck_runner::sandbox::SandboxConfig,
 ) -> anyhow::Result<Value> {
   server.sandbox_image.clone_from(&sandbox.image);
+  server.runs_jobs = embedded_runner && sandbox.runtime.is_none();
   let metrics = metrics_exporter_prometheus::PrometheusBuilder::new()
     .install_recorder()
     .context("installing the metrics recorder")?;
@@ -426,6 +427,8 @@ mod embedded {
   /// isolation its runner gives: the one public pool allowed to require
   /// less than a sandbox, since its runner shares the control plane's
   /// process and nothing it runs could be isolated from the control plane.
+  /// Without a sandbox that is for a single-binary install only, so it is
+  /// refused while other replicas use the database.
   pub async fn register(config: &ServerConfig, isolation: ferricheck_core::Isolation) -> anyhow::Result<String> {
     let pool = ferricheck_server::connect(config).await?;
     ferricheck_server::MIGRATOR.run(&pool).await?;
@@ -438,6 +441,12 @@ mod embedded {
     .fetch_one(&pool)
     .await?;
     if isolation == ferricheck_core::Isolation::Process {
+      let others = ferricheck_server::engine::platform::other_replicas(&pool).await?;
+      if others > 0 {
+        anyhow::bail!(
+          "the embedded runner runs jobs in this process only in a single-binary install, and {others} other control plane replicas use this database: give it a sandbox (FERRICHECK_SANDBOX) or run runners of their own"
+        );
+      }
       tracing::warn!(
         "the embedded runner runs every organization's browser jobs in this process; give it a sandbox (FERRICHECK_SANDBOX) unless every organization here is yours"
       );

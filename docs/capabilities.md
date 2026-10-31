@@ -214,6 +214,7 @@ own suite. The design is `design/suites.md`.
 | Health probes on an agent | `--health-addr` on `ferricheck tunnel` | `/healthz`, `/readyz` | `ferricheck-runner` `readyz_flips_on_the_first_accepted_socket` |
 | Refusing agents older than a version | `FERRICHECK_MIN_TUNNEL_VERSION` on the control plane | `426` on the agent's socket; `versionStatus` on an agent | `tunnels.rs` `agents_older_than_the_minimum_are_refused` |
 | Tunnels from a terminal | `ferricheck tunnels list\|get\|create\|keys\|allowlist\|delete` | the same routes | `crates/ferricheck/tests/tunnels.rs` |
+| Public pools that take only sandboxed runners | `FERRICHECK_SANDBOX` on the runner; staff make a public pool's keys | `403` on register, claim and heartbeat for a runner without a sandbox | `isolation.rs` `a_public_pool_takes_only_sandboxed_workers`, `a_public_pool_registers_only_sandboxed_runners`, `the_database_keeps_public_pools_sandboxed` |
 | Each browser job in a pod of its own on Kubernetes | `FERRICHECK_SANDBOX=kubernetes` on the runner; the Helm chart's `runner.sandbox` | none | `ferricheck-runner` `sandbox::pod` tests, `ferricheck-sandbox` `only_a_connection_with_the_token_becomes_the_pipe` |
 | Nothing of an archived project | Project settings, General, Archive; `ferricheck projects archive` | `POST .../projects/{project}/archive` | `e2e.rs` `an_archived_projects_checks_do_not_run`, `projects.rs` `archive_pauses_exactly_the_enabled_checks_and_unarchive_restores_them` |
 

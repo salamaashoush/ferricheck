@@ -51,6 +51,9 @@ fn config(storage: &Path) -> ServerConfig {
     min_runner_version: None,
     min_tunnel_version: None,
     operator_org: None,
+    runs_jobs: false,
+    metrics_token: None,
+    metrics_bind: None,
     sandbox_image: None,
   }
 }

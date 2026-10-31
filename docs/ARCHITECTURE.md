@@ -643,11 +643,17 @@ address policy. `job_runs_customer_code` in SQL and
   job running customer code, and changing a pool's rule rewrites its
   queued work, so the sweep of unrunnable work and the autoscaling signal
   read it from the job; the claim checks the pool as it stands as well
-  (`pool_admits`). A worker advertising `process`, or nothing, at a public
-  pool is offered only the checks the runner judges itself. The pool
-  `serve --embedded-runner` registers, `local`, requires what its runner
-  gives: that runner shares the control plane's process, so nothing it runs
-  could be isolated from the control plane anyway.
+  (`pool_admits`). A public pool takes sandboxed workers only: one
+  advertising `process` is answered `403` when it registers and on every
+  claim and heartbeat (`admits` in `api/runner.rs`), and stops. A check
+  constraint holds every public pool to `sandbox` except the control
+  plane's own location and `local`, the pool `serve --embedded-runner`
+  registers, which requires what its runner gives: that runner shares the
+  control plane's process, so nothing it runs could be isolated from the
+  control plane anyway. Without a sandbox it is for a single-binary install
+  only: it refuses to start while another replica has called in within two
+  minutes, and its replica row (`runs_jobs`) makes any replica beside it
+  raise the platform's "replicas disagree" alert.
 - **The runner stays outside** (`crates/ferricheck-runner/src/sandbox`). For
   each browser job it creates a container of the job image through the
   `docker` or `podman` command line, which take the same arguments for

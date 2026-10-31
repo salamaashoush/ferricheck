@@ -142,8 +142,11 @@ async fn every_kind(app: &TestApp, org: Uuid, location: Uuid) -> (Uuid, Vec<Uuid
   (http, customer)
 }
 
+/// A public pool serves every organization, so it takes only workers that
+/// run each job in a sandbox: one that would not is refused on every call,
+/// and stops.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn a_public_pool_offers_customer_code_only_to_sandboxed_workers(pool: PgPool) {
+async fn a_public_pool_takes_only_sandboxed_workers(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, slug) = app.signup("salama@example.com", "Acme").await;
   let org = org_id(&app, &slug).await;
@@ -186,12 +189,113 @@ async fn a_public_pool_offers_customer_code_only_to_sandboxed_workers(pool: PgPo
     assert_eq!(isolation_of(&app, *job).await, "sandbox", "{job}");
   }
 
-  assert_eq!(
-    offered(&app, &process, "process").await,
-    [http],
-    "a process worker takes only what runs no customer code"
+  let refused = app
+    .post(
+      "/runner/v1/claim",
+      &process,
+      json!({ "capacity": 16, "waitMs": 0, "version": "test", "protocol": 5, "capabilities": capabilities("process") }),
+    )
+    .await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+  assert!(
+    refused.body["error"]["message"]
+      .as_str()
+      .unwrap()
+      .contains("start this runner with FERRICHECK_SANDBOX"),
+    "{}",
+    refused.body
   );
-  assert_eq!(offered(&app, &sandbox, "sandbox").await, sorted(customer));
+  let mut every = customer;
+  every.push(http);
+  assert_eq!(
+    offered(&app, &sandbox, "sandbox").await,
+    sorted(every),
+    "a sandboxed worker takes all of it"
+  );
+}
+
+/// The platform's runners join a public pool with its keys, which staff
+/// make, and only with a sandbox.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_public_pool_registers_only_sandboxed_runners(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, slug) = app.signup("salama@example.com", "Acme").await;
+  let public = app
+    .post(
+      &format!("/api/v1/orgs/{slug}/locations"),
+      &cookie,
+      json!({ "name": "EU West", "public": true }),
+    )
+    .await;
+  assert_eq!(public.status, StatusCode::CREATED, "{}", public.body);
+  let id = public.body["id"].as_str().unwrap();
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{slug}/locations/{id}/keys"),
+      &cookie,
+      json!({ "name": "fleet" }),
+    )
+    .await;
+  assert_eq!(
+    key.status,
+    StatusCode::CREATED,
+    "staff keys a public pool: {}",
+    key.body
+  );
+  let key = key.body["token"].as_str().unwrap();
+  let register = |isolation: &str| {
+    json!({ "instance": Uuid::now_v7(), "hostname": "worker-1", "version": "0.1.0", "protocol": 5,
+            "capabilities": capabilities(isolation) })
+  };
+  let refused = app.post("/runner/v1/register", key, register("process")).await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+  let runners: i64 = sqlx::query_scalar("SELECT count(*) FROM runners WHERE location_id = $1::uuid")
+    .bind(id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(runners, 0, "a refused runner is not made");
+  let joined = app.post("/runner/v1/register", key, register("sandbox")).await;
+  assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+
+  let (other, other_slug) = app.signup("bob@example.com", "Globex").await;
+  let forbidden = app
+    .post(
+      &format!("/api/v1/orgs/{other_slug}/locations/{id}/keys"),
+      &other,
+      json!({ "name": "mine" }),
+    )
+    .await;
+  assert_eq!(forbidden.status, StatusCode::FORBIDDEN, "{}", forbidden.body);
+}
+
+/// Nothing writes a public pool that requires less than a sandbox, except
+/// the embedded runner's `local` and the control plane's own location.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_database_keeps_public_pools_sandboxed(pool: PgPool) {
+  let insert = |slug: &'static str| {
+    sqlx::query("INSERT INTO locations (slug, name, region) VALUES ($1, $1, '') RETURNING id").bind(slug)
+  };
+  let shared: Uuid = insert("shared")
+    .fetch_one(&pool)
+    .await
+    .map(|row| sqlx::Row::get(&row, 0))
+    .unwrap();
+  let relaxed = sqlx::query("UPDATE locations SET isolation = 'process' WHERE id = $1")
+    .bind(shared)
+    .execute(&pool)
+    .await;
+  assert!(relaxed.is_err(), "a public pool cannot require less than a sandbox");
+  let local: Uuid = insert("local")
+    .fetch_one(&pool)
+    .await
+    .map(|row| sqlx::Row::get(&row, 0))
+    .unwrap();
+  sqlx::query("UPDATE locations SET isolation = 'process' WHERE id = $1")
+    .bind(local)
+    .execute(&pool)
+    .await
+    .expect("the embedded runner's pool takes what its runner gives");
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -293,4 +397,28 @@ async fn the_database_and_the_runner_agree_on_what_runs_customer_code(pool: PgPo
       );
     }
   }
+}
+
+/// The embedded runner runs jobs in its own process only in a single-binary
+/// install: other replicas calling in lately refuse it, a crashed run of
+/// its own does not.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_embedded_runner_counts_the_replicas_beside_it(pool: PgPool) {
+  let replica = |runs_jobs: bool, seen: &'static str| {
+    sqlx::query(
+      "INSERT INTO replicas (id, version, operator_key, started_at, runs_jobs, seen_at)
+       VALUES ($1, '0.1.0', 'aa', now(), $2, now() - $3::interval)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(runs_jobs)
+    .bind(seen)
+  };
+  let others = || ferricheck_server::engine::platform::other_replicas(&pool);
+  assert_eq!(others().await.unwrap(), 0);
+  replica(true, "10 seconds").execute(&pool).await.unwrap();
+  assert_eq!(others().await.unwrap(), 0, "its own last run, crashed");
+  replica(false, "10 minutes").execute(&pool).await.unwrap();
+  assert_eq!(others().await.unwrap(), 0, "a replica long gone");
+  replica(false, "5 seconds").execute(&pool).await.unwrap();
+  assert_eq!(others().await.unwrap(), 1);
 }

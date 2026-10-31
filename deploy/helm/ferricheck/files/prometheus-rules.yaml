@@ -32,7 +32,7 @@ groups:
         labels: { severity: critical }
         annotations:
           summary: No ferricheck control plane replica is being scraped.
-          description: Every replica is down, or Prometheus cannot reach their /metrics.
+          description: Every replica is down, or none serves /metrics to this Prometheus (FERRICHECK_METRICS_BIND, or FERRICHECK_METRICS_TOKEN as its bearer token).
       - alert: FerricheckSchedulerBehind
         expr: ferricheck:scheduler_lag_seconds:max > 60
         for: 2m

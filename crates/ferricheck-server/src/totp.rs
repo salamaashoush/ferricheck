@@ -61,11 +61,7 @@ pub fn verify(secret: &[u8], given: &str, now: i64, used: Option<i64>) -> Option
   let current = step_at(now);
   (current - SKEW..=current + SKEW)
     .filter(|step| used.is_none_or(|used| *step > used))
-    .find(|step| constant_time_eq(code(secret, *step).as_bytes(), given.as_bytes()))
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-  a.len() == b.len() && a.iter().zip(b).fold(0_u8, |diff, (x, y)| diff | (x ^ y)) == 0
+    .find(|step| crate::crypto::constant_time_eq(code(secret, *step).as_bytes(), given.as_bytes()))
 }
 
 /// What an authenticator app scans.

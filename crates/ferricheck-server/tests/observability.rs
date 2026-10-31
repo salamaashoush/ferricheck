@@ -794,3 +794,83 @@ async fn the_platform_alerts_its_operator_when_the_scheduler_falls_behind(pool: 
   assert_eq!(recovered["title"], "The scheduler is back to normal.");
   assert_eq!(recovered["dedupKey"], degraded["dedupKey"]);
 }
+
+/// `/metrics` names every pool and the platform's state, so it is never
+/// served unguarded on the API's address: only behind its token, or on an
+/// address of its own.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn metrics_are_served_only_behind_a_token_or_on_their_own_address(pool: PgPool) {
+  let handle = metrics_exporter_prometheus::PrometheusBuilder::new()
+    .build_recorder()
+    .handle();
+  let http = reqwest::Client::new();
+  let status = |address: SocketAddr, token: Option<&'static str>| {
+    let http = http.clone();
+    async move {
+      let mut request = http.get(format!("http://{address}/metrics"));
+      if let Some(token) = token {
+        request = request.bearer_auth(token);
+      }
+      let response = request.send().await.unwrap();
+      (response.status(), response.text().await.unwrap())
+    }
+  };
+
+  let open = TestApp::new(pool.clone());
+  let unguarded = serve(ferricheck_server::api::router(open.state.clone(), Some(handle.clone()))).await;
+  assert_eq!(
+    status(unguarded, None).await.0,
+    StatusCode::NOT_FOUND,
+    "nothing says who may read it"
+  );
+
+  let guarded = TestApp::with(pool.clone(), |config| config.metrics_token = Some("s3cret".to_owned()));
+  let api = serve(ferricheck_server::api::router(
+    guarded.state.clone(),
+    Some(handle.clone()),
+  ))
+  .await;
+  assert_eq!(status(api, None).await.0, StatusCode::UNAUTHORIZED);
+  assert_eq!(status(api, Some("guess")).await.0, StatusCode::UNAUTHORIZED);
+  let (ok, text) = status(api, Some("s3cret")).await;
+  assert_eq!(ok, StatusCode::OK);
+  assert!(text.contains("ferricheck_scheduler_lag_seconds"), "{text}");
+
+  let apart = TestApp::with(pool, |config| {
+    config.metrics_bind = Some("127.0.0.1:0".parse().unwrap());
+  });
+  let api = serve(ferricheck_server::api::router(
+    apart.state.clone(),
+    Some(handle.clone()),
+  ))
+  .await;
+  assert_eq!(
+    status(api, None).await.0,
+    StatusCode::NOT_FOUND,
+    "the API's address serves none"
+  );
+  let own = serve(ferricheck_server::api::health::metrics_router(handle, None).with_state(apart.state.clone())).await;
+  let (ok, text) = status(own, None).await;
+  assert_eq!(ok, StatusCode::OK);
+  assert!(text.contains("ferricheck_platform_condition"), "{text}");
+}
+
+/// Every API response refuses sniffing and framing by other origins, and
+/// behind HTTPS tells browsers to keep to it.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn responses_carry_the_security_headers(pool: PgPool) {
+  let plain = TestApp::new(pool.clone());
+  let response = plain.request(Method::GET, "/healthz", None, None).await;
+  assert_eq!(response.headers["x-content-type-options"], "nosniff");
+  assert_eq!(response.headers["x-frame-options"], "SAMEORIGIN");
+  assert_eq!(response.headers["referrer-policy"], "strict-origin-when-cross-origin");
+  assert!(
+    response.headers.get("strict-transport-security").is_none(),
+    "not over plain HTTP"
+  );
+  let secure = TestApp::with(pool, |config| {
+    config.public_url = "https://ferricheck.example.com".parse().unwrap();
+  });
+  let response = secure.request(Method::GET, "/healthz", None, None).await;
+  assert_eq!(response.headers["strict-transport-security"], "max-age=31536000");
+}

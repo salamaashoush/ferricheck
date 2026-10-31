@@ -57,8 +57,10 @@ export default defineConfig(({ command }) => ({
       // in development the dev server's proxy above carries them, and a
       // second upgrade handler would answer the handshake twice.
       features: { websocket: command === "build" },
-      plugins:
-        command === "build" ? ["./src/server/require-api-target.ts"] : [],
+      plugins: [
+        ...(command === "build" ? ["./src/server/require-api-target.ts"] : []),
+        "./src/server/security-headers.ts",
+      ],
       handlers: [
         ...proxied.map((route) => ({
           route,

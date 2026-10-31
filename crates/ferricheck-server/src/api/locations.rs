@@ -2086,9 +2086,8 @@ async fn create_key(
   let (_, location) = path;
   let location = location_id(&state.db, access.org_id, &location).await?;
   access.require(OrgAction::LocationsManage)?;
-  if !owned_location(&state, &access, location).await? {
-    return Err(ApiError::Forbidden("public locations take runners from the platform"));
-  }
+  // A public pool's keys are staff's: the platform's runners join with them.
+  owned_location(&state, &access, location).await?;
   let name = required("name", &input.name, 60)?;
   let mut labels: Vec<String> = input.labels.iter().map(|label| label.trim().to_owned()).collect();
   labels.retain(|label| !label.is_empty());

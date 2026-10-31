@@ -409,6 +409,7 @@ async fn comparison_image(
     .header(header::ETAG, etag)
     .header(header::CACHE_CONTROL, cache)
     .header("x-content-type-options", "nosniff")
+    .header(header::CONTENT_SECURITY_POLICY, crate::api::UNTRUSTED_CONTENT)
     .body(Body::from(bytes))
     .map_err(|e| ApiError::Internal(e.into()))
 }
