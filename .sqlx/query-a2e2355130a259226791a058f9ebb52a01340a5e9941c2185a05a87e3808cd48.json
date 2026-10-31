@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO incident_events (incident_id, kind, body, author_id) VALUES ($1, 'attached', $2, $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a2e2355130a259226791a058f9ebb52a01340a5e9941c2185a05a87e3808cd48"
+}

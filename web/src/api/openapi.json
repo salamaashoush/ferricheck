@@ -3141,6 +3141,16 @@
             }
           },
           {
+            "name": "parent",
+            "in": "query",
+            "description": "Only the incidents attached to this one.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "project",
             "in": "query",
             "description": "Only these projects', each by slug or id; repeat it for more than one.",
@@ -7266,6 +7276,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "parent",
+            "in": "query",
+            "description": "Only the incidents attached to this one.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ],
         "responses": {
@@ -7386,7 +7406,7 @@
         "tags": [
           "incidents"
         ],
-        "summary": "Changes the title, severity or assignee; each change lands on the timeline.",
+        "summary": "Changes the title, severity, assignee or parent; each change lands on the\ntimeline.",
         "operationId": "incidents_update",
         "parameters": [
           {
@@ -22817,7 +22837,8 @@
           "manual",
           "openedAt",
           "failingLocations",
-          "postmortem"
+          "postmortem",
+          "childCount"
         ],
         "properties": {
           "id": {
@@ -22946,6 +22967,26 @@
           "postmortem": {
             "$ref": "#/components/schemas/PostmortemState",
             "description": "`none` until someone starts one."
+          },
+          "parentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The incident it is attached to: worked, told and written up there."
+          },
+          "parentNumber": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "childCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many incidents are attached to it."
           }
         }
       },
@@ -22957,7 +22998,8 @@
           "resolve",
           "edit",
           "comment",
-          "publish"
+          "publish",
+          "attach"
         ]
       },
       "IncidentBrief": {
@@ -23013,6 +23055,7 @@
             "required": [
               "events",
               "reports",
+              "attached",
               "can"
             ],
             "properties": {
@@ -23028,6 +23071,24 @@
                   "$ref": "#/components/schemas/IncidentReport"
                 },
                 "description": "The status reports telling its story, on any page of the organization."
+              },
+              "attached": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RelatedIncident"
+                },
+                "description": "The incidents attached to it, in projects the caller reaches."
+              },
+              "parent": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RelatedIncident",
+                    "description": "The one it is attached to, when the caller reaches its project."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "can": {
                 "type": "array",
@@ -23055,7 +23116,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`opened`, `location_failing`, `location_recovered`, `escalated`, `reminded`, `acknowledged`,\n`assigned` (body: the assignee's name, empty when unassigned),\n`severity` (body: the new severity), `renamed`, `comment`,\n`status_update` (body: the status page's title), `postmortem` (body:\nits new state, or `published`), `resolved`."
+            "description": "`opened`, `location_failing`, `location_recovered`, `escalated`, `reminded`, `acknowledged`,\n`assigned` (body: the assignee's name, empty when unassigned),\n`severity` (body: the new severity), `renamed`, `comment`,\n`status_update` (body: the status page's title), `postmortem` (body:\nits new state, or `published`), `attached` (body: the parent),\n`child_attached` and `child_detached` (body: the child), `detached`,\n`resolved`."
           },
           "body": {
             "type": "string"
@@ -23201,6 +23262,14 @@
             ],
             "format": "uuid",
             "description": "Omit to keep the assignee; `null` unassigns."
+          },
+          "parentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The open incident to attach it to, in any project the caller responds\nin. An attached incident stops paging and is told and written up as\npart of its parent, but still resolves on its own. Omit to keep it;\n`null` detaches."
           }
         }
       },
@@ -26548,7 +26617,8 @@
                 "manual",
                 "openedAt",
                 "failingLocations",
-                "postmortem"
+                "postmortem",
+                "childCount"
               ],
               "properties": {
                 "id": {
@@ -26677,6 +26747,26 @@
                 "postmortem": {
                   "$ref": "#/components/schemas/PostmortemState",
                   "description": "`none` until someone starts one."
+                },
+                "parentId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "The incident it is attached to: worked, told and written up there."
+                },
+                "parentNumber": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32"
+                },
+                "childCount": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "How many incidents are attached to it."
                 }
               }
             }
@@ -29244,6 +29334,43 @@
           "reduce",
           "no-preference"
         ]
+      },
+      "RelatedIncident": {
+        "type": "object",
+        "description": "An incident attached to another, or the one it is attached to.",
+        "required": [
+          "id",
+          "number",
+          "title",
+          "status",
+          "projectSlug"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/IncidentStatus"
+          },
+          "projectSlug": {
+            "type": "string"
+          },
+          "checkId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
       },
       "Replay": {
         "type": "object",

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT i.id AS \"id!\", i.number AS \"number!\", i.check_id, c.name AS \"check_name?\", c.kind AS \"check_kind?\",\n              i.project_id AS \"project_id!\", p.slug AS \"project_slug!\",\n              i.status AS \"status!\", i.resolution, i.severity AS \"severity!\", i.title AS \"title!\", i.cause,\n              i.manual AS \"manual!\", i.assignee_id, assignee.name AS \"assignee?\", i.opened_at AS \"opened_at!\",\n              i.acknowledged_at, ack.name AS \"acknowledged_by?\", i.resolved_at, i.first_run_id, i.last_run_id,\n              i.failing_locations AS \"failing_locations!\",\n              coalesce((SELECT pm.state FROM incident_postmortems pm WHERE pm.incident_id = i.id), 'none')\n                AS \"postmortem!\"\n       FROM incidents i\n       JOIN projects p ON p.id = i.project_id\n       LEFT JOIN checks c ON c.id = i.check_id\n       LEFT JOIN users ack ON ack.id = i.acknowledged_by\n       LEFT JOIN users assignee ON assignee.id = i.assignee_id\n       WHERE i.org_id = $1 AND i.id < $2\n         AND ($3::text[] IS NULL OR i.status = ANY($3))\n         AND ($4::uuid IS NULL OR i.check_id = $4)\n         AND ($5::text[] IS NULL OR i.severity = ANY($5))\n         AND ($6::uuid IS NULL OR i.assignee_id = $6)\n         AND ($8::uuid IS NULL OR i.project_id = $8)\n         AND ($9::uuid[] IS NULL OR i.project_id = ANY($9))\n         AND ($10::text IS NULL OR i.title ILIKE $10 OR c.name ILIKE $10 OR i.cause ILIKE $10 OR i.number = $11)\n       ORDER BY i.id DESC LIMIT $7",
+  "query": "SELECT i.id AS \"id!\", i.number AS \"number!\", i.check_id, c.name AS \"check_name?\", c.kind AS \"check_kind?\",\n              i.project_id AS \"project_id!\", p.slug AS \"project_slug!\",\n              i.status AS \"status!\", i.resolution, i.severity AS \"severity!\", i.title AS \"title!\", i.cause,\n              i.manual AS \"manual!\", i.assignee_id, assignee.name AS \"assignee?\", i.opened_at AS \"opened_at!\",\n              i.acknowledged_at, ack.name AS \"acknowledged_by?\", i.resolved_at, i.first_run_id, i.last_run_id,\n              i.failing_locations AS \"failing_locations!\",\n              coalesce((SELECT pm.state FROM incident_postmortems pm WHERE pm.incident_id = i.id), 'none')\n                AS \"postmortem!\",\n              i.parent_id, (SELECT parent.number FROM incidents parent WHERE parent.id = i.parent_id) AS parent_number,\n              (SELECT count(*) FROM incidents child WHERE child.parent_id = i.id) AS \"child_count!\"\n       FROM incidents i\n       JOIN projects p ON p.id = i.project_id\n       LEFT JOIN checks c ON c.id = i.check_id\n       LEFT JOIN users ack ON ack.id = i.acknowledged_by\n       LEFT JOIN users assignee ON assignee.id = i.assignee_id\n       WHERE i.org_id = $1 AND i.id < $2\n         AND ($3::text[] IS NULL OR i.status = ANY($3))\n         AND ($4::uuid IS NULL OR i.check_id = $4)\n         AND ($5::text[] IS NULL OR i.severity = ANY($5))\n         AND ($6::uuid IS NULL OR i.assignee_id = $6)\n         AND ($8::uuid IS NULL OR i.project_id = $8)\n         AND ($9::uuid[] IS NULL OR i.project_id = ANY($9))\n         AND ($10::text IS NULL OR i.title ILIKE $10 OR c.name ILIKE $10 OR i.cause ILIKE $10 OR i.number = $11)\n         AND ($12::uuid IS NULL OR i.parent_id = $12)\n       ORDER BY i.id DESC LIMIT $7",
   "describe": {
     "columns": [
       {
@@ -250,6 +250,29 @@
         "name": "postmortem!",
         "type_info": "Text",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 23,
+        "name": "parent_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "parent_id"
+          }
+        }
+      },
+      {
+        "ordinal": 24,
+        "name": "parent_number",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 25,
+        "name": "child_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -264,7 +287,8 @@
         "Uuid",
         "UuidArray",
         "Text",
-        "Int4"
+        "Int4",
+        "Uuid"
       ]
     },
     "nullable": [
@@ -290,8 +314,11 @@
       true,
       true,
       false,
+      null,
+      true,
+      null,
       null
     ]
   },
-  "hash": "1a00c4d41e5bc225d2a659cf494f30b96ae568737423ec7b2e8eb2db1108000e"
+  "hash": "2a87c94d918470da3ad30af58e890c6a7061084cfede5528fba006ddb1f70689"
 }

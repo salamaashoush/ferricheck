@@ -2354,7 +2354,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Changes the title, severity or assignee; each change lands on the timeline. */
+        /**
+         * Changes the title, severity, assignee or parent; each change lands on the
+         *     timeline.
+         */
         patch: operations["incidents_update"];
         trace?: never;
     };
@@ -7207,12 +7210,24 @@ export interface components {
             failingLocations: string[];
             /** @description `none` until someone starts one. */
             postmortem: components["schemas"]["PostmortemState"];
+            /**
+             * Format: uuid
+             * @description The incident it is attached to: worked, told and written up there.
+             */
+            parentId?: string | null;
+            /** Format: int32 */
+            parentNumber?: number | null;
+            /**
+             * Format: int64
+             * @description How many incidents are attached to it.
+             */
+            childCount: number;
         };
         /**
          * @description What the caller may do with an incident now.
          * @enum {string}
          */
-        IncidentAction: "acknowledge" | "resolve" | "edit" | "comment" | "publish";
+        IncidentAction: "acknowledge" | "resolve" | "edit" | "comment" | "publish" | "attach";
         IncidentBrief: {
             /** Format: uuid */
             id: string;
@@ -7230,6 +7245,9 @@ export interface components {
             events: components["schemas"]["IncidentEvent"][];
             /** @description The status reports telling its story, on any page of the organization. */
             reports: components["schemas"]["IncidentReport"][];
+            /** @description The incidents attached to it, in projects the caller reaches. */
+            attached: components["schemas"]["RelatedIncident"][];
+            parent?: components["schemas"]["RelatedIncident"] | null;
             can: components["schemas"]["IncidentAction"][];
         };
         IncidentEvent: {
@@ -7240,7 +7258,9 @@ export interface components {
              *     `assigned` (body: the assignee's name, empty when unassigned),
              *     `severity` (body: the new severity), `renamed`, `comment`,
              *     `status_update` (body: the status page's title), `postmortem` (body:
-             *     its new state, or `published`), `resolved`.
+             *     its new state, or `published`), `attached` (body: the parent),
+             *     `child_attached` and `child_detached` (body: the child), `detached`,
+             *     `resolved`.
              */
             kind: string;
             body: string;
@@ -7293,6 +7313,14 @@ export interface components {
              * @description Omit to keep the assignee; `null` unassigns.
              */
             assigneeId?: string | null;
+            /**
+             * Format: uuid
+             * @description The open incident to attach it to, in any project the caller responds
+             *     in. An attached incident stops paging and is told and written up as
+             *     part of its parent, but still resolves on its own. Omit to keep it;
+             *     `null` detaches.
+             */
+            parentId?: string | null;
         };
         /** @description One `DevTools` insight about the page load. */
         InsightSummary: {
@@ -8607,6 +8635,18 @@ export interface components {
                 failingLocations: string[];
                 /** @description `none` until someone starts one. */
                 postmortem: components["schemas"]["PostmortemState"];
+                /**
+                 * Format: uuid
+                 * @description The incident it is attached to: worked, told and written up there.
+                 */
+                parentId?: string | null;
+                /** Format: int32 */
+                parentNumber?: number | null;
+                /**
+                 * Format: int64
+                 * @description How many incidents are attached to it.
+                 */
+                childCount: number;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -9496,6 +9536,18 @@ export interface components {
          * @enum {string}
          */
         ReducedMotion: "reduce" | "no-preference";
+        /** @description An incident attached to another, or the one it is attached to. */
+        RelatedIncident: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            number: number;
+            title: string;
+            status: components["schemas"]["IncidentStatus"];
+            projectSlug: string;
+            /** Format: uuid */
+            checkId?: string | null;
+        };
         /**
          * @description A session's replay: its frames, each served by `.../replay/frames/{n}`,
          *     and the pages it visited, on one clock from `startedAt`.
@@ -14295,6 +14347,8 @@ export interface operations {
                  *     as INC-42.
                  */
                 q?: string;
+                /** @description Only the incidents attached to this one. */
+                parent?: string;
                 /** @description Only these projects', each by slug or id; repeat it for more than one. */
                 project?: string[];
             };
@@ -16493,6 +16547,8 @@ export interface operations {
                  *     as INC-42.
                  */
                 q?: string;
+                /** @description Only the incidents attached to this one. */
+                parent?: string;
             };
             header?: never;
             path: {

@@ -217,7 +217,7 @@ async fn an_incident_says_what_the_caller_may_do_with_it(pool: PgPool) {
   );
   assert_eq!(
     incident["can"],
-    json!(["acknowledge", "resolve", "edit", "comment", "publish"])
+    json!(["acknowledge", "resolve", "edit", "comment", "publish", "attach"])
   );
   let seen = org.send(&viewer, Method::GET, &path, None).await;
   assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
@@ -225,7 +225,10 @@ async fn an_incident_says_what_the_caller_may_do_with_it(pool: PgPool) {
   let acked = org
     .send(&org.owner, Method::POST, &format!("{path}/acknowledge"), None)
     .await;
-  assert_eq!(acked.body["can"], json!(["resolve", "edit", "comment", "publish"]));
+  assert_eq!(
+    acked.body["can"],
+    json!(["resolve", "edit", "comment", "publish", "attach"])
+  );
   let resolved = org
     .send(&org.owner, Method::POST, &format!("{path}/resolve"), Some(json!({})))
     .await;
@@ -818,4 +821,193 @@ async fn a_postmortem_is_written_followed_up_and_published(pool: PgPool) {
     )
     .await;
   assert_eq!(listed.body["items"][0]["postmortem"], "completed");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_incident_attaches_to_one_open_parent_across_projects(pool: PgPool) {
+  let org = Org::new(pool).await;
+  org
+    .created("projects", json!({ "name": "Payments", "slug": "payments" }))
+    .await;
+  let parent = org
+    .created(
+      "projects/payments/incidents",
+      json!({ "title": "Card acquirer is down" }),
+    )
+    .await;
+  let child = org.incident("Card charge is failing", "major").await;
+  let other = org.incident("Refunds are failing", "minor").await;
+  let id = |incident: &Value| incident["id"].as_str().unwrap().to_owned();
+  let at = |incident: &Value| {
+    format!(
+      "projects/{}/incidents/{}",
+      incident["projectSlug"].as_str().unwrap(),
+      id(incident)
+    )
+  };
+  let patch = |incident: &Value, parent: Value| {
+    let path = at(incident);
+    let org = &org;
+    async move {
+      org
+        .send(&org.owner, Method::PATCH, &path, Some(json!({ "parentId": parent })))
+        .await
+    }
+  };
+
+  let itself = patch(&child, json!(id(&child))).await;
+  assert_eq!(itself.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", itself.body);
+  let attached = patch(&child, json!(id(&parent))).await;
+  assert_eq!(attached.status, StatusCode::OK, "{}", attached.body);
+  assert_eq!(attached.body["parentId"], json!(id(&parent)));
+  assert_eq!(attached.body["parentNumber"], parent["number"]);
+  assert_eq!(attached.body["parent"]["title"], "Card acquirer is down");
+  assert_eq!(attached.body["parent"]["projectSlug"], "payments");
+  assert_eq!(
+    attached.body["events"].as_array().unwrap().last().unwrap()["kind"],
+    "attached"
+  );
+
+  let onto_child = patch(&other, json!(id(&child))).await;
+  assert_eq!(
+    onto_child.status,
+    StatusCode::CONFLICT,
+    "one level only: {}",
+    onto_child.body
+  );
+  patch(&other, json!(id(&parent))).await;
+  let shown = org.send(&org.owner, Method::GET, &at(&parent), None).await;
+  assert_eq!(shown.body["childCount"], 2);
+  let attached: Vec<&str> = shown.body["attached"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|related| related["title"].as_str().unwrap())
+    .collect();
+  assert_eq!(attached, vec!["Card charge is failing", "Refunds are failing"]);
+  assert_eq!(
+    shown.body["can"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .filter(|can| *can == "attach")
+      .count(),
+    0,
+    "a parent cannot itself be attached"
+  );
+  let parent_elsewhere = patch(&parent, json!(id(&other))).await;
+  assert_eq!(
+    parent_elsewhere.status,
+    StatusCode::CONFLICT,
+    "{}",
+    parent_elsewhere.body
+  );
+
+  let listed = org
+    .send(
+      &org.owner,
+      Method::GET,
+      &format!("incidents?parent={}", id(&parent)),
+      None,
+    )
+    .await;
+  assert_eq!(
+    titles(&listed.body),
+    vec!["Refunds are failing", "Card charge is failing"]
+  );
+
+  let detached = patch(&other, Value::Null).await;
+  assert_eq!(detached.status, StatusCode::OK, "{}", detached.body);
+  assert_eq!(detached.body["parentId"], Value::Null);
+  let kinds: Vec<String> = org.send(&org.owner, Method::GET, &at(&parent), None).await.body["events"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|event| event["kind"].as_str().unwrap().to_owned())
+    .collect();
+  assert_eq!(
+    kinds,
+    vec!["opened", "child_attached", "child_attached", "child_detached"]
+  );
+
+  let resolved = org
+    .send(
+      &org.owner,
+      Method::POST,
+      &format!("{}/resolve", at(&parent)),
+      Some(json!({})),
+    )
+    .await;
+  assert_eq!(resolved.status, StatusCode::OK, "{}", resolved.body);
+  let to_resolved = patch(&other, json!(id(&parent))).await;
+  assert_eq!(to_resolved.status, StatusCode::CONFLICT, "{}", to_resolved.body);
+  let child_after = org.send(&org.owner, Method::GET, &at(&child), None).await;
+  assert_eq!(
+    child_after.body["status"], "open",
+    "resolving the parent leaves its children to resolve on their own"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn attaching_needs_respond_rights_in_the_parents_project(pool: PgPool) {
+  let org = Org::new(pool).await;
+  org
+    .created(
+      "projects",
+      json!({ "name": "Payments", "slug": "payments", "defaultAccess": "none" }),
+    )
+    .await;
+  let parent = org
+    .created(
+      "projects/payments/incidents",
+      json!({ "title": "Card acquirer is down" }),
+    )
+    .await;
+  let (member, user) = org.person("member@example.com", "member").await;
+  let child = org.incident("Card charge is failing", "major").await;
+  let path = format!(
+    "projects/{}/incidents/{}",
+    common::PROJECT,
+    child["id"].as_str().unwrap()
+  );
+  let unseen = org
+    .send(&member, Method::PATCH, &path, Some(json!({ "parentId": parent["id"] })))
+    .await;
+  assert_eq!(unseen.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", unseen.body);
+  assert_eq!(unseen.body["error"]["field"], "parentId");
+  let attached = org
+    .send(
+      &org.owner,
+      Method::PATCH,
+      &path,
+      Some(json!({ "parentId": parent["id"] })),
+    )
+    .await;
+  assert_eq!(attached.status, StatusCode::OK, "{}", attached.body);
+  let seen = org.send(&member, Method::GET, &path, None).await;
+  assert_eq!(seen.body["parentId"], parent["id"]);
+  assert_eq!(seen.body["parent"], Value::Null, "the parent's project is out of reach");
+
+  org
+    .send(
+      &org.owner,
+      Method::PUT,
+      "projects/payments/members",
+      Some(json!({ "userId": user, "role": "viewer" })),
+    )
+    .await;
+  let other = org.incident("Refunds are failing", "minor").await;
+  let viewer = org
+    .send(
+      &member,
+      Method::PATCH,
+      &format!(
+        "projects/{}/incidents/{}",
+        common::PROJECT,
+        other["id"].as_str().unwrap()
+      ),
+      Some(json!({ "parentId": parent["id"] })),
+    )
+    .await;
+  assert_eq!(viewer.status, StatusCode::FORBIDDEN, "{}", viewer.body);
 }

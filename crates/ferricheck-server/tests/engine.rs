@@ -734,6 +734,40 @@ async fn acknowledging_stops_the_escalation(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn attaching_an_incident_stops_its_escalation(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  two_step_policy(&setup).await;
+  let incident = fail_at(&setup, setup.locations[0]).await.unwrap();
+  let parent = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/projects/web/incidents", setup.slug),
+      &setup.cookie,
+      json!({ "title": "Card acquirer is down" }),
+    )
+    .await;
+  assert_eq!(parent.status, StatusCode::CREATED, "{}", parent.body);
+  let attached = setup
+    .app
+    .request(
+      axum::http::Method::PATCH,
+      &format!("/api/v1/orgs/{}/projects/web/incidents/{incident}", setup.slug),
+      Some(&setup.cookie),
+      Some(json!({ "parentId": parent.body["id"] })),
+    )
+    .await;
+  assert_eq!(attached.status, StatusCode::OK, "{}", attached.body);
+  let before = outbox(&setup).await.len();
+  age(&setup, incident, 11).await;
+  escalate_due(&setup.app.state).await.unwrap();
+  assert_eq!(
+    outbox(&setup).await.len(),
+    before,
+    "the parent pages for the outage now"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn reminders_repeat_until_someone_acknowledges(pool: PgPool) {
   let setup = setup(pool, json!({})).await;
   let ops = channel(&setup, "Ops room").await;

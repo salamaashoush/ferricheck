@@ -3,7 +3,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::Severity;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
 use utoipa_axum::router::OpenApiRouter;
@@ -11,6 +11,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::access::{OrgAction, ProjectAction};
+use crate::api::locations::Patch;
 use crate::api::types::{Cursor, Page, non_empty, required};
 use crate::api::{audit, status};
 use crate::auth::{Actor, OrgAccess, ProjectAccess, reached_projects};
@@ -81,6 +82,8 @@ pub enum IncidentAction {
   Comment,
   /// Write a status report about it, or post an update to one.
   Publish,
+  /// Attach it to another incident, or detach it.
+  Attach,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -118,6 +121,11 @@ pub struct Incident {
   /// `none` until someone starts one.
   #[schema(value_type = crate::api::postmortems::PostmortemState)]
   pub postmortem: String,
+  /// The incident it is attached to: worked, told and written up there.
+  pub parent_id: Option<Uuid>,
+  pub parent_number: Option<i32>,
+  /// How many incidents are attached to it.
+  pub child_count: i64,
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
@@ -136,6 +144,8 @@ pub struct IncidentFilter {
   /// Words in the title, the check's name or the cause, or a number such
   /// as INC-42.
   pub q: Option<String>,
+  /// Only the incidents attached to this one.
+  pub parent: Option<Uuid>,
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
@@ -201,7 +211,9 @@ async fn page(
               i.acknowledged_at, ack.name AS "acknowledged_by?", i.resolved_at, i.first_run_id, i.last_run_id,
               i.failing_locations AS "failing_locations!",
               coalesce((SELECT pm.state FROM incident_postmortems pm WHERE pm.incident_id = i.id), 'none')
-                AS "postmortem!"
+                AS "postmortem!",
+              i.parent_id, (SELECT parent.number FROM incidents parent WHERE parent.id = i.parent_id) AS parent_number,
+              (SELECT count(*) FROM incidents child WHERE child.parent_id = i.id) AS "child_count!"
        FROM incidents i
        JOIN projects p ON p.id = i.project_id
        LEFT JOIN checks c ON c.id = i.check_id
@@ -215,6 +227,7 @@ async fn page(
          AND ($8::uuid IS NULL OR i.project_id = $8)
          AND ($9::uuid[] IS NULL OR i.project_id = ANY($9))
          AND ($10::text IS NULL OR i.title ILIKE $10 OR c.name ILIKE $10 OR i.cause ILIKE $10 OR i.number = $11)
+         AND ($12::uuid IS NULL OR i.parent_id = $12)
        ORDER BY i.id DESC LIMIT $7"#,
     org,
     cursor.before(),
@@ -227,6 +240,7 @@ async fn page(
     reachable,
     words,
     number,
+    filter.parent,
   )
   .fetch_all(&state.db)
   .await?;
@@ -256,7 +270,9 @@ pub struct IncidentEvent {
   /// `assigned` (body: the assignee's name, empty when unassigned),
   /// `severity` (body: the new severity), `renamed`, `comment`,
   /// `status_update` (body: the status page's title), `postmortem` (body:
-  /// its new state, or `published`), `resolved`.
+  /// its new state, or `published`), `attached` (body: the parent),
+  /// `child_attached` and `child_detached` (body: the child), `detached`,
+  /// `resolved`.
   pub kind: String,
   pub body: String,
   pub author: Option<String>,
@@ -274,6 +290,10 @@ pub struct IncidentDetail {
   pub events: Vec<IncidentEvent>,
   /// The status reports telling its story, on any page of the organization.
   pub reports: Vec<crate::api::status::reports::IncidentReport>,
+  /// The incidents attached to it, in projects the caller reaches.
+  pub attached: Vec<RelatedIncident>,
+  /// The one it is attached to, when the caller reaches its project.
+  pub parent: Option<RelatedIncident>,
   pub can: Vec<IncidentAction>,
 }
 
@@ -290,7 +310,9 @@ async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<I
               i.acknowledged_at, ack.name AS "acknowledged_by?", i.resolved_at, i.first_run_id, i.last_run_id,
               i.failing_locations AS "failing_locations!",
               coalesce((SELECT pm.state FROM incident_postmortems pm WHERE pm.incident_id = i.id), 'none')
-                AS "postmortem!"
+                AS "postmortem!",
+              i.parent_id, (SELECT parent.number FROM incidents parent WHERE parent.id = i.parent_id) AS parent_number,
+              (SELECT count(*) FROM incidents child WHERE child.parent_id = i.id) AS "child_count!"
        FROM incidents i
        JOIN projects p ON p.id = i.project_id
        LEFT JOIN checks c ON c.id = i.check_id
@@ -314,12 +336,44 @@ async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<I
   .await?;
   let can = actions(access, &incident);
   let reports = crate::api::status::reports::of_incident(state, id).await?;
+  let related = sqlx::query_as!(
+    RelatedIncident,
+    r#"SELECT i.id, i.number, i.title, i.status, p.slug AS project_slug, i.check_id,
+              (i.parent_id IS NOT DISTINCT FROM $1) AS "child!"
+       FROM incidents i JOIN projects p ON p.id = i.project_id
+       WHERE (i.parent_id = $1 OR i.id = $2) AND p.deleted_at IS NULL
+         AND ($3::uuid[] IS NULL OR i.project_id = ANY($3))
+       ORDER BY i.number"#,
+    id,
+    incident.parent_id,
+    access.reachable(),
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let (attached, parent): (Vec<RelatedIncident>, Vec<RelatedIncident>) = related.into_iter().partition(|r| r.child);
   Ok(IncidentDetail {
     incident,
     events,
     reports,
+    attached,
+    parent: parent.into_iter().next(),
     can,
   })
+}
+
+/// An incident attached to another, or the one it is attached to.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RelatedIncident {
+  pub id: Uuid,
+  pub number: i32,
+  pub title: String,
+  #[schema(value_type = IncidentStatus)]
+  pub status: String,
+  pub project_slug: String,
+  pub check_id: Option<Uuid>,
+  #[serde(skip)]
+  pub child: bool,
 }
 
 /// What the caller may do with `incident` now.
@@ -337,6 +391,9 @@ fn actions(access: &ProjectAccess, incident: &Incident) -> Vec<IncidentAction> {
   can.extend([IncidentAction::Edit, IncidentAction::Comment]);
   if access.require(OrgAction::StatusReportsPost).is_ok() {
     can.push(IncidentAction::Publish);
+  }
+  if incident.parent_id.is_some() || (incident.status != "resolved" && incident.child_count == 0) {
+    can.push(IncidentAction::Attach);
   }
   can
 }
@@ -483,21 +540,6 @@ async fn create(
   Ok((StatusCode::CREATED, Json(load(&state, &access, id).await?)))
 }
 
-/// An assignee in a patch: absent keeps it, `null` unassigns.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum AssigneePatch {
-  #[default]
-  Keep,
-  Clear,
-  Set(Uuid),
-}
-
-impl<'de> Deserialize<'de> for AssigneePatch {
-  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-    Ok(Option::<Uuid>::deserialize(deserializer)?.map_or(Self::Clear, Self::Set))
-  }
-}
-
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct IncidentUpdate {
@@ -506,10 +548,18 @@ pub struct IncidentUpdate {
   /// Omit to keep the assignee; `null` unassigns.
   #[serde(default)]
   #[schema(value_type = Option<Uuid>)]
-  pub assignee_id: AssigneePatch,
+  pub assignee_id: Patch<Uuid>,
+  /// The open incident to attach it to, in any project the caller responds
+  /// in. An attached incident stops paging and is told and written up as
+  /// part of its parent, but still resolves on its own. Omit to keep it;
+  /// `null` detaches.
+  #[serde(default)]
+  #[schema(value_type = Option<Uuid>)]
+  pub parent_id: Patch<Uuid>,
 }
 
-/// Changes the title, severity or assignee; each change lands on the timeline.
+/// Changes the title, severity, assignee or parent; each change lands on the
+/// timeline.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}", tag = "incidents",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = IncidentUpdate,
   responses((status = 200, body = IncidentDetail)))]
@@ -535,6 +585,11 @@ async fn update(
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("incident"))?;
+  let (parent_given, parent) = change.parent_id.split();
+  let mut told = Vec::new();
+  if parent_given {
+    told = set_parent(&mut tx, &access, id, parent).await?;
+  }
   let mut events: Vec<(&str, String)> = Vec::new();
   if let Some(title) = title.as_ref().filter(|title| **title != current.title) {
     events.push(("renamed", title.clone()));
@@ -544,9 +599,9 @@ async fn update(
     events.push(("severity", severity.to_owned()));
   }
   let assignee = match change.assignee_id {
-    AssigneePatch::Keep => current.assignee_id,
-    AssigneePatch::Clear => None,
-    AssigneePatch::Set(user) => Some(user),
+    Patch::Keep => current.assignee_id,
+    Patch::Clear => None,
+    Patch::Set(user) => Some(user),
   };
   if assignee != current.assignee_id {
     let name = match assignee {
@@ -555,7 +610,7 @@ async fn update(
     };
     events.push(("assigned", name));
   }
-  if events.is_empty() {
+  if events.is_empty() && told.is_empty() {
     tx.rollback().await?;
     return Ok(Json(load(&state, &access, id).await?));
   }
@@ -579,7 +634,10 @@ async fn update(
     .execute(&mut *tx)
     .await?;
   }
-  let changed: Vec<&str> = events.iter().map(|(kind, _)| *kind).collect();
+  let mut changed: Vec<&str> = events.iter().map(|(kind, _)| *kind).collect();
+  if !told.is_empty() {
+    changed.push("parent");
+  }
   audit::record(&mut *tx, &access, "incident.updated", id, json!({ "changed": changed })).await?;
   publish(
     &mut *tx,
@@ -589,6 +647,16 @@ async fn update(
     json!({ "incidentId": id, "checkId": current.check_id }),
   )
   .await?;
+  for (incident, project) in told {
+    publish(
+      &mut *tx,
+      access.org_id,
+      Some(project),
+      "incident.updated",
+      json!({ "incidentId": incident }),
+    )
+    .await?;
+  }
   tx.commit().await?;
   Ok(Json(load(&state, &access, id).await?))
 }
@@ -794,4 +862,141 @@ async fn comment(
   .await?;
   tx.commit().await?;
   Ok((StatusCode::CREATED, Json(event)))
+}
+
+/// Attaches incident `id` to `parent`, or detaches it with `None`, answering
+/// the other incidents whose timelines changed, with their projects.
+async fn set_parent(
+  tx: &mut Transaction<'_, Postgres>,
+  access: &ProjectAccess,
+  id: Uuid,
+  parent: Option<Uuid>,
+) -> ApiResult<Vec<(Uuid, Uuid)>> {
+  let current = sqlx::query_as!(
+    Child,
+    r#"SELECT i.parent_id, i.number, i.title, i.status,
+              EXISTS (SELECT 1 FROM incidents child WHERE child.parent_id = i.id) AS "has_children!"
+       FROM incidents i WHERE i.id = $1"#,
+    id
+  )
+  .fetch_one(&mut **tx)
+  .await?;
+  if current.parent_id == parent {
+    return Ok(Vec::new());
+  }
+  let actor = access.actor.user_id();
+  let mut told = Vec::new();
+  if let Some(old) = current.parent_id {
+    let project = sqlx::query_scalar!("SELECT project_id FROM incidents WHERE id = $1", old)
+      .fetch_one(&mut **tx)
+      .await?;
+    sqlx::query!(
+      "INSERT INTO incident_events (incident_id, kind, body, author_id) VALUES ($1, 'child_detached', $2, $3)",
+      old,
+      format!("INC-{} {}", current.number, current.title),
+      actor,
+    )
+    .execute(&mut **tx)
+    .await?;
+    told.push((old, project));
+  }
+  if let Some(parent) = parent {
+    let project = attach(tx, access, id, &current, parent).await?;
+    told.push((parent, project));
+  } else {
+    sqlx::query!("UPDATE incidents SET parent_id = NULL WHERE id = $1", id)
+      .execute(&mut **tx)
+      .await?;
+    sqlx::query!(
+      "INSERT INTO incident_events (incident_id, kind, body, author_id) VALUES ($1, 'detached', '', $2)",
+      id,
+      actor,
+    )
+    .execute(&mut **tx)
+    .await?;
+  }
+  Ok(told)
+}
+
+struct Child {
+  parent_id: Option<Uuid>,
+  number: i32,
+  title: String,
+  status: String,
+  has_children: bool,
+}
+
+/// Attaches incident `id` to `parent`, answering the parent's project.
+async fn attach(
+  tx: &mut Transaction<'_, Postgres>,
+  access: &ProjectAccess,
+  id: Uuid,
+  child: &Child,
+  parent: Uuid,
+) -> ApiResult<Uuid> {
+  let actor = access.actor.user_id();
+  if parent == id {
+    return Err(ApiError::invalid(
+      "parentId",
+      "an incident cannot be attached to itself",
+    ));
+  }
+  if child.status == "resolved" {
+    return Err(ApiError::Conflict("a resolved incident cannot be attached".to_owned()));
+  }
+  if child.has_children {
+    return Err(ApiError::Conflict(
+      "incidents are attached to this one; detach them before attaching it elsewhere".to_owned(),
+    ));
+  }
+  let target = sqlx::query!(
+    "SELECT project_id, number, title, status, parent_id FROM incidents WHERE id = $1 AND org_id = $2 FOR UPDATE",
+    parent,
+    access.org_id,
+  )
+  .fetch_optional(&mut **tx)
+  .await?
+  .filter(|target| {
+    access
+      .reachable()
+      .is_none_or(|reach| reach.contains(&target.project_id))
+  })
+  .ok_or_else(|| ApiError::invalid("parentId", "no such incident"))?;
+  if !access.may(target.project_id, ProjectAction::IncidentsRespond) {
+    return Err(ApiError::Forbidden("you do not respond to incidents in that project"));
+  }
+  if target.status == "resolved" {
+    return Err(ApiError::Conflict(
+      "attach it to an incident that is still open".to_owned(),
+    ));
+  }
+  if target.parent_id.is_some() {
+    return Err(ApiError::Conflict(format!(
+      "INC-{} is itself attached to another incident; attach this one there",
+      target.number
+    )));
+  }
+  sqlx::query!("UPDATE incidents SET parent_id = $2 WHERE id = $1", id, parent)
+    .execute(&mut **tx)
+    .await?;
+  sqlx::query!(
+    "INSERT INTO incident_events (incident_id, kind, body, author_id) VALUES ($1, 'attached', $2, $3)",
+    id,
+    format!("INC-{} {}", target.number, target.title),
+    actor,
+  )
+  .execute(&mut **tx)
+  .await?;
+  sqlx::query!(
+    "INSERT INTO incident_events (incident_id, kind, body, author_id) VALUES ($1, 'child_attached', $2, $3)",
+    parent,
+    format!("INC-{} {}", child.number, child.title),
+    actor,
+  )
+  .execute(&mut **tx)
+  .await?;
+  // The parent pages for the outage now; the child's own escalation
+  // and reminders would page the same people again.
+  alerts::stop(tx, id, false).await?;
+  Ok(target.project_id)
 }
