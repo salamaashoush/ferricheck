@@ -23,7 +23,7 @@ pub struct Inner {
   /// For customer-supplied URLs: refuses private addresses.
   pub egress: reqwest::Client,
   pub ai: Option<Ai>,
-  pub status_cache: crate::api::status_pages::StatusCache,
+  pub status_cache: crate::api::status::StatusCache,
   /// Sessions whose runner is connected to this replica.
   pub relay: crate::relay::Relay,
   /// CI providers' signing keys, by issuer.

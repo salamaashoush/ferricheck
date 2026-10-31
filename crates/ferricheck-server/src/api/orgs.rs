@@ -313,14 +313,16 @@ async fn delete_org(State(state): State<AppState>, access: OrgAccess) -> ApiResu
   )
   .execute(&mut *tx)
   .await?;
-  sqlx::query!(
-    "UPDATE status_pages SET published = false, custom_domain = NULL WHERE org_id = $1",
+  let pages = sqlx::query_scalar!(
+    "UPDATE status_pages SET published = false, custom_domain = NULL WHERE org_id = $1 RETURNING id",
     access.org_id
   )
-  .execute(&mut *tx)
+  .fetch_all(&mut *tx)
   .await?;
+  for page in pages {
+    crate::api::status::changed(&mut tx, access.org_id, page).await?;
+  }
   tx.commit().await?;
-  state.status_cache.lock().clear();
   Ok(StatusCode::ACCEPTED)
 }
 

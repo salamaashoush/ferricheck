@@ -1,0 +1,101 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT cc.component_id, c.id, c.name, c.kind, p.slug AS project_slug, i.id AS \"incident_id?\",\n              i.number AS \"incident_number?\"\n       FROM status_component_checks cc\n       JOIN status_components sc ON sc.id = cc.component_id\n       JOIN checks c ON c.id = cc.check_id\n       JOIN projects p ON p.id = c.project_id\n       LEFT JOIN incidents i ON i.check_id = c.id AND i.status <> 'resolved'\n       WHERE sc.page_id = $1 AND p.deleted_at IS NULL AND ($2::uuid[] IS NULL OR c.project_id = ANY($2))\n       ORDER BY p.slug, c.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "component_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_component_checks",
+            "name": "component_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "project_slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "incident_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "incident_number?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c662b2b176ee4de747ca5057d2b49976c95de4293925121aeb31f9cd276cbb82"
+}

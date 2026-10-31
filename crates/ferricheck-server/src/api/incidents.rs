@@ -29,17 +29,74 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(comment))
 }
 
+/// Where an incident stands: open until someone acknowledges it, then
+/// resolved by a recovering check or by hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IncidentStatus {
+  Open,
+  Acknowledged,
+  Resolved,
+}
+
+impl IncidentStatus {
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Open => "open",
+      Self::Acknowledged => "acknowledged",
+      Self::Resolved => "resolved",
+    }
+  }
+}
+
+/// How a resolved incident ended. A false alarm (`not_an_incident`) is
+/// left out of incident counts and times.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Resolution {
+  #[default]
+  Fixed,
+  NotAnIncident,
+}
+
+impl Resolution {
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Fixed => "fixed",
+      Self::NotAnIncident => "not_an_incident",
+    }
+  }
+}
+
+/// What the caller may do with an incident now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IncidentAction {
+  Acknowledge,
+  Resolve,
+  /// Rename it, change its severity and assignee.
+  Edit,
+  Comment,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Incident {
   pub id: Uuid,
+  /// Its number in the organization, shown as INC-42.
+  pub number: i32,
   /// Absent for an incident opened by hand without a check.
   pub check_id: Option<Uuid>,
   pub check_name: Option<String>,
   pub check_kind: Option<String>,
   pub project_id: Uuid,
   pub project_slug: String,
+  #[schema(value_type = IncidentStatus)]
   pub status: String,
+  #[schema(value_type = Option<Resolution>)]
+  pub resolution: Option<String>,
   #[schema(value_type = Severity)]
   pub severity: String,
   pub title: String,
@@ -62,12 +119,18 @@ pub struct Incident {
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
 pub struct IncidentFilter {
-  /// `open` (open or acknowledged), `resolved`, or omitted for all.
-  pub status: Option<String>,
+  /// Only incidents in these states; repeat it for more than one.
+  #[serde(default)]
+  pub status: Vec<IncidentStatus>,
   pub check: Option<Uuid>,
-  pub severity: Option<Severity>,
+  /// Only these severities; repeat it for more than one.
+  #[serde(default)]
+  pub severity: Vec<Severity>,
   /// The assignee's user id.
   pub assignee: Option<Uuid>,
+  /// Words in the title, the check's name or the cause, or a number such
+  /// as INC-42.
+  pub q: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
@@ -87,7 +150,7 @@ async fn inbox(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
-  Query(filter): Query<IncidentFilter>,
+  axum_extra::extract::Query(filter): axum_extra::extract::Query<IncidentFilter>,
   axum_extra::extract::Query(inbox): axum_extra::extract::Query<InboxFilter>,
 ) -> ApiResult<Json<Page<Incident>>> {
   let projects = reached_projects(&state, &access, &inbox.project).await?;
@@ -103,7 +166,7 @@ async fn list(
   State(state): State<AppState>,
   access: ProjectAccess,
   Query(cursor): Query<Cursor>,
-  Query(filter): Query<IncidentFilter>,
+  axum_extra::extract::Query(filter): axum_extra::extract::Query<IncidentFilter>,
 ) -> ApiResult<Json<Page<Incident>>> {
   Ok(Json(
     page(&state, access.org_id, Some(access.project_id), None, &cursor, &filter).await?,
@@ -119,14 +182,18 @@ async fn page(
   filter: &IncidentFilter,
 ) -> ApiResult<Page<Incident>> {
   let limit = cursor.limit();
-  let open = filter.status.as_deref().map(|status| status != "resolved");
+  let statuses: Option<Vec<String>> =
+    (!filter.status.is_empty()).then(|| filter.status.iter().map(|s| s.as_str().to_owned()).collect());
+  let severities: Option<Vec<String>> =
+    (!filter.severity.is_empty()).then(|| filter.severity.iter().map(|s| s.as_str().to_owned()).collect());
+  let (words, number) = search(filter.q.as_deref());
   let rows = sqlx::query_as!(
     Incident,
-    r#"SELECT i.id AS "id!", i.check_id, c.name AS "check_name?", c.kind AS "check_kind?",
+    r#"SELECT i.id AS "id!", i.number AS "number!", i.check_id, c.name AS "check_name?", c.kind AS "check_kind?",
               i.project_id AS "project_id!", p.slug AS "project_slug!",
-              i.status AS "status!", i.severity AS "severity!", i.title AS "title!", i.cause, i.manual AS "manual!",
-              i.assignee_id, assignee.name AS "assignee?", i.opened_at AS "opened_at!", i.acknowledged_at,
-              ack.name AS "acknowledged_by?", i.resolved_at, i.first_run_id, i.last_run_id,
+              i.status AS "status!", i.resolution, i.severity AS "severity!", i.title AS "title!", i.cause,
+              i.manual AS "manual!", i.assignee_id, assignee.name AS "assignee?", i.opened_at AS "opened_at!",
+              i.acknowledged_at, ack.name AS "acknowledged_by?", i.resolved_at, i.first_run_id, i.last_run_id,
               i.failing_locations AS "failing_locations!"
        FROM incidents i
        JOIN projects p ON p.id = i.project_id
@@ -134,33 +201,51 @@ async fn page(
        LEFT JOIN users ack ON ack.id = i.acknowledged_by
        LEFT JOIN users assignee ON assignee.id = i.assignee_id
        WHERE i.org_id = $1 AND i.id < $2
-         AND ($3::bool IS NULL OR (i.status <> 'resolved') = $3)
+         AND ($3::text[] IS NULL OR i.status = ANY($3))
          AND ($4::uuid IS NULL OR i.check_id = $4)
-         AND ($5::text IS NULL OR i.severity = $5)
+         AND ($5::text[] IS NULL OR i.severity = ANY($5))
          AND ($6::uuid IS NULL OR i.assignee_id = $6)
          AND ($8::uuid IS NULL OR i.project_id = $8)
          AND ($9::uuid[] IS NULL OR i.project_id = ANY($9))
+         AND ($10::text IS NULL OR i.title ILIKE $10 OR c.name ILIKE $10 OR i.cause ILIKE $10 OR i.number = $11)
        ORDER BY i.id DESC LIMIT $7"#,
     org,
     cursor.before(),
-    open,
+    statuses.as_deref(),
     filter.check,
-    filter.severity.map(Severity::as_str),
+    severities.as_deref(),
     filter.assignee,
     limit + 1,
     project,
     reachable,
+    words,
+    number,
   )
   .fetch_all(&state.db)
   .await?;
   Ok(Page::from_overfetch(rows, limit, |row| row.id))
 }
 
+/// `q` as an `ILIKE` pattern, and as an incident number when it is one
+/// (`42`, `#42`, `INC-42`).
+fn search(q: Option<&str>) -> (Option<String>, Option<i32>) {
+  let Some(q) = q.map(str::trim).filter(|q| !q.is_empty()) else {
+    return (None, None);
+  };
+  let escaped = q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+  let digits = q.trim_start_matches('#');
+  let digits = digits
+    .get(..4)
+    .filter(|prefix| prefix.eq_ignore_ascii_case("inc-"))
+    .map_or(digits, |_| &digits[4..]);
+  (Some(format!("%{escaped}%")), digits.parse().ok())
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct IncidentEvent {
   pub id: Uuid,
-  /// `opened`, `location_failing`, `escalated`, `reminded`, `acknowledged`,
+  /// `opened`, `location_failing`, `location_recovered`, `escalated`, `reminded`, `acknowledged`,
   /// `assigned` (body: the assignee's name, empty when unassigned),
   /// `severity` (body: the new severity), `renamed`, `comment`, `resolved`.
   pub kind: String,
@@ -176,6 +261,7 @@ pub struct IncidentDetail {
   #[serde(flatten)]
   pub incident: Incident,
   pub events: Vec<IncidentEvent>,
+  pub can: Vec<IncidentAction>,
 }
 
 /// An incident of the caller's project, with its timeline.
@@ -184,11 +270,11 @@ async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<I
     Incident,
     // Pinned non-null: with enough users the planner turns the outer joins
     // round, and sqlx then reads the incident's own columns as nullable.
-    r#"SELECT i.id AS "id!", i.check_id, c.name AS "check_name?", c.kind AS "check_kind?",
+    r#"SELECT i.id AS "id!", i.number AS "number!", i.check_id, c.name AS "check_name?", c.kind AS "check_kind?",
               i.project_id AS "project_id!", p.slug AS "project_slug!",
-              i.status AS "status!", i.severity AS "severity!", i.title AS "title!", i.cause, i.manual AS "manual!",
-              i.assignee_id, assignee.name AS "assignee?", i.opened_at AS "opened_at!", i.acknowledged_at,
-              ack.name AS "acknowledged_by?", i.resolved_at, i.first_run_id, i.last_run_id,
+              i.status AS "status!", i.resolution, i.severity AS "severity!", i.title AS "title!", i.cause,
+              i.manual AS "manual!", i.assignee_id, assignee.name AS "assignee?", i.opened_at AS "opened_at!",
+              i.acknowledged_at, ack.name AS "acknowledged_by?", i.resolved_at, i.first_run_id, i.last_run_id,
               i.failing_locations AS "failing_locations!"
        FROM incidents i
        JOIN projects p ON p.id = i.project_id
@@ -211,7 +297,24 @@ async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<I
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(IncidentDetail { incident, events })
+  let can = actions(access, &incident);
+  Ok(IncidentDetail { incident, events, can })
+}
+
+/// What the caller may do with `incident` now.
+fn actions(access: &ProjectAccess, incident: &Incident) -> Vec<IncidentAction> {
+  if access.allow(ProjectAction::IncidentsRespond).is_err() {
+    return Vec::new();
+  }
+  let mut can = Vec::new();
+  if incident.status == "open" {
+    can.push(IncidentAction::Acknowledge);
+  }
+  if incident.status != "resolved" {
+    can.push(IncidentAction::Resolve);
+  }
+  can.extend([IncidentAction::Edit, IncidentAction::Comment]);
+  can
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}", tag = "incidents",
@@ -239,16 +342,15 @@ async fn lock(tx: &mut Transaction<'_, Postgres>, project: Uuid, id: Uuid) -> Ap
   Ok(())
 }
 
-/// The assignee's name, once they are known to belong to the organization.
-async fn member_name(tx: &mut Transaction<'_, Postgres>, org: Uuid, user: Uuid) -> ApiResult<String> {
-  sqlx::query_scalar!(
-    "SELECT u.name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.org_id = $1 AND m.user_id = $2",
-    org,
-    user,
-  )
-  .fetch_optional(&mut **tx)
-  .await?
-  .ok_or_else(|| ApiError::invalid("assigneeId", "not a member of this organization"))
+/// The assignee's name, once they are known to reach the incident's
+/// project: someone who cannot open the incident cannot own it.
+async fn assignee_name(state: &AppState, org: Uuid, project: Uuid, user: Uuid) -> ApiResult<String> {
+  crate::api::projects::people_reaching(state, org, project)
+    .await?
+    .into_iter()
+    .find(|person| person.user_id == user)
+    .map(|person| person.name)
+    .ok_or_else(|| ApiError::invalid("assigneeId", "they do not reach this project"))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -299,7 +401,7 @@ async fn create(
     |severity| severity.as_str().to_owned(),
   );
   let assignee = match input.assignee_id {
-    Some(user) => Some(member_name(&mut tx, access.org_id, user).await?),
+    Some(user) => Some(assignee_name(&state, access.org_id, access.project_id, user).await?),
     None => None,
   };
   let id = sqlx::query_scalar!(
@@ -423,7 +525,7 @@ async fn update(
   };
   if assignee != current.assignee_id {
     let name = match assignee {
-      Some(user) => member_name(&mut tx, access.org_id, user).await?,
+      Some(user) => assignee_name(&state, access.org_id, access.project_id, user).await?,
       None => String::new(),
     };
     events.push(("assigned", name));
@@ -526,6 +628,9 @@ pub(crate) async fn acknowledge(tx: &mut Transaction<'_, Postgres>, incident: Uu
 pub struct ResolveRequest {
   /// What fixed it, recorded on the timeline.
   pub note: Option<String>,
+  /// `fixed` unless said otherwise.
+  #[serde(default)]
+  pub resolution: Resolution,
 }
 
 /// Closes the incident by hand. If the check is still failing, its next
@@ -541,21 +646,21 @@ async fn resolve(
 ) -> ApiResult<Json<IncidentDetail>> {
   let (_, _, id) = path;
   access.allow(ProjectAction::IncidentsRespond)?;
-  let note = body
-    .and_then(|Json(body)| body.note)
-    .map(|note| note.trim().to_owned())
-    .unwrap_or_default();
+  let Json(body) = body.unwrap_or_default();
+  let resolution = body.resolution;
+  let note = body.note.map(|note| note.trim().to_owned()).unwrap_or_default();
   if note.chars().count() > 5000 {
     return Err(ApiError::invalid("note", "at most 5000 characters"));
   }
   let mut tx = state.db.begin().await?;
   lock(&mut tx, access.project_id, id).await?;
   let check = sqlx::query_scalar!(
-    r#"UPDATE incidents SET status = 'resolved', resolved_at = now(), failing_locations = '{}'
+    r#"UPDATE incidents SET status = 'resolved', resolution = $3, resolved_at = now(), failing_locations = '{}'
        WHERE id = $1 AND project_id = $2 AND status <> 'resolved'
        RETURNING check_id"#,
     id,
     access.project_id,
+    resolution.as_str(),
   )
   .fetch_optional(&mut *tx)
   .await?
@@ -571,10 +676,10 @@ async fn resolve(
   sqlx::query!(
     "INSERT INTO incident_events (incident_id, kind, body, author_id) VALUES ($1, 'resolved', $2, $3)",
     id,
-    if note.is_empty() {
-      "Resolved by hand".to_owned()
-    } else {
-      note
+    match (note.is_empty(), resolution) {
+      (false, _) => note,
+      (true, Resolution::Fixed) => "Resolved by hand".to_owned(),
+      (true, Resolution::NotAnIncident) => "Not an incident".to_owned(),
     },
     access.actor.user_id()
   )
@@ -582,7 +687,14 @@ async fn resolve(
   .await?;
   alerts::enqueue(&mut tx, id, "resolved").await?;
   alerts::stop(&mut tx, id, true).await?;
-  audit::record(&mut *tx, &access, "incident.resolved", id, json!({})).await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "incident.resolved",
+    id,
+    json!({ "resolution": resolution.as_str() }),
+  )
+  .await?;
   publish(
     &mut *tx,
     access.org_id,

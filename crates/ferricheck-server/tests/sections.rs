@@ -529,14 +529,13 @@ async fn status_pages_narrow_to_a_projects_checks(pool: PgPool) {
     .unwrap()
     .to_owned();
   let set = app
-    .request(
-      Method::PUT,
+    .post(
       &format!("{base}/status-pages/{page_id}/components"),
-      Some(&owner),
-      Some(json!([{ "checkId": mine.check, "name": "Backups" }])),
+      &owner,
+      json!({ "name": "Backups", "checkIds": [mine.check] }),
     )
     .await;
-  assert_eq!(set.status, StatusCode::NO_CONTENT, "{}", set.body);
+  assert_eq!(set.status, StatusCode::CREATED, "{}", set.body);
   let empty = app
     .post(
       &format!("{base}/status-pages"),

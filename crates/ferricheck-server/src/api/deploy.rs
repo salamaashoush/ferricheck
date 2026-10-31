@@ -611,6 +611,7 @@ async fn prune(
       .await?;
     }
   }
+  crate::api::status::components::refuse_shown(tx, access.project_id, &pruned).await?;
   sqlx::query!("DELETE FROM runs WHERE check_id = ANY($1)", &pruned)
     .execute(&mut **tx)
     .await?;

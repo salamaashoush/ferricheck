@@ -437,8 +437,6 @@ pub(crate) async fn delete(state: &AppState, access: &ProjectAccess) -> ApiResul
   )
   .await?;
   tx.commit().await?;
-  // Public status pages stop showing its checks.
-  state.status_cache.lock().clear();
   deleted_rows(state, access.org_id, Some(id))
     .await?
     .pop()
@@ -554,7 +552,6 @@ async fn restore(
   )
   .await?;
   tx.commit().await?;
-  state.status_cache.lock().clear();
   let row = projects::rows(&state, access.org_id, access.actor.user_id(), None, Some(id))
     .await?
     .pop()
@@ -645,7 +642,7 @@ pub struct ProjectImpact {
   pub tunnels: i64,
   pub browser_files: i64,
   pub baselines: i64,
-  /// Status page components that disappear with the checks they show.
+  /// Status page components that stop following the project's checks.
   pub status_page_components: Vec<ImpactComponent>,
   /// People whose only project it is: they reach nothing in the
   /// organization after it goes.
@@ -707,8 +704,9 @@ async fn impact(State(state): State<AppState>, access: ProjectAccess) -> ApiResu
   let components = sqlx::query_as!(
     ImpactComponent,
     r#"SELECT sp.id AS status_page_id, sp.title AS status_page, pc.name
-       FROM status_page_components pc JOIN status_pages sp ON sp.id = pc.page_id JOIN checks c ON c.id = pc.check_id
-       WHERE c.project_id = $1 ORDER BY sp.title, pc.position"#,
+       FROM status_component_checks cc JOIN status_components pc ON pc.id = cc.component_id
+       JOIN status_pages sp ON sp.id = pc.page_id JOIN checks c ON c.id = cc.check_id
+       WHERE c.project_id = $1 GROUP BY sp.id, sp.title, pc.id, pc.name, pc.position ORDER BY sp.title, pc.position"#,
     id
   )
   .fetch_all(&state.db)

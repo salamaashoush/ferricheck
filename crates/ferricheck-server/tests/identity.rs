@@ -407,14 +407,13 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
       .unwrap()
       .to_owned();
     let set = app
-      .request(
-        Method::PUT,
+      .post(
         &format!("/api/v1/orgs/{org}/status-pages/{page_id}/components"),
-        Some(&owner),
-        Some(json!([{ "checkId": check, "name": "Backups" }])),
+        &owner,
+        json!({ "name": "Backups", "checkIds": [check] }),
       )
       .await;
-    assert_eq!(set.status, StatusCode::NO_CONTENT, "{}", set.body);
+    assert_eq!(set.status, StatusCode::CREATED, "{}", set.body);
     pages.push(page_id);
   }
 

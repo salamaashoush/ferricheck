@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n         SELECT 1 FROM status_pages p WHERE p.id = $1 AND p.org_id = $2 AND ($3::uuid[] IS NULL OR $4 OR EXISTS (\n           SELECT 1 FROM status_components sc JOIN status_component_checks cc ON cc.component_id = sc.id\n           JOIN checks c ON c.id = cc.check_id\n           WHERE sc.page_id = p.id AND c.project_id = ANY($3)))) AS \"e!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "e!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3dafa65a73a952dd88b3ceb63798dc59569cb9a52f439a04a26ca02ec7b4da48"
+}

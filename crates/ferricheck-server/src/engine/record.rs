@@ -906,15 +906,21 @@ async fn recover(
   silenced: bool,
 ) -> anyhow::Result<Option<Uuid>> {
   let Some(row) = sqlx::query!(
-    r#"UPDATE incidents SET
-         failing_locations = array_remove(failing_locations, $2),
+    r#"WITH current AS (
+         SELECT id, ($2 = ANY(failing_locations)) AS was_failing FROM incidents
+         WHERE check_id = $1 AND status <> 'resolved' FOR UPDATE
+       )
+       UPDATE incidents i SET
+         failing_locations = array_remove(i.failing_locations, $2),
          last_run_id = $3,
-         status = CASE WHEN NOT manual AND (failing_locations = ARRAY[$2::uuid] OR cardinality(failing_locations) = 0)
-                       THEN 'resolved' ELSE status END,
-         resolved_at = CASE WHEN NOT manual AND (failing_locations = ARRAY[$2::uuid] OR cardinality(failing_locations) = 0)
-                            THEN now() ELSE resolved_at END
-       WHERE check_id = $1 AND status <> 'resolved'
-       RETURNING id, status"#,
+         status = CASE WHEN NOT i.manual AND (i.failing_locations = ARRAY[$2::uuid] OR cardinality(i.failing_locations) = 0)
+                       THEN 'resolved' ELSE i.status END,
+         resolution = CASE WHEN NOT i.manual AND (i.failing_locations = ARRAY[$2::uuid] OR cardinality(i.failing_locations) = 0)
+                           THEN 'fixed' ELSE i.resolution END,
+         resolved_at = CASE WHEN NOT i.manual AND (i.failing_locations = ARRAY[$2::uuid] OR cardinality(i.failing_locations) = 0)
+                            THEN now() ELSE i.resolved_at END
+       FROM current WHERE i.id = current.id
+       RETURNING i.id, i.status, current.was_failing AS "was_failing!""#,
     input.check_id,
     input.judged_location(),
     run_id,
@@ -925,6 +931,24 @@ async fn recover(
     return Ok(None);
   };
   if row.status != "resolved" {
+    // One location of several recovered: say so, since "failing in" changes.
+    if row.was_failing {
+      sqlx::query!(
+        "INSERT INTO incident_events (incident_id, kind, run_id) VALUES ($1, 'location_recovered', $2)",
+        row.id,
+        run_id,
+      )
+      .execute(&mut **tx)
+      .await?;
+      publish(
+        &mut **tx,
+        input.org_id,
+        Some(project),
+        "incident.updated",
+        json!({ "incidentId": row.id, "checkId": input.check_id }),
+      )
+      .await?;
+    }
     return Ok(None);
   }
   sqlx::query!(

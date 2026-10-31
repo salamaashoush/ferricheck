@@ -913,6 +913,20 @@ async fn list_members(State(state): State<AppState>, access: ProjectAccess) -> A
   }))
 }
 
+/// The people who reach `project` now, with their role there.
+pub(crate) async fn people_reaching(state: &AppState, org: Uuid, project: Uuid) -> ApiResult<Vec<PersonAccess>> {
+  let default: DefaultAccess = sqlx::query_scalar!("SELECT default_access FROM projects WHERE id = $1", project)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound("project"))?
+    .parse()?;
+  let members = Members::of(state, project).await?;
+  let groups_of = groups_holding(state, org, &members).await?;
+  let mut people = people(state, org, default, &members, &groups_of, false).await?;
+  people.retain(|person| person.role.is_some());
+  Ok(people)
+}
+
 /// A project's memberships, by principal.
 #[derive(Default)]
 struct Members {

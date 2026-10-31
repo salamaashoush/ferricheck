@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO status_components (page_id, name, description, group_name, position)\n       VALUES ($1, $2, $3, $4, (SELECT coalesce(max(position) + 1, 0) FROM status_components WHERE page_id = $1))\n       RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1b72b23d5efe1e77e4f1fc866a5a41c73e91d59a11afd8bb891ecef6651f5992"
+}

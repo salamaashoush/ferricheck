@@ -48,7 +48,7 @@ pub mod sessions;
 pub mod signals;
 pub mod sso;
 pub mod stats;
-pub mod status_pages;
+pub mod status;
 pub mod suites;
 pub mod trace_viewer;
 pub mod trust_policies;
@@ -175,7 +175,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(observability::router())
     .merge(keys::router())
     .merge(agents::router())
-    .merge(status_pages::router())
+    .merge(status::router())
     .merge(drafts::router())
     .merge(sessions::router())
     .merge(tunnels::router())

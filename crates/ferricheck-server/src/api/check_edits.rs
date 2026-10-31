@@ -609,6 +609,7 @@ async fn queue_runs(tx: &mut Tx<'_>, access: &ProjectAccess, ids: &[Uuid]) -> sq
 }
 
 async fn delete_checks(tx: &mut Tx<'_>, access: &ProjectAccess, ids: &[Uuid]) -> ApiResult<Vec<Uuid>> {
+  crate::api::status::components::refuse_shown(tx, access.project_id, ids).await?;
   let deleted = sqlx::query!(
     "DELETE FROM checks WHERE id = ANY($1) AND project_id = $2 RETURNING id, name",
     ids,

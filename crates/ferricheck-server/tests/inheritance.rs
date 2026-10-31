@@ -794,27 +794,34 @@ async fn a_status_page_keeps_a_deleted_projects_components_through_a_save(pool: 
   let home = org.check(common::PROJECT, "Home", &[], &location).await;
   let checkout = org.check("storefront", "Checkout", &[], &location).await;
   let api = org.check(common::PROJECT, "API", &[], &location).await;
-  let page = org
-    .created("status-pages", json!({ "title": "Acme status", "published": true }))
-    .await;
+  let page = org.created("status-pages", json!({ "title": "Acme status" })).await;
   let id = page["id"].as_str().unwrap();
   let components = format!("status-pages/{id}/components");
-  let set = |layout: Value| org.send(&org.owner, Method::PUT, &components, Some(layout));
-  let laid = set(json!([
-    { "checkId": home, "name": "Home" },
-    { "checkId": checkout, "name": "Checkout", "groupName": "Shop" },
-    { "checkId": api, "name": "API" },
-  ]))
-  .await;
-  assert_eq!(laid.status, StatusCode::NO_CONTENT, "{}", laid.body);
+  let mut component_ids = Vec::new();
+  for (name, group, check) in [("Home", "", &home), ("Checkout", "Shop", &checkout), ("API", "", &api)] {
+    let added = org
+      .send(
+        &org.owner,
+        Method::POST,
+        &components,
+        Some(json!({ "name": name, "groupName": group, "checkIds": [check] })),
+      )
+      .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    component_ids.push(
+      added.body.as_array().unwrap().last().unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned(),
+    );
+  }
+  let [home_id, _, api_id] = [&component_ids[0], &component_ids[1], &component_ids[2]];
 
   let deleted = org.send(&org.owner, Method::DELETE, "projects/storefront", None).await;
   assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
-  let shown = org
-    .send(&org.owner, Method::GET, &format!("status-pages/{id}"), None)
-    .await;
-  let names = |page: &Value| -> Vec<String> {
-    page["components"]
+  let shown = org.send(&org.owner, Method::GET, &components, None).await;
+  let names = |list: &Value| -> Vec<String> {
+    list
       .as_array()
       .unwrap()
       .iter()
@@ -826,12 +833,24 @@ async fn a_status_page_keeps_a_deleted_projects_components_through_a_save(pool: 
     vec!["Home", "API"],
     "a deleted project's components are hidden"
   );
-  let saved = set(json!([
-    { "checkId": api, "name": "Public API" },
-    { "checkId": home, "name": "Home" },
-  ]))
-  .await;
-  assert_eq!(saved.status, StatusCode::NO_CONTENT, "{}", saved.body);
+  let renamed = org
+    .send(
+      &org.owner,
+      Method::PUT,
+      &format!("{components}/{api_id}"),
+      Some(json!({ "name": "Public API", "checkIds": [api] })),
+    )
+    .await;
+  assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+  let saved = org
+    .send(
+      &org.owner,
+      Method::PUT,
+      &format!("{components}/order"),
+      Some(json!([api_id, home_id])),
+    )
+    .await;
+  assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
 
   let project: Uuid = sqlx::query_scalar("SELECT id FROM projects WHERE slug = 'storefront'")
     .fetch_one(&org.app.state.db)
@@ -846,13 +865,11 @@ async fn a_status_page_keeps_a_deleted_projects_components_through_a_save(pool: 
     )
     .await;
   assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
-  let back = org
-    .send(&org.owner, Method::GET, &format!("status-pages/{id}"), None)
-    .await;
+  let back = org.send(&org.owner, Method::GET, &components, None).await;
   assert_eq!(
     names(&back.body),
     vec!["Public API", "Home", "Checkout"],
     "the hidden component kept its place after the one it followed"
   );
-  assert_eq!(back.body["components"][2]["groupName"], "Shop");
+  assert_eq!(back.body[2]["groupName"], "Shop");
 }

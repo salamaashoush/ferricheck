@@ -1214,6 +1214,7 @@ async fn delete(
   let (_, _, id) = path;
   access.allow(ProjectAction::ChecksEdit)?;
   let mut tx = state.db.begin().await?;
+  crate::api::status::components::refuse_shown(&mut tx, access.project_id, &[id]).await?;
   let name = sqlx::query_scalar!(
     "DELETE FROM checks WHERE id = $1 AND project_id = $2 RETURNING name",
     id,

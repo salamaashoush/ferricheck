@@ -4123,6 +4123,10 @@ export interface paths {
          */
         get: operations["status_pages_list"];
         put?: never;
+        /**
+         * Creates a draft page; it is published from its settings once its
+         *     components are in place.
+         */
         post: operations["status_pages_create"];
         delete?: never;
         options?: never;
@@ -4138,16 +4142,16 @@ export interface paths {
             cookie?: never;
         };
         get: operations["status_pages_get_page"];
-        put: operations["status_pages_update"];
+        put?: never;
         post?: never;
         /**
-         * Deletes the page with its components and notices; its address stops
-         *     answering at once.
+         * Deletes the page with its components; its address stops answering at
+         *     once.
          */
         delete: operations["status_pages_delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["status_pages_update"];
         trace?: never;
     };
     "/api/v1/orgs/{org}/status-pages/{id}/components": {
@@ -4157,16 +4161,47 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        get: operations["status_pages_list_components"];
+        put?: never;
+        /** Adds a component at the end of the page. */
+        post: operations["status_pages_create_component"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/status-pages/{id}/components/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
         get?: never;
         /**
-         * Replaces the page's components, in the order given. Components of
-         *     checks the caller does not reach (a project they were not given, or one
-         *     deleted and waiting for its restore) are not theirs to drop: each stays,
-         *     after the component it followed.
+         * Puts the page's components in the order given. Components the caller
+         *     does not see keep their place after the component they followed.
          */
-        put: operations["status_pages_set_components"];
+        put: operations["status_pages_order_components"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/status-pages/{id}/components/{component}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["status_pages_update_component"];
+        post?: never;
+        delete: operations["status_pages_delete_component"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5625,9 +5660,42 @@ export interface components {
         };
         Component: {
             /** Format: uuid */
-            checkId: string;
+            id: string;
             name: string;
+            description: string;
+            groupName: string;
+            /** @description The checks it follows in projects the caller reaches. */
+            checks: components["schemas"]["ComponentCheck"][];
+            /**
+             * Format: int64
+             * @description Checks it follows in projects the caller does not reach.
+             */
+            hiddenChecks: number;
+        };
+        /** @description A check a component follows, as the caller sees it. */
+        ComponentCheck: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            kind: string;
+            projectSlug: string;
+            /**
+             * Format: uuid
+             * @description The check's open incident, if it has one.
+             */
+            incidentId?: string | null;
+            /** Format: int32 */
+            incidentNumber?: number | null;
+        };
+        ComponentInput: {
+            name: string;
+            description?: string;
             groupName?: string;
+            /**
+             * @description The checks it follows. Checks in projects the caller does not reach
+             *     are not theirs to drop, and stay.
+             */
+            checkIds?: string[];
         };
         Condition: {
             claim: string;
@@ -6636,6 +6704,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             /**
+             * Format: int32
+             * @description Its number in the organization, shown as INC-42.
+             */
+            number: number;
+            /**
              * Format: uuid
              * @description Absent for an incident opened by hand without a check.
              */
@@ -6645,7 +6718,8 @@ export interface components {
             /** Format: uuid */
             projectId: string;
             projectSlug: string;
-            status: string;
+            status: components["schemas"]["IncidentStatus"];
+            resolution?: components["schemas"]["Resolution"] | null;
             severity: components["schemas"]["Severity"];
             title: string;
             cause?: string | null;
@@ -6670,6 +6744,11 @@ export interface components {
             lastRunId?: string | null;
             failingLocations: string[];
         };
+        /**
+         * @description What the caller may do with an incident now.
+         * @enum {string}
+         */
+        IncidentAction: "acknowledge" | "resolve" | "edit" | "comment";
         IncidentBrief: {
             /** Format: uuid */
             id: string;
@@ -6685,12 +6764,13 @@ export interface components {
         };
         IncidentDetail: components["schemas"]["Incident"] & {
             events: components["schemas"]["IncidentEvent"][];
+            can: components["schemas"]["IncidentAction"][];
         };
         IncidentEvent: {
             /** Format: uuid */
             id: string;
             /**
-             * @description `opened`, `location_failing`, `escalated`, `reminded`, `acknowledged`,
+             * @description `opened`, `location_failing`, `location_recovered`, `escalated`, `reminded`, `acknowledged`,
              *     `assigned` (body: the assignee's name, empty when unassigned),
              *     `severity` (body: the new severity), `renamed`, `comment`, `resolved`.
              */
@@ -6716,6 +6796,12 @@ export interface components {
             /** @description What is known so far, the first entry on the timeline. */
             note?: string | null;
         };
+        /**
+         * @description Where an incident stands: open until someone acknowledges it, then
+         *     resolved by a recovering check or by hand.
+         * @enum {string}
+         */
+        IncidentStatus: "open" | "acknowledged" | "resolved";
         IncidentUpdate: {
             title?: string | null;
             severity?: components["schemas"]["Severity"] | null;
@@ -7749,8 +7835,6 @@ export interface components {
             title: string;
             slug?: string | null;
             description?: string;
-            customDomain?: string | null;
-            published?: boolean;
         };
         /** @description One of Lighthouse's SEO or best-practices audits. */
         PageQualityAudit: {
@@ -7798,6 +7882,15 @@ export interface components {
             /** Format: int32 */
             bestPractices?: number | null;
             audits: components["schemas"]["PageQualityAudit"][];
+        };
+        /** @description The settings to change; each one left out stays as it is. */
+        PageUpdate: {
+            title?: string | null;
+            slug?: string | null;
+            description?: string | null;
+            /** @description An empty string removes the domain. */
+            customDomain?: string | null;
+            published?: boolean | null;
         };
         Page_AuditEntry: {
             items: {
@@ -7971,6 +8064,11 @@ export interface components {
                 /** Format: uuid */
                 id: string;
                 /**
+                 * Format: int32
+                 * @description Its number in the organization, shown as INC-42.
+                 */
+                number: number;
+                /**
                  * Format: uuid
                  * @description Absent for an incident opened by hand without a check.
                  */
@@ -7980,7 +8078,8 @@ export interface components {
                 /** Format: uuid */
                 projectId: string;
                 projectSlug: string;
-                status: string;
+                status: components["schemas"]["IncidentStatus"];
+                resolution?: components["schemas"]["Resolution"] | null;
                 severity: components["schemas"]["Severity"];
                 title: string;
                 cause?: string | null;
@@ -8340,7 +8439,7 @@ export interface components {
             browserFiles: number;
             /** Format: int64 */
             baselines: number;
-            /** @description Status page components that disappear with the checks they show. */
+            /** @description Status page components that stop following the project's checks. */
             statusPageComponents: components["schemas"]["ImpactComponent"][];
             /**
              * @description People whose only project it is: they reach nothing in the
@@ -8502,7 +8601,10 @@ export interface components {
             password?: string | null;
         };
         PublicComponent: {
+            /** Format: uuid */
+            id: string;
             name: string;
+            description: string;
             groupName: string;
             /** @description `operational`, `degraded`, `outage`, `unknown`. */
             status: string;
@@ -8517,6 +8619,8 @@ export interface components {
             status: string;
             components: components["schemas"]["PublicComponent"][];
             notices: components["schemas"]["Notice"][];
+            /** @description A preview of a page that is not published, for its organization. */
+            preview: boolean;
             /** Format: date-time */
             generatedAt: string;
         };
@@ -8809,9 +8913,17 @@ export interface components {
             token: string;
             password: string;
         };
+        /**
+         * @description How a resolved incident ended. A false alarm (`not_an_incident`) is
+         *     left out of incident counts and times.
+         * @enum {string}
+         */
+        Resolution: "fixed" | "not_an_incident";
         ResolveRequest: {
             /** @description What fixed it, recorded on the timeline. */
             note?: string | null;
+            /** @description `fixed` unless said otherwise. */
+            resolution?: components["schemas"]["Resolution"];
         };
         Resolved: {
             /** Format: uuid */
@@ -9693,9 +9805,18 @@ export interface components {
             published: boolean;
             /** Format: date-time */
             createdAt: string;
+            /**
+             * Format: int64
+             * @description Its components the caller sees.
+             */
+            components: number;
+            /**
+             * @description The slugs of the projects whose checks its components follow, among
+             *     those the caller reaches.
+             */
+            projects: string[];
         };
         StatusPageDetail: components["schemas"]["StatusPage"] & {
-            components: components["schemas"]["Component"][];
             url: string;
             /** @description The host a custom domain's CNAME record points at. */
             dnsTarget: string;
@@ -13205,12 +13326,18 @@ export interface operations {
             query?: {
                 before?: string;
                 limit?: number;
-                /** @description `open` (open or acknowledged), `resolved`, or omitted for all. */
-                status?: string;
+                /** @description Only incidents in these states; repeat it for more than one. */
+                status?: components["schemas"]["IncidentStatus"][];
                 check?: string;
-                severity?: components["schemas"]["Severity"];
+                /** @description Only these severities; repeat it for more than one. */
+                severity?: components["schemas"]["Severity"][];
                 /** @description The assignee's user id. */
                 assignee?: string;
+                /**
+                 * @description Words in the title, the check's name or the cause, or a number such
+                 *     as INC-42.
+                 */
+                q?: string;
                 /** @description Only these projects', each by slug or id; repeat it for more than one. */
                 project?: string[];
             };
@@ -15415,12 +15542,18 @@ export interface operations {
             query?: {
                 before?: string;
                 limit?: number;
-                /** @description `open` (open or acknowledged), `resolved`, or omitted for all. */
-                status?: string;
+                /** @description Only incidents in these states; repeat it for more than one. */
+                status?: components["schemas"]["IncidentStatus"][];
                 check?: string;
-                severity?: components["schemas"]["Severity"];
+                /** @description Only these severities; repeat it for more than one. */
+                severity?: components["schemas"]["Severity"][];
                 /** @description The assignee's user id. */
                 assignee?: string;
+                /**
+                 * @description Words in the title, the check's name or the cause, or a number such
+                 *     as INC-42.
+                 */
+                q?: string;
             };
             header?: never;
             path: {
@@ -18762,32 +18895,6 @@ export interface operations {
             };
         };
     };
-    status_pages_update: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PageInput"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StatusPage"];
-                };
-            };
-        };
-    };
     status_pages_delete: {
         parameters: {
             query?: never;
@@ -18808,7 +18915,7 @@ export interface operations {
             };
         };
     };
-    status_pages_set_components: {
+    status_pages_update: {
         parameters: {
             query?: never;
             header?: never;
@@ -18820,15 +18927,141 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Component"][];
+                "application/json": components["schemas"]["PageUpdate"];
             };
         };
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["StatusPageDetail"];
+                };
+            };
+        };
+    };
+    status_pages_list_components: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Component"][];
+                };
+            };
+        };
+    };
+    status_pages_create_component: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComponentInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Component"][];
+                };
+            };
+        };
+    };
+    status_pages_order_components: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": string[];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Component"][];
+                };
+            };
+        };
+    };
+    status_pages_update_component: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                component: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComponentInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Component"][];
+                };
+            };
+        };
+    };
+    status_pages_delete_component: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                component: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Component"][];
+                };
             };
         };
     };
@@ -19113,7 +19346,13 @@ export interface operations {
     };
     status_pages_public_page: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Show the page as it would be published, published or not. Only for
+                 *     people and keys of the page's organization; never cached.
+                 */
+                preview?: boolean;
+            };
             header?: never;
             path: {
                 slug: string;

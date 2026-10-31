@@ -629,10 +629,10 @@ async fn public_status_page_shows_only_published(pool: PgPool) {
   let id = page.body["id"].as_str().unwrap();
   let published = app
     .request(
-      Method::PUT,
+      Method::PATCH,
       &format!("/api/v1/orgs/{org}/status-pages/{id}"),
       Some(&cookie),
-      Some(json!({ "title": "Acme Status", "published": true })),
+      Some(json!({ "published": true })),
     )
     .await;
   assert_eq!(published.status, StatusCode::OK);
@@ -2096,7 +2096,7 @@ async fn status_pages_take_a_domain_and_can_be_deleted(pool: PgPool) {
   assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
   let page = format!("{pages}/{}", first.body["id"].as_str().unwrap());
   let slug = first.body["slug"].as_str().unwrap().to_owned();
-  let put = |body: serde_json::Value| app.request(Method::PUT, &page, Some(&cookie), Some(body));
+  let put = |body: serde_json::Value| app.request(Method::PATCH, &page, Some(&cookie), Some(body));
 
   let domain = put(json!({ "title": "Acme Status", "published": true, "customDomain": " Status.Example.com. " })).await;
   assert_eq!(domain.status, StatusCode::OK, "{}", domain.body);
@@ -2114,11 +2114,13 @@ async fn status_pages_take_a_domain_and_can_be_deleted(pool: PgPool) {
     assert_eq!(rejected.status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
     assert_eq!(rejected.body["error"]["field"], "customDomain", "{bad}");
   }
+  let second = app.post(&pages, &cookie, json!({ "title": "Other" })).await;
   let second = app
-    .post(
-      &pages,
-      &cookie,
-      json!({ "title": "Other", "customDomain": "status.example.com" }),
+    .request(
+      Method::PATCH,
+      &format!("{pages}/{}", second.body["id"].as_str().unwrap()),
+      Some(&cookie),
+      Some(json!({ "customDomain": "status.example.com" })),
     )
     .await;
   assert_eq!(second.body["error"]["field"], "customDomain", "one page per domain");
@@ -3024,10 +3026,10 @@ async fn refusals_name_the_field_at_fault(pool: PgPool) {
   assert_eq!(other.status, StatusCode::CREATED, "{}", other.body);
   let moved = app
     .request(
-      Method::PUT,
+      Method::PATCH,
       &format!("{pages}/{}", other.body["id"].as_str().unwrap()),
       Some(&cookie),
-      Some(json!({ "title": "Other status", "slug": "acme-status" })),
+      Some(json!({ "slug": "acme-status" })),
     )
     .await;
   refused(&moved, StatusCode::CONFLICT, "slug");

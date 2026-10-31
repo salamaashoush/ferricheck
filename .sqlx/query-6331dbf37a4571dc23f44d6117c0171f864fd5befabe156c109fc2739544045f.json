@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM status_component_checks cc USING checks c, projects p\n       WHERE cc.component_id = $1 AND c.id = cc.check_id AND p.id = c.project_id AND p.deleted_at IS NULL\n         AND ($2::uuid[] IS NULL OR c.project_id = ANY($2)) AND NOT (cc.check_id = ANY($3))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6331dbf37a4571dc23f44d6117c0171f864fd5befabe156c109fc2739544045f"
+}

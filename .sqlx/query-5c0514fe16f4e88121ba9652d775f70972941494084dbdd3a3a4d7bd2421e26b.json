@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.name AS check_name, sc.name AS component, p.title AS page\n       FROM status_component_checks cc\n       JOIN checks c ON c.id = cc.check_id\n       JOIN status_components sc ON sc.id = cc.component_id\n       JOIN status_pages p ON p.id = sc.page_id\n       WHERE cc.check_id = ANY($1) AND c.project_id = $2 ORDER BY c.name, p.title, sc.position",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "check_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "component",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_components",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "page",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_pages",
+            "name": "title"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5c0514fe16f4e88121ba9652d775f70972941494084dbdd3a3a4d7bd2421e26b"
+}
