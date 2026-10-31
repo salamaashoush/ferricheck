@@ -20,6 +20,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
 use super::changed;
+use super::public::ComponentStatus;
 
 #[must_use]
 pub fn router() -> OpenApiRouter<AppState> {
@@ -43,6 +44,13 @@ pub struct StatusPage {
   /// The slugs of the projects whose checks its components follow, among
   /// those the caller reaches.
   pub projects: Vec<String>,
+  /// What its readers see overall now: the worst impact its open reports
+  /// give a component.
+  pub status: ComponentStatus,
+  /// Published reports not yet resolved.
+  pub open_reports: i64,
+  /// Reports automation drafted, waiting for a person.
+  pub drafts: i64,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -98,10 +106,8 @@ async fn pages(
   id: Option<Uuid>,
   named: Option<&[Uuid]>,
 ) -> ApiResult<Vec<StatusPage>> {
-  Ok(
-    sqlx::query_as!(
-      StatusPage,
-      r#"SELECT p.id, p.slug, p.title, p.description, p.custom_domain, p.published, p.created_at,
+  let rows = sqlx::query!(
+    r#"SELECT p.id, p.slug, p.title, p.description, p.custom_domain, p.published, p.created_at,
               (SELECT count(*) FROM status_components sc
                WHERE sc.page_id = p.id AND (NOT EXISTS (
                  SELECT 1 FROM status_component_checks cc WHERE cc.component_id = sc.id) OR EXISTS (
@@ -113,7 +119,14 @@ async fn pages(
                         FROM status_components sc JOIN status_component_checks cc ON cc.component_id = sc.id
                         JOIN checks c ON c.id = cc.check_id JOIN projects pr ON pr.id = c.project_id
                         WHERE sc.page_id = p.id AND pr.deleted_at IS NULL
-                          AND ($3::uuid[] IS NULL OR pr.id = ANY($3))), '{}') AS "projects!"
+                          AND ($3::uuid[] IS NULL OR pr.id = ANY($3))), '{}') AS "projects!",
+              (SELECT rc.impact FROM status_report_components rc JOIN status_reports r ON r.id = rc.report_id
+               WHERE r.page_id = p.id AND NOT r.draft
+               ORDER BY array_position(ARRAY['major_outage', 'partial_outage', 'degraded', 'maintenance'], rc.impact)
+               LIMIT 1) AS impact,
+              (SELECT count(*) FROM status_reports r WHERE r.page_id = p.id AND NOT r.draft AND r.resolved_at IS NULL)
+                AS "open_reports!",
+              (SELECT count(*) FROM status_reports r WHERE r.page_id = p.id AND r.draft) AS "drafts!"
        FROM status_pages p
        WHERE p.org_id = $1 AND ($2::uuid IS NULL OR p.id = $2)
          AND ($3::uuid[] IS NULL OR $4 OR EXISTS (
@@ -123,15 +136,33 @@ async fn pages(
            SELECT 1 FROM status_components sc JOIN status_component_checks cc ON cc.component_id = sc.id
            JOIN checks c ON c.id = cc.check_id WHERE sc.page_id = p.id AND c.project_id = ANY($5)))
        ORDER BY p.title"#,
-      access.org_id,
-      id,
-      access.reachable(),
-      access.org_wide(),
-      named,
-    )
-    .fetch_all(&state.db)
-    .await?,
+    access.org_id,
+    id,
+    access.reachable(),
+    access.org_wide(),
+    named,
   )
+  .fetch_all(&state.db)
+  .await?;
+  rows
+    .into_iter()
+    .map(|row| {
+      Ok(StatusPage {
+        status: ComponentStatus::of(row.impact.as_deref().map(str::parse).transpose()?),
+        id: row.id,
+        slug: row.slug,
+        title: row.title,
+        description: row.description,
+        custom_domain: row.custom_domain,
+        published: row.published,
+        created_at: row.created_at,
+        components: row.components,
+        projects: row.projects,
+        open_reports: row.open_reports,
+        drafts: row.drafts,
+      })
+    })
+    .collect()
 }
 
 /// The organization's status pages the caller sees: every one for its

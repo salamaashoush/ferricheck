@@ -23,7 +23,7 @@ use crate::auth::{Actor, Auth};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
-use super::reports::{Impact, ReportKind, ReportState};
+use super::reports::{ComponentImpact, ReportKind, ReportState};
 
 #[must_use]
 pub fn router() -> OpenApiRouter<AppState> {
@@ -52,7 +52,7 @@ pub struct DayReport {
   pub id: Uuid,
   pub title: String,
   /// The worst it suffered that day.
-  pub impact: Impact,
+  pub impact: ComponentImpact,
 }
 
 /// `operational`, or the worst impact an open report gives it.
@@ -67,13 +67,13 @@ pub enum ComponentStatus {
 }
 
 impl ComponentStatus {
-  pub(crate) const fn of(impact: Option<Impact>) -> Self {
+  pub(crate) const fn of(impact: Option<ComponentImpact>) -> Self {
     match impact {
       None => Self::Operational,
-      Some(Impact::Degraded) => Self::Degraded,
-      Some(Impact::PartialOutage) => Self::PartialOutage,
-      Some(Impact::MajorOutage) => Self::MajorOutage,
-      Some(Impact::Maintenance) => Self::Maintenance,
+      Some(ComponentImpact::Degraded) => Self::Degraded,
+      Some(ComponentImpact::PartialOutage) => Self::PartialOutage,
+      Some(ComponentImpact::MajorOutage) => Self::MajorOutage,
+      Some(ComponentImpact::Maintenance) => Self::Maintenance,
     }
   }
 
@@ -105,7 +105,7 @@ pub struct PublicComponent {
 #[serde(rename_all = "camelCase")]
 pub struct PublicImpact {
   pub name: String,
-  pub impact: Impact,
+  pub impact: ComponentImpact,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -387,7 +387,7 @@ struct Phase {
   component: Uuid,
   report: Uuid,
   title: String,
-  impact: Impact,
+  impact: ComponentImpact,
   start: DateTime<Utc>,
   end: Option<DateTime<Utc>>,
 }
@@ -581,7 +581,7 @@ mod tests {
     Utc.with_ymd_and_hms(2026, 10, 1, hour, 0, 0).unwrap()
   }
 
-  fn phase(impact: Impact, from: u32, to: u32) -> Phase {
+  fn phase(impact: ComponentImpact, from: u32, to: u32) -> Phase {
     Phase {
       component: Uuid::nil(),
       report: Uuid::now_v7(),
@@ -594,8 +594,8 @@ mod tests {
 
   #[test]
   fn overlapping_reports_count_the_worst_impact_once() {
-    let major = phase(Impact::MajorOutage, 1, 3);
-    let partial = phase(Impact::PartialOutage, 2, 5);
+    let major = phase(ComponentImpact::MajorOutage, 1, 3);
+    let partial = phase(ComponentImpact::PartialOutage, 2, 5);
     let lost = downtime(&[&major, &partial], at(0), at(10), at(12));
     let hour = 3_600_000.0;
     assert!((lost - (2.0 * hour + 2.0 * 0.3 * hour)).abs() < 1.0, "{lost}");
@@ -603,8 +603,8 @@ mod tests {
 
   #[test]
   fn degraded_and_maintenance_cost_no_uptime() {
-    let degraded = phase(Impact::Degraded, 1, 3);
-    let maintenance = phase(Impact::Maintenance, 4, 6);
+    let degraded = phase(ComponentImpact::Degraded, 1, 3);
+    let maintenance = phase(ComponentImpact::Maintenance, 4, 6);
     assert!(downtime(&[&degraded, &maintenance], at(0), at(10), at(12)).abs() < f64::EPSILON);
   }
 }

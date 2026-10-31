@@ -15809,7 +15809,7 @@
             "$ref": "#/components/schemas/AutomationMode"
           },
           "impact": {
-            "$ref": "#/components/schemas/Impact",
+            "$ref": "#/components/schemas/ComponentImpact",
             "description": "What the report says the component suffers: `degraded`,\n`partial_outage` or `major_outage`."
           },
           "cooldownMinutes": {
@@ -18836,6 +18836,16 @@
           }
         }
       },
+      "ComponentImpact": {
+        "type": "string",
+        "description": "What a report says a component suffers.",
+        "enum": [
+          "degraded",
+          "partial_outage",
+          "major_outage",
+          "maintenance"
+        ]
+      },
       "ComponentStatus": {
         "type": "string",
         "description": "`operational`, or the worst impact an open report gives it.",
@@ -19315,7 +19325,7 @@
             "type": "string"
           },
           "impact": {
-            "$ref": "#/components/schemas/Impact",
+            "$ref": "#/components/schemas/ComponentImpact",
             "description": "The worst it suffered that day."
           }
         }
@@ -21538,7 +21548,7 @@
             "format": "uuid"
           },
           "impact": {
-            "$ref": "#/components/schemas/Impact"
+            "$ref": "#/components/schemas/ComponentImpact"
           }
         }
       },
@@ -26875,7 +26885,7 @@
             "type": "string"
           },
           "impact": {
-            "$ref": "#/components/schemas/Impact"
+            "$ref": "#/components/schemas/ComponentImpact"
           }
         }
       },
@@ -27774,7 +27784,7 @@
             "type": "string"
           },
           "impact": {
-            "$ref": "#/components/schemas/Impact"
+            "$ref": "#/components/schemas/ComponentImpact"
           }
         }
       },
@@ -30646,7 +30656,10 @@
           "published",
           "createdAt",
           "components",
-          "projects"
+          "projects",
+          "status",
+          "openReports",
+          "drafts"
         ],
         "properties": {
           "id": {
@@ -30686,6 +30699,20 @@
               "type": "string"
             },
             "description": "The slugs of the projects whose checks its components follow, among\nthose the caller reaches."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ComponentStatus",
+            "description": "What its readers see overall now: the worst impact its open reports\ngive a component."
+          },
+          "openReports": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Published reports not yet resolved."
+          },
+          "drafts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Reports automation drafted, waiting for a person."
           }
         }
       },

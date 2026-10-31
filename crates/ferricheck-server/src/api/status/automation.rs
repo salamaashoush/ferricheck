@@ -9,7 +9,9 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use super::changed;
-use super::reports::{Impact, ImpactInput, NewReport, ReportKind, ReportState, Update, add_update, link, open_report};
+use super::reports::{
+  ComponentImpact, ImpactInput, NewReport, ReportKind, ReportState, Update, add_update, link, open_report,
+};
 
 struct Follower {
   id: Uuid,
@@ -17,7 +19,7 @@ struct Follower {
   org: Uuid,
   name: String,
   publish: bool,
-  impact: Impact,
+  impact: ComponentImpact,
   cooldown_minutes: i32,
   first_message: String,
   notify: bool,
@@ -68,7 +70,7 @@ async fn followers(tx: &mut Transaction<'_, Postgres>, incident: Uuid) -> sqlx::
         org: row.org_id,
         name: row.name,
         publish: row.automation == "publish",
-        impact: row.automation_impact.parse().unwrap_or(Impact::PartialOutage),
+        impact: row.automation_impact.parse().unwrap_or(ComponentImpact::PartialOutage),
         cooldown_minutes: row.cooldown_minutes,
         first_message: row.first_message,
         notify: row.automation_notify,

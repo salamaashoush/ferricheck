@@ -97,14 +97,14 @@ impl ReportState {
 /// What a report says a component suffers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum Impact {
+pub enum ComponentImpact {
   Degraded,
   PartialOutage,
   MajorOutage,
   Maintenance,
 }
 
-impl Impact {
+impl ComponentImpact {
   #[must_use]
   pub const fn as_str(self) -> &'static str {
     match self {
@@ -138,7 +138,7 @@ impl Impact {
   }
 }
 
-impl std::str::FromStr for Impact {
+impl std::str::FromStr for ComponentImpact {
   type Err = ApiError;
 
   fn from_str(text: &str) -> Result<Self, Self::Err> {
@@ -157,7 +157,7 @@ impl std::str::FromStr for Impact {
 pub struct ReportComponent {
   pub component_id: Uuid,
   pub name: String,
-  pub impact: Impact,
+  pub impact: ComponentImpact,
 }
 
 /// An incident a report tells about, in a project the caller reaches.
@@ -396,7 +396,7 @@ async fn list_reports(
 #[serde(rename_all = "camelCase")]
 pub struct ImpactInput {
   pub component_id: Uuid,
-  pub impact: Impact,
+  pub impact: ComponentImpact,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

@@ -21,7 +21,7 @@ use crate::state::AppState;
 use super::changed;
 use super::pages::{lock, visible};
 use super::public::ComponentStatus;
-use super::reports::Impact;
+use super::reports::ComponentImpact;
 
 #[must_use]
 pub fn router() -> OpenApiRouter<AppState> {
@@ -91,7 +91,7 @@ pub struct Automation {
   pub mode: AutomationMode,
   /// What the report says the component suffers: `degraded`,
   /// `partial_outage` or `major_outage`.
-  pub impact: Impact,
+  pub impact: ComponentImpact,
   /// A failure within this many minutes of an automatic report resolving
   /// reopens it rather than writing another.
   pub cooldown_minutes: i32,
@@ -108,7 +108,7 @@ impl Default for Automation {
   fn default() -> Self {
     Self {
       mode: AutomationMode::Draft,
-      impact: Impact::PartialOutage,
+      impact: ComponentImpact::PartialOutage,
       cooldown_minutes: 30,
       first_message: String::new(),
       last_message: String::new(),
@@ -118,7 +118,7 @@ impl Default for Automation {
 }
 
 fn automation(input: &Automation) -> ApiResult<()> {
-  if input.impact == Impact::Maintenance {
+  if input.impact == ComponentImpact::Maintenance {
     return Err(ApiError::invalid(
       "automation",
       "a failing check is degraded, a partial outage or a major outage",

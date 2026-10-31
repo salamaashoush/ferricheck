@@ -4811,7 +4811,7 @@ export interface components {
              * @description What the report says the component suffers: `degraded`,
              *     `partial_outage` or `major_outage`.
              */
-            impact: components["schemas"]["Impact"];
+            impact: components["schemas"]["ComponentImpact"];
             /**
              * Format: int32
              * @description A failure within this many minutes of an automatic report resolving
@@ -5794,6 +5794,11 @@ export interface components {
             diff: boolean;
         };
         /**
+         * @description What a report says a component suffers.
+         * @enum {string}
+         */
+        ComponentImpact: "degraded" | "partial_outage" | "major_outage" | "maintenance";
+        /**
          * @description `operational`, or the worst impact an open report gives it.
          * @enum {string}
          */
@@ -5967,7 +5972,7 @@ export interface components {
             id: string;
             title: string;
             /** @description The worst it suffered that day. */
-            impact: components["schemas"]["Impact"];
+            impact: components["schemas"]["ComponentImpact"];
         };
         /** @description One day of a component's history. */
         DayUptime: {
@@ -6791,7 +6796,7 @@ export interface components {
         ImpactInput: {
             /** Format: uuid */
             componentId: string;
-            impact: components["schemas"]["Impact"];
+            impact: components["schemas"]["ComponentImpact"];
         };
         ImpactKey: {
             /** Format: uuid */
@@ -8793,7 +8798,7 @@ export interface components {
         };
         PublicImpact: {
             name: string;
-            impact: components["schemas"]["Impact"];
+            impact: components["schemas"]["ComponentImpact"];
         };
         PublicReport: {
             /** Format: uuid */
@@ -9074,7 +9079,7 @@ export interface components {
             /** Format: uuid */
             componentId: string;
             name: string;
-            impact: components["schemas"]["Impact"];
+            impact: components["schemas"]["ComponentImpact"];
         };
         /** @description An incident a report tells about, in a project the caller reaches. */
         ReportIncident: {
@@ -10144,6 +10149,21 @@ export interface components {
              *     those the caller reaches.
              */
             projects: string[];
+            /**
+             * @description What its readers see overall now: the worst impact its open reports
+             *     give a component.
+             */
+            status: components["schemas"]["ComponentStatus"];
+            /**
+             * Format: int64
+             * @description Published reports not yet resolved.
+             */
+            openReports: number;
+            /**
+             * Format: int64
+             * @description Reports automation drafted, waiting for a person.
+             */
+            drafts: number;
         };
         StatusPageDetail: components["schemas"]["StatusPage"] & {
             url: string;
