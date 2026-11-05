@@ -72,8 +72,7 @@ test("the live view is sent at its own size, follows the agent's tab and opens a
   await expect(screen).toBeVisible({ timeout: 60000 });
   // The agent goes back to the tab it opened first: the view goes with it,
   // though another tab opened after.
-  await first.click("#note");
-  await first.keyboard.type("two mugs");
+  await first.fill("#note", "two mugs");
   const tabs = page.getByRole("tablist", { name: "The browser's tabs" });
   await expect(tabs.getByRole("tab", { name: "Basket" })).toHaveAttribute("aria-selected", "true", {
     timeout: 30000,
