@@ -98,7 +98,8 @@ pub struct CreateSession {
   pub idle_seconds: Option<u32>,
   /// The most it may run, in seconds, up to the plan's limit.
   pub max_seconds: Option<u32>,
-  /// How long to wait for the browser to be ready (default 30 seconds).
+  /// How long to wait for a runner with room and for the browser to be
+  /// ready (default 30 seconds).
   pub timeout_seconds: Option<u32>,
   /// One of the project's tunnels, from `list_tunnels`, for the browser
   /// to reach hosts on the tunnel's network, such as an app behind a
@@ -1069,6 +1070,9 @@ const MAX_TOOL_WAIT_SECONDS: u32 = 120;
 /// How long `request_human` waits for a person by default, and at most.
 const DEFAULT_HUMAN_WAIT_SECONDS: u32 = 300;
 const MAX_HUMAN_WAIT_SECONDS: u32 = 900;
+/// Between asks for a runner with room; each ask already looks for a few
+/// seconds.
+const NO_CAPACITY_RETRY: Duration = Duration::from_secs(1);
 
 /// The manifest of files given inline, and their bytes by digest.
 fn inline_tree(
@@ -3716,7 +3720,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Open a browser on one of the organization's runners and get a URL to drive it with: `connect.url` is a CDP WebSocket (kind `cdp`) or an MCP endpoint (kind `mcp`) that needs no other credentials until `connect.expiresAt`. Waits until the browser is ready. Refused when the plan's sessions are all in use or no runner has room; end_session releases it, and it ends on its own when unused for its idle timeout. Anyone in the project can watch it live on the web app's sessions page.",
+    description = "Open a browser on one of the organization's runners and get a URL to drive it with: `connect.url` is a CDP WebSocket (kind `cdp`) or an MCP endpoint (kind `mcp`) that needs no other credentials until `connect.expiresAt`. Waits, up to `timeout_seconds`, for a runner with room and for the browser to be ready. Refused when the plan's sessions are all in use (`quota_exceeded`: end one) or no runner had room in time (`no_capacity`: try again later); end_session releases it, and it ends on its own when unused for its idle timeout. Anyone in the project can watch it live on the web app's sessions page.",
     output_schema = output("BrowserSession"),
     annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
   )]
@@ -3732,15 +3736,38 @@ impl Mcp {
                            "name": p.name, "idleSeconds": p.idle_seconds, "maxSeconds": p.max_seconds,
                            "tunnelId": p.tunnel_id, "labels": p.labels, "browserFile": p.browser_file,
                            "record": p.record });
-        let created = self
-          .call(&parts, Method::POST, &format!("{base}/sessions"), Some(body))
-          .await?;
+        let budget = Duration::from_secs(u64::from(p.timeout_seconds.unwrap_or(30)));
+        let deadline = Instant::now() + budget;
+        // One key for every attempt, so an answer lost on the way is not a
+        // second session.
+        let key = uuid::Uuid::new_v4().to_string();
+        // A runner frees a browser when another session ends: admission
+        // looks for one for a few seconds each time, and is asked again
+        // while the budget lasts, as `ferricheck session open` does.
+        let created = loop {
+          let sent = self
+            .send(
+              &parts,
+              Method::POST,
+              &format!("{base}/sessions"),
+              Some(body.clone()),
+              Some(&key),
+            )
+            .await;
+          match sent {
+            Err(refused) if refused.code == "no_capacity" && Instant::now() < deadline => {
+              tokio::time::sleep(NO_CAPACITY_RETRY.min(deadline.saturating_duration_since(Instant::now()))).await;
+            },
+            sent => break sent?,
+          }
+        };
         let id = created["id"].as_str().unwrap_or_default().to_owned();
+        let left = deadline.saturating_duration_since(Instant::now());
         let mut ready = self
           .wait(
             &parts,
             &format!("{base}/sessions/{id}"),
-            Some(p.timeout_seconds.unwrap_or(30)),
+            Some(u32::try_from(left.as_secs()).unwrap_or(u32::MAX).max(1)),
             |session| !matches!(session["status"].as_str(), Some("queued" | "starting")),
           )
           .await?;

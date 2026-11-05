@@ -485,6 +485,84 @@ async fn sessions_are_refused_rather_than_queued(pool: PgPool) {
   assert_eq!(room.status, StatusCode::CREATED, "{}", room.body);
 }
 
+/// One MCP tool call with an API key: the tool's result.
+async fn tool(app: &TestApp, key: &str, name: &str, arguments: Value) -> Value {
+  let request = axum::http::Request::builder()
+    .method("POST")
+    .uri("/mcp")
+    .header("host", "ferricheck.example.com")
+    .header("authorization", format!("Bearer {key}"))
+    .header("content-type", "application/json")
+    .header("accept", "application/json, text/event-stream")
+    .header("mcp-protocol-version", "2025-06-18")
+    .body(axum::body::Body::from(
+      json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+              "params": { "name": name, "arguments": arguments } })
+      .to_string(),
+    ))
+    .unwrap();
+  let response = tower::ServiceExt::oneshot(app.router.clone(), request).await.unwrap();
+  let status = response.status();
+  let bytes = http_body_util::BodyExt::collect(response.into_body())
+    .await
+    .unwrap()
+    .to_bytes();
+  let text = String::from_utf8_lossy(&bytes);
+  let message: Value = text
+    .lines()
+    .filter_map(|line| line.strip_prefix("data:"))
+    .filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok())
+    .find(|message| message.get("result").is_some() || message.get("error").is_some())
+    .unwrap_or_else(|| serde_json::from_str(&text).unwrap_or_default());
+  assert!(message.get("result").is_some(), "{status}: {text}");
+  message["result"].clone()
+}
+
+/// An agent asking for a session while every browser is taken gets one as
+/// soon as a browser frees within its wait, as the CLI does, with one
+/// session for all its asks; past its wait it is told to try later.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_agent_s_session_waits_for_a_free_browser(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  let token = key(&app, &acme, "agent", &["sessions:run", "checks:read"]).await;
+  advertise(&app, &acme.runner, 0).await;
+
+  let short = tool(
+    &app,
+    &token,
+    "create_session",
+    json!({ "project": "web", "kind": "cdp", "location_id": acme.location, "timeout_seconds": 1 }),
+  )
+  .await;
+  assert_eq!(short["isError"], true, "{short}");
+  assert!(short.to_string().contains("no_capacity"), "{short}");
+
+  let free_later = async {
+    tokio::time::sleep(std::time::Duration::from_secs(7)).await;
+    advertise(&app, &acme.runner, 1).await;
+  };
+  let ((), waited) = tokio::join!(
+    free_later,
+    tool(
+      &app,
+      &token,
+      "create_session",
+      json!({ "project": "web", "kind": "cdp", "location_id": acme.location, "timeout_seconds": 20 }),
+    )
+  );
+  let session = &waited["structuredContent"];
+  assert!(waited["isError"] != true, "{waited}");
+  assert!(session["id"].is_string(), "{waited}");
+  let open = app
+    .get(
+      &format!("/api/v1/orgs/{}/projects/web/sessions?status=live", acme.slug),
+      &acme.cookie,
+    )
+    .await;
+  assert_eq!(open.body["items"].as_array().unwrap().len(), 1, "{}", open.body);
+}
+
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn the_control_plane_ends_what_its_runner_did_not(pool: PgPool) {
   let app = TestApp::new(pool.clone());
@@ -777,7 +855,9 @@ async fn input_right_after_taking_control_reaches_the_page(pool: PgPool) {
   );
   let cookie = acme.cookie.clone();
   let mut viewer = socket(url, |request| {
-    request.header("cookie", cookie).header("origin", "http://localhost:3000")
+    request
+      .header("cookie", cookie)
+      .header("origin", "http://localhost:3000")
   })
   .await;
   next_text(&mut viewer).await;
