@@ -165,13 +165,15 @@ pub async fn run_raw(
     .find(|a| !a.passed)
     .map(|failed| assertion_verdict(failed, secrets));
 
-  let preview = secrets.redact(truncate(&body_text, PREVIEW));
+  // Redacted whole, then cut: a secret the cut runs through would leave
+  // what comes before the cut in clear.
+  let preview = truncate(&secrets.redact(&body_text), PREVIEW).to_owned();
   let total = last.timings.total;
   let error = assertions.iter().find(|a| !a.passed).map(|a| {
-    let got = a
-      .actual
-      .as_deref()
-      .map_or_else(|| "nothing".to_owned(), |v| truncate(v, 200).to_owned());
+    let got = a.actual.as_deref().map_or_else(
+      || "nothing".to_owned(),
+      |v| truncate(&secrets.redact(v), 200).to_owned(),
+    );
     secrets.redact(&format!("Expected {}, got {got}", a.assertion))
   });
   // What each assertion read, passing ones too, is shown on the run page.
@@ -334,7 +336,7 @@ fn request_record(config: &HttpConfig, secrets: &Secrets, trace: Option<&TraceCo
     body: config
       .body
       .as_deref()
-      .map(|b| secrets.redact(truncate(&secrets.render(b), PREVIEW))),
+      .map(|b| truncate(&secrets.redact(&secrets.render(b)), PREVIEW).to_owned()),
   }
 }
 

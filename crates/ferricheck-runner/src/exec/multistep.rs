@@ -102,7 +102,7 @@ pub async fn run(
   // A step's response can hold the value it hands on, written before that
   // value was known to be secret; redact every step with all of them.
   let all = Secrets::new(vars);
-  let steps = redact_steps(steps, &all);
+  let steps = redact_steps(&steps, &all);
   let detail = RunDetail {
     api_steps: steps,
     ..RunDetail::default()
@@ -121,9 +121,35 @@ pub async fn run(
   }
 }
 
-fn redact_steps(steps: Vec<ApiStepResult>, secrets: &Secrets) -> Vec<ApiStepResult> {
-  let Ok(text) = serde_json::to_string(&steps) else {
-    return steps;
+/// Every string in the steps' results redacted where it sits, so a secret
+/// that also matches inside a number or the JSON around it changes nothing
+/// but the strings. Results that will not round-trip are not reported.
+fn redact_steps(steps: &[ApiStepResult], secrets: &Secrets) -> Vec<ApiStepResult> {
+  let Ok(mut value) = serde_json::to_value(steps) else {
+    return Vec::new();
   };
-  serde_json::from_str(&secrets.redact(&text)).unwrap_or(steps)
+  secrets.redactor().redact_json(&mut value);
+  serde_json::from_value(value).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_secret_inside_a_number_leaves_the_results_whole_and_redacted() {
+    let secrets = Secrets::new(vec![ferricheck_core::protocol::EnvVar {
+      name: "PIN".into(),
+      value: "1234".into(),
+      secret: true,
+    }]);
+    let steps: Vec<ApiStepResult> = serde_json::from_value(serde_json::json!([{
+      "name": "login", "status": "failed", "durationMs": 12345, "error": "pin 1234 refused",
+    }]))
+    .unwrap();
+    let redacted = redact_steps(&steps, &secrets);
+    assert_eq!(redacted.len(), 1);
+    assert_eq!(redacted[0].duration_ms, 12345);
+    assert_eq!(redacted[0].error.as_deref(), Some("pin <secret>PIN</secret> refused"));
+  }
 }

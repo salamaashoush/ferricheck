@@ -231,6 +231,7 @@ pub fn rewrite_trace(source: &Path, target: &Path, secrets: &Secrets) -> bool {
   let options = RewriteOptions {
     drop_media_bodies: true,
     drop_image_attachments: true,
+    blank_credentials: true,
   };
   match rewrite_zip(source, target, secrets.redactor(), options) {
     Ok(_) => true,

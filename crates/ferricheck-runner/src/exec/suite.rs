@@ -641,7 +641,7 @@ fn outcome_of(
       return platform(started, error, seq);
     },
   };
-  let log = secrets.redact(&first_lines(&format!("{}{}", finished.stderr, finished.stdout), 30));
+  let log = first_lines(&secrets.redact(&format!("{}{}", finished.stderr, finished.stdout)), 30);
   let (cause, error) = match finished.code {
     Some(exit::PASSED | exit::FAILED) => (None, None),
     Some(exit::USAGE) => (Some(ErrorCause::Check), Some(log)),
@@ -680,6 +680,23 @@ struct Forwarder {
   events: Events,
   pending: VecDeque<ForwardedEvent>,
   visual: Option<crate::exec::visual::Prepared>,
+}
+
+/// Encoded pictures and video: what they show is pixels, which no text
+/// search can redact. Anything else a test attaches (logs, JSON, HTML, an
+/// SVG) may carry a secret's text.
+fn pixels(content_type: &str) -> bool {
+  content_type.starts_with("video/") || matches!(content_type, "image/png" | "image/jpeg" | "image/webp" | "image/gif")
+}
+
+/// `source` with the job's secrets replaced wherever their bytes appear,
+/// written to `target`; false when it cannot be.
+async fn redact_file(source: &Path, target: &Path, secrets: &Secrets) -> bool {
+  let Ok(bytes) = tokio::fs::read(source).await else {
+    return false;
+  };
+  let redacted = secrets.redactor().redact_bytes(&bytes);
+  tokio::fs::write(target, redacted.as_ref()).await.is_ok()
 }
 
 impl Forwarder {
@@ -814,6 +831,12 @@ impl Forwarder {
           continue;
         }
         source = target;
+      } else if !pixels(&attachment.content_type) {
+        let target = self.files.private().join(format!("redacted-{artifact_name}"));
+        if !redact_file(&attachment.path, &target, &self.secrets).await {
+          continue;
+        }
+        source = target;
       }
       match self
         .plane
@@ -849,6 +872,27 @@ fn flat(text: &str) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[tokio::test]
+  async fn an_attachment_s_text_loses_the_job_s_secrets() {
+    let dir = std::env::temp_dir().join(format!("ferricheck-attach-{}", Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let secrets = Secrets::new(vec![ferricheck_core::protocol::EnvVar {
+      name: "API_TOKEN".into(),
+      value: "tok-9f8e7d".into(),
+      secret: true,
+    }]);
+    let source = dir.join("response.json");
+    std::fs::write(&source, br#"{"echo":"tok-9f8e7d"}"#).unwrap();
+    assert!(redact_file(&source, &dir.join("out.json"), &secrets).await);
+    assert_eq!(
+      std::fs::read_to_string(dir.join("out.json")).unwrap(),
+      r#"{"echo":"<secret>API_TOKEN</secret>"}"#
+    );
+    assert!(pixels("image/png") && pixels("video/webm"));
+    assert!(!pixels("image/svg+xml") && !pixels("text/plain") && !pixels("application/json"));
+    std::fs::remove_dir_all(dir).unwrap();
+  }
 
   #[test]
   fn materializing_links_and_copies_executables() {

@@ -592,7 +592,7 @@ fn console(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &
         at_ms: Some(at_ms),
         source: ConsoleSource::Page,
         level: level.to_owned(),
-        text: secrets.redact(&cut(&text)),
+        text: cut(&secrets.redact(&text)),
         location,
       });
     },
@@ -606,7 +606,7 @@ fn console(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &
         at_ms: Some(at_ms),
         source: ConsoleSource::Page,
         level: "error".to_owned(),
-        text: secrets.redact(&cut(text)),
+        text: cut(&secrets.redact(text)),
         location: details["url"].as_str().map(|url| secrets.redact(url)),
       });
     },

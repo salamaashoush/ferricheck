@@ -1251,8 +1251,9 @@ fn keep_each(collected: &[Collected], attachment: &str, kept: Kept, files: &mut 
   found.len()
 }
 
-/// Each test's recorded HAR archive, with the job's secrets taken out of
-/// every request and response it holds.
+/// Each test's recorded HAR archive, with the job's secrets and every
+/// credential header and cookie taken out of every request and response it
+/// holds. An archive that is not JSON cannot be checked, and is not kept.
 async fn keep_hars(collected: &[Collected], secrets: &Secrets, out: &Path, files: &mut Vec<LocalFile>) {
   let mut archives = Vec::new();
   for (index, test) in collected.iter().enumerate() {
@@ -1270,8 +1271,13 @@ async fn keep_hars(collected: &[Collected], secrets: &Secrets, out: &Path, files
     } else {
       "network.har".to_owned()
     };
+    let Ok(mut har) = serde_json::from_str::<serde_json::Value>(&text) else {
+      tracing::warn!(file = name, "a recorded HAR archive is not JSON; not keeping it");
+      continue;
+    };
+    ferridriver_trace::redact::redact_har(&mut har, secrets.redactor());
     let target = out.join(&name);
-    if tokio::fs::write(&target, secrets.redact(&text)).await.is_ok() {
+    if tokio::fs::write(&target, har.to_string()).await.is_ok() {
       files.push(LocalFile {
         name,
         path: target,
