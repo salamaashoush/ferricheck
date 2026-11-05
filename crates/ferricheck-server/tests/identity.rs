@@ -1059,6 +1059,97 @@ async fn live_events_reach_only_the_projects_a_member_sees(pool: PgPool) {
   assert!(more.contains("access.updated"), "{more}");
 }
 
+/// A role a SCIM group sync takes away is taken from an open event stream
+/// at once: it stops carrying the projects only that role reached.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_group_sync_demotion_narrows_an_open_event_stream(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  tokio::spawn(app.state.hub.clone().run(pool));
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let base = format!("/api/v1/orgs/{org}");
+  let open = app.project(&owner, &org).await;
+  let closed = new_project(&app, &owner, &org, "Ledger", "none").await;
+  let mine = heartbeat(&app, &owner, &org, &open, "Open").await;
+  let theirs = heartbeat(&app, &owner, &org, &closed, "Ledger").await;
+  let mapped = app
+    .post(
+      &format!("{base}/group-roles"),
+      &owner,
+      json!({ "groupName": "leads", "role": "admin" }),
+    )
+    .await;
+  assert_eq!(mapped.status, StatusCode::CREATED, "{}", mapped.body);
+  let token = app
+    .post(&format!("{base}/scim-tokens"), &owner, json!({ "name": "Okta" }))
+    .await
+    .body["secret"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let (pat, pat_id) = join(&app, &org, "pat@example.com", "member").await;
+  let (status, group) = scim(
+    &app,
+    Method::POST,
+    "/scim/v2/Groups",
+    &token,
+    Some(
+      json!({ "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"], "displayName": "leads",
+                 "members": [{ "value": pat_id }] }),
+    ),
+  )
+  .await;
+  assert_eq!(status, StatusCode::CREATED, "{group}");
+  assert!(
+    reached(&app, &pat, &org).await.contains_key(&closed),
+    "the group made Pat an admin"
+  );
+
+  let request = Request::builder()
+    .uri(format!("{base}/events"))
+    .header(header::COOKIE, &pat)
+    .body(Body::empty())
+    .unwrap();
+  let response = app.router.clone().oneshot(request).await.unwrap();
+  assert_eq!(response.status(), StatusCode::OK);
+  let mut body = response.into_body();
+  tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+  let mute = |project: &str, check: &str, until: &'static str| {
+    let (app, base, owner) = (&app, &base, &owner);
+    let path = format!("{base}/projects/{project}/checks/{check}/mute");
+    async move {
+      let muted = app.post(&path, owner, json!({ "until": until })).await;
+      assert_eq!(muted.status, StatusCode::NO_CONTENT);
+    }
+  };
+  mute(&closed, &theirs, "2030-01-01T00:00:00Z").await;
+  let mut seen = String::new();
+  assert!(
+    read_until(&mut body, &mut seen, &theirs).await,
+    "an admin hears of every project: {seen}"
+  );
+
+  let (status, removed) = scim(
+    &app,
+    Method::PATCH,
+    &format!("/scim/v2/Groups/{}", group["id"].as_str().unwrap()),
+    &token,
+    Some(json!({ "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                 "Operations": [{ "op": "remove", "path": format!("members[value eq \"{pat_id}\"]") }] })),
+  )
+  .await;
+  assert_eq!(status, StatusCode::OK, "{removed}");
+  assert!(!reached(&app, &pat, &org).await.contains_key(&closed));
+  mute(&closed, &theirs, "2031-01-01T00:00:00Z").await;
+  mute(&open, &mine, "2031-01-01T00:00:00Z").await;
+  let mut more = String::new();
+  assert!(
+    read_until(&mut body, &mut more, &mine).await,
+    "the project still reached is heard of: {more}"
+  );
+  assert!(more.contains("access.updated"), "{more}");
+  assert!(!more.contains(&theirs), "the project the demotion took leaked: {more}");
+}
+
 /// Whether the event stream ends within ten seconds, well before its
 /// periodic recheck would end it.
 async fn ends(body: &mut Body) -> bool {

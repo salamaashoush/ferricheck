@@ -1110,13 +1110,18 @@ async fn remove_members(
   .await
 }
 
-/// Recomputes access for everyone a group change touched.
+/// Recomputes access for everyone a group change touched. What the group
+/// holds in projects changed for each of them whatever their role became,
+/// so open streams hear of it once for the lot.
 async fn resync(tx: &mut Transaction<'_, Postgres>, org: Uuid, users: &[Uuid]) -> ApiResult<()> {
   let mut seen = std::collections::BTreeSet::new();
   for user in users {
     if seen.insert(*user) {
       apply_group_roles(tx, org, *user, None).await?;
     }
+  }
+  if !seen.is_empty() {
+    crate::events::publish(&mut **tx, org, None, "access.updated", json!({ "userIds": seen })).await?;
   }
   Ok(())
 }

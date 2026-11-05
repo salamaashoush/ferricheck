@@ -898,6 +898,13 @@ async fn account_for(state: &AppState, org: Uuid, jit: Jit, identity: &Identity,
     },
   )
   .await?;
+  let groups_before = sqlx::query_scalar!(
+    "SELECT groups FROM sso_identities WHERE org_id = $1 AND subject = $2 FOR UPDATE",
+    org,
+    identity.subject,
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
   sqlx::query!(
     "INSERT INTO sso_identities (org_id, subject, user_id, email, groups) VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT (org_id, subject) DO UPDATE SET email = $4, groups = $5, last_login_at = now()",
@@ -911,6 +918,15 @@ async fn account_for(state: &AppState, org: Uuid, jit: Jit, identity: &Identity,
   .await?;
   join(&mut tx, org, user, jit, identity, client).await?;
   apply_group_roles(&mut tx, org, user, Some(&identity.groups)).await?;
+  // A group holds memberships in projects, so new groups move what the
+  // person reaches even when their role stays.
+  let same_groups = groups_before.is_some_and(|before| {
+    let before: std::collections::BTreeSet<&String> = before.iter().collect();
+    before == identity.groups.iter().collect()
+  });
+  if !same_groups {
+    crate::events::publish(&mut *tx, org, None, "access.updated", json!({ "userId": user })).await?;
+  }
   audit::write(
     &mut *tx,
     audit::Scope::Org(org),
@@ -1108,6 +1124,9 @@ pub(crate) async fn apply_group_roles(
       default.as_deref().unwrap_or("member").parse()?
     },
   };
+  if current == role.as_str() {
+    return Ok(());
+  }
   sqlx::query!(
     "UPDATE memberships SET role = $3 WHERE org_id = $1 AND user_id = $2",
     org,
@@ -1116,6 +1135,7 @@ pub(crate) async fn apply_group_roles(
   )
   .execute(&mut **tx)
   .await?;
+  crate::events::publish(&mut **tx, org, None, "access.updated", json!({ "userId": user })).await?;
   Ok(())
 }
 
