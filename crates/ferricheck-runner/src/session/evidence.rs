@@ -634,8 +634,10 @@ fn network(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &
       }
       let request = &params["request"];
       let index = kept.network.len();
+      // Each hop of a redirect is an entry of its own under the browser's one
+      // request id, so the entry is named by its place in the log instead.
       kept.network.push(NetworkEntry {
-        id: id.clone(),
+        id: format!("req-{index}"),
         method: request["method"].as_str().unwrap_or("GET").to_owned(),
         url: request["url"].as_str().unwrap_or_default().to_owned(),
         status: 0,
@@ -728,6 +730,35 @@ mod tests {
 
   fn event(method: &str, session: Option<&str>, params: &Value) -> Value {
     json!({ "method": method, "sessionId": session, "params": params })
+  }
+
+  #[test]
+  fn each_hop_of_a_redirect_is_an_entry_of_its_own() {
+    let kept = kept();
+    let started = Instant::now();
+    let secrets = Secrets::new(Vec::new());
+    // The browser keeps one request id for every hop of a redirect.
+    for (method, params) in [
+      (
+        "Network.requestWillBeSent",
+        json!({ "requestId": "r2", "timestamp": 11.0, "request": { "method": "GET", "url": "https://shop.example.com/old" } }),
+      ),
+      (
+        "Network.requestWillBeSent",
+        json!({ "requestId": "r2", "timestamp": 11.1, "redirectResponse": { "status": 301, "headers": {} },
+                "request": { "method": "GET", "url": "https://shop.example.com/new" } }),
+      ),
+    ] {
+      take(&event(method, Some("s1"), &params), &kept, started, &secrets);
+    }
+    let kept = kept.lock();
+    assert_eq!(kept.network.len(), 2);
+    assert_ne!(
+      kept.network[0].id, kept.network[1].id,
+      "every entry has an id of its own"
+    );
+    assert_eq!(kept.network[0].status, 301);
+    assert_eq!(kept.network[1].url, "https://shop.example.com/new");
   }
 
   #[test]
