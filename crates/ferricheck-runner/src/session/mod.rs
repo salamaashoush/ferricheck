@@ -181,6 +181,8 @@ async fn live(
         (Some(viewport), Some(screen)) if !task.recorder => Some(cdp::Device { viewport, screen }),
         _ => None,
       },
+      // A sandbox's browser runs in a Linux container, whatever the host.
+      mac: cfg!(target_os = "macos") && state.ctx.sandbox.is_none(),
     },
     watched_tx,
   )

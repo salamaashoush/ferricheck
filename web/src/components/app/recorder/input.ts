@@ -22,6 +22,18 @@ const SPECIAL = new Set([
 
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta"]);
 
+/** Whether the person's own computer is a Mac, whose shortcuts take Meta. */
+const onMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
+/**
+ * A modifier as the remote browser is to take it: the person's shortcut
+ * modifier (Meta on a Mac, Control elsewhere) is the browser platform's,
+ * so a shortcut does there what it does here, whatever either runs on.
+ */
+export function remoteKey(key: string, mac = onMac()): string {
+  return key === (mac ? "Meta" : "Control") ? "ControlOrMeta" : key;
+}
+
 type Key = { key: string; ctrlKey: boolean; metaKey: boolean; isComposing?: boolean };
 
 const isCharacter = (key: string) => [...key].length === 1;
@@ -40,7 +52,7 @@ export function isPaste(event: Key): boolean {
  */
 export function keyDown(event: Key): Command[] | null {
   if (event.isComposing || isPaste(event)) return null;
-  if (MODIFIERS.has(event.key) || SPECIAL.has(event.key)) return [{ type: "key_down", key: event.key }];
+  if (MODIFIERS.has(event.key) || SPECIAL.has(event.key)) return [{ type: "key_down", key: remoteKey(event.key) }];
   if (!isCharacter(event.key)) return null;
   return isShortcut(event) ? [{ type: "key_down", key: event.key }] : [{ type: "insert_text", text: event.key }];
 }
@@ -48,7 +60,7 @@ export function keyDown(event: Key): Command[] | null {
 /** The release of a key `keyDown` sent as a press; inserted text has none. */
 export function keyUp(event: Key): Command[] | null {
   if (event.isComposing || isPaste(event)) return null;
-  if (MODIFIERS.has(event.key) || SPECIAL.has(event.key)) return [{ type: "key_up", key: event.key }];
+  if (MODIFIERS.has(event.key) || SPECIAL.has(event.key)) return [{ type: "key_up", key: remoteKey(event.key) }];
   return isCharacter(event.key) && isShortcut(event) ? [{ type: "key_up", key: event.key }] : null;
 }
 

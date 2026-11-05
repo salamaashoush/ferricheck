@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 ferridriver-trace.workspace = true
+ferridriver-types.workspace = true
 ferricheck-core = { workspace = true, features = ["websocket"] }
 anyhow.workspace = true
 axum.workspace = true

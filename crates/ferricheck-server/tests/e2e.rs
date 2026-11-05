@@ -3165,6 +3165,79 @@ async fn a_phone_session_is_a_phone(_: PgPoolOptions, connect: PgConnectOptions)
   .await;
 }
 
+const SHORTCUT_PAGE: &str = r#"<!doctype html><title>start</title>
+<input id="field" value="hello" autofocus style="position: absolute; left: 20px; top: 20px; width: 300px; height: 30px"
+       oninput="document.title = 'value ' + this.value">"#;
+
+/// A shortcut held in the live view is held on the page: the person's
+/// select-all with the shortcut modifier selects the field's text, the
+/// next key replaces it, and Shift held reaches the next key. In a plain
+/// live view and in a recording alike.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn shortcuts_in_the_live_view_reach_the_page(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = serve(Router::new().route("/", get(|| async { axum::response::Html(SHORTCUT_PAGE) }))).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = session_runner(plane, token, &shutdown);
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+    for recorder in [false, true] {
+      let created = app
+        .post(
+          &sessions,
+          &cookie,
+          json!({ "locationId": location, "url": format!("http://{site}/"), "recorder": recorder,
+                  "viewport": { "width": 800, "height": 600 } }),
+        )
+        .await;
+      assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+      let id = created.body["id"].as_str().unwrap().to_owned();
+      let mut viewer = Viewer::open(
+        plane,
+        &format!("{sessions}/{id}/socket?view=800x600"),
+        &cookie,
+        common::ORIGIN,
+      )
+      .await;
+      viewer
+        .until("the page", |viewer| viewer.tab("start").is_some())
+        .await;
+      let taken = app.post(&format!("{sessions}/{id}/control"), &cookie, json!({})).await;
+      assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+      viewer.click(100.0, 35.0).await;
+      for (kind, key) in [
+        ("key_down", "ControlOrMeta"),
+        ("key_down", "a"),
+        ("key_up", "a"),
+        ("key_up", "ControlOrMeta"),
+        ("key_down", "Shift"),
+        ("key_down", "KeyB"),
+        ("key_up", "KeyB"),
+        ("key_up", "Shift"),
+      ] {
+        viewer.send(json!({ "type": kind, "key": key })).await;
+      }
+      viewer
+        .until(&format!("the field replaced with a shifted key (recorder {recorder})"), |viewer| {
+          viewer.tab("value B").is_some()
+        })
+        .await;
+      let ended = app
+        .post(&format!("{sessions}/{id}/end"), &cookie, json!({ "discard": recorder }))
+        .await;
+      assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
+    }
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
 const TAB_PAGE: &str = r#"<!doctype html><title>TITLE</title><input id="field" autofocus>"#;
 
 /// An agent opens two tabs and goes back to type in the first: the live

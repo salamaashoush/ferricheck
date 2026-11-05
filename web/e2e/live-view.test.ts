@@ -114,6 +114,31 @@ test("the live view is sent at its own size, follows the agent's tab and opens a
   await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions/${session.id}/end`, { headers: origin(page) });
 });
 
+test("the person's own shortcuts do on the page what they do on their computer", async ({ page }) => {
+  const org = await signUp(page, "Keys");
+  const session = await openSession(page, org, { kind: "cdp", viewport: { width: 1280, height: 720 } });
+  const remote = await chromium().connectOverCDP(session.connect!.url);
+  const tab = await remote.contexts()[0]!.newPage();
+  await tab.setContent(
+    "<title>Note</title><input id='note' value='hello' style='position:absolute;left:40px;top:40px;width:300px;height:32px'>",
+  );
+  await open(page, `/${org}/web/sessions/${session.id}`);
+  await page.getByRole("button", { name: "Take control" }).click();
+  const screen = page.getByRole("application", { name: /you are in control/ });
+  await expect(screen).toBeVisible({ timeout: 60000 });
+  await expect(
+    page.getByRole("tablist", { name: "The browser's tabs" }).getByRole("tab", { name: "Note" }),
+  ).toHaveAttribute("aria-selected", "true", { timeout: 30000 });
+  const box = (await screen.boundingBox())!;
+  await screen.click({ position: { x: (120 / 1280) * box.width, y: (56 / 720) * box.height } });
+  // Meta on a Mac, Control elsewhere: the select-all of whoever drives.
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("x");
+  await expect.poll(() => tab.inputValue("#note")).toBe("x");
+  await remote.close();
+  await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions/${session.id}/end`, { headers: origin(page) });
+});
+
 test("recording steps keeps the page and its live view still", async ({ page }) => {
   const org = await signUp(page, "Steady");
   const target = new URL("/login", page.url()).href;

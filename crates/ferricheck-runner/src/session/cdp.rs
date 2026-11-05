@@ -12,6 +12,7 @@ use base64::Engine as _;
 use ferricheck_core::Viewport;
 use ferricheck_core::recording::{MAX_VIEW, MouseButton, PageList, PageTab, Picker, RecorderCommand};
 use ferricheck_core::session::DeviceScreen;
+use ferridriver_types::keyboard::{KeyStroke, Keyboard, mac_editing_commands};
 use ferricheck_core::session::encode_tagged_frame;
 use futures::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
@@ -38,6 +39,8 @@ struct Cdp {
   screen: Arc<Mutex<Screen>>,
   /// The device the session's own pages emulate, if one was chosen.
   device: Option<Device>,
+  /// The browser runs on macOS, whose shortcuts are editing commands.
+  mac: bool,
 }
 
 /// A device's size and screen, as the session's own pages emulate it.
@@ -509,6 +512,8 @@ pub(crate) struct Watching<'a> {
   pub pages: watch::Sender<PageList>,
   /// The device the session's own pages emulate.
   pub device: Option<Device>,
+  /// The browser runs on macOS.
+  pub mac: bool,
 }
 
 /// Connects to the browser at `endpoint`, opens the page it is to watch (a
@@ -527,6 +532,7 @@ pub(crate) async fn watch(
     tap,
     pages,
     device,
+    mac,
   } = watching;
   let replay = tap.clone();
   let http = endpoint.replacen("ws://", "http://", 1);
@@ -551,6 +557,7 @@ pub(crate) async fn watch(
       replay: tap.is_some(),
     })),
     device,
+    mac,
   };
   let watched = Arc::new(Mutex::new(Watched::default()));
   let (events_tx, mut events) = mpsc::channel::<Value>(EVENT_QUEUE);
@@ -567,6 +574,7 @@ pub(crate) async fn watch(
     let mut picking: Option<(String, String)> = None;
     // A finger is down on a touch screen.
     let mut touching = false;
+    let mut keyboard = Keyboard::new();
     let ended = loop {
       tokio::select! {
         event = events.recv() => match event {
@@ -578,7 +586,7 @@ pub(crate) async fn watch(
         },
         command = commands.recv() => match command {
           Some(Request::Dispatch(command, answer)) => {
-            let _ = answer.send(drive(&cdp, &watched, &command, &mut touching).await);
+            let _ = answer.send(drive(&cdp, &watched, &command, (&mut keyboard, &mut touching)).await);
           },
           Some(Request::LastFrame(answer)) => {
             let shown = watched.lock().shown;
@@ -1061,62 +1069,20 @@ const fn button(button: MouseButton) -> &'static str {
   }
 }
 
-/// What a DOM `key` is to `Input.dispatchKeyEvent`: its Windows virtual key
-/// code and, for a key that types, its text.
-fn key_info(key: &str) -> (u32, Option<String>) {
-  let named = match key {
-    "Enter" => Some((13, Some("\r"))),
-    "Tab" => Some((9, None)),
-    "Backspace" => Some((8, None)),
-    "Escape" => Some((27, None)),
-    "Delete" => Some((46, None)),
-    "ArrowLeft" => Some((37, None)),
-    "ArrowUp" => Some((38, None)),
-    "ArrowRight" => Some((39, None)),
-    "ArrowDown" => Some((40, None)),
-    "Home" => Some((36, None)),
-    "End" => Some((35, None)),
-    "PageUp" => Some((33, None)),
-    "PageDown" => Some((34, None)),
-    "Shift" => Some((16, None)),
-    "Control" => Some((17, None)),
-    "Alt" => Some((18, None)),
-    "Meta" => Some((91, None)),
-    " " => Some((32, Some(" "))),
-    _ => None,
-  };
-  if let Some((code, text)) = named {
-    return (code, text.map(str::to_owned));
-  }
-  let mut chars = key.chars();
-  match (chars.next(), chars.next()) {
-    (Some(c), None) => {
-      let upper = c.to_ascii_uppercase();
-      let code = if upper.is_ascii_alphanumeric() {
-        u32::from(upper)
-      } else {
-        0
-      };
-      (code, Some(c.to_string()))
-    },
-    _ => (0, None),
-  }
-}
-
 /// Carries out a person's command on the watched page, whatever its screen.
 async fn drive(
   cdp: &Cdp,
   watched: &Mutex<Watched>,
   command: &RecorderCommand,
-  touching: &mut bool,
+  (keyboard, touching): (&mut Keyboard, &mut bool),
 ) -> anyhow::Result<()> {
   let (session, touch) = {
     let watched = watched.lock();
     (watched.session.clone(), watched.touch)
   };
   match session {
-    Some(session) if touch => touch_dispatch(cdp, &session, command, touching).await,
-    Some(session) => dispatch(cdp, &session, command).await,
+    Some(session) if touch => touch_dispatch(cdp, &session, command, (keyboard, touching)).await,
+    Some(session) => dispatch(cdp, &session, command, keyboard).await,
     None => Err(anyhow::anyhow!("there is no page to drive yet")),
   }
 }
@@ -1128,7 +1094,7 @@ async fn touch_dispatch(
   cdp: &Cdp,
   session: &str,
   command: &RecorderCommand,
-  touching: &mut bool,
+  (keyboard, touching): (&mut Keyboard, &mut bool),
 ) -> anyhow::Result<()> {
   let (kind, point) = match command {
     RecorderCommand::MouseDown {
@@ -1143,26 +1109,58 @@ async fn touch_dispatch(
       button: MouseButton::Left,
       ..
     } => ("touchEnd", None),
-    _ => return dispatch(cdp, session, command).await,
+    _ => return dispatch(cdp, session, command, keyboard).await,
   };
   *touching = kind != "touchEnd";
   let points: Vec<Value> = point.map(|(x, y)| json!({ "x": x, "y": y })).into_iter().collect();
   cdp
     .call(
       "Input.dispatchTouchEvent",
-      json!({ "type": kind, "touchPoints": points }),
+      json!({ "type": kind, "touchPoints": points, "modifiers": keyboard.modifiers() }),
       Some(session),
     )
     .await
     .map(|_| ())
 }
 
-/// Carries out a person's command on the watched page.
-async fn dispatch(cdp: &Cdp, session: &str, command: &RecorderCommand) -> anyhow::Result<()> {
+/// A key's `Input.dispatchKeyEvent`, as the keyboard's state makes it: the
+/// held modifiers, the key's code and location, its text unless a modifier
+/// other than Shift is held, and on macOS the editing command a shortcut
+/// stands for, which the browser does not carry out from the keys alone.
+fn key_event(stroke: &KeyStroke, up: bool, mac: bool) -> Value {
+  let key = &stroke.description;
+  let kind = match (up, key.text.is_empty()) {
+    (true, _) => "keyUp",
+    (false, false) => "keyDown",
+    (false, true) => "rawKeyDown",
+  };
+  let mut params = json!({ "type": kind, "modifiers": stroke.modifiers, "key": key.key, "code": key.code,
+                           "windowsVirtualKeyCode": key.key_code_without_location, "location": key.location,
+                           "isKeypad": key.is_keypad() });
+  if !up {
+    params["autoRepeat"] = json!(stroke.auto_repeat);
+    if !key.text.is_empty() {
+      params["text"] = json!(key.text);
+      params["unmodifiedText"] = json!(key.text);
+    }
+    if mac {
+      params["commands"] = json!(mac_editing_commands(key.code, stroke.modifiers));
+    }
+  }
+  params
+}
+
+/// Carries out a person's command on the watched page. Keys pressed stay
+/// held until released, so a modifier held reaches every key and pointer
+/// event after it, as on a real keyboard; `ControlOrMeta` is the browser
+/// platform's shortcut modifier, whatever the person's own is.
+async fn dispatch(cdp: &Cdp, session: &str, command: &RecorderCommand, keyboard: &mut Keyboard) -> anyhow::Result<()> {
+  let mac = cdp.mac;
+  let modifiers = keyboard.modifiers();
   let (method, params) = match command {
     RecorderCommand::MouseMove { x, y } => (
       "Input.dispatchMouseEvent",
-      json!({ "type": "mouseMoved", "x": x, "y": y, "button": "none" }),
+      json!({ "type": "mouseMoved", "x": x, "y": y, "button": "none", "modifiers": modifiers }),
     ),
     RecorderCommand::MouseDown {
       x,
@@ -1171,7 +1169,8 @@ async fn dispatch(cdp: &Cdp, session: &str, command: &RecorderCommand) -> anyhow
       click_count,
     } => (
       "Input.dispatchMouseEvent",
-      json!({ "type": "mousePressed", "x": x, "y": y, "button": button(*pressed), "clickCount": click_count }),
+      json!({ "type": "mousePressed", "x": x, "y": y, "button": button(*pressed), "clickCount": click_count,
+              "modifiers": modifiers }),
     ),
     RecorderCommand::MouseUp {
       x,
@@ -1180,28 +1179,15 @@ async fn dispatch(cdp: &Cdp, session: &str, command: &RecorderCommand) -> anyhow
       click_count,
     } => (
       "Input.dispatchMouseEvent",
-      json!({ "type": "mouseReleased", "x": x, "y": y, "button": button(*released), "clickCount": click_count }),
+      json!({ "type": "mouseReleased", "x": x, "y": y, "button": button(*released), "clickCount": click_count,
+              "modifiers": modifiers }),
     ),
     RecorderCommand::MouseWheel { x, y, delta_x, delta_y } => (
       "Input.dispatchMouseEvent",
-      json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": delta_x, "deltaY": delta_y }),
+      json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": delta_x, "deltaY": delta_y, "modifiers": modifiers }),
     ),
-    RecorderCommand::KeyDown { key } => {
-      let (code, text) = key_info(key);
-      let params = match text {
-        Some(text) => json!({ "type": "keyDown", "key": key, "text": text, "unmodifiedText": text,
-                               "windowsVirtualKeyCode": code }),
-        None => json!({ "type": "rawKeyDown", "key": key, "windowsVirtualKeyCode": code }),
-      };
-      ("Input.dispatchKeyEvent", params)
-    },
-    RecorderCommand::KeyUp { key } => {
-      let (code, _) = key_info(key);
-      (
-        "Input.dispatchKeyEvent",
-        json!({ "type": "keyUp", "key": key, "windowsVirtualKeyCode": code }),
-      )
-    },
+    RecorderCommand::KeyDown { key } => ("Input.dispatchKeyEvent", key_event(&keyboard.down(key, mac)?, false, mac)),
+    RecorderCommand::KeyUp { key } => ("Input.dispatchKeyEvent", key_event(&keyboard.up(key, mac)?, true, mac)),
     RecorderCommand::InsertText { text } => ("Input.insertText", json!({ "text": text })),
     RecorderCommand::Mode { .. }
     | RecorderCommand::Assert { .. }
@@ -1221,16 +1207,6 @@ async fn dispatch(cdp: &Cdp, session: &str, command: &RecorderCommand) -> anyhow
 #[cfg(test)]
 mod tests {
   use super::*;
-
-  #[test]
-  fn keys_type_what_they_type() {
-    assert_eq!(key_info("Enter"), (13, Some("\r".to_owned())));
-    assert_eq!(key_info("a"), (65, Some("a".to_owned())));
-    assert_eq!(key_info("7"), (55, Some("7".to_owned())));
-    assert_eq!(key_info("@"), (0, Some("@".to_owned())));
-    assert_eq!(key_info("ArrowDown"), (40, None));
-    assert_eq!(key_info("F13"), (0, None));
-  }
 
   #[test]
   fn the_screencast_fits_the_largest_viewer_and_stops_when_nothing_needs_it() {
