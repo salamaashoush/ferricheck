@@ -158,9 +158,13 @@ export function SessionReplay({ org, project, session }: { org: string; project:
           variant="inline"
           title="This session kept no replay."
           description={
-            session.record
-              ? "Its browser never showed a page, or the replay could not be kept."
-              : "It was opened to keep none, or the organization keeps no replays of sessions."
+            !session.record
+              ? "It was opened to keep none, or the organization keeps no replays of sessions."
+              : session.endedReason === "runner_lost"
+                ? "Its runner stopped responding before it handed the replay over, and the replay went with it."
+                : session.startedAt
+                  ? "Its browser never showed a page, or the replay could not be kept."
+                  : "Its browser never started."
           }
         />
       </Panel>

@@ -522,7 +522,7 @@ export function SessionRail({ org, project, session }: { org: string; project: s
                 ? [{ label: "Started", value: <Timestamp iso={session.startedAt} absolute /> }]
                 : []),
               ...(session.endedAt ? [{ label: "Ended", value: <Timestamp iso={session.endedAt} absolute /> }] : []),
-              { label: "Replay", value: session.record ? "Kept for 30 days" : "Not kept" },
+              { label: "Replay", value: replayKept(session) },
               ...(labels.length > 0
                 ? [
                     {
@@ -547,4 +547,11 @@ export function SessionRail({ org, project, session }: { org: string; project: s
       <SessionTimeline org={org} project={project} session={session} />
     </>
   );
+}
+
+/** What the rail says of the replay: kept, being kept, or none. */
+function replayKept(session: BrowserSession): string {
+  if (!session.record) return "Not kept";
+  if (isOpen(session)) return "Kept for 30 days once it ends";
+  return session.replay ? "Kept for 30 days" : "None kept";
 }

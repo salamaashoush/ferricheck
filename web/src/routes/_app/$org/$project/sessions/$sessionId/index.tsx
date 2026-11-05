@@ -36,7 +36,9 @@ function LiveOrReplay() {
   if (!isOpen(session)) {
     return (
       <>
-        <PanelToolbar description="What the session showed, on its own clock: each page it visited along the ruler, console errors marked above it." />
+        {session.replay && (
+          <PanelToolbar description="What the session showed, on its own clock: each page it visited along the ruler, console errors marked above it." />
+        )}
         <SessionReplay org={org} project={project} session={session} />
       </>
     );
