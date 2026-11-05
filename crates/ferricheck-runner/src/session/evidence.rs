@@ -427,6 +427,16 @@ fn answered(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secre
       })
       .collect();
   }
+  if let Some(title) = value["result"]["result"]["value"]["replayTitle"]
+    .as_str()
+    .filter(|title| !title.is_empty())
+  {
+    let mut kept = kept.lock();
+    if let Some(page) = page_of(&kept, value) {
+      titled(&mut kept, page, None, title, secrets);
+    }
+    return Vec::new();
+  }
   // A page's answer to `Page.getFrameTree`: where it is now. A page that
   // navigated while its events were being turned on sent no
   // `Page.frameNavigated` for it.
@@ -450,6 +460,15 @@ fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) 
   let at_ms = ms_since(started);
   let mut kept = kept.lock();
   let method = value["method"].as_str().unwrap_or_default();
+  // Only the one session kept on each page reports for it; another that
+  // attached alongside is let go below, and what it sent before is not
+  // the page's twice.
+  if let Some(session) = value["sessionId"].as_str()
+    && !method.starts_with("Target.")
+    && !kept.sessions.contains_key(session)
+  {
+    return Vec::new();
+  }
   if method.starts_with("Runtime.") {
     console(&mut kept, method, params, at_ms, secrets);
     return Vec::new();
@@ -460,29 +479,7 @@ fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) 
   }
   match value["method"].as_str() {
     Some("Target.attachedToTarget") if params["targetInfo"]["type"] == "page" => {
-      let (Some(session), Some(target)) = (params["sessionId"].as_str(), params["targetInfo"]["targetId"].as_str())
-      else {
-        return Vec::new();
-      };
-      kept.sessions.insert(session.to_owned(), target.to_owned());
-      if !kept.targets.contains_key(target) {
-        let page = u32::try_from(kept.targets.len()).unwrap_or(u32::MAX);
-        kept.targets.insert(target.to_owned(), page);
-        if kept.pages.len() < MAX_PAGES {
-          let url = secrets.redact(params["targetInfo"]["url"].as_str().unwrap_or_default());
-          kept.pages.push(PageEvent {
-            at_ms,
-            kind: PageEventKind::Opened,
-            page,
-            url,
-            title: None,
-          });
-        }
-      }
-      return ["Page.enable", "Network.enable", "Runtime.enable", "Page.getFrameTree"]
-        .into_iter()
-        .map(|method| (method, json!({}), Some(session.to_owned())))
-        .collect();
+      return attached(&mut kept, params, at_ms, secrets);
     },
     Some("Target.targetDestroyed") => {
       if let Some(page) = params["targetId"]
@@ -506,19 +503,30 @@ fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) 
     },
     Some("Target.targetInfoChanged") => {
       let info = &params["targetInfo"];
+      let url = info["url"].as_str().unwrap_or_default();
+      // The browser names an untitled page by its URL; that is no title.
       if let (Some(page), Some(title)) = (
         info["targetId"]
           .as_str()
           .and_then(|target| kept.targets.get(target).copied()),
-        info["title"].as_str().filter(|title| !title.is_empty()),
-      ) && let Some(last) = kept
-        .pages
-        .iter_mut()
-        .rev()
-        .find(|event| event.page == page && event.kind != PageEventKind::Closed)
-        && info["url"].as_str().is_some_and(|url| secrets.redact(url) == last.url)
+        info["title"]
+          .as_str()
+          .filter(|title| !title.is_empty() && !url.contains(title)),
+      ) {
+        titled(&mut kept, page, Some(url), title, secrets);
+      }
+    },
+    // The browser tells no connection when a page's title changes, so the
+    // page is asked once its document is in.
+    Some("Page.domContentEventFired" | "Page.loadEventFired") => {
+      if page_of(&kept, value).is_some()
+        && let Some(session) = value["sessionId"].as_str()
       {
-        last.title = Some(secrets.redact(title));
+        return vec![(
+          "Runtime.evaluate",
+          json!({ "expression": TITLE_EXPRESSION, "returnByValue": true }),
+          Some(session.to_owned()),
+        )];
       }
     },
     Some("Page.frameNavigated") if params["frame"]["parentId"].is_null() => {
@@ -530,6 +538,56 @@ fn take(value: &Value, kept: &Mutex<Kept>, started: Instant, secrets: &Secrets) 
     _ => {},
   }
   Vec::new()
+}
+
+/// What a page is asked for its title, answered in a shape no other call's
+/// answer has.
+const TITLE_EXPRESSION: &str = "({ replayTitle: document.title })";
+
+/// Names the page `page` shows now `title`, if it still shows `url` (when
+/// given): a title that arrives after the page moved on is the old page's.
+fn titled(kept: &mut Kept, page: u32, url: Option<&str>, title: &str, secrets: &Secrets) {
+  if let Some(last) = kept
+    .pages
+    .iter_mut()
+    .rev()
+    .find(|event| event.page == page && event.kind != PageEventKind::Closed)
+    && url.is_none_or(|url| secrets.redact(url) == last.url)
+  {
+    last.title = Some(cut(&secrets.redact(title)));
+  }
+}
+
+/// A page attached: kept, and its events turned on and its place read.
+fn attached(kept: &mut Kept, params: &Value, at_ms: u32, secrets: &Secrets) -> Vec<Call> {
+  let (Some(session), Some(target)) = (params["sessionId"].as_str(), params["targetInfo"]["targetId"].as_str()) else {
+    return Vec::new();
+  };
+  // A page open before the recorder started is attached twice: by the
+  // browser's auto-attach and by the recorder's own look at the pages
+  // already open. Two sessions would log each of its requests twice.
+  if kept.sessions.values().any(|attached| attached == target) {
+    return vec![("Target.detachFromTarget", json!({ "sessionId": session }), None)];
+  }
+  kept.sessions.insert(session.to_owned(), target.to_owned());
+  if !kept.targets.contains_key(target) {
+    let page = u32::try_from(kept.targets.len()).unwrap_or(u32::MAX);
+    kept.targets.insert(target.to_owned(), page);
+    if kept.pages.len() < MAX_PAGES {
+      let url = secrets.redact(params["targetInfo"]["url"].as_str().unwrap_or_default());
+      kept.pages.push(PageEvent {
+        at_ms,
+        kind: PageEventKind::Opened,
+        page,
+        url,
+        title: None,
+      });
+    }
+  }
+  ["Page.enable", "Network.enable", "Runtime.enable", "Page.getFrameTree"]
+    .into_iter()
+    .map(|method| (method, json!({}), Some(session.to_owned())))
+    .collect()
 }
 
 /// A tab's top frame loaded `url`. A tab opened on its URL reports loading
@@ -732,11 +790,98 @@ mod tests {
     json!({ "method": method, "sessionId": session, "params": params })
   }
 
+  fn attached(kept: &Mutex<Kept>, session: &str, target: &str) -> Vec<Call> {
+    take(
+      &event(
+        "Target.attachedToTarget",
+        None,
+        &json!({ "sessionId": session, "targetInfo": { "type": "page", "targetId": target, "url": "about:blank" } }),
+      ),
+      kept,
+      Instant::now(),
+      &Secrets::new(Vec::new()),
+    )
+  }
+
+  #[test]
+  fn a_page_attached_twice_logs_its_requests_once() {
+    let kept = kept();
+    let started = Instant::now();
+    let secrets = Secrets::new(Vec::new());
+    assert_eq!(attached(&kept, "s1", "t1").len(), 4);
+    let second = attached(&kept, "s2", "t1");
+    assert_eq!(second.len(), 1, "{second:?}");
+    assert_eq!(second[0].0, "Target.detachFromTarget");
+    assert_eq!(second[0].1["sessionId"], "s2");
+    for session in ["s1", "s2"] {
+      take(
+        &event(
+          "Network.requestWillBeSent",
+          Some(session),
+          &json!({ "requestId": "r1", "timestamp": 10.0, "request": { "method": "GET", "url": "https://shop.example.com/" } }),
+        ),
+        &kept,
+        started,
+        &secrets,
+      );
+      take(
+        &event(
+          "Network.responseReceived",
+          Some(session),
+          &json!({ "requestId": "r1", "response": { "status": 200, "headers": {} } }),
+        ),
+        &kept,
+        started,
+        &secrets,
+      );
+    }
+    let kept = kept.lock();
+    assert_eq!(kept.network.len(), 1, "{:?}", kept.network);
+    assert_eq!(kept.network[0].status, 200);
+  }
+
+  #[test]
+  fn a_page_is_named_by_its_title_and_never_its_address() {
+    let kept = kept();
+    let started = Instant::now();
+    let secrets = Secrets::new(Vec::new());
+    attached(&kept, "s1", "t1");
+    let at = |method: &str, params: Value| take(&event(method, Some("s1"), &params), &kept, started, &secrets);
+    at(
+      "Page.frameNavigated",
+      json!({ "frame": { "url": "http://localhost:2295/" } }),
+    );
+    // The browser's placeholder for an untitled page is its address.
+    take(
+      &event(
+        "Target.targetInfoChanged",
+        None,
+        &json!({ "targetInfo": { "targetId": "t1", "type": "page", "url": "http://localhost:2295/", "title": "localhost:2295" } }),
+      ),
+      &kept,
+      started,
+      &secrets,
+    );
+    assert_eq!(kept.lock().pages.last().unwrap().title, None);
+    let asked = at("Page.domContentEventFired", json!({ "timestamp": 1.0 }));
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0].0, "Runtime.evaluate");
+    assert_eq!(asked[0].2.as_deref(), Some("s1"));
+    take(
+      &json!({ "id": 9, "sessionId": "s1", "result": { "result": { "type": "object", "value": { "replayTitle": "Acme shop" } } } }),
+      &kept,
+      started,
+      &secrets,
+    );
+    assert_eq!(kept.lock().pages.last().unwrap().title.as_deref(), Some("Acme shop"));
+  }
+
   #[test]
   fn each_hop_of_a_redirect_is_an_entry_of_its_own() {
     let kept = kept();
     let started = Instant::now();
     let secrets = Secrets::new(Vec::new());
+    attached(&kept, "s1", "t1");
     // The browser keeps one request id for every hop of a redirect.
     for (method, params) in [
       (
