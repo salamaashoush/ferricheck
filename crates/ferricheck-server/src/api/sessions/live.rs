@@ -14,10 +14,10 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
 use bytes::Bytes;
-use ferricheck_core::SessionKind;
 use ferricheck_core::mux::{Chunk, Control, DataKind, HttpRequestHead, Incoming, StreamReceiver};
 use ferricheck_core::recording::{RecorderCommand, RecorderUpdate, RunnerEvent};
 use ferricheck_core::session::{Binary, MAX_STREAM_MESSAGE, MCP_REQUEST_HEADERS, MCP_RESPONSE_HEADERS, decode_binary};
+use ferricheck_core::{ProjectRole, SessionKind};
 use futures::{SinkExt as _, StreamExt as _};
 use serde_json::json;
 use tokio::sync::watch;
@@ -30,7 +30,7 @@ use uuid::Uuid;
 use super::runner::leased_session;
 use super::{CONNECT_TOKEN_PREFIX, OPEN, action, drivable, load, names, release, timeline};
 use crate::api::runner::JobToken;
-use crate::auth::{Actor, AgentAudience, ProjectAccess};
+use crate::auth::{Actor, AgentAudience, Minter, ProjectAccess};
 use crate::crypto::{Crypto, hash_token};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
@@ -986,7 +986,13 @@ async fn internal_socket(
 /// Who connects to a session's endpoint: the holder of a connect URL's
 /// token, or a caller of the API.
 pub enum EndpointCaller {
-  Token { session: Uuid, endpoint: SessionKind },
+  Token {
+    session: Uuid,
+    endpoint: SessionKind,
+    org: Uuid,
+    project: Uuid,
+    minter: Minter,
+  },
   Access(Box<ProjectAccess>),
 }
 
@@ -1028,7 +1034,8 @@ impl FromRequestParts<AppState> for EndpointCaller {
       param("id").and_then(|id| id.parse::<Uuid>().ok()),
     );
     let row = sqlx::query!(
-      r#"SELECT t.session_id, t.endpoint, o.slug, p.slug AS project_slug, p.id AS project_id
+      r#"SELECT t.session_id, t.endpoint, o.slug, o.id AS org_id, p.slug AS project_slug, p.id AS project_id,
+                t.created_by, t.api_key_id, t.agent_grant_id
          FROM browser_session_tokens t
          JOIN browser_sessions s ON s.id = t.session_id
          JOIN organizations o ON o.id = s.org_id AND o.deletion_requested_at IS NULL
@@ -1050,6 +1057,13 @@ impl FromRequestParts<AppState> for EndpointCaller {
     Ok(Self::Token {
       session: row.session_id,
       endpoint: row.endpoint.parse()?,
+      org: row.org_id,
+      project: row.project_id,
+      minter: Minter {
+        user: row.created_by,
+        key: row.api_key_id,
+        grant: row.agent_grant_id,
+      },
     })
   }
 }
@@ -1066,19 +1080,40 @@ async fn authorize(
     EndpointCaller::Token {
       session,
       endpoint: granted,
+      org,
+      project,
+      minter,
     } => {
       if session != id || granted != endpoint {
         return Err(ApiError::Unauthenticated);
       }
-      let open = sqlx::query_scalar!(
-        r#"SELECT status = ANY($2) AS "open!" FROM browser_sessions WHERE id = $1"#,
+      let session = sqlx::query!(
+        r#"SELECT s.status = ANY($2) AS "open!", s.recorder, s.created_by, s.api_key_id, p.slug,
+                  p.archived_at IS NOT NULL AS "archived!"
+           FROM browser_sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = $1"#,
         id,
         &OPEN.map(str::to_owned),
       )
       .fetch_optional(&state.db)
       .await?
-      .unwrap_or(false);
-      if !open {
+      .ok_or(ApiError::Unauthenticated)?;
+      // The URL drives the session for whoever minted it, so it holds only
+      // while they could still drive it themselves, as `drivable` decides.
+      let action = action(session.recorder);
+      let may = crate::auth::standing_now(state, org, project, minter)
+        .await?
+        .is_some_and(|(role, scopes)| {
+          let own = minter.user.is_some_and(|user| session.created_by == Some(user))
+            || minter.key.is_some_and(|key| session.api_key_id == Some(key));
+          role.at_least(action.role()) && scopes.allows(action.scope()) && (own || role == ProjectRole::Admin)
+        });
+      if !may {
+        return Err(ApiError::Unauthenticated);
+      }
+      if session.archived {
+        return Err(crate::auth::archived(&session.slug));
+      }
+      if !session.open {
         return Err(ApiError::Gone("the session has ended".to_owned()));
       }
     },

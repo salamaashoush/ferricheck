@@ -251,6 +251,110 @@ async fn sessions_need_their_scope_and_stay_with_their_creator(pool: PgPool) {
   }
 }
 
+/// Whether an MCP connect URL is let through: refused at once, or let in
+/// to wait for the session's runner, which these tests never start.
+async fn let_through(app: &TestApp, url: &str) -> bool {
+  let asked = app.request(Method::POST, url, None, Some(json!({})));
+  match tokio::time::timeout(std::time::Duration::from_secs(2), asked).await {
+    Err(_) => true,
+    Ok(response) => {
+      assert_eq!(response.status, StatusCode::UNAUTHORIZED, "{}", response.body);
+      false
+    },
+  }
+}
+
+/// A connect URL drives the session for whoever minted it, so it stops the
+/// moment they could no longer drive it themselves.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_connect_url_dies_with_its_minter_s_access(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  advertise(&app, &acme.runner, 4).await;
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
+  let opened = |auth: String| {
+    let (app, base, body) = (&app, base.clone(), input(&acme, "mcp"));
+    async move {
+      let created = app.post(&base, &auth, body).await;
+      assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+      let (path, token) = direct(created.body["connect"]["url"].as_str().unwrap());
+      format!("{path}?token={token}")
+    }
+  };
+
+  let created = app
+    .post(
+      &format!("/api/v1/orgs/{}/api-keys", acme.slug),
+      &acme.cookie,
+      json!({ "name": "ci", "scopes": ["sessions:run"] }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let ci = created.body["token"].as_str().unwrap().to_owned();
+  let by_key = opened(ci).await;
+  assert!(let_through(&app, &by_key).await);
+  let revoked = app
+    .request(
+      Method::DELETE,
+      &format!(
+        "/api/v1/orgs/{}/api-keys/{}",
+        acme.slug,
+        created.body["key"]["id"].as_str().unwrap()
+      ),
+      Some(&acme.cookie),
+      None,
+    )
+    .await;
+  assert_eq!(revoked.status, StatusCode::NO_CONTENT, "{}", revoked.body);
+  assert!(!let_through(&app, &by_key).await, "a revoked key's URL");
+
+  let pat = join(&app, &acme.slug, "pat@example.com", "member").await;
+  let by_person = opened(pat).await;
+  assert!(let_through(&app, &by_person).await);
+  let members = app
+    .get(&format!("/api/v1/orgs/{}/members", acme.slug), &acme.cookie)
+    .await;
+  let pat_id = members
+    .body
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|member| member["email"] == "pat@example.com")
+    .and_then(|member| member["userId"].as_str())
+    .unwrap()
+    .to_owned();
+  let demoted = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{}/members/{pat_id}", acme.slug),
+      Some(&acme.cookie),
+      Some(json!({ "role": "viewer" })),
+    )
+    .await;
+  assert_eq!(demoted.status, StatusCode::NO_CONTENT, "{}", demoted.body);
+  assert!(!let_through(&app, &by_person).await, "a viewer runs no session");
+  let restored = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{}/members/{pat_id}", acme.slug),
+      Some(&acme.cookie),
+      Some(json!({ "role": "member" })),
+    )
+    .await;
+  assert_eq!(restored.status, StatusCode::NO_CONTENT, "{}", restored.body);
+  assert!(let_through(&app, &by_person).await);
+  let removed = app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{}/members/{pat_id}", acme.slug),
+      Some(&acme.cookie),
+      None,
+    )
+    .await;
+  assert!(removed.status.is_success(), "{}", removed.body);
+  assert!(!let_through(&app, &by_person).await, "a former member's URL");
+}
+
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn another_organization_reaches_nothing(pool: PgPool) {
   let app = TestApp::new(pool.clone());

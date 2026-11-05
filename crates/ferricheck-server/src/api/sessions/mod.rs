@@ -1930,10 +1930,15 @@ async fn mint(
   }
   let ttl = ttl.unwrap_or(CONNECT_TTL).clamp(MIN_CONNECT_TTL, CONNECT_TTL);
   let token = new_token(CONNECT_TOKEN_PREFIX);
+  let grant = match &access.actor {
+    Actor::Agent { grant_id, .. } => Some(*grant_id),
+    Actor::User { .. } | Actor::ApiKey { .. } => None,
+  };
   let mut tx = state.db.begin().await?;
   let expires_at = sqlx::query_scalar!(
-    r#"INSERT INTO browser_session_tokens (session_id, endpoint, token_hash, expires_at, created_by, api_key_id)
-       VALUES ($1, $2, $3, least(now() + make_interval(secs => $4), $7), $5, $6) RETURNING expires_at"#,
+    r#"INSERT INTO browser_session_tokens (session_id, endpoint, token_hash, expires_at, created_by, api_key_id,
+                                           agent_grant_id)
+       VALUES ($1, $2, $3, least(now() + make_interval(secs => $4), $7), $5, $6, $8) RETURNING expires_at"#,
     session.id,
     session.kind.as_str(),
     hash_token(&token),
@@ -1941,6 +1946,7 @@ async fn mint(
     access.actor.user_id(),
     access.actor.key_id(),
     latest_end(session),
+    grant,
   )
   .fetch_one(&mut *tx)
   .await?;

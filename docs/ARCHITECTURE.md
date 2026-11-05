@@ -1326,7 +1326,9 @@ URL's token; the routes mark themselves so an access token is accepted there
 as well as at `/mcp`. A connect token is minted per session and endpoint,
 for an hour at most and never past the latest the session can run to. It
 is kept by its SHA-256 hash in `browser_session_tokens` and refused anywhere
-but its own session's endpoint. MCP requests carry only the protocol's own
+but its own session's endpoint, and at every connection unless whoever
+minted it (the person, through an agent's grant if one did, or the key)
+could still drive the session themselves. MCP requests carry only the protocol's own
 headers to the session's server.
 
 **Drafts.** Creating an AI draft opens its session in the same transaction

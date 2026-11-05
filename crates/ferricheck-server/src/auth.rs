@@ -363,13 +363,31 @@ pub async fn bearer_live(state: &AppState, token: &str) -> sqlx::Result<Bearer> 
   }
 }
 
+/// A live key, as [`key_actor`] needs it.
+struct KeyRow {
+  id: Uuid,
+  org_id: Uuid,
+  role: String,
+  scopes: Option<Vec<String>>,
+  last_used_at: Option<DateTime<Utc>>,
+  plan: String,
+  oidc_claims: Option<serde_json::Value>,
+  policy_id: Option<Uuid>,
+  provider: Option<String>,
+  policy_project: Option<Uuid>,
+  policy_scopes: Option<Vec<String>>,
+  policy_environments: Option<Vec<Uuid>>,
+  policy_conditions: Option<serde_json::Value>,
+}
+
 /// A key is held to its own budget and to its organization's, which all of
 /// the organization's keys share; both come from the plan.
 async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Quota)>), ApiError> {
   if !token.starts_with(API_KEY_PREFIX) {
     return Err(ApiError::Unauthenticated);
   }
-  let row = sqlx::query!(
+  let row = sqlx::query_as!(
+    KeyRow,
     r#"SELECT k.id, k.org_id, k.role, k.scopes, k.last_used_at, o.plan, k.oidc_claims,
               p.id AS "policy_id?", p.provider AS "provider?", p.project_id AS "policy_project?",
               p.scopes AS "policy_scopes?",
@@ -385,6 +403,99 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::Unauthenticated)?;
+  key_actor(state, row).await
+}
+
+/// The key `key` of `org` as it stands now, for a credential it handed
+/// out that outlives the request (a session's connect URL): `None` once it
+/// is revoked or expired, or its trust policy no longer holds.
+async fn key_now(state: &AppState, org: Uuid, key: Uuid) -> Result<Option<Actor>, ApiError> {
+  let row = sqlx::query_as!(
+    KeyRow,
+    r#"SELECT k.id, k.org_id, k.role, k.scopes, k.last_used_at, o.plan, k.oidc_claims,
+              p.id AS "policy_id?", p.provider AS "provider?", p.project_id AS "policy_project?",
+              p.scopes AS "policy_scopes?",
+              ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS "policy_environments?",
+              p.conditions AS "policy_conditions?"
+       FROM api_keys k
+       JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
+       LEFT JOIN trust_policies p ON p.id = k.trust_policy_id AND p.enabled AND EXISTS (
+         SELECT 1 FROM projects pr WHERE pr.id = p.project_id AND pr.archived_at IS NULL AND pr.deleted_at IS NULL)
+       WHERE k.id = $1 AND k.org_id = $2 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())"#,
+    key,
+    org,
+  )
+  .fetch_optional(&state.db)
+  .await?;
+  let Some(row) = row else {
+    return Ok(None);
+  };
+  match key_actor(state, row).await {
+    Ok((actor, _)) => Ok(Some(actor)),
+    Err(ApiError::Unauthenticated) => Ok(None),
+    Err(error) => Err(error),
+  }
+}
+
+/// Who minted a credential a request handed out, as recorded beside it:
+/// the person, the agent's grant they acted through, or the key.
+#[derive(Debug, Clone, Copy)]
+pub struct Minter {
+  pub user: Option<Uuid>,
+  pub key: Option<Uuid>,
+  pub grant: Option<Uuid>,
+}
+
+/// What `minter` holds in `project` of `org` now: its role there and what
+/// its credential may do. `None` once it holds nothing there: a person no
+/// longer an active member or no longer reaching the project, a key
+/// revoked, expired or taken off it, an agent whose grant was revoked.
+pub async fn standing_now(
+  state: &AppState,
+  org: Uuid,
+  project: Uuid,
+  minter: Minter,
+) -> Result<Option<(ProjectRole, Scopes)>, ApiError> {
+  if let Some(key) = minter.key {
+    return Ok(key_now(state, org, key).await?.and_then(|actor| match actor {
+      Actor::ApiKey { reach, scopes, .. } => reach.role_in(project).map(|role| (role, scopes)),
+      Actor::User { .. } | Actor::Agent { .. } => None,
+    }));
+  }
+  let Some(user) = minter.user else {
+    return Ok(None);
+  };
+  if let Some(grant) = minter.grant {
+    let live = sqlx::query_scalar!(
+      r#"SELECT EXISTS (SELECT 1 FROM oauth_grants WHERE id = $1 AND org_id = $2 AND user_id = $3
+                        AND revoked_at IS NULL) AS "live!""#,
+      grant,
+      org,
+      user
+    )
+    .fetch_one(&state.db)
+    .await?;
+    if !live {
+      return Ok(None);
+    }
+  }
+  let role = sqlx::query_scalar!(
+    "SELECT m.role FROM memberships m JOIN organizations o ON o.id = m.org_id AND o.deletion_requested_at IS NULL
+     WHERE m.org_id = $1 AND m.user_id = $2 AND m.suspended_at IS NULL",
+    org,
+    user
+  )
+  .fetch_optional(&state.db)
+  .await?;
+  let Some(role) = role else {
+    return Ok(None);
+  };
+  let role: Role = role.parse()?;
+  let reach = access::person_reach(&state.db, org, user, role).await?;
+  Ok(reach.role_in(project).map(|role| (role, Scopes::EVERYTHING)))
+}
+
+async fn key_actor(state: &AppState, row: KeyRow) -> Result<(Actor, Vec<(String, Quota)>), ApiError> {
   if row
     .last_used_at
     .is_none_or(|at| Utc::now() - at > chrono::Duration::minutes(5))
