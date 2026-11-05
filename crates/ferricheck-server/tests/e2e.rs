@@ -3093,8 +3093,8 @@ const PHONE_PAGE: &str = r#"<!doctype html><meta name="viewport" content="width=
 </script>"#;
 
 /// A session on a phone is a phone: its pages lay out at the phone's size
-/// and pixel ratio with a touch screen, frames show the phone's screen,
-/// and the person's press reaches the page as a touch.
+/// and pixel ratio with a touch screen, frames show the phone's screen at
+/// its device pixels, and the person's press reaches the page as a touch.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn a_phone_session_is_a_phone(_: PgPoolOptions, connect: PgConnectOptions) {
   common::system(connect, |pool| async move {
@@ -3144,9 +3144,12 @@ async fn a_phone_session_is_a_phone(_: PgPoolOptions, connect: PgConnectOptions)
       title, "3 true 5 393 659",
       "pixel ratio, coarse pointer, touch points, width, height"
     );
-    // The screencast draws an emulated screen at its CSS size.
+    // Frames carry the phone's device pixels, three to each CSS pixel, so
+    // the screen is as sharp on a viewer's HiDPI display as on the phone.
     viewer
-      .until("frames of the phone's screen", |viewer| viewer.jpeg == Some((393, 659)))
+      .until("frames of the phone's screen in device pixels", |viewer| {
+        viewer.jpeg == Some((1179, 1977))
+      })
       .await;
     assert_eq!(viewer.viewport, Some((393, 659)), "input is in the page's CSS pixels");
 

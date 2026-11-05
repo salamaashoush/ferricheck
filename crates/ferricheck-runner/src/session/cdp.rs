@@ -66,16 +66,24 @@ impl Screen {
     self.view.0 > 0 && self.view.1 > 0
   }
 
-  /// `Page.startScreencast`'s parameters, or `None` when nothing needs
-  /// frames. Frames for viewers fit the largest of them; the replay alone
-  /// takes the page at its own size.
-  fn screencast(self) -> Option<Value> {
+  const fn casts(self) -> bool {
+    self.watched() || self.replay
+  }
+
+  /// `Page.startScreencast`'s parameters for a page of `page` CSS pixels,
+  /// or `None` when nothing needs frames. Frames for viewers fit the
+  /// largest of them; the replay alone takes the page at its CSS size,
+  /// which a device's screen draws at several device pixels to each.
+  fn screencast(self, page: Option<Viewport>) -> Option<Value> {
     let mut params = json!({ "format": "jpeg", "quality": SCREENCAST_QUALITY, "everyNthFrame": 1 });
     if self.watched() {
       params["maxWidth"] = json!(self.view.0);
       params["maxHeight"] = json!(self.view.1);
     } else if !self.replay {
       return None;
+    } else if let Some(page) = page {
+      params["maxWidth"] = json!(page.width);
+      params["maxHeight"] = json!(page.height);
     }
     Some(params)
   }
@@ -904,7 +912,7 @@ async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, target: &s
   };
   // A viewer joining now waits for the new page rather than seeing the old.
   cdp.frames.send_replace(None);
-  let casting = cdp.screen.lock().screencast().is_some();
+  let casting = cdp.screen.lock().casts();
   if let Some(session) = previous
     && casting
   {
@@ -930,11 +938,11 @@ async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, target: &s
     touch: own && cdp.device.is_some_and(|device| device.screen.touch),
   };
   if let Some(session) = session {
-    start_screencast(cdp, &session).await;
+    start_screencast(cdp, &session, viewport).await;
   }
 }
-async fn start_screencast(cdp: &Cdp, session: &str) {
-  let Some(params) = cdp.screen.lock().screencast() else {
+async fn start_screencast(cdp: &Cdp, session: &str, page: Option<Viewport>) {
+  let Some(params) = cdp.screen.lock().screencast(page) else {
     return;
   };
   if let Err(error) = cdp.call("Page.startScreencast", params, Some(session)).await {
@@ -953,19 +961,23 @@ async fn resize(cdp: &Cdp, watched: &Mutex<Watched>, view: (u32, u32)) {
     (before, *screen)
   };
   let started = after.watched() && !before.watched();
-  if before.screencast() == after.screencast() && !started {
+  let (session, page) = {
+    let watched = watched.lock();
+    (watched.session.clone(), watched.viewport)
+  };
+  if before.screencast(page) == after.screencast(page) && !started {
     return;
   }
   if !after.watched() {
     cdp.frames.send_replace(None);
   }
-  let Some(session) = watched.lock().session.clone() else {
+  let Some(session) = session else {
     return;
   };
-  if before.screencast().is_some() {
+  if before.casts() {
     let _ = cdp.call("Page.stopScreencast", json!({}), Some(&session)).await;
   }
-  start_screencast(cdp, &session).await;
+  start_screencast(cdp, &session, page).await;
 }
 
 /// Follows the tab in use as tabs come, go and are used: the one opened,
@@ -1213,16 +1225,21 @@ mod tests {
 
   #[test]
   fn the_screencast_fits_the_largest_viewer_and_stops_when_nothing_needs_it() {
-    let screen = |view, replay| Screen { view, replay }.screencast();
+    let phone = Some(Viewport {
+      width: 393,
+      height: 659,
+    });
+    let screen = |view, replay| Screen { view, replay }.screencast(phone);
     let fitted = screen((794, 446), false).unwrap();
     assert_eq!(
       (fitted["maxWidth"].as_u64(), fitted["maxHeight"].as_u64()),
       (Some(794), Some(446))
     );
     let replay_only = screen((0, 0), true).unwrap();
-    assert!(
-      replay_only.get("maxWidth").is_none(),
-      "the replay keeps the page at its own size"
+    assert_eq!(
+      (replay_only["maxWidth"].as_u64(), replay_only["maxHeight"].as_u64()),
+      (Some(393), Some(659)),
+      "the replay alone keeps the page at its CSS size, not its device pixels"
     );
     assert_eq!(screen((0, 0), false), None, "no viewer and no replay needs no frames");
   }

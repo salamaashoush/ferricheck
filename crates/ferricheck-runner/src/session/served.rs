@@ -122,6 +122,15 @@ fn browser_switches(task: &SessionTask) -> Vec<String> {
   if let Some(agent) = &task.user_agent {
     switches.push(format!("--arg=--user-agent={agent}"));
   }
+  // Chromium screencasts an emulated screen at its CSS size whatever
+  // `Emulation.setDeviceMetricsOverride`'s scale factor and the
+  // screencast's size; only a browser drawing at the device's scale sends
+  // its device pixels.
+  if let Some(screen) = task.screen
+    && screen.scale_factor > 1.0
+  {
+    switches.push(format!("--arg=--force-device-scale-factor={}", screen.scale_factor));
+  }
   switches
 }
 
@@ -300,6 +309,7 @@ async fn stop(mut child: Child, group: Option<crate::groups::Group>) {
 mod tests {
   use super::*;
   use ferricheck_core::Viewport;
+  use ferricheck_core::session::DeviceScreen;
 
   #[test]
   fn reads_where_the_processes_listen() {
@@ -331,13 +341,21 @@ mod tests {
         height: 844,
       }),
       user_agent: Some("Mozilla/5.0 (iPhone)".into()),
-      screen: None,
+      screen: Some(DeviceScreen {
+        scale_factor: 3.0,
+        mobile: true,
+        touch: true,
+      }),
       ..task
     };
     let switches = browser_switches(&task);
     assert_eq!(
       switches,
-      ["--arg=--window-size=390,844", "--arg=--user-agent=Mozilla/5.0 (iPhone)"]
+      [
+        "--arg=--window-size=390,844",
+        "--arg=--user-agent=Mozilla/5.0 (iPhone)",
+        "--arg=--force-device-scale-factor=3"
+      ]
     );
   }
 }
