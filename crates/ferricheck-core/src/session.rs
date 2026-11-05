@@ -45,6 +45,9 @@ pub struct SessionTask {
   /// The emulated device's user agent, when a device was chosen.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub user_agent: Option<String>,
+  /// The emulated device's screen, when a device was chosen.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub screen: Option<DeviceScreen>,
   /// The longest the session may run.
   pub max_seconds: u32,
   /// The longest it may be extended to while it runs, the plan's longest
@@ -64,6 +67,19 @@ pub struct SessionTask {
   /// A draft's exploration: open the page, report what is on it, and end.
   #[serde(default)]
   pub explore: bool,
+}
+
+/// What a device's screen is beside its size: how many device pixels a CSS
+/// pixel takes, whether pages lay out as on a phone (they read their
+/// `<meta name="viewport">`), and whether it is touched rather than
+/// clicked.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceScreen {
+  pub scale_factor: f64,
+  pub mobile: bool,
+  pub touch: bool,
 }
 
 /// What a session's replay may hold.

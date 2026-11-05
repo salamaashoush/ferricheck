@@ -11,6 +11,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use ferricheck_core::Viewport;
 use ferricheck_core::recording::{MAX_VIEW, MouseButton, PageList, PageTab, Picker, RecorderCommand};
+use ferricheck_core::session::DeviceScreen;
 use ferricheck_core::session::encode_tagged_frame;
 use futures::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
@@ -35,6 +36,15 @@ struct Cdp {
   /// The newest frame of the watched page.
   frames: Arc<watch::Sender<Option<Vec<u8>>>>,
   screen: Arc<Mutex<Screen>>,
+  /// The device the session's own pages emulate, if one was chosen.
+  device: Option<Device>,
+}
+
+/// A device's size and screen, as the session's own pages emulate it.
+#[derive(Clone, Copy)]
+pub(crate) struct Device {
+  pub viewport: Viewport,
+  pub screen: DeviceScreen,
 }
 
 /// What the screencast is for: viewers, at the largest size any shows, and
@@ -171,6 +181,8 @@ struct Watched {
   viewport: Option<Viewport>,
   /// The screencast has sent a frame of it.
   shown: bool,
+  /// It emulates a touch screen, so the person's pointer touches it.
+  touch: bool,
 }
 
 /// The isolated world the watcher listens for input in, which the page's
@@ -256,6 +268,8 @@ struct Tab {
   session: Option<String>,
   url: String,
   title: String,
+  /// The browser context it is in.
+  context: String,
 }
 
 /// The browser's tabs: in the order they opened, as viewers list them, and
@@ -265,6 +279,9 @@ struct Tabs {
   open: Vec<Tab>,
   /// Least recently used first.
   recent: Vec<String>,
+  /// The context of the session's own pages, which emulate its device. A
+  /// client's own contexts bring their own emulation.
+  own: Option<String>,
 }
 
 impl Tabs {
@@ -284,6 +301,7 @@ impl Tabs {
       session: None,
       url: url.to_owned(),
       title: title.chars().take(MAX_TITLE).collect(),
+      context: info["browserContextId"].as_str().unwrap_or_default().to_owned(),
     });
     self.recent.push(target.to_owned());
   }
@@ -323,6 +341,13 @@ impl Tabs {
     self.recent.last().cloned()
   }
 
+  /// Whether `target` is one of the session's own pages.
+  fn own(&self, target: &str) -> bool {
+    self
+      .get(target)
+      .is_some_and(|tab| self.own.as_deref() == Some(tab.context.as_str()))
+  }
+
   fn list(&self, watched: Option<&str>) -> PageList {
     PageList {
       pages: self
@@ -342,7 +367,7 @@ impl Tabs {
 /// Attaches the watcher to `target` for as long as it lives, listening for
 /// input there. A tab it cannot attach to is still listed, and watched
 /// once something attaches.
-async fn attach(cdp: &Cdp, target: &str) -> Option<String> {
+async fn attach(cdp: &Cdp, target: &str, own: bool) -> Option<String> {
   let attached = cdp
     .call(
       "Target.attachToTarget",
@@ -380,7 +405,36 @@ async fn attach(cdp: &Cdp, target: &str) -> Option<String> {
   if let Err(error) = listened.await {
     tracing::debug!(error = %format!("{error:#}"), "could not listen for input on a page");
   }
+  if own
+    && let Some(device) = cdp.device
+    && let Err(error) = emulate(cdp, &session, device).await
+  {
+    tracing::debug!(error = %format!("{error:#}"), "could not emulate the session's device on a page");
+  }
   Some(session)
+}
+
+/// Gives a page the device's screen on `session`, which lives as long as
+/// the page: an override ends with the session that set it.
+async fn emulate(cdp: &Cdp, session: &str, device: Device) -> anyhow::Result<()> {
+  cdp
+    .call(
+      "Emulation.setDeviceMetricsOverride",
+      json!({ "width": device.viewport.width, "height": device.viewport.height,
+              "deviceScaleFactor": device.screen.scale_factor, "mobile": device.screen.mobile }),
+      Some(session),
+    )
+    .await?;
+  if device.screen.touch {
+    cdp
+      .call(
+        "Emulation.setTouchEmulationEnabled",
+        json!({ "enabled": true, "maxTouchPoints": 5 }),
+        Some(session),
+      )
+      .await?;
+  }
+  Ok(())
 }
 /// A page that has loaded nothing yet.
 fn is_blank(url: &str) -> bool {
@@ -422,12 +476,23 @@ async fn open_pages(
       .await?;
     if let Some(target) = created["targetId"].as_str() {
       prepare(cdp, target, url, viewport).await?;
-      tabs.add(target, &json!({ "url": url.unwrap_or("about:blank") }));
+      let info = cdp
+        .call("Target.getTargetInfo", json!({ "targetId": target }), None)
+        .await?;
+      let context = info["targetInfo"]["browserContextId"].clone();
+      tabs.add(
+        target,
+        &json!({ "url": url.unwrap_or("about:blank"), "browserContextId": context }),
+      );
       tabs.used(target);
     }
   }
-  for tab in &mut tabs.open {
-    tab.session = attach(cdp, &tab.target).await;
+  tabs.own = tabs
+    .latest()
+    .and_then(|first| tabs.get(&first).map(|tab| tab.context.clone()));
+  let own: Vec<bool> = tabs.open.iter().map(|tab| tabs.own(&tab.target)).collect();
+  for (tab, own) in tabs.open.iter_mut().zip(own) {
+    tab.session = attach(cdp, &tab.target, own).await;
   }
   let first = tabs.latest();
   Ok((tabs, first))
@@ -442,6 +507,8 @@ pub(crate) struct Watching<'a> {
   pub tap: Option<super::evidence::FrameTap>,
   /// The tabs, for viewers.
   pub pages: watch::Sender<PageList>,
+  /// The device the session's own pages emulate.
+  pub device: Option<Device>,
 }
 
 /// Connects to the browser at `endpoint`, opens the page it is to watch (a
@@ -459,6 +526,7 @@ pub(crate) async fn watch(
     viewport,
     tap,
     pages,
+    device,
   } = watching;
   let replay = tap.clone();
   let http = endpoint.replacen("ws://", "http://", 1);
@@ -482,6 +550,7 @@ pub(crate) async fn watch(
       view: (MAX_VIEW, MAX_VIEW),
       replay: tap.is_some(),
     })),
+    device,
   };
   let watched = Arc::new(Mutex::new(Watched::default()));
   let (events_tx, mut events) = mpsc::channel::<Value>(EVENT_QUEUE);
@@ -496,6 +565,8 @@ pub(crate) async fn watch(
     let mut reader = reader;
     // The dropdown last offered: the session it is on and the element.
     let mut picking: Option<(String, String)> = None;
+    // A finger is down on a touch screen.
+    let mut touching = false;
     let ended = loop {
       tokio::select! {
         event = events.recv() => match event {
@@ -507,12 +578,7 @@ pub(crate) async fn watch(
         },
         command = commands.recv() => match command {
           Some(Request::Dispatch(command, answer)) => {
-            let session = watched.lock().session.clone();
-            let result = match session {
-              Some(session) => dispatch(&cdp, &session, &command).await,
-              None => Err(anyhow::anyhow!("there is no page to drive yet")),
-            };
-            let _ = answer.send(result);
+            let _ = answer.send(drive(&cdp, &watched, &command, &mut touching).await);
           },
           Some(Request::LastFrame(answer)) => {
             let shown = watched.lock().shown;
@@ -694,14 +760,18 @@ async fn prepare(cdp: &Cdp, target: &str, url: Option<&str>, viewport: Option<Vi
   let session = attached["sessionId"]
     .as_str()
     .ok_or_else(|| anyhow::anyhow!("the browser did not attach to the page"))?;
-  if let Some(viewport) = viewport {
-    cdp
-      .call(
-        "Emulation.setDeviceMetricsOverride",
-        json!({ "width": viewport.width, "height": viewport.height, "deviceScaleFactor": 1, "mobile": false }),
-        Some(session),
-      )
-      .await?;
+  match (cdp.device, viewport) {
+    (Some(device), _) => emulate(cdp, session, device).await?,
+    (None, Some(viewport)) => {
+      cdp
+        .call(
+          "Emulation.setDeviceMetricsOverride",
+          json!({ "width": viewport.width, "height": viewport.height, "deviceScaleFactor": 1, "mobile": false }),
+          Some(session),
+        )
+        .await?;
+    },
+    (None, None) => {},
   }
   if let Some(url) = url {
     // A page that does not load is the person's to see, not a failure of
@@ -832,9 +902,10 @@ async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, target: &s
   {
     let _ = cdp.call("Page.stopScreencast", json!({}), Some(&session)).await;
   }
+  let own = tabs.own(target);
   let mut session = tabs.get(target).and_then(|tab| tab.session.clone());
   if session.is_none() {
-    session = attach(cdp, target).await;
+    session = attach(cdp, target, own).await;
     if let Some(tab) = tabs.get_mut(target) {
       tab.session.clone_from(&session);
     }
@@ -848,6 +919,7 @@ async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, target: &s
     session: session.clone(),
     viewport,
     shown: false,
+    touch: own && cdp.device.is_some_and(|device| device.screen.touch),
   };
   if let Some(session) = session {
     start_screencast(cdp, &session).await;
@@ -929,7 +1001,8 @@ async fn on_event(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, event: &
         return;
       }
       tabs.add(target, info);
-      let session = attach(cdp, target).await;
+      let own = tabs.own(target);
+      let session = attach(cdp, target, own).await;
       if let Some(tab) = tabs.get_mut(target) {
         tab.session = session;
       }
@@ -1028,6 +1101,60 @@ fn key_info(key: &str) -> (u32, Option<String>) {
     },
     _ => (0, None),
   }
+}
+
+/// Carries out a person's command on the watched page, whatever its screen.
+async fn drive(
+  cdp: &Cdp,
+  watched: &Mutex<Watched>,
+  command: &RecorderCommand,
+  touching: &mut bool,
+) -> anyhow::Result<()> {
+  let (session, touch) = {
+    let watched = watched.lock();
+    (watched.session.clone(), watched.touch)
+  };
+  match session {
+    Some(session) if touch => touch_dispatch(cdp, &session, command, touching).await,
+    Some(session) => dispatch(cdp, &session, command).await,
+    None => Err(anyhow::anyhow!("there is no page to drive yet")),
+  }
+}
+
+/// Carries out a person's command on a page with a touch screen: the left
+/// button is a finger, a pointer moving with no button down touches
+/// nothing, and the rest is as on any page.
+async fn touch_dispatch(
+  cdp: &Cdp,
+  session: &str,
+  command: &RecorderCommand,
+  touching: &mut bool,
+) -> anyhow::Result<()> {
+  let (kind, point) = match command {
+    RecorderCommand::MouseDown {
+      x,
+      y,
+      button: MouseButton::Left,
+      ..
+    } => ("touchStart", Some((*x, *y))),
+    RecorderCommand::MouseMove { x, y } if *touching => ("touchMove", Some((*x, *y))),
+    RecorderCommand::MouseMove { .. } => return Ok(()),
+    RecorderCommand::MouseUp {
+      button: MouseButton::Left,
+      ..
+    } => ("touchEnd", None),
+    _ => return dispatch(cdp, session, command).await,
+  };
+  *touching = kind != "touchEnd";
+  let points: Vec<Value> = point.map(|(x, y)| json!({ "x": x, "y": y })).into_iter().collect();
+  cdp
+    .call(
+      "Input.dispatchTouchEvent",
+      json!({ "type": kind, "touchPoints": points }),
+      Some(session),
+    )
+    .await
+    .map(|_| ())
 }
 
 /// Carries out a person's command on the watched page.
@@ -1130,6 +1257,7 @@ mod tests {
       session: Some("session-1".into()),
       viewport: None,
       shown: false,
+      touch: false,
     });
     let jpeg = base64::engine::general_purpose::STANDARD.encode(b"\xff\xd8jpeg");
     let event = |session: &str| {

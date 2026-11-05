@@ -7690,7 +7690,13 @@ export interface components {
         DeviceDescriptor: {
             name: string;
             viewport: components["schemas"]["Size"];
+            /**
+             * Format: double
+             * @description Device pixels per CSS pixel.
+             */
+            deviceScaleFactor: number;
             isMobile: boolean;
+            hasTouch: boolean;
             /** @description The engine the real device uses: `chromium`, `firefox` or `webkit`. */
             defaultBrowserType: string;
         };

@@ -8,7 +8,8 @@ use ferricheck_core::ScriptStyle;
 use ferricheck_core::Viewport;
 use ferricheck_core::protocol::Artifact;
 use ferricheck_core::session::{
-  EVIDENCE_LOG, REPLAY_FRAMES, ReplayLimits, SavedState, SessionEnd, SessionEvidence, SessionOutcome, SessionTask,
+  DeviceScreen, EVIDENCE_LOG, REPLAY_FRAMES, ReplayLimits, SavedState, SessionEnd, SessionEvidence, SessionOutcome,
+  SessionTask,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -192,6 +193,11 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
     user_agent: device
       .map(|device| device.user_agent.clone())
       .filter(|agent| !agent.is_empty()),
+    screen: device.map(|device| DeviceScreen {
+      scale_factor: device.device_scale_factor,
+      mobile: device.is_mobile,
+      touch: device.has_touch,
+    }),
     max_seconds: if row.explore {
       EXPLORE_SECONDS
     } else {

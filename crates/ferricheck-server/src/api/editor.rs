@@ -109,7 +109,10 @@ pub struct Size {
 pub struct DeviceDescriptor {
   pub name: String,
   pub viewport: Size,
+  /// Device pixels per CSS pixel.
+  pub device_scale_factor: f64,
   pub is_mobile: bool,
+  pub has_touch: bool,
   /// The engine the real device uses: `chromium`, `firefox` or `webkit`.
   pub default_browser_type: String,
   #[serde(skip)]
@@ -120,11 +123,19 @@ pub struct DeviceDescriptor {
 #[serde(rename_all = "camelCase")]
 struct Descriptor {
   viewport: Size,
+  #[serde(default = "one")]
+  device_scale_factor: f64,
   #[serde(default)]
   is_mobile: bool,
+  #[serde(default)]
+  has_touch: bool,
   default_browser_type: String,
   #[serde(default)]
   user_agent: String,
+}
+
+const fn one() -> f64 {
+  1.0
 }
 
 static DEVICES: LazyLock<Vec<DeviceDescriptor>> = LazyLock::new(|| {
@@ -135,7 +146,9 @@ static DEVICES: LazyLock<Vec<DeviceDescriptor>> = LazyLock::new(|| {
     .map(|(name, d)| DeviceDescriptor {
       name,
       viewport: d.viewport,
+      device_scale_factor: d.device_scale_factor,
       is_mobile: d.is_mobile,
+      has_touch: d.has_touch,
       default_browser_type: d.default_browser_type,
       user_agent: d.user_agent,
     })
@@ -176,6 +189,8 @@ mod tests {
     assert!(DEVICES.len() > 100);
     assert!(is_device("iPhone 15"));
     assert!(!is_device("iPhone 99"));
-    assert!(device("iPhone 15").unwrap().user_agent.contains("iPhone"));
+    let phone = device("iPhone 15").unwrap();
+    assert!(phone.user_agent.contains("iPhone"));
+    assert!(phone.is_mobile && phone.has_touch && phone.device_scale_factor >= 2.0);
   }
 }

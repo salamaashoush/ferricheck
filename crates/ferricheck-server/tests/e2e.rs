@@ -2500,9 +2500,10 @@ impl Viewer {
         .await
         .unwrap_or_else(|_| {
           panic!(
-            "timed out waiting for {what}; steps {:?}, {} frames, notices {:?}, pages {}",
+            "timed out waiting for {what}; steps {:?}, {} frames ({:?} the newest), notices {:?}, pages {}",
             self.codes(),
             self.frames,
+            self.jpeg,
             self.notices,
             self.pages
           )
@@ -3074,6 +3075,81 @@ async fn a_dropdown_s_options_are_offered_in_the_live_view(_: PgPoolOptions, con
       .until("the option chosen on the page", |viewer| {
         viewer.tab("Size Large").is_some()
       })
+      .await;
+
+    let ended = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+const PHONE_PAGE: &str = r#"<!doctype html><meta name="viewport" content="width=device-width">
+<title>loading</title><button id="tap" style="position: absolute; left: 20px; top: 20px; width: 200px; height: 60px">Tap</button>
+<script>
+  document.title = [devicePixelRatio, matchMedia('(pointer: coarse)').matches, navigator.maxTouchPoints, innerWidth, innerHeight].join(' ');
+  document.getElementById('tap').addEventListener('touchstart', () => { document.title = 'touched'; });
+</script>"#;
+
+/// A session on a phone is a phone: its pages lay out at the phone's size
+/// and pixel ratio with a touch screen, frames show the phone's screen,
+/// and the person's press reaches the page as a touch.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_phone_session_is_a_phone(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = serve(Router::new().route("/", get(|| async { axum::response::Html(PHONE_PAGE) }))).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = session_runner(plane, token, &shutdown);
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+    let created = app
+      .post(
+        &sessions,
+        &cookie,
+        json!({ "locationId": location, "url": format!("http://{site}/"), "device": "iPhone 15" }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let id = created.body["id"].as_str().unwrap().to_owned();
+    let mut viewer = Viewer::open(
+      plane,
+      &format!("{sessions}/{id}/socket?view=4000x4000"),
+      &cookie,
+      common::ORIGIN,
+    )
+    .await;
+    viewer
+      .until("the phone's page", |viewer| {
+        viewer.pages["pages"]
+          .as_array()
+          .is_some_and(|pages| pages.iter().any(|page| page["title"] != "loading" && page["title"] != ""))
+      })
+      .await;
+    let title = viewer.pages["pages"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .find_map(|page| page["title"].as_str().filter(|title| title.contains(' ')))
+      .unwrap()
+      .to_owned();
+    assert_eq!(title, "3 true 5 393 659", "pixel ratio, coarse pointer, touch points, width, height");
+    // The screencast draws an emulated screen at its CSS size.
+    viewer
+      .until("frames of the phone's screen", |viewer| viewer.jpeg == Some((393, 659)))
+      .await;
+    assert_eq!(viewer.viewport, Some((393, 659)), "input is in the page's CSS pixels");
+
+    let taken = app.post(&format!("{sessions}/{id}/control"), &cookie, json!({})).await;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    viewer.click(60.0, 40.0).await;
+    viewer
+      .until("the press as a touch", |viewer| viewer.tab("touched").is_some())
       .await;
 
     let ended = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;

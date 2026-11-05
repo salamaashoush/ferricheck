@@ -176,6 +176,11 @@ async fn live(
       viewport: task.viewport,
       tap: recorder.map(evidence::Recorder::tap),
       pages: pages_tx,
+      // A recording's pages are the recorder's, which sizes them itself.
+      device: match (task.viewport, task.screen) {
+        (Some(viewport), Some(screen)) if !task.recorder => Some(cdp::Device { viewport, screen }),
+        _ => None,
+      },
     },
     watched_tx,
   )

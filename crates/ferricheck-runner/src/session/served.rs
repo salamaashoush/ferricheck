@@ -331,6 +331,7 @@ mod tests {
         height: 844,
       }),
       user_agent: Some("Mozilla/5.0 (iPhone)".into()),
+      screen: None,
       ..task
     };
     let switches = browser_switches(&task);

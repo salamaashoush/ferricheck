@@ -24410,7 +24410,9 @@
         "required": [
           "name",
           "viewport",
+          "deviceScaleFactor",
           "isMobile",
+          "hasTouch",
           "defaultBrowserType"
         ],
         "properties": {
@@ -24420,7 +24422,15 @@
           "viewport": {
             "$ref": "#/components/schemas/Size"
           },
+          "deviceScaleFactor": {
+            "type": "number",
+            "format": "double",
+            "description": "Device pixels per CSS pixel."
+          },
           "isMobile": {
+            "type": "boolean"
+          },
+          "hasTouch": {
             "type": "boolean"
           },
           "defaultBrowserType": {
