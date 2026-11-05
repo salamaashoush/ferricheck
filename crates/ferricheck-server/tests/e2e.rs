@@ -3979,6 +3979,96 @@ async fn private_site(name: &'static str) -> (SocketAddr, Arc<std::sync::atomic:
   (address, visits)
 }
 
+/// A session reaching a private host through its tunnel outlives the
+/// tunnel's agent going: the page that needed it fails to load, the session
+/// carries on, and once an agent is back the same session reaches the host
+/// again.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_session_outlives_its_tunnel_s_agent_going(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let (site, visits) = private_site("the office").await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let entry = format!("127.0.0.1:{}", site.port());
+    let (tunnel, tunnel_token) =
+      new_tunnel(&app, &cookie, &org, &project, "office", std::slice::from_ref(&entry)).await;
+    let shutdown = CancellationToken::new();
+    let first_agent = CancellationToken::new();
+    let agent = start_agent(plane, "office", &tunnel_token, vec![entry.clone()], &first_agent).await;
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{plane}").parse().unwrap(),
+        location_key: None,
+        token: Some(token),
+        name: None,
+        concurrency: 4,
+        browsers: 2,
+        ferridriver: ferridriver(),
+        work_dir: None,
+        allow_private_targets: false,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+        egress_proxy: true,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
+      },
+      shutdown.clone(),
+    ));
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+    let created = app
+      .post(
+        &sessions,
+        &cookie,
+        json!({ "locationId": location, "kind": "cdp", "tunnelId": tunnel }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let id = created.body["id"].as_str().unwrap().to_owned();
+    let cdp = on_replica(created.body["connect"]["url"].as_str().unwrap(), plane);
+    assert_eq!(settled(&app, &org, &id, &cookie).await["status"], "live");
+    let load = "const browser = await chromium().connectOverCDP(args[0]);
+const page = await browser.contexts()[0].newPage();
+try {
+  await page.goto(args[1], { timeout: 15000 });
+  return 'loaded: ' + await page.textContent('#where');
+} catch (error) {
+  return 'failed: ' + error.message;
+} finally {
+  await page.close();
+}";
+    let target = format!("http://{site}/");
+    let report = script(load, &[&cdp, &target]).await;
+    assert!(report.contains("loaded: served by the office"), "{report}");
+
+    first_agent.cancel();
+    agent.await.unwrap().unwrap();
+    let before = visits.load(Ordering::SeqCst);
+    let report = script(load, &[&cdp, &target]).await;
+    assert!(report.contains("failed: "), "no agent, no private host: {report}");
+    assert_eq!(visits.load(Ordering::SeqCst), before);
+    let row = app.get(&format!("{sessions}/{id}"), &cookie).await;
+    assert_eq!(row.body["status"], "live", "the session carries on: {}", row.body);
+
+    let agent = start_agent(plane, "office", &tunnel_token, vec![entry], &shutdown).await;
+    let report = script(load, &[&cdp, &target]).await;
+    assert!(
+      report.contains("loaded: served by the office"),
+      "the same session reaches the host again: {report}"
+    );
+
+    app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+    agent.await.unwrap().unwrap();
+  })
+  .await;
+}
+
 /// A tunnel of the project reaching `allowlist`; returns its id and first
 /// key.
 async fn new_tunnel(
