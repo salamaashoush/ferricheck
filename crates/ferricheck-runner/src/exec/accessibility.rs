@@ -23,6 +23,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::exec::browser::{allowed_target, command, first_lines, job_dir, run_child};
+use crate::exec::files::JobFiles;
 use crate::exec::http::elapsed_ms;
 use crate::exec::{Context, LocalFile, Outcome};
 use crate::secrets::Secrets;
@@ -176,14 +177,16 @@ pub async fn run(
     return Outcome::failed(0, error, RunDetail::default());
   }
   let dir = job_dir(ctx, job);
-  if let Err(error) = async {
-    tokio::fs::create_dir_all(&dir).await?;
-    tokio::fs::write(dir.join("accessibility.js"), SCRIPT).await
+  let files = match async {
+    let files = JobFiles::new(&ctx.work_dir, job, &dir).await?;
+    tokio::fs::write(dir.join("accessibility.js"), SCRIPT).await?;
+    Ok::<_, std::io::Error>(files)
   }
   .await
   {
-    return Outcome::platform_error(0, format!("Could not prepare the run: {error}"));
-  }
+    Ok(files) => files,
+    Err(error) => return Outcome::platform_error(0, format!("Could not prepare the run: {error}")),
+  };
   let options = json!({
     "device": config.device,
     "viewport": config.viewport,
@@ -239,7 +242,7 @@ pub async fn run(
     Some(error) => Outcome::failed(duration, error, detail),
     None => Outcome::passed(duration, detail),
   };
-  outcome.files = evidence(&dir, capture, outcome.status.is_failure()).await;
+  outcome.files = evidence(&files, &dir, capture, outcome.status.is_failure()).await;
   outcome
 }
 
@@ -393,9 +396,10 @@ fn page_audit(audit: RawAudit) -> PageQualityAudit {
 
 /// The trace when the directive keeps it; otherwise, for a failure, the
 /// screenshot, as a browser check keeps its last frame.
-async fn evidence(dir: &Path, capture: CaptureDirective, failed: bool) -> Vec<LocalFile> {
-  let trace = dir.join("trace.zip");
-  if capture.trace.keeps(failed) && tokio::fs::try_exists(&trace).await.unwrap_or(false) {
+async fn evidence(files: &JobFiles, dir: &Path, capture: CaptureDirective, failed: bool) -> Vec<LocalFile> {
+  if capture.trace.keeps(failed)
+    && let Ok(trace) = files.take(&dir.join("trace.zip"), None, "trace.zip").await
+  {
     return vec![LocalFile {
       name: "trace.zip".to_owned(),
       path: trace,
@@ -404,8 +408,7 @@ async fn evidence(dir: &Path, capture: CaptureDirective, failed: bool) -> Vec<Lo
       owner: None,
     }];
   }
-  let screenshot = dir.join("screenshot.jpeg");
-  if failed && tokio::fs::try_exists(&screenshot).await.unwrap_or(false) {
+  if failed && let Ok(screenshot) = files.take(&dir.join("screenshot.jpeg"), None, "screenshot.jpeg").await {
     return vec![LocalFile {
       name: "screenshot.jpeg".to_owned(),
       path: screenshot,

@@ -116,7 +116,7 @@ async fn run(
   let recorder = match task.replay {
     Some(limits) => {
       let secrets = crate::secrets::Secrets::new(Vec::new()).redacting("STORAGE_STATE", redacted);
-      let dir = crate::exec::browser::job_dir(ctx, job).join("replay");
+      let dir = crate::exec::files::private_dir(&ctx.work_dir, job).join("replay");
       match evidence::Recorder::start(&served.cdp_url, &local, &dir, limits, secrets).await {
         Ok(recorder) => Some(recorder),
         Err(error) => {

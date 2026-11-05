@@ -1026,6 +1026,7 @@ async fn run_job(
     } => tracing::warn!(job = %id, "the job did not stop in time; abandoning it"),
   }
   let _ = tokio::fs::remove_dir_all(exec::browser::job_dir(&runner.ctx, id)).await;
+  let _ = tokio::fs::remove_dir_all(exec::files::private_dir(&runner.ctx.work_dir, id)).await;
   runner.in_flight.remove(id);
 }
 

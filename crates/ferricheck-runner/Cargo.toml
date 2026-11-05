@@ -41,7 +41,7 @@ webpki-roots.workspace = true
 x509-parser.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", default-features = false, features = ["hostname", "signal", "user"] }
+nix = { version = "0.31", default-features = false, features = ["fs", "hostname", "signal", "user"] }
 
 [dev-dependencies]
 regex.workspace = true

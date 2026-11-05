@@ -30,6 +30,7 @@ use uuid::Uuid;
 use crate::client::{ControlPlane, ForwardError};
 use crate::exec::Context;
 use crate::exec::browser::{Ferridriver, Finished, command, first_lines, job_dir, run_child};
+use crate::exec::files::JobFiles;
 use crate::exec::stream::{self, Events, Tail};
 use crate::sandbox::Mount;
 use crate::secrets::Secrets;
@@ -466,6 +467,10 @@ pub async fn run(unit: Unit<'_>) -> Option<UnitOutcome> {
     tree.join(&unit.task.workdir)
   };
   let dir = job_dir(unit.ctx, unit.job.id);
+  let files = match JobFiles::new(&unit.ctx.work_dir, unit.job.id, &dir).await {
+    Ok(files) => files,
+    Err(error) => return Some(platform(started, format!("Could not prepare the unit: {error}"), 0)),
+  };
   let paths = Paths {
     list: dir.join("tests.txt"),
     stream: dir.join("stream.jsonl"),
@@ -523,7 +528,7 @@ pub async fn run(unit: Unit<'_>) -> Option<UnitOutcome> {
     unit.plane.clone(),
     unit.job.id,
     paths.stream.clone(),
-    paths.out.clone(),
+    files,
     unit.secrets.clone(),
     unit.task,
   )
@@ -670,7 +675,7 @@ struct Forwarder {
   plane: ControlPlane,
   job: Uuid,
   tail: Tail,
-  out: PathBuf,
+  files: JobFiles,
   secrets: Secrets,
   events: Events,
   pending: VecDeque<ForwardedEvent>,
@@ -683,12 +688,12 @@ impl Forwarder {
     self
   }
 
-  fn new(plane: ControlPlane, job: Uuid, path: PathBuf, out: PathBuf, secrets: Secrets, task: &SuiteTask) -> Self {
+  fn new(plane: ControlPlane, job: Uuid, path: PathBuf, files: JobFiles, secrets: Secrets, task: &SuiteTask) -> Self {
     Self {
       plane,
       job,
-      tail: Tail::new(path),
-      out,
+      tail: Tail::new(path, files.clone()),
+      files,
       events: Events::new(&task.tests, secrets.clone()),
       secrets,
       pending: VecDeque::new(),
@@ -762,6 +767,10 @@ impl Forwarder {
       return;
     };
     if stream::kind(&event.event) == "test-finished" {
+      self
+        .files
+        .take_attachments(&event.seq.to_string(), &mut event.event["outcome"], &[])
+        .await;
       let mut consumed = std::collections::HashSet::new();
       if let Some(visual) = &self.visual {
         let (records, used) =
@@ -798,7 +807,7 @@ impl Forwarder {
       );
       let mut source = attachment.path.clone();
       if attachment.content_type == "application/zip" {
-        let target = self.out.join(format!("redacted-{artifact_name}"));
+        let target = self.files.private().join(format!("redacted-{artifact_name}"));
         let (from, to, secrets) = (attachment.path.clone(), target.clone(), self.secrets.clone());
         let rewritten = tokio::task::spawn_blocking(move || stream::rewrite_trace(&from, &to, &secrets)).await;
         if !matches!(rewritten, Ok(true)) {

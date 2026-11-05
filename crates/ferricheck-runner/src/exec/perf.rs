@@ -15,6 +15,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::exec::browser::{allowed_target, command, first_lines, job_dir, run_child};
+use crate::exec::files::JobFiles;
 use crate::exec::http::elapsed_ms;
 use crate::exec::{Context, LocalFile, Outcome};
 use crate::secrets::Secrets;
@@ -74,14 +75,16 @@ pub async fn run(
     return Outcome::failed(0, error, RunDetail::default());
   }
   let dir = job_dir(ctx, job);
-  if let Err(error) = async {
-    tokio::fs::create_dir_all(&dir).await?;
-    tokio::fs::write(dir.join("perf.js"), SCRIPT).await
+  let files = match async {
+    let files = JobFiles::new(&ctx.work_dir, job, &dir).await?;
+    tokio::fs::write(dir.join("perf.js"), SCRIPT).await?;
+    Ok::<_, std::io::Error>(files)
   }
   .await
   {
-    return Outcome::platform_error(0, format!("Could not prepare the run: {error}"));
-  }
+    Ok(files) => files,
+    Err(error) => return Outcome::platform_error(0, format!("Could not prepare the run: {error}")),
+  };
   let mut child = command(ctx, &dir, &Secrets::default());
   let timeout_ms = timeout.as_millis().to_string();
   child.args([
@@ -143,11 +146,11 @@ pub async fn run(
     }
   };
   if capture.trace.keeps(outcome.status.is_failure())
-    && let Some(file) = save_trace(&dir, &loaded.events)
+    && let Some(file) = save_trace(files.private(), &loaded.events)
   {
     outcome.files.push(file);
   }
-  if let Some(file) = save_requests(&dir, &report, secrets) {
+  if let Some(file) = save_requests(files.private(), &report, secrets) {
     outcome.files.push(file);
   }
   outcome

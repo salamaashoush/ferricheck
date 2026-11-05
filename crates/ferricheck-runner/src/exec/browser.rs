@@ -39,6 +39,7 @@ use tokio::process::Command;
 use uuid::Uuid;
 
 use crate::exec::evidence::{self, TestTrace};
+use crate::exec::files::JobFiles;
 use crate::exec::http::elapsed_ms;
 use crate::exec::live;
 use crate::exec::stream::{self, Attachment, Events, Tail};
@@ -758,9 +759,10 @@ pub async fn run(
   let started = Instant::now();
   let dir = job_dir(ctx, job);
   let settings = config_json(config, timeout, secrets, &launch).to_string();
-  if let Err(error) = prepare(&dir, config, &settings, &launch.extension, files).await {
-    return Outcome::platform_error(elapsed_ms(started), format!("Could not prepare the run: {error}"));
-  }
+  let job_files = match prepare(ctx, job, config, &settings, &launch.extension, files).await {
+    Ok(files) => files,
+    Err(error) => return Outcome::platform_error(elapsed_ms(started), format!("Could not prepare the run: {error}")),
+  };
   let listing = match list(ctx, &dir, secrets).await {
     Ok(listing) => listing,
     Err(outcome) => return *outcome,
@@ -769,15 +771,21 @@ pub async fn run(
     return nothing_listed(config.style, elapsed_ms(started));
   }
   let tests: Vec<UnitTest> = listing.tests.iter().map(UnitTest::from).collect();
-  let ids: Vec<&str> = tests.iter().map(|test| test.stable_id.as_str()).collect();
-  if let Err(error) = tokio::fs::write(dir.join(TEST_LIST), format!("{}\n", ids.join("\n"))).await {
+  if let Err(error) = write_test_list(&dir, &tests).await {
     return Outcome::platform_error(elapsed_ms(started), format!("Could not prepare the run: {error}"));
   }
   let stream_file = dir.join(STREAM);
   let command = test_command(ctx, &dir, secrets, &stream_file);
   let (done, finished) = tokio::sync::watch::channel(false);
   let events = Events::new(&tests, secrets.clone());
-  let follower = tokio::spawn(follow(stream_file, events, secrets.clone(), live, finished));
+  let follower = tokio::spawn(follow(
+    stream_file,
+    job_files.clone(),
+    events,
+    secrets.clone(),
+    live,
+    finished,
+  ));
   // Each browser runs the script in turn, each within the check's timeout.
   let browsers = u32::try_from(config.targets().len()).unwrap_or(1);
   let limit = (timeout * browsers + STARTUP_GRACE).saturating_sub(started.elapsed());
@@ -790,29 +798,7 @@ pub async fn run(
   };
   let duration = elapsed_ms(started);
   let log = secrets.redact(&format!("{}{}", finished.stdout, finished.stderr));
-  // Interrupted, a browser that would not launch, or killed: the machine's
-  // fault, whatever the tests reported before it happened.
-  if matches!(finished.code, None | Some(exit::INTERRUPTED | exit::INFRASTRUCTURE)) {
-    let code = finished
-      .code
-      .map_or_else(|| "a signal".to_owned(), |code| format!("exit status {code}"));
-    let mut outcome = Outcome::platform_error(
-      duration,
-      format!("ferridriver was ended by {code}\n{}", first_lines(&log, 20)),
-    );
-    outcome.detail.log = Some(log);
-    return outcome;
-  }
-  if streamed.finished.is_empty() && streamed.errors.is_empty() {
-    // A clean exit that ran nothing is ferridriver's fault; a failed one is
-    // most often a script that throws as it loads.
-    let (cause, reason) = if finished.success {
-      (ErrorCause::Platform, "ferridriver reported no results")
-    } else {
-      (ErrorCause::Check, "The script could not run")
-    };
-    let mut outcome = Outcome::error_from(cause, duration, format!("{reason}\n{}", first_lines(&log, 20)));
-    outcome.detail.log = Some(log);
+  if let Some(outcome) = without_results(&finished, &streamed, duration, &log) {
     return outcome;
   }
 
@@ -838,7 +824,7 @@ pub async fn run(
     config.style,
     capture,
     secrets,
-    &dir.join("out"),
+    job_files.private(),
   )
   .await;
   if outcome.status == RunStatus::Passed
@@ -852,6 +838,44 @@ pub async fn run(
     finished: streamed.finished,
   });
   outcome
+}
+
+/// The outcome of a run that ended without results to judge: ferridriver
+/// stopped by the machine, or nothing reported at all.
+fn without_results(finished: &Finished, streamed: &Streamed, duration: u32, log: &str) -> Option<Outcome> {
+  // Interrupted, a browser that would not launch, or killed: the machine's
+  // fault, whatever the tests reported before it happened.
+  if matches!(finished.code, None | Some(exit::INTERRUPTED | exit::INFRASTRUCTURE)) {
+    let code = finished
+      .code
+      .map_or_else(|| "a signal".to_owned(), |code| format!("exit status {code}"));
+    let mut outcome = Outcome::platform_error(
+      duration,
+      format!("ferridriver was ended by {code}\n{}", first_lines(log, 20)),
+    );
+    outcome.detail.log = Some(log.to_owned());
+    return Some(outcome);
+  }
+  if streamed.finished.is_empty() && streamed.errors.is_empty() {
+    // A clean exit that ran nothing is ferridriver's fault; a failed one is
+    // most often a script that throws as it loads.
+    let (cause, reason) = if finished.success {
+      (ErrorCause::Platform, "ferridriver reported no results")
+    } else {
+      (ErrorCause::Check, "The script could not run")
+    };
+    let mut outcome = Outcome::error_from(cause, duration, format!("{reason}\n{}", first_lines(log, 20)));
+    outcome.detail.log = Some(log.to_owned());
+    return Some(outcome);
+  }
+  None
+}
+
+/// The tests to run, by stable id, where `ferridriver test --test-list`
+/// reads them.
+async fn write_test_list(dir: &Path, tests: &[UnitTest]) -> std::io::Result<()> {
+  let ids: Vec<&str> = tests.iter().map(|test| test.stable_id.as_str()).collect();
+  tokio::fs::write(dir.join(TEST_LIST), format!("{}\n", ids.join("\n"))).await
 }
 
 /// A listing with no tests: a test file that declares none is the check's
@@ -949,12 +973,13 @@ struct Streamed {
 /// finished test and passing its steps to anyone watching.
 async fn follow(
   path: PathBuf,
+  files: JobFiles,
   mut events: Events,
   secrets: Secrets,
   live: Option<tokio::sync::watch::Sender<Vec<LiveStep>>>,
   mut done: tokio::sync::watch::Receiver<bool>,
 ) -> Streamed {
-  let mut tail = Tail::new(path);
+  let mut tail = Tail::new(path, files.clone());
   let mut steps = live::Steps::default();
   let mut streamed = Streamed::default();
   loop {
@@ -965,7 +990,14 @@ async fn follow(
     for line in tail.lines(finished).await {
       let Some(event) = events.take(&line) else { continue };
       match stream::kind(&event.event) {
-        "test-finished" => streamed.finished.push(event),
+        "test-finished" => {
+          let mut event = event;
+          let key = streamed.finished.len().to_string();
+          files
+            .take_attachments(&key, &mut event.event["outcome"], &[RECORDED_HAR])
+            .await;
+          streamed.finished.push(event);
+        },
         "run-error" => streamed.errors.push(
           event.event["error"]["message"]
             .as_str()
@@ -1317,12 +1349,14 @@ fn script_console(collected: &[Collected]) -> Vec<ConsoleEntry> {
 }
 
 async fn prepare(
-  dir: &Path,
+  ctx: &Context,
+  job: Uuid,
   check: &BrowserConfig,
   config: &str,
   extension: &str,
   files: &[JobFile],
-) -> std::io::Result<()> {
+) -> std::io::Result<JobFiles> {
+  let dir = &job_dir(ctx, job);
   tokio::fs::create_dir_all(dir).await?;
   tokio::fs::write(dir.join(check.style.file_name()), &check.script).await?;
   tokio::fs::write(dir.join(CONTEXT_EXTENSION), extension).await?;
@@ -1333,7 +1367,8 @@ async fn prepare(
     };
     tokio::fs::write(dir.join(name), &file.content).await?;
   }
-  tokio::fs::write(dir.join("ferridriver.json"), config).await
+  tokio::fs::write(dir.join("ferridriver.json"), config).await?;
+  JobFiles::new(&ctx.work_dir, job, dir).await
 }
 
 async fn load_traces(tests: &[Collected]) -> Vec<(PathBuf, Option<TraceModel>)> {

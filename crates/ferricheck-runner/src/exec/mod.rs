@@ -5,6 +5,7 @@ pub mod accessibility;
 pub mod browser;
 pub mod dns;
 pub mod evidence;
+pub mod files;
 pub mod http;
 pub mod live;
 pub mod multistep;

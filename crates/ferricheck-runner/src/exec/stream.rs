@@ -18,18 +18,20 @@ use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 
 use crate::secrets::Secrets;
 
-/// A file read from where the last read stopped.
+/// A file of the job's read from where the last read stopped.
 pub struct Tail {
   path: PathBuf,
+  files: crate::exec::files::JobFiles,
   offset: u64,
   partial: Vec<u8>,
 }
 
 impl Tail {
   #[must_use]
-  pub const fn new(path: PathBuf) -> Self {
+  pub const fn new(path: PathBuf, files: crate::exec::files::JobFiles) -> Self {
     Self {
       path,
+      files,
       offset: 0,
       partial: Vec::new(),
     }
@@ -38,7 +40,7 @@ impl Tail {
   /// The complete lines written since the last read; a line still being
   /// written waits for the next, unless the writer is `done`.
   pub async fn lines(&mut self, done: bool) -> Vec<Vec<u8>> {
-    let mut lines = read_lines(&self.path, &mut self.offset, &mut self.partial).await;
+    let mut lines = read_lines(&self.files, &self.path, &mut self.offset, &mut self.partial).await;
     if done && !self.partial.iter().all(u8::is_ascii_whitespace) {
       lines.push(std::mem::take(&mut self.partial));
     }
@@ -48,10 +50,16 @@ impl Tail {
 
 /// The complete lines written to `path` since `offset`; a line still being
 /// written waits in `partial` for the next read.
-async fn read_lines(path: &Path, offset: &mut u64, partial: &mut Vec<u8>) -> Vec<Vec<u8>> {
-  let Ok(mut file) = tokio::fs::File::open(path).await else {
+async fn read_lines(
+  files: &crate::exec::files::JobFiles,
+  path: &Path,
+  offset: &mut u64,
+  partial: &mut Vec<u8>,
+) -> Vec<Vec<u8>> {
+  let Ok(file) = files.open(path) else {
     return Vec::new();
   };
+  let mut file = tokio::fs::File::from_std(file);
   if file.seek(std::io::SeekFrom::Start(*offset)).await.is_err() {
     return Vec::new();
   }
@@ -241,9 +249,11 @@ mod tests {
   #[tokio::test]
   async fn the_stream_is_read_line_by_line_as_it_grows() {
     let dir = std::env::temp_dir().join(format!("ferricheck-stream-{}", uuid::Uuid::now_v7()));
-    tokio::fs::create_dir_all(&dir).await.unwrap();
-    let path = dir.join("stream.jsonl");
-    let mut tail = Tail::new(path.clone());
+    let files = crate::exec::files::JobFiles::new(&dir, uuid::Uuid::nil(), &dir.join("job"))
+      .await
+      .unwrap();
+    let path = dir.join("job/stream.jsonl");
+    let mut tail = Tail::new(path.clone(), files);
     assert_eq!(tail.lines(false).await, Vec::<Vec<u8>>::new());
     tokio::fs::write(&path, b"{\"a\":1}\n{\"b\":").await.unwrap();
     assert_eq!(tail.lines(false).await, vec![b"{\"a\":1}".to_vec()]);
