@@ -831,7 +831,11 @@ async fn checked(
   text: &str,
   rights: Rights,
   driver: &watch::Receiver<Option<Uuid>>,
-) -> Result<RecorderCommand, String> {
+) -> Result<Option<RecorderCommand>, String> {
+  if unknown_kind(text) {
+    tracing::debug!(session = %id, "dropped a live view message of a kind this version does not know");
+    return Ok(None);
+  }
   match command(text, rights, current(driver)) {
     Err(_) if rights.drive && !rights.relayed => {
       let now = sqlx::query_scalar!("SELECT driver_id FROM browser_sessions WHERE id = $1", id)
@@ -840,10 +844,22 @@ async fn checked(
         .ok()
         .flatten()
         .flatten();
-      command(text, rights, now)
+      command(text, rights, now).map(Some)
     },
-    checked => checked,
+    checked => checked.map(Some),
   }
+}
+
+/// A message of a kind this version does not know, from a newer web app:
+/// dropped rather than answered, since the person cannot act on a refusal
+/// of what their app sends by itself.
+fn unknown_kind(text: &str) -> bool {
+  let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+    return false;
+  };
+  value["type"].is_string()
+    && serde_json::from_value::<RecorderCommand>(value)
+      .is_err_and(|error| error.to_string().starts_with("unknown variant"))
 }
 
 fn command(text: &str, rights: Rights, driver: Option<Uuid>) -> Result<RecorderCommand, String> {
@@ -893,11 +909,12 @@ async fn serve_viewer(
           counted.view(width, height);
         },
         Some(Ok(Message::Text(text))) => match checked(state, session.id, &text, rights, driver).await {
-          Ok(command) => {
+          Ok(Some(command)) => {
             if !session.command(command).await {
               return Left::Runner;
             }
           },
+          Ok(None) => {},
           // Refusals are only notices: one lost to a full queue costs nothing.
           Err(message) => {
             let _ = notices.try_send(message);
@@ -1047,11 +1064,12 @@ async fn proxy(
           }
         },
         Some(Ok(Message::Text(text))) => match checked(state, id, &text, rights, driver).await {
-          Ok(_) => {
+          Ok(Some(_)) => {
             if up.send(Upstream::Text(text.as_str().into())).await.is_err() {
               return Left::Runner;
             }
           },
+          Ok(None) => {},
           Err(message) => {
             let _ = notices.try_send(message);
           },
@@ -1695,6 +1713,15 @@ mod tests {
     assert!(command(r#"{"type":"mouse_move","x":1,"y":2}"#, browsing, me).is_ok());
     assert!(command(r#"{"type":"mode","mode":"assertingText"}"#, browsing, me).is_err());
     assert!(command(r#"{"type":"stop"}"#, browsing, me).is_err());
+  }
+
+  #[test]
+  fn a_kind_of_message_this_version_does_not_know_is_dropped_quietly() {
+    assert!(unknown_kind(r#"{"type":"zoom","level":2}"#));
+    assert!(!unknown_kind(r#"{"type":"insert_text"}"#), "a known kind, malformed, is refused");
+    assert!(!unknown_kind(r#"{"type":"insert_text","text":"a"}"#));
+    assert!(!unknown_kind("not json"));
+    assert!(!unknown_kind(r#"{"kind":"zoom"}"#));
   }
 
   #[test]
