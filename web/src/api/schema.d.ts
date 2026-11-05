@@ -368,7 +368,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** For a signed-in user joining another organization. */
+        /**
+         * For a signed-in user joining another organization. Only the account
+         *     with the address the invitation was sent to may accept it, so a link
+         *     forwarded or leaked lets nobody else in.
+         */
         post: operations["organizations_accept_invitation"];
         delete?: never;
         options?: never;
@@ -642,7 +646,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Signs out every other session. */
+        /**
+         * Signs out every other session and disconnects every agent the account
+         *     authorized, as a reset does. An account with no password gets its first
+         *     through the emailed reset link (`/auth/forgot-password`), never from a
+         *     session alone, which may be borrowed.
+         */
         post: operations["auth_change_password"];
         delete?: never;
         options?: never;
@@ -5654,7 +5663,8 @@ export interface paths {
         };
         /**
          * The incident a link stands for. It needs no session: the link is the
-         *     credential, and it shows no more than the page it arrived in.
+         *     credential, and it shows no more than the page it arrived in. The token
+         *     rides in the path, which the request log redacts.
          */
         get: operations["incidents_view"];
         put?: never;
@@ -6561,8 +6571,7 @@ export interface components {
             har?: components["schemas"]["CaptureMode"];
         };
         ChangePassword: {
-            /** @description Not needed when the account has no password yet. */
-            currentPassword?: string;
+            currentPassword: string;
             newPassword: string;
         };
         ChangedRequest: {
@@ -15207,6 +15216,13 @@ export interface operations {
                     "application/json": components["schemas"]["OrgSummary"];
                 };
             };
+            /** @description The invitation was sent to another address */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     organizations_look_up_invitation: {
@@ -15576,6 +15592,13 @@ export interface operations {
         };
         responses: {
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The account has no password; reset it by email */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

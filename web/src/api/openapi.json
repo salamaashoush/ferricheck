@@ -624,7 +624,7 @@
         "tags": [
           "organizations"
         ],
-        "summary": "For a signed-in user joining another organization.",
+        "summary": "For a signed-in user joining another organization. Only the account\nwith the address the invitation was sent to may accept it, so a link\nforwarded or leaked lets nobody else in.",
         "operationId": "organizations_accept_invitation",
         "requestBody": {
           "content": {
@@ -645,6 +645,9 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "The invitation was sent to another address"
           }
         }
       }
@@ -1056,7 +1059,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Signs out every other session.",
+        "summary": "Signs out every other session and disconnects every agent the account\nauthorized, as a reset does. An account with no password gets its first\nthrough the emailed reset link (`/auth/forgot-password`), never from a\nsession alone, which may be borrowed.",
         "operationId": "auth_change_password",
         "requestBody": {
           "content": {
@@ -1069,7 +1072,10 @@
           "required": true
         },
         "responses": {
-          "204": {}
+          "204": {},
+          "409": {
+            "description": "The account has no password; reset it by email"
+          }
         }
       }
     },
@@ -18385,7 +18391,7 @@
         "tags": [
           "incidents"
         ],
-        "summary": "The incident a link stands for. It needs no session: the link is the\ncredential, and it shows no more than the page it arrived in.",
+        "summary": "The incident a link stands for. It needs no session: the link is the\ncredential, and it shows no more than the page it arrived in. The token\nrides in the path, which the request log redacts.",
         "operationId": "incidents_view",
         "parameters": [
           {
@@ -20904,12 +20910,12 @@
       "ChangePassword": {
         "type": "object",
         "required": [
+          "currentPassword",
           "newPassword"
         ],
         "properties": {
           "currentPassword": {
-            "type": "string",
-            "description": "Not needed when the account has no password yet."
+            "type": "string"
           },
           "newPassword": {
             "type": "string"

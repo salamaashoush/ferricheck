@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE invitations SET accepted_at = now()\n     WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now() RETURNING id, org_id, role",
+  "query": "SELECT id, org_id, role, email = $2::text::citext AS \"addressed!\" FROM invitations\n       WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now()",
   "describe": {
     "columns": [
       {
@@ -35,18 +35,26 @@
             "name": "role"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "addressed!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Bytea"
+        "Bytea",
+        "Text"
       ]
     },
     "nullable": [
       false,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "4d0ec8fb7128ab1c131e26da64a6e4e0684ba3055576d2122d0b8ee486dbd4f1"
+  "hash": "87860394de7b8bff56e5d7445a7ef85e3655a91900f9f0587b6a7afb7a4479ce"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO oauth_grants (org_id, user_id, client_id, client_name, redirect_uri, scopes, resource, sso_org_id,\n                               device_name)\n     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
+  "query": "INSERT INTO oauth_grants (org_id, user_id, client_id, client_name, redirect_uri, scopes, resource, sso_org_id,\n                               device_name, second_factor)\n     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
   "describe": {
     "columns": [
       {
@@ -25,12 +25,13 @@
         "TextArray",
         "Text",
         "Uuid",
-        "Text"
+        "Text",
+        "Bool"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "599743e6baec1828748ac6d6ad6a5feb5e430400c7efbb5cd892950481c219f6"
+  "hash": "1868a6ea1bc821355a932c793b5273470d9550761e39f0e6058595f86c72c577"
 }

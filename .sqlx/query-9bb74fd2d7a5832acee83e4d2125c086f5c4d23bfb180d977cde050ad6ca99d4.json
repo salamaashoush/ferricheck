@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT DISTINCT s.id, s.name, o.slug FROM on_call_schedules s\n       JOIN organizations o ON o.id = s.org_id\n       JOIN memberships m ON m.org_id = s.org_id AND m.user_id = $1\n       WHERE s.deleted_at IS NULL\n         AND (EXISTS (SELECT 1 FROM on_call_layers l JOIN on_call_layer_members lm ON lm.layer_id = l.id\n                      WHERE l.schedule_id = s.id AND lm.user_id = $1)\n              OR EXISTS (SELECT 1 FROM on_call_overrides ov WHERE ov.schedule_id = s.id AND ov.user_id = $1))",
+  "query": "SELECT DISTINCT s.id, s.name, o.slug FROM on_call_schedules s\n       JOIN organizations o ON o.id = s.org_id\n       JOIN memberships m ON m.org_id = s.org_id AND m.user_id = $1 AND m.suspended_at IS NULL\n       WHERE s.deleted_at IS NULL\n         AND (EXISTS (SELECT 1 FROM on_call_layers l JOIN on_call_layer_members lm ON lm.layer_id = l.id\n                      WHERE l.schedule_id = s.id AND lm.user_id = $1)\n              OR EXISTS (SELECT 1 FROM on_call_overrides ov WHERE ov.schedule_id = s.id AND ov.user_id = $1))",
   "describe": {
     "columns": [
       {
@@ -48,5 +48,5 @@
       false
     ]
   },
-  "hash": "e974204be9fca81bac056fa3123bb98d1a270d716e47c04e7d7c60c66922d200"
+  "hash": "9bb74fd2d7a5832acee83e4d2125c086f5c4d23bfb180d977cde050ad6ca99d4"
 }

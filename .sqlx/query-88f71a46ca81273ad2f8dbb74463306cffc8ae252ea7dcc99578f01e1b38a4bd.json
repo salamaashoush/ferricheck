@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, org_id, last_used_at FROM scim_tokens WHERE token_hash = $1 AND revoked_at IS NULL",
+  "query": "SELECT t.id, t.org_id, t.last_used_at,\n                EXISTS (SELECT 1 FROM memberships m WHERE m.org_id = t.org_id AND m.user_id = t.created_by\n                        AND m.role = 'owner' AND m.suspended_at IS NULL) AS \"by_owner!\"\n         FROM scim_tokens t WHERE t.token_hash = $1 AND t.revoked_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,12 @@
             "name": "last_used_at"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "by_owner!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -45,8 +51,9 @@
     "nullable": [
       false,
       false,
-      true
+      true,
+      null
     ]
   },
-  "hash": "7165c3210bc8d9b54baefb427a9b6f4158fa7ca5ef61277f915a13dbfa3f87a6"
+  "hash": "88f71a46ca81273ad2f8dbb74463306cffc8ae252ea7dcc99578f01e1b38a4bd"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.id, s.user_id, s.last_seen_at, s.method, s.sso_org_id, u.is_staff,\n              u.totp_enabled_at IS NOT NULL AS \"mfa!\"\n       FROM sessions s JOIN users u ON u.id = s.user_id\n       WHERE s.token_hash = $1 AND s.expires_at > now()",
+  "query": "SELECT s.id, s.user_id, s.last_seen_at, s.method, s.sso_org_id, s.second_factor, u.is_staff\n       FROM sessions s JOIN users u ON u.id = s.user_id\n       WHERE s.token_hash = $1 AND s.expires_at > now()",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,17 @@
       },
       {
         "ordinal": 5,
+        "name": "second_factor",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "second_factor"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "is_staff",
         "type_info": "Bool",
         "origin": {
@@ -68,12 +79,6 @@
             "name": "is_staff"
           }
         }
-      },
-      {
-        "ordinal": 6,
-        "name": "mfa!",
-        "type_info": "Bool",
-        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -88,8 +93,8 @@
       false,
       true,
       false,
-      null
+      false
     ]
   },
-  "hash": "f3344e08342cef8019fb79a2b64367ecbfac54e459b33bde45a8bd97aa66fe24"
+  "hash": "b19c2c018e0f459fea9861736e2e9f59708f9a7642b8c5a84ea4bc9415df9e44"
 }

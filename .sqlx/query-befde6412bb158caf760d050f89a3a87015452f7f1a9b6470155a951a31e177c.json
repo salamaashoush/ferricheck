@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, org_id, email::text AS \"email!\", role FROM invitations\n         WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now()",
+  "query": "SELECT i.id, i.org_id, i.role, i.email = u.email AS \"addressed!\"\n       FROM invitations i JOIN users u ON u.id = $2\n       WHERE i.token_hash = $1 AND i.accepted_at IS NULL AND i.expires_at > now() FOR UPDATE OF i",
   "describe": {
     "columns": [
       {
@@ -27,12 +27,6 @@
       },
       {
         "ordinal": 2,
-        "name": "email!",
-        "type_info": "Text",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 3,
         "name": "role",
         "type_info": "Text",
         "origin": {
@@ -41,19 +35,26 @@
             "name": "role"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "addressed!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Bytea"
+        "Bytea",
+        "Uuid"
       ]
     },
     "nullable": [
       false,
       false,
-      null,
-      false
+      false,
+      null
     ]
   },
-  "hash": "1c7839d3a0525ab3748a672fb27746cc4c6108cf8c4fbed88c6fdc693431fda4"
+  "hash": "befde6412bb158caf760d050f89a3a87015452f7f1a9b6470155a951a31e177c"
 }
