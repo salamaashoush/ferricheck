@@ -9,6 +9,7 @@
 
 use axum::extract::State;
 use axum::http::StatusCode;
+use ferricheck_core::ProjectRole;
 use ferricheck_core::recording::is_secret_name;
 use ferricheck_core::session::RecordedSecret;
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use super::{BrowserSession, SessionAction, load, timeline};
+use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::variables::{Variable, VariableInput, VariableKind};
 use crate::auth::ProjectAccess;
@@ -138,12 +140,24 @@ pub(super) async fn keep(
   Ok(())
 }
 
-/// The session's recording, for a caller who may change what it wrote.
+/// The session's recording, ended with a spec, for a caller who may change
+/// what it wrote.
 async fn editable(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<BrowserSession> {
   let session = load(state, access, id).await?;
-  if !session.can.contains(&SessionAction::EditRecording) {
+  if !session.recorder {
+    return Err(ApiError::NotFound("recording"));
+  }
+  access.allow(ProjectAction::ChecksEdit)?;
+  if !super::started_by_caller(access, session.started_by.user_id, session.started_by.api_key_id)
+    && access.role != ProjectRole::Admin
+  {
     return Err(ApiError::Forbidden(
-      "only whoever recorded it, or a project admin, can change an ended recording",
+      "only whoever recorded it, or a project admin, can change what a recording wrote",
+    ));
+  }
+  if !session.can.contains(&SessionAction::EditRecording) {
+    return Err(ApiError::Conflict(
+      "the recording has not ended with a spec yet".to_owned(),
     ));
   }
   Ok(session)
@@ -337,12 +351,8 @@ async fn save_secret(
 ) -> ApiResult<(StatusCode, Json<Variable>)> {
   let (_, _, id, name) = path;
   let input = input.map(|Json(input)| input).unwrap_or_default();
-  let session = editable(&state, &access, id).await?;
-  if !session.can.contains(&SessionAction::SaveSecrets) {
-    return Err(ApiError::Forbidden(
-      "saving a recorded secret takes the right to edit the project's values",
-    ));
-  }
+  access.allow(ProjectAction::ValuesEdit)?;
+  editable(&state, &access, id).await?;
   let sealed = sqlx::query_scalar!(
     "SELECT ciphertext FROM browser_session_secrets WHERE session_id = $1 AND name = $2",
     id,
