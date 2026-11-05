@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM blobs WHERE org_id = $1 AND digest = $2) AS \"stored!\",\n                        EXISTS (SELECT 1 FROM blob_projects WHERE org_id = $1 AND digest = $2 AND project_id = $3)\n                          AS \"held!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "stored!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "held!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "06bd7f3a2c910c8b018869fa418f936895b90d46da3cb6c77de07f3eab147d16"
+}

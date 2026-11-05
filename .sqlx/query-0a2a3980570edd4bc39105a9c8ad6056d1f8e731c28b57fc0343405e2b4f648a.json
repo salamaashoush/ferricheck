@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT size FROM blobs WHERE org_id = $1 AND digest = $2",
+  "query": "SELECT b.size FROM blobs b JOIN blob_projects g ON g.org_id = b.org_id AND g.digest = b.digest\n       WHERE b.org_id = $1 AND g.project_id = $2 AND b.digest = $3",
   "describe": {
     "columns": [
       {
@@ -18,6 +18,7 @@
     "parameters": {
       "Left": [
         "Uuid",
+        "Uuid",
         "Text"
       ]
     },
@@ -25,5 +26,5 @@
       false
     ]
   },
-  "hash": "f8d5ac5ffd5cc40e1e94df32d2d37ed09100e0e107b476ba4b76587e10120817"
+  "hash": "0a2a3980570edd4bc39105a9c8ad6056d1f8e731c28b57fc0343405e2b4f648a"
 }

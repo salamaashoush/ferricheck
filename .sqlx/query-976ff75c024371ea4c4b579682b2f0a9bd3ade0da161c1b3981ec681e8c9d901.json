@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT j.org_id, j.check_id, j.suite_unit_id,\n              (SELECT u.suite_run_id FROM suite_units u WHERE u.id = j.suite_unit_id) AS suite_run_id,\n              j.location_id, j.runner_id, j.kind, j.trigger, j.attempt, j.delivery, j.draft_id, j.retry_of,\n              j.judged_location_id, j.browser_session_id\n       FROM jobs j\n       WHERE j.id = $1 AND j.status = 'leased'\n         AND j.token_hash = $2",
+  "query": "SELECT j.org_id, j.project_id, j.check_id, j.suite_unit_id,\n              (SELECT u.suite_run_id FROM suite_units u WHERE u.id = j.suite_unit_id) AS suite_run_id,\n              j.location_id, j.runner_id, j.kind, j.trigger, j.attempt, j.delivery, j.draft_id, j.retry_of,\n              j.judged_location_id, j.browser_session_id\n       FROM jobs j\n       WHERE j.id = $1 AND j.status = 'leased'\n         AND j.token_hash = $2",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,17 @@
       },
       {
         "ordinal": 1,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "check_id",
         "type_info": "Uuid",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "suite_unit_id",
         "type_info": "Uuid",
         "origin": {
@@ -37,13 +48,13 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "suite_run_id",
         "type_info": "Uuid",
         "origin": "Expression"
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "location_id",
         "type_info": "Uuid",
         "origin": {
@@ -54,7 +65,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "runner_id",
         "type_info": "Uuid",
         "origin": {
@@ -65,7 +76,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "kind",
         "type_info": "Text",
         "origin": {
@@ -76,7 +87,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "trigger",
         "type_info": "Text",
         "origin": {
@@ -87,7 +98,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "attempt",
         "type_info": "Int2",
         "origin": {
@@ -98,7 +109,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "delivery",
         "type_info": "Int2",
         "origin": {
@@ -109,7 +120,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "draft_id",
         "type_info": "Uuid",
         "origin": {
@@ -120,7 +131,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "retry_of",
         "type_info": "Uuid",
         "origin": {
@@ -131,7 +142,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "judged_location_id",
         "type_info": "Uuid",
         "origin": {
@@ -142,7 +153,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "browser_session_id",
         "type_info": "Uuid",
         "origin": {
@@ -161,6 +172,7 @@
     },
     "nullable": [
       false,
+      false,
       true,
       true,
       null,
@@ -176,5 +188,5 @@
       true
     ]
   },
-  "hash": "b09cf41247b14ffe06034ff2a2f6bdcac5debc34e244de5c61363536cba60875"
+  "hash": "976ff75c024371ea4c4b579682b2f0a9bd3ade0da161c1b3981ec681e8c9d901"
 }

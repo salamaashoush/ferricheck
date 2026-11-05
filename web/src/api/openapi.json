@@ -2105,87 +2105,6 @@
         }
       }
     },
-    "/api/v1/orgs/{org}/blobs": {
-      "post": {
-        "tags": [
-          "suites"
-        ],
-        "summary": "Uploads blobs as a pack: for each, a line `\"<digest> <size>\\n\"` and then\nexactly that many bytes. Each blob is checked against its digest before\nit is kept, and one the organization has is skipped. A pack carries at\nmost 64 MiB, a blob at most 32 MiB.",
-        "operationId": "suites_upload_blobs",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "description": "Blobs, each a header line `<sha256> <size>` and its bytes",
-          "content": {
-            "application/octet-stream": {
-              "schema": {
-                "type": "string"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UploadedBlobs"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/orgs/{org}/blobs/missing": {
-      "post": {
-        "tags": [
-          "suites"
-        ],
-        "summary": "Which of these blobs the organization lacks. Those it has count as\nused, so retention keeps them.",
-        "operationId": "suites_missing_blobs",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BlobDigests"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MissingBlobs"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/orgs/{org}/browser-files": {
       "get": {
         "tags": [
@@ -4844,63 +4763,6 @@
         }
       }
     },
-    "/api/v1/orgs/{org}/manifests/{digest}": {
-      "put": {
-        "tags": [
-          "suites"
-        ],
-        "summary": "Names a tree: every file's path, blob and executable bit, as compact\nJSON with files sorted by path, sent as the bytes `digest` is the\nSHA-256 of. Every blob it names must have been uploaded.",
-        "operationId": "suites_put_manifest",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "digest",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Manifest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ManifestInfo"
-                }
-              }
-            }
-          },
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ManifestInfo"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/orgs/{org}/members": {
       "get": {
         "tags": [
@@ -5940,6 +5802,103 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Batch"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/blobs": {
+      "post": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Uploads blobs as a pack: for each, a line `\"<digest> <size>\\n\"` and then\nexactly that many bytes. Each blob is checked against its digest before\nit is kept, and one the project has is skipped. A pack carries at most\n64 MiB, a blob at most 32 MiB.",
+        "operationId": "suites_upload_blobs",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Blobs, each a header line `<sha256> <size>` and its bytes",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadedBlobs"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/blobs/missing": {
+      "post": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Which of these blobs the project lacks. Those it has count as used, so\nretention keeps them.",
+        "operationId": "suites_missing_blobs",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlobDigests"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissingBlobs"
                 }
               }
             }
@@ -9451,6 +9410,71 @@
         ],
         "responses": {
           "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/manifests/{digest}": {
+      "put": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Names a tree: every file's path, blob and executable bit, as compact\nJSON with files sorted by path, sent as the bytes `digest` is the\nSHA-256 of. Every blob it names must have been uploaded to the project.",
+        "operationId": "suites_put_manifest",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "digest",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Manifest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManifestInfo"
+                }
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManifestInfo"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -29044,7 +29068,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The digests asked about that the organization has no blob for."
+            "description": "The digests asked about that the project has no blob for."
           }
         }
       },
@@ -36664,6 +36688,7 @@
           "config",
           "cacheSeconds",
           "hasToken",
+          "projects",
           "usedBy",
           "createdAt",
           "can"
@@ -36706,6 +36731,13 @@
               "null"
             ],
             "description": "The certificate authority its TLS certificate chains to, beside the\npublic ones."
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GrantedProject"
+            },
+            "description": "The projects whose secrets may read from it. With none, only the\norganization's own secrets do."
           },
           "usedBy": {
             "type": "integer",
@@ -36788,7 +36820,7 @@
               "string",
               "null"
             ],
-            "description": "A new token; an empty one keeps none."
+            "description": "A new token; an empty one keeps none. A kept token goes only where it\nwas given for, so changing the address, tunnel or certificate\nauthority of a store that keeps one takes the token again."
           },
           "cacheSeconds": {
             "type": [
@@ -36796,6 +36828,16 @@
               "null"
             ],
             "format": "int32"
+          },
+          "projects": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The projects whose secrets may read from it, by slug or id; absent,\nunchanged. A project taken off the list stops reading from it at its\nnext run."
           }
         }
       },
@@ -36841,6 +36883,13 @@
               "null"
             ],
             "description": "PEM certificates of the authority the store's certificate chains to,\nwhen it is not a public one."
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The projects whose secrets may read from it, by slug or id; none\nleaves it to the organization's own secrets."
           }
         }
       },
@@ -41886,7 +41935,7 @@
           },
           "present": {
             "type": "integer",
-            "description": "Blobs the organization already had, whose bytes were skipped.",
+            "description": "Blobs the organization already had, whose bytes were checked and not\nwritten again.",
             "minimum": 0
           },
           "bytes": {

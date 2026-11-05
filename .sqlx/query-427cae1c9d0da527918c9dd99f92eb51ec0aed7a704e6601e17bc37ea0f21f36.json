@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT f.digest AS \"digest!\" FROM unnest($3::text[], $4::bigint[]) AS f(digest, size)\n       WHERE NOT EXISTS (SELECT 1 FROM blobs b JOIN blob_projects g ON g.org_id = b.org_id AND g.digest = b.digest\n                         WHERE b.org_id = $1 AND g.project_id = $2 AND b.digest = f.digest AND b.size = f.size)\n       LIMIT 20",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "digest!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "427cae1c9d0da527918c9dd99f92eb51ec0aed7a704e6601e17bc37ea0f21f36"
+}

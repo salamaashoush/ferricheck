@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.name, t.project_id AS \"tunnel_project?\", p.name AS \"project_name?\"\n       FROM secret_stores s LEFT JOIN tunnels t ON t.id = s.tunnel_id LEFT JOIN projects p ON p.id = t.project_id\n       WHERE s.id = $1 FOR SHARE OF s",
+  "query": "SELECT s.name, t.project_id AS \"tunnel_project?\", p.name AS \"project_name?\",\n              EXISTS (SELECT 1 FROM secret_store_projects g WHERE g.store_id = s.id AND g.project_id = $2)\n                AS \"shared!\"\n       FROM secret_stores s LEFT JOIN tunnels t ON t.id = s.tunnel_id LEFT JOIN projects p ON p.id = t.project_id\n       WHERE s.id = $1 FOR SHARE OF s",
   "describe": {
     "columns": [
       {
@@ -35,18 +35,26 @@
             "name": "name"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "shared!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
+        "Uuid",
         "Uuid"
       ]
     },
     "nullable": [
       false,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "4b996b8d6c7474760ca86c11ef3c5d61958831dc1beb83da5f8cdffaf2dd4c32"
+  "hash": "0fd30f5dc5677c1e14c1cd37dbd0c42527358d66a4e5dc716d7fd4ebd3a741dc"
 }

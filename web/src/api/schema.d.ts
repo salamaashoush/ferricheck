@@ -1033,48 +1033,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/blobs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Uploads blobs as a pack: for each, a line `"<digest> <size>\n"` and then
-         *     exactly that many bytes. Each blob is checked against its digest before
-         *     it is kept, and one the organization has is skipped. A pack carries at
-         *     most 64 MiB, a blob at most 32 MiB.
-         */
-        post: operations["suites_upload_blobs"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/blobs/missing": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Which of these blobs the organization lacks. Those it has count as
-         *     used, so retention keeps them.
-         */
-        post: operations["suites_missing_blobs"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/orgs/{org}/browser-files": {
         parameters: {
             query?: never;
@@ -1891,27 +1849,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/manifests/{digest}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Names a tree: every file's path, blob and executable bit, as compact
-         *     JSON with files sorted by path, sent as the bytes `digest` is the
-         *     SHA-256 of. Every blob it names must have been uploaded.
-         */
-        put: operations["suites_put_manifest"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/orgs/{org}/members": {
         parameters: {
             query?: never;
@@ -2187,6 +2124,48 @@ export interface paths {
         get: operations["runs_get_batch"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/blobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Uploads blobs as a pack: for each, a line `"<digest> <size>\n"` and then
+         *     exactly that many bytes. Each blob is checked against its digest before
+         *     it is kept, and one the project has is skipped. A pack carries at most
+         *     64 MiB, a blob at most 32 MiB.
+         */
+        post: operations["suites_upload_blobs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/blobs/missing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Which of these blobs the project lacks. Those it has count as used, so
+         *     retention keeps them.
+         */
+        post: operations["suites_missing_blobs"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3055,6 +3034,27 @@ export interface paths {
         put: operations["maintenance_update_project"];
         post?: never;
         delete: operations["maintenance_delete_project"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/manifests/{digest}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Names a tree: every file's path, blob and executable bit, as compact
+         *     JSON with files sorted by path, sent as the bytes `digest` is the
+         *     SHA-256 of. Every blob it names must have been uploaded to the project.
+         */
+        put: operations["suites_put_manifest"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -9478,7 +9478,7 @@ export interface components {
          */
         MissingBaseline: "new" | "fail";
         MissingBlobs: {
-            /** @description The digests asked about that the organization has no blob for. */
+            /** @description The digests asked about that the project has no blob for. */
             missing: string[];
         };
         /** @enum {string} */
@@ -12130,6 +12130,11 @@ export interface components {
              */
             caCertificate?: string | null;
             /**
+             * @description The projects whose secrets may read from it. With none, only the
+             *     organization's own secrets do.
+             */
+            projects: components["schemas"]["GrantedProject"][];
+            /**
              * Format: int64
              * @description Secret variables that read from it.
              */
@@ -12150,10 +12155,20 @@ export interface components {
             /** Format: uuid */
             tunnelId?: string | null;
             caCertificate?: string | null;
-            /** @description A new token; an empty one keeps none. */
+            /**
+             * @description A new token; an empty one keeps none. A kept token goes only where it
+             *     was given for, so changing the address, tunnel or certificate
+             *     authority of a store that keeps one takes the token again.
+             */
             token?: string | null;
             /** Format: int32 */
             cacheSeconds?: number | null;
+            /**
+             * @description The projects whose secrets may read from it, by slug or id; absent,
+             *     unchanged. A project taken off the list stops reading from it at its
+             *     next run.
+             */
+            projects?: string[] | null;
         };
         SecretStoreInput: {
             /** @description Lowercase letters, digits, dashes and underscores. */
@@ -12177,6 +12192,11 @@ export interface components {
              *     when it is not a public one.
              */
             caCertificate?: string | null;
+            /**
+             * @description The projects whose secrets may read from it, by slug or id; none
+             *     leaves it to the organization's own secrets.
+             */
+            projects?: string[];
         };
         /**
          * @description What a caller may do with a session now, by the rules its routes
@@ -14133,7 +14153,10 @@ export interface components {
         UploadedBlobs: {
             /** @description Blobs written now. */
             stored: number;
-            /** @description Blobs the organization already had, whose bytes were skipped. */
+            /**
+             * @description Blobs the organization already had, whose bytes were checked and not
+             *     written again.
+             */
             present: number;
             /** Format: int64 */
             bytes: number;
@@ -16274,57 +16297,6 @@ export interface operations {
             };
         };
     };
-    suites_upload_blobs: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        /** @description Blobs, each a header line `<sha256> <size>` and its bytes */
-        requestBody: {
-            content: {
-                "application/octet-stream": string;
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UploadedBlobs"];
-                };
-            };
-        };
-    };
-    suites_missing_blobs: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BlobDigests"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MissingBlobs"];
-                };
-            };
-        };
-    };
     browser_files_list_org: {
         parameters: {
             query?: {
@@ -17863,40 +17835,6 @@ export interface operations {
             };
         };
     };
-    suites_put_manifest: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                digest: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Manifest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ManifestInfo"];
-                };
-            };
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ManifestInfo"];
-                };
-            };
-        };
-    };
     organizations_list_members: {
         parameters: {
             query?: never;
@@ -18462,6 +18400,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Batch"];
+                };
+            };
+        };
+    };
+    suites_upload_blobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        /** @description Blobs, each a header line `<sha256> <size>` and its bytes */
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadedBlobs"];
+                };
+            };
+        };
+    };
+    suites_missing_blobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BlobDigests"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MissingBlobs"];
                 };
             };
         };
@@ -20161,6 +20152,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    suites_put_manifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                digest: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Manifest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManifestInfo"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManifestInfo"];
+                };
             };
         };
     };

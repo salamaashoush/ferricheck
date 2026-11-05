@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO browser_session_tokens (session_id, endpoint, token_hash, expires_at, created_by, api_key_id)\n       VALUES ($1, $2, $3, least(now() + make_interval(secs => $4), $7), $5, $6) RETURNING expires_at",
+  "query": "INSERT INTO browser_session_tokens (session_id, endpoint, token_hash, expires_at, created_by, api_key_id,\n                                           agent_grant_id)\n       VALUES ($1, $2, $3, least(now() + make_interval(secs => $4), $7), $5, $6, $8) RETURNING expires_at",
   "describe": {
     "columns": [
       {
@@ -23,12 +23,13 @@
         "Float8",
         "Uuid",
         "Uuid",
-        "Timestamptz"
+        "Timestamptz",
+        "Uuid"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "7db787ff006cbe03c4e3a1582a5fb0e7e0df3fb2422df2947040cd8466b61f0c"
+  "hash": "7a29ab919c680f70f6750a9c37061d8f537f2e8ca3c8462da496b851a40f2aab"
 }

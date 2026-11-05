@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO secret_store_projects (store_id, org_id, project_id) SELECT $1, $2, unnest($3::uuid[])\n     ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "db6f9e228f2a214a1a84c335128dbc7be045d92ee486072610fe4c8b46682e86"
+}

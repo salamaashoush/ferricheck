@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM secret_store_projects g USING projects p\n     WHERE g.store_id = $1 AND p.id = g.project_id AND p.deleted_at IS NULL AND NOT (p.id = ANY($2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "938d889fd7639f24386e71d7ad57247890f3fb49861b49164bf6eb5d7a69f267"
+}

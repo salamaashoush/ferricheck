@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT m.role FROM memberships m JOIN organizations o ON o.id = m.org_id AND o.deletion_requested_at IS NULL\n     WHERE m.org_id = $1 AND m.user_id = $2 AND m.suspended_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memberships",
+            "name": "role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2b7267183d5a131f5bf665c29943b6dee3fdd14ac0d238acf2edfe9fea6867c8"
+}

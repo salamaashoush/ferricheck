@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT digest FROM blobs WHERE org_id = $1 AND digest = ANY($2)",
+  "query": "SELECT digest FROM blob_projects WHERE org_id = $1 AND project_id = $2 AND digest = ANY($3)",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "blobs",
+            "table": "blob_projects",
             "name": "digest"
           }
         }
@@ -18,6 +18,7 @@
     "parameters": {
       "Left": [
         "Uuid",
+        "Uuid",
         "TextArray"
       ]
     },
@@ -25,5 +26,5 @@
       false
     ]
   },
-  "hash": "89578ac8640c1061e2171d1d89d266383f868bd30d3e37efee86c1d319e7cc6e"
+  "hash": "d592c873c548744579d3f59df2913f1cc60b7734cb31f94870e18015b2252cc3"
 }

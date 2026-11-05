@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT status = ANY($2) AS \"open!\" FROM browser_sessions WHERE id = $1",
+  "query": "SELECT EXISTS (SELECT 1 FROM secret_store_projects WHERE store_id = $1 AND project_id = $2) AS \"shared!\"",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "open!",
+        "name": "shared!",
         "type_info": "Bool",
         "origin": "Expression"
       }
@@ -13,12 +13,12 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "TextArray"
+        "Uuid"
       ]
     },
     "nullable": [
       null
     ]
   },
-  "hash": "686f5a052239ca40a69a776487403c3ab9f2c190af40563f98f904f74b1bcb54"
+  "hash": "2707bba7b8d4f26ee0bffa6e4234e0723806563c4a629eb5e64071c75dbfcf66"
 }
