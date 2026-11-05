@@ -7,8 +7,7 @@
 mod runs;
 mod tests;
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use chrono::{DateTime, Utc};
 use ferricheck_core::ProjectRole;
 use serde::{Deserialize, Serialize};
@@ -28,6 +27,7 @@ use crate::api::types::ProjectFacet;
 use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -382,7 +382,7 @@ async fn list_org_suites(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(filter): Query<SuiteFilter>,
-  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
 ) -> ApiResult<Json<Vec<Suite>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   Ok(Json(suites(&state, &access, &within, &filter, None).await?))

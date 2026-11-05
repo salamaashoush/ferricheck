@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::{DefaultAccess, ProjectRole, Role};
@@ -20,6 +19,7 @@ use crate::api::{audit, lifecycle};
 use crate::auth::{OrgAccess, ProjectAccess};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
+use crate::extract::{Json, Path, Query};
 use crate::scopes::Scopes;
 use crate::state::AppState;
 

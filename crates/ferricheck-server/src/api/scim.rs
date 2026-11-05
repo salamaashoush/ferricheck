@@ -16,8 +16,7 @@
 //! is an owner, since rewriting an owner's address would hand the account
 //! to whoever reads mail there.
 
-use axum::Json;
-use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::extract::{FromRequestParts, State};
 use axum::http::request::Parts;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -39,6 +38,7 @@ use crate::api::types::required;
 use crate::auth::{Client, OrgAccess, bearer};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 pub const SCIM_TOKEN_PREFIX: &str = "fcscim";

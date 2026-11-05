@@ -4,7 +4,7 @@
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::routing::any;
 use chrono::Utc;
@@ -15,6 +15,7 @@ use ferricheck_core::{RunStatus, Trigger};
 use crate::auth::ClientIp;
 use crate::engine::record::{CONTROL_PLANE_LOCATION, RunInput, record_run};
 use crate::error::{ApiError, ApiResult};
+use crate::extract::Path;
 use crate::limiter::{self, Quota};
 use crate::state::AppState;
 

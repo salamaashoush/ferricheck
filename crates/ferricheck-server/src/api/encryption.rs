@@ -3,7 +3,6 @@
 //! (`engine::encryption`) then moves every value to the new key and deletes
 //! the retired one when nothing uses it.
 
-use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
@@ -16,6 +15,7 @@ use crate::access::OrgAction;
 use crate::api::audit;
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
+use crate::extract::Json;
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {

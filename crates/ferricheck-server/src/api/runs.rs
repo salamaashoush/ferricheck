@@ -1,6 +1,5 @@
-use axum::Json;
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
@@ -22,6 +21,7 @@ use crate::api::types::{Cursor, Page, ProjectFacet};
 use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -104,7 +104,7 @@ async fn list_org_runs(
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
   Query(filter): Query<RunFilter>,
-  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
 ) -> ApiResult<Json<Page<RunSummary>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   Ok(Json(runs(&state, &within, &cursor, &filter).await?))

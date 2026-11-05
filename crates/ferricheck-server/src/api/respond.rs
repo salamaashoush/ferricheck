@@ -5,8 +5,7 @@
 //! so it only shows the incident and whoever opens it responds signed in,
 //! through the project's own routes.
 
-use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa_axum::router::OpenApiRouter;
@@ -16,6 +15,7 @@ use uuid::Uuid;
 use crate::access::{self, ProjectAction};
 use crate::api::{audit, incidents};
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path};
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {

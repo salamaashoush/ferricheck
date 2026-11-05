@@ -7,8 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::protocol::reserved_env_name;
@@ -25,6 +24,7 @@ use crate::api::types::{Cursor, Page, ProjectFacet};
 use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -960,7 +960,7 @@ async fn list(
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
   Query(filter): Query<VariableFilter>,
-  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
 ) -> ApiResult<Json<Page<Variable>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   let own = access.org_wide() && facet.project.is_empty();

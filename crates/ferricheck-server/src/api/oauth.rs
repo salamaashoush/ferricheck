@@ -3,8 +3,7 @@
 //! so the server keeps nothing between the two legs. Only an email the
 //! provider has verified links to or creates an account.
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::http::header::LOCATION;
 use axum::response::{IntoResponse, Response};
@@ -25,6 +24,7 @@ use crate::api::mfa;
 use crate::auth::{Client, ClientIp, SessionMethod};
 use crate::config::Signup;
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 const STATE_COOKIE: &str = "fc_oauth";

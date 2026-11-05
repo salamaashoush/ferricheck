@@ -5,8 +5,7 @@
 //! specs, so it runs where a unit would, sandboxed alike, never in the
 //! control plane.
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use ferricheck_core::SuiteMode;
 use ferricheck_core::suite::{ListingOutcome, ListingTask};
@@ -20,6 +19,7 @@ use crate::access::ProjectAction;
 use crate::auth::ProjectAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::events::wake_location;
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {

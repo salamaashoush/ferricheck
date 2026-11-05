@@ -8,9 +8,8 @@
 //! organization already holds are hashed again before a project is added
 //! to them, so knowing a digest is not enough.
 
-use axum::Json;
 use axum::body::{Body, Bytes};
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use ferricheck_core::suite::{MAX_MANIFEST_FILES, Manifest, PackDecoder, PackEvent, sha256_hex, valid_digest};
 use futures::StreamExt as _;
@@ -23,6 +22,7 @@ use uuid::Uuid;
 use crate::access::ProjectAction;
 use crate::auth::ProjectAccess;
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path};
 use crate::state::AppState;
 use crate::storage::Storage;
 

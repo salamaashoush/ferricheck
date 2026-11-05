@@ -7,7 +7,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use axum::Json;
 use axum::extract::State;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -23,6 +22,7 @@ use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::engine::results::check_source;
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
+use crate::extract::Json;
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {

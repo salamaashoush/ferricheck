@@ -5,8 +5,7 @@
 
 use std::time::Duration;
 
-use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -28,6 +27,7 @@ use super::pages::{lock, visible};
 use super::reports::{
   ComponentImpact, ImpactInput, NewReport, ReportKind, ReportState, Update, add_update, open_report,
 };
+use crate::extract::{Json, Path};
 
 #[must_use]
 pub fn router() -> OpenApiRouter<AppState> {

@@ -3,8 +3,7 @@
 //! targets one or none, so one script with `process.env.BASE_URL` monitors
 //! staging and production as two checks.
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -19,6 +18,7 @@ use crate::api::types::{Cursor, Page, ProjectFacet};
 use crate::api::variables::{Scope, changed};
 use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -93,7 +93,7 @@ async fn list_org(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
-  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
 ) -> ApiResult<Json<Page<Environment>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   let limit = cursor.limit();

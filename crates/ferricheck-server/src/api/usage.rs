@@ -4,8 +4,7 @@
 //! project's share is counted from its own checks, runs, sessions and suite
 //! runs, since the meter rolls up by organization.
 
-use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use chrono::DateTime;
 use chrono::{Datelike, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
@@ -16,6 +15,7 @@ use uuid::Uuid;
 use crate::api::types::ProjectFacet;
 use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Query};
 use crate::state::AppState;
 
 const MAX_DAYS: i64 = 400;
@@ -336,7 +336,7 @@ async fn by_project(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(given): Query<Period>,
-  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
 ) -> ApiResult<Json<Vec<ProjectUsage>>> {
   let (from, to) = period(&given)?;
   let within = Within::reached(&state, &access, &facet.project).await?;

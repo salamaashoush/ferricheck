@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use axum::Json;
 use axum::extract::State;
 use axum::http::header;
 use axum::response::IntoResponse;
@@ -13,6 +12,7 @@ use uuid::Uuid;
 
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
+use crate::extract::Json;
 use crate::state::AppState;
 
 const DEFAULT_TARGET: f64 = 99.9;
@@ -349,7 +349,7 @@ async fn build(state: &AppState, access: &OrgAccess, query: &SlaQuery) -> ApiRes
 async fn sla(
   State(state): State<AppState>,
   access: OrgAccess,
-  axum_extra::extract::Query(query): axum_extra::extract::Query<SlaQuery>,
+  crate::extract::Query(query): crate::extract::Query<SlaQuery>,
 ) -> ApiResult<Json<SlaReport>> {
   Ok(Json(build(&state, &access, &query).await?.0))
 }
@@ -362,7 +362,7 @@ async fn sla(
 async fn sla_csv(
   State(state): State<AppState>,
   access: OrgAccess,
-  axum_extra::extract::Query(query): axum_extra::extract::Query<SlaQuery>,
+  crate::extract::Query(query): crate::extract::Query<SlaQuery>,
 ) -> ApiResult<impl IntoResponse> {
   let (report, label) = build(&state, &access, &query).await?;
   Ok((

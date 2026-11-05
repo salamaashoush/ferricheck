@@ -3,8 +3,7 @@
 //! it on in, and rules saying which and after how long for urgent
 //! (critical and major) and not urgent (minor) incidents.
 
-use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -16,6 +15,7 @@ use uuid::Uuid;
 use crate::auth::Auth;
 use crate::crypto::Purpose;
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path};
 use crate::notify::push;
 use crate::state::AppState;
 

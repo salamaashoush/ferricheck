@@ -25,6 +25,9 @@ pub enum ApiError {
   SsoRequired,
   #[error("{0} not found")]
   NotFound(&'static str),
+  /// A path that names nothing, saying why.
+  #[error("{0}")]
+  NothingAt(String),
   #[error("{0}")]
   Conflict(String),
   /// Conflict, over a value one input field holds: another record has it.
@@ -45,6 +48,8 @@ pub enum ApiError {
   UpgradeRequired(String),
   #[error("{0}")]
   TooLarge(String),
+  #[error("{0}")]
+  UnsupportedMediaType(String),
   #[error("{0}")]
   TooMany(&'static str),
   /// Over a rate limit; retry after this many seconds.
@@ -141,13 +146,14 @@ impl ApiError {
       Self::MissingScope(_) => (StatusCode::FORBIDDEN, "insufficient_scope"),
       Self::MfaRequired => (StatusCode::FORBIDDEN, "mfa_required"),
       Self::SsoRequired => (StatusCode::FORBIDDEN, "sso_required"),
-      Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
+      Self::NotFound(_) | Self::NothingAt(_) => (StatusCode::NOT_FOUND, "not_found"),
       Self::Conflict(_) | Self::ConflictOn { .. } => (StatusCode::CONFLICT, "conflict"),
       Self::LocationPaused(_) => (StatusCode::CONFLICT, "location_paused"),
       Self::Unprocessable(_) | Self::Invalid { .. } => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
       Self::Gone(_) => (StatusCode::GONE, "gone"),
       Self::UpgradeRequired(_) => (StatusCode::UPGRADE_REQUIRED, "upgrade_required"),
       Self::TooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
+      Self::UnsupportedMediaType(_) => (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type"),
       Self::TooMany(_) | Self::RateLimited(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
       Self::Busy { code, .. } => (StatusCode::TOO_MANY_REQUESTS, code),
       Self::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),

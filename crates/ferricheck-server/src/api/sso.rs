@@ -10,8 +10,7 @@
 //! bound to the browser that started it by a value only that browser's
 //! cookie holds. The nonce and PKCE verifier stay on the server.
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::http::header::{LOCATION, USER_AGENT};
 use axum::response::{IntoResponse, Response};
@@ -38,6 +37,7 @@ use crate::api::types::required;
 use crate::auth::{Client, ClientIp, OrgAccess, SessionMethod};
 use crate::crypto::hash_token;
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path, Query};
 use crate::oidc::{Identity, Provider};
 use crate::state::AppState;
 

@@ -5,12 +5,12 @@
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::Path;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use ferridriver_viewer::apps::{self, App};
 
+use crate::extract::Path;
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {

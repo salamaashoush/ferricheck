@@ -2,8 +2,7 @@
 //! the key events on its timeline, its follow-ups, and the public
 //! postmortem its status reports show.
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
@@ -20,6 +19,7 @@ use crate::api::types::{Cursor, Page, required};
 use crate::auth::{OrgAccess, ProjectAccess, reached_projects};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 #[must_use]
@@ -764,7 +764,7 @@ async fn org_follow_ups(
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
   Query(filter): Query<FollowUpFilter>,
-  axum_extra::extract::Query(facet): axum_extra::extract::Query<FollowUpProjects>,
+  crate::extract::Query(facet): crate::extract::Query<FollowUpProjects>,
 ) -> ApiResult<Json<Page<FollowUp>>> {
   let named = reached_projects(&state, &access, &facet.project).await?;
   let projects = named.as_deref().or_else(|| access.reachable());

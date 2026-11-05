@@ -8,8 +8,7 @@
 
 use std::fmt::Write as _;
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::protocol::{BrowserBuild, Capabilities, MAX_LABELS, is_outdated, valid_label};
@@ -33,6 +32,7 @@ use crate::engine::locations::{CONTROL_PLANE_VERSION, CalledOff, Waiting, call_o
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
 use crate::events::{nudge_runners, publish, wake_location};
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 pub const RUNNER_TOKEN_PREFIX: &str = "fcr";

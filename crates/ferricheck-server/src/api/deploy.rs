@@ -14,7 +14,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use axum::Json;
 use axum::extract::State;
 use ferricheck_core::{CheckConfig, RunPolicy, Severity};
 use serde::{Deserialize, Serialize};
@@ -33,6 +32,7 @@ use crate::auth::{ProjectAccess, Within};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult, ErrorBody};
 use crate::events::publish;
+use crate::extract::Json;
 use crate::plans;
 use crate::state::AppState;
 

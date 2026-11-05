@@ -1,8 +1,7 @@
 //! A status page's components: names customers understand, each following
 //! any number of checks.
 
-use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -22,6 +21,7 @@ use super::changed;
 use super::pages::{lock, visible};
 use super::public::ComponentStatus;
 use super::reports::ComponentImpact;
+use crate::extract::{Json, Path};
 
 #[must_use]
 pub fn router() -> OpenApiRouter<AppState> {

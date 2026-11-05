@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use base64::Engine;
 use chrono::{DateTime, Utc};
@@ -23,6 +22,7 @@ use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
 use crate::events::{publish, wake_location};
+use crate::extract::{Json, Path, Query};
 use crate::plans;
 use crate::state::AppState;
 
@@ -315,7 +315,7 @@ async fn list_org(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(filter): Query<CheckFilter>,
-  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
 ) -> ApiResult<Json<Vec<Check>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   Ok(Json(fetch(&state, &within, None, &filter).await?))

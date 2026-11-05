@@ -6,9 +6,8 @@
 //! integration sends as a header), then matched to the incident by the
 //! key the channel gave the alert. The tool is not told back what it said.
 
-use axum::Json;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -22,6 +21,7 @@ use uuid::Uuid;
 
 use crate::api::{audit, incidents};
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path};
 use crate::notify::channels::ChannelConfig;
 use crate::state::AppState;
 

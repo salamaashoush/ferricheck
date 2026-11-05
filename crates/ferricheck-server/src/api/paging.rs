@@ -1,8 +1,7 @@
 //! Who an incident is paging and what reached them: its escalation runs and
 //! its deliveries, for the incident page's Paging section.
 
-use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use utoipa_axum::router::OpenApiRouter;
@@ -13,6 +12,7 @@ use crate::api::deliveries::{self, Delivery, DeliveryFilter};
 use crate::api::types::Cursor;
 use crate::auth::ProjectAccess;
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path};
 use crate::notify::alerts::{Plan, PlanTarget};
 use crate::state::AppState;
 

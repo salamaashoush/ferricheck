@@ -25,7 +25,6 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use axum::Json;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{RawQuery, Request, State};
@@ -47,6 +46,7 @@ use crate::api::audit;
 use crate::auth::{AGENT_TOKEN_PREFIX, Bearer, Client, McpClient};
 use crate::crypto::{hash_token, new_token};
 use crate::error::ApiError;
+use crate::extract::Json;
 use crate::limiter::{self, Quota};
 use crate::oauth_client::{self, AuthMethod, Kind, Metadata, Refusal};
 use crate::scopes::{Scope, Scopes};

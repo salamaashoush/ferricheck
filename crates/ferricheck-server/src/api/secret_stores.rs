@@ -3,8 +3,7 @@
 //! variable can name one and a reference in it instead of holding a value;
 //! `stores.rs` reads it when a job is claimed.
 
-use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -20,6 +19,7 @@ use crate::api::variables::VariableAction;
 use crate::auth::{OrgAccess, resolve_project};
 use crate::crypto::Purpose;
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path};
 use crate::state::AppState;
 use crate::stores::StoreConfig;
 

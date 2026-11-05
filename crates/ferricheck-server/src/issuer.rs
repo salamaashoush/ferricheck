@@ -4,9 +4,9 @@
 //! setup (an AWS IAM identity provider, Vault's JWT auth) exchanges for
 //! access. No cloud credential is kept.
 
+use axum::Router;
 use axum::extract::State;
 use axum::routing::get;
-use axum::{Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rsa::pkcs1v15::SigningKey;
@@ -20,6 +20,7 @@ use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use crate::crypto::Purpose;
+use crate::extract::Json;
 use crate::state::AppState;
 
 /// How long a store token is good for: one fetch.

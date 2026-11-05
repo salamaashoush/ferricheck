@@ -2,8 +2,7 @@
 //! is to do, how it ended and what it kept, and the storage state it read
 //! out of the browser; and ending sessions the control plane gave up on.
 
-use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use ferricheck_core::ScriptStyle;
 use ferricheck_core::Viewport;
@@ -18,6 +17,7 @@ use super::{OPEN, timeline};
 use crate::api::runner::JobToken;
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
+use crate::extract::{Json, Path};
 use crate::notify::channels::WebhookEvent;
 use crate::state::AppState;
 use crate::storage::Storage;

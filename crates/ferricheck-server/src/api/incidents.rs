@@ -1,5 +1,4 @@
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::Severity;
@@ -17,6 +16,7 @@ use crate::api::{audit, status};
 use crate::auth::{OrgAccess, ProjectAccess, reached_projects};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
+use crate::extract::{Json, Path, Query};
 use crate::notify::alerts;
 use crate::state::AppState;
 
@@ -165,8 +165,8 @@ async fn inbox(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
-  axum_extra::extract::Query(filter): axum_extra::extract::Query<IncidentFilter>,
-  axum_extra::extract::Query(inbox): axum_extra::extract::Query<InboxFilter>,
+  crate::extract::Query(filter): crate::extract::Query<IncidentFilter>,
+  crate::extract::Query(inbox): crate::extract::Query<InboxFilter>,
 ) -> ApiResult<Json<Page<Incident>>> {
   let projects = reached_projects(&state, &access, &inbox.project).await?;
   let reach = projects.as_deref().or_else(|| access.reachable());
@@ -181,7 +181,7 @@ async fn list(
   State(state): State<AppState>,
   access: ProjectAccess,
   Query(cursor): Query<Cursor>,
-  axum_extra::extract::Query(filter): axum_extra::extract::Query<IncidentFilter>,
+  crate::extract::Query(filter): crate::extract::Query<IncidentFilter>,
 ) -> ApiResult<Json<Page<Incident>>> {
   Ok(Json(
     page(&state, access.org_id, Some(access.project_id), None, &cursor, &filter).await?,

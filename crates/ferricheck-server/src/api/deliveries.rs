@@ -4,8 +4,7 @@
 //! the other organization sections do; a project's holds its incidents' and
 //! its tunnels' deliveries.
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -19,6 +18,7 @@ use crate::api::audit;
 use crate::api::types::{Cursor, Page};
 use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -176,7 +176,7 @@ async fn list_deliveries(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
-  axum_extra::extract::Query(filter): axum_extra::extract::Query<DeliveryFilter>,
+  crate::extract::Query(filter): crate::extract::Query<DeliveryFilter>,
 ) -> ApiResult<Json<Page<Delivery>>> {
   check(&filter)?;
   let within = Within::reached(&state, &access, &filter.project).await?;
@@ -201,7 +201,7 @@ async fn list_project_deliveries(
   State(state): State<AppState>,
   access: ProjectAccess,
   Query(cursor): Query<Cursor>,
-  axum_extra::extract::Query(filter): axum_extra::extract::Query<DeliveryFilter>,
+  crate::extract::Query(filter): crate::extract::Query<DeliveryFilter>,
 ) -> ApiResult<Json<Page<Delivery>>> {
   check(&filter)?;
   let projects = [access.project_id];

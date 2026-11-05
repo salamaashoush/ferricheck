@@ -1,7 +1,6 @@
 //! Dashboards read the hourly rollup and the current state, never raw runs.
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use ferricheck_core::stats::{BUCKETS, quantile};
 use rustc_hash::FxHashMap;
@@ -12,6 +11,7 @@ use uuid::Uuid;
 
 use crate::auth::{OrgAccess, ProjectAccess, reached_project};
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path, Query};
 use crate::plans::{self, Limits};
 use crate::state::AppState;
 

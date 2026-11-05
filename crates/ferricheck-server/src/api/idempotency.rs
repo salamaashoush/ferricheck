@@ -11,7 +11,6 @@
 //! unless they succeed. Keys belong to one credential (an API key, or a
 //! user's sessions) in one organization.
 
-use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::{FromRequestParts, MatchedPath, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
@@ -24,6 +23,7 @@ use uuid::Uuid;
 use crate::api::confirm::canonical;
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ErrorBody, ErrorDetail};
+use crate::extract::Json;
 use crate::state::AppState;
 
 pub const HEADER: HeaderName = HeaderName::from_static("idempotency-key");

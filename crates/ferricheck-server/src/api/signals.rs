@@ -7,8 +7,7 @@
 
 use std::fmt::Write as _;
 
-use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use chrono::{DateTime, Utc};
 use ferricheck_core::{BrowserName, Isolation, JobKind, Resource};
 use serde::Serialize;
@@ -19,6 +18,7 @@ use uuid::Uuid;
 use crate::auth::{Actor, OrgAccess};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path};
 use crate::state::AppState;
 
 /// Requirement series exported per pool; the rest are summed into one

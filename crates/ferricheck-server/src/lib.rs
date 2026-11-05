@@ -13,6 +13,7 @@ pub mod egress;
 pub mod engine;
 pub mod error;
 pub mod events;
+pub mod extract;
 pub mod federation;
 pub mod issuer;
 pub mod limiter;

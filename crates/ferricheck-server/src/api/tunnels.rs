@@ -17,9 +17,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::Json;
+use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
@@ -48,6 +47,7 @@ use crate::crypto::{hash_token, new_token};
 use crate::engine::locations::CONTROL_PLANE_VERSION;
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 use crate::tunnel::{Axum, Crossed, JobMeta, MAX_TARGETS, SOCKET_QUEUE, StreamKey};
 
@@ -429,7 +429,7 @@ async fn list_org(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(query): Query<TunnelQuery>,
-  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
 ) -> ApiResult<Json<Vec<Tunnel>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   Ok(Json(fetch(&state, &within, None, &query).await?))

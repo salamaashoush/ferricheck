@@ -1,5 +1,4 @@
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum_extra::TypedHeader;
@@ -21,6 +20,7 @@ use crate::auth::{Auth, Client, ClientIp, SESSION_COOKIE, SessionMethod};
 use crate::config::SESSION_TTL;
 use crate::crypto::{burn_password_check, hash_password, hash_token, new_token, verify_password};
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path, Query};
 use crate::limiter::{self, Quota};
 use crate::mail::Mail;
 use crate::state::AppState;

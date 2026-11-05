@@ -8,8 +8,7 @@
 
 use std::fmt::Write as _;
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::protocol::RunReport;
@@ -29,6 +28,7 @@ use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 const MAX_ATTEMPTS: i16 = 3;
@@ -82,7 +82,7 @@ async fn list_org(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
-  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
 ) -> ApiResult<Json<Page<Draft>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   Ok(Json(drafts(&state, &within, &cursor).await?))

@@ -7,8 +7,7 @@
 //! organization's list holds its own and every reached project's, as the
 //! other organization sections do.
 
-use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -22,6 +21,7 @@ use crate::api::owner::Owner;
 use crate::api::types::ProjectFacet;
 use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path};
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -219,7 +219,7 @@ async fn own(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<Route> {
 async fn list_routes(
   State(state): State<AppState>,
   access: OrgAccess,
-  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
 ) -> ApiResult<Json<Vec<Route>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   Ok(Json(

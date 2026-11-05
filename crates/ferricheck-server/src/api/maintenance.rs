@@ -1,5 +1,4 @@
-use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -13,6 +12,7 @@ use crate::api::owner::Owner;
 use crate::api::types::{ProjectFacet, required};
 use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path};
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -108,7 +108,7 @@ pub(crate) async fn windows(
 async fn list(
   State(state): State<AppState>,
   access: OrgAccess,
-  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
 ) -> ApiResult<Json<Vec<MaintenanceWindow>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   Ok(Json(

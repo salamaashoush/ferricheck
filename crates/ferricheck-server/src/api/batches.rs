@@ -4,8 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use ferricheck_core::{CheckKind, RunStatus, Trigger};
 use serde::{Deserialize, Serialize};
@@ -22,6 +21,7 @@ use crate::auth::ProjectAccess;
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
 use crate::events::wake_location;
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {

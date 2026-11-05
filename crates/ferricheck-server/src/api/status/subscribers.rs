@@ -4,8 +4,7 @@
 
 use std::fmt::Write as _;
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
@@ -26,6 +25,7 @@ use crate::state::AppState;
 
 use super::changed;
 use super::pages::{lock, visible};
+use crate::extract::{Json, Path, Query};
 
 #[must_use]
 pub fn router() -> OpenApiRouter<AppState> {

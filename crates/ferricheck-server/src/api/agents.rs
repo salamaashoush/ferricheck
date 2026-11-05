@@ -9,8 +9,7 @@
 //! organization's agent policy (`agent_policy.rs`). Each grant, revocation
 //! and policy change is audited and announced to the web app.
 
-use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::Role;
@@ -27,6 +26,7 @@ use crate::api::audit::{self, Scope as AuditScope};
 use crate::auth::{Actor, Auth, Client, OrgAccess, SessionMethod};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path};
 use crate::limiter::{self, Quota};
 use crate::oauth_client::{self, Kind};
 use crate::scopes::{Scope, Scopes};

@@ -4,8 +4,7 @@
 //! (cookies, origins, hosts), never its content, which leaves the server
 //! only inside the job of a check that names it.
 
-use axum::Json;
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::CheckConfig;
@@ -23,6 +22,7 @@ use crate::api::types::{Cursor, Page, ProjectFacet};
 use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 /// Room for the largest file, escaped into a JSON string.
@@ -138,7 +138,7 @@ async fn list_org(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
-  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
 ) -> ApiResult<Json<Page<BrowserFile>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   let limit = cursor.limit();

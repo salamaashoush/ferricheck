@@ -5,8 +5,7 @@
 //! `audit.recorded` (the stream), and check and deploy changes for the
 //! webhooks subscribed to those events, in the same statement.
 
-use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use futures::TryStreamExt;
@@ -21,6 +20,7 @@ use crate::access::{OrgAction, ProjectAction};
 use crate::api::types::{Cursor, Page, json_lines};
 use crate::auth::{Client, OrgAccess, ProjectAccess};
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Query};
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -340,7 +340,7 @@ async fn list(
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
   Query(filter): Query<AuditFilter>,
-  axum_extra::extract::Query(projects): axum_extra::extract::Query<AuditProjects>,
+  crate::extract::Query(projects): crate::extract::Query<AuditProjects>,
 ) -> ApiResult<Json<Page<AuditEntry>>> {
   access.require(OrgAction::AuditRead)?;
   let projects = crate::auth::reached_projects(&state, &access, &projects.project).await?;
@@ -421,7 +421,7 @@ async fn export(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(filter): Query<AuditFilter>,
-  axum_extra::extract::Query(projects): axum_extra::extract::Query<AuditProjects>,
+  crate::extract::Query(projects): crate::extract::Query<AuditProjects>,
 ) -> ApiResult<Response> {
   access.require(OrgAction::AuditRead)?;
   let projects = crate::auth::reached_projects(&state, &access, &projects.project).await?;

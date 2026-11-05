@@ -5,8 +5,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::Json;
-use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::extract::{FromRequestParts, State};
 use axum::http::header;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
@@ -24,6 +23,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
 use super::reports::{ComponentImpact, ReportKind, ReportState};
+use crate::extract::{Json, Path, Query};
 
 #[must_use]
 pub fn router() -> OpenApiRouter<AppState> {

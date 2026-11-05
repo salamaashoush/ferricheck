@@ -2,8 +2,7 @@
 //! step. Their result and evidence live on the job, not on a run, so they
 //! never count towards a check's history.
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
@@ -23,6 +22,7 @@ use crate::api::wait::{self, Wait};
 use crate::auth::ProjectAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {

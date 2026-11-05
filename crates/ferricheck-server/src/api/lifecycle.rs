@@ -10,8 +10,7 @@
 //! frees its slugs, and the maintenance loop purges it after
 //! [`RESTORE_DAYS`] (`engine::maintenance::purge_deleted_projects`).
 
-use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::session::SessionEnd;
@@ -29,6 +28,7 @@ use crate::api::{audit, sessions};
 use crate::auth::{OrgAccess, ProjectAccess};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
+use crate::extract::{Json, Path};
 use crate::state::AppState;
 
 /// How long a deleted project can be restored before it is purged.

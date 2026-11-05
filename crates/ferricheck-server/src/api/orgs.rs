@@ -1,5 +1,4 @@
-use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::Role;
@@ -17,6 +16,7 @@ use crate::api::types::{non_empty, slugify};
 use crate::auth::{Actor, Auth, Client, OrgAccess};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
+use crate::extract::{Json, Path};
 use crate::mail::Mail;
 use crate::state::AppState;
 

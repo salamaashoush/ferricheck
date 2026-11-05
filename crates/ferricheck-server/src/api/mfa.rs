@@ -5,7 +5,6 @@
 //! passes. Sessions from an organization's own identity provider skip this:
 //! the provider asks for its own factors.
 
-use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum_extra::TypedHeader;
@@ -24,6 +23,7 @@ use crate::api::auth::{session_cookie, start_session};
 use crate::auth::{Actor, Auth, ClientIp, SessionMethod};
 use crate::crypto::{hash_token, new_token, verify_password};
 use crate::error::{ApiError, ApiResult};
+use crate::extract::Json;
 use crate::limiter::{self, Quota};
 use crate::state::AppState;
 use crate::totp;

@@ -2,9 +2,8 @@
 //! check, their images, approving and rejecting them, a project's baselines
 //! and merging a branch's into the default branch.
 
-use axum::Json;
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
@@ -20,6 +19,7 @@ use crate::auth::{Actor, OrgAccess, ProjectAccess};
 use crate::engine::visual::{self as engine, Decision, MergedBaseline, ReviewOutcome, Reviewer, VisualSettings};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 use crate::storage::Storage;
 

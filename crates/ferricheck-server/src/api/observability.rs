@@ -5,7 +5,6 @@
 
 use std::collections::BTreeMap;
 
-use axum::Json;
 use axum::extract::State;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -19,6 +18,7 @@ use crate::api::audit;
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
+use crate::extract::Json;
 use crate::state::AppState;
 
 const MAX_HEADERS: usize = 10;

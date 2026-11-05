@@ -3,12 +3,12 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use axum::Router;
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Request, State};
+use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::{get, post, put};
-use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use ferricheck_core::capture::{CaptureDirective, CaptureMode, CaptureState, Keep};
 use ferricheck_core::protocol::{
@@ -34,6 +34,7 @@ use crate::engine::locations::{connected, unsupported};
 use crate::engine::record::{RunInput, record_run};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{publish, wake_location};
+use crate::extract::{Json, Path};
 use crate::plans::Allowance;
 use crate::state::AppState;
 use crate::storage::{Storage, valid_artifact_name};
@@ -301,9 +302,7 @@ impl<T: serde::de::DeserializeOwned> FromRequest<AppState> for Current<T> {
   type Rejection = ApiError;
 
   async fn from_request(request: Request, state: &AppState) -> Result<Self, Self::Rejection> {
-    let Json(body) = Json::<serde_json::Value>::from_request(request, state)
-      .await
-      .map_err(|rejection| ApiError::BadRequest(rejection.body_text()))?;
+    let Json(body) = Json::<serde_json::Value>::from_request(request, state).await?;
     // A runner of the first protocol sent no version at all.
     let protocol = body.get("protocol").and_then(serde_json::Value::as_u64).unwrap_or(1);
     if protocol < u64::from(PROTOCOL_VERSION) {
@@ -1925,7 +1924,7 @@ async fn job_baselines(
   State(state): State<AppState>,
   token: JobToken,
   Path(job): Path<Uuid>,
-  axum::extract::Query(query): axum::extract::Query<BaselineQuery>,
+  crate::extract::Query(query): crate::extract::Query<BaselineQuery>,
 ) -> ApiResult<Json<ferricheck_core::visual::BaselineSet>> {
   let leased = leased_job(&state, &token, job).await?;
   let platform = query.platform.trim();

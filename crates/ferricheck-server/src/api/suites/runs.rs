@@ -10,8 +10,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
@@ -37,6 +36,7 @@ use crate::engine::results;
 use crate::engine::suites::{self, DEFAULT_UNIT_MS, RunQueue, Stopper};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{Event, publish, wake_location};
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 use crate::storage::Storage;
 
@@ -1232,7 +1232,7 @@ async fn list_org_suite_runs(
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
   Query(filter): Query<SuiteRunFilter>,
-  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
 ) -> ApiResult<Json<Page<SuiteRunSummary>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   Ok(Json(suite_runs(&state, &access, &within, &cursor, &filter).await?))

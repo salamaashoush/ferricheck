@@ -1,8 +1,7 @@
 //! Status pages: the organization's public pages, where they live and who
 //! may see them.
 
-use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -21,6 +20,7 @@ use crate::state::AppState;
 
 use super::changed;
 use super::public::{ComponentStatus, PublicSubscriptions};
+use crate::extract::{Json, Path};
 
 #[must_use]
 pub fn router() -> OpenApiRouter<AppState> {
@@ -202,7 +202,7 @@ async fn pages(
 async fn list(
   State(state): State<AppState>,
   access: OrgAccess,
-  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
 ) -> ApiResult<Json<Vec<StatusPage>>> {
   let named = reached_projects(&state, &access, &facet.project).await?;
   Ok(Json(pages(&state, &access, None, named.as_deref()).await?))
