@@ -288,122 +288,202 @@ fn ferridriver() -> String {
   std::env::var("FERRICHECK_FERRIDRIVER").unwrap_or_else(|_| "ferridriver".to_owned())
 }
 
+async fn request(
+  http: &reqwest::Client,
+  base: &str,
+  cookie: &str,
+  method: reqwest::Method,
+  path: String,
+  body: Value,
+) -> (reqwest::StatusCode, Value) {
+  let response = http
+    .request(method, format!("{base}/api/v1/orgs/{path}"))
+    .header("origin", ORIGIN)
+    .header("cookie", cookie)
+    .json(&body)
+    .send()
+    .await
+    .unwrap();
+  (response.status(), response.json::<Value>().await.unwrap_or(Value::Null))
+}
+
+/// A control plane with its loops, a person signed up with a project and a
+/// location, and a real runner there.
+struct Stack {
+  pool: sqlx::PgPool,
+  scratch: std::path::PathBuf,
+  base: String,
+  http: reqwest::Client,
+  cookie: String,
+  org: String,
+  location: String,
+  work_dir: std::path::PathBuf,
+  child: tokio::process::Child,
+}
+
+impl Stack {
+  async fn start(connect: PgConnectOptions) -> Self {
+    let pool = PgPoolOptions::new()
+      .max_connections(10)
+      .connect_with(connect)
+      .await
+      .expect("connecting to the test database");
+    let scratch = std::env::temp_dir().join(format!("ferricheck-cli-sessions-{}", uuid::Uuid::now_v7()));
+    let state = ferricheck_server::AppState::new(pool.clone(), config(&scratch.join("storage"))).unwrap();
+    ferricheck_server::engine::spawn_hub(&state);
+    ferricheck_server::engine::spawn_all(&state);
+    let base = format!(
+      "http://{}",
+      serve(ferricheck_server::api::router(state.clone(), None)).await
+    );
+    let http = reqwest::Client::new();
+    let signup = http
+      .post(format!("{base}/api/v1/auth/signup"))
+      .header("origin", ORIGIN)
+      .json(
+        &json!({ "name": "Salama", "email": "salama@example.com", "password": "correct horse battery",
+                     "organization": "Acme" }),
+      )
+      .send()
+      .await
+      .unwrap();
+    let cookie = signup.headers()["set-cookie"]
+      .to_str()
+      .unwrap()
+      .split(';')
+      .next()
+      .unwrap()
+      .to_owned();
+    let org = signup.json::<Value>().await.unwrap()["organizations"][0]["slug"]
+      .as_str()
+      .unwrap()
+      .to_owned();
+    let call = |method, path: String, body| request(&http, &base, &cookie, method, path, body);
+    call(
+      reqwest::Method::POST,
+      format!("{org}/projects"),
+      json!({ "name": "Web" }),
+    )
+    .await;
+    let (_, location) = call(
+      reqwest::Method::POST,
+      format!("{org}/locations"),
+      json!({ "name": "Office" }),
+    )
+    .await;
+    let location = location["id"].as_str().unwrap().to_owned();
+    let (_, runner) = call(
+      reqwest::Method::POST,
+      format!("{org}/locations/{location}/runners"),
+      json!({ "name": "runner-1" }),
+    )
+    .await;
+    let work_dir = scratch.join("runner");
+    let child = tokio::process::Command::new(env!("CARGO_BIN_EXE_ferricheck"))
+      .arg("runner")
+      .env("FERRICHECK_URL", &base)
+      .env("FERRICHECK_RUNNER_TOKEN", runner["token"].as_str().unwrap())
+      .env("FERRICHECK_RUNNER_WORK_DIR", &work_dir)
+      .env("FERRICHECK_FERRIDRIVER", ferridriver())
+      .env("FERRICHECK_ALLOW_PRIVATE_TARGETS", "true")
+      .stdout(std::process::Stdio::null())
+      .stderr(std::process::Stdio::null())
+      .kill_on_drop(true)
+      .spawn()
+      .unwrap();
+    Self {
+      pool,
+      scratch,
+      base,
+      http,
+      cookie,
+      org,
+      location,
+      work_dir,
+      child,
+    }
+  }
+
+  /// `path` under the organizations' API, as the person signed up.
+  async fn call(&self, method: reqwest::Method, path: &str, body: Value) -> (reqwest::StatusCode, Value) {
+    request(&self.http, &self.base, &self.cookie, method, path.to_owned(), body).await
+  }
+
+  /// Opens a session, waiting for the runner to have a browser free.
+  async fn open(&self, body: Value) -> String {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+    let mut body = body;
+    body["locationId"] = json!(self.location);
+    loop {
+      let (status, created) = self
+        .call(
+          reqwest::Method::POST,
+          &format!("{}/projects/web/sessions", self.org),
+          body.clone(),
+        )
+        .await;
+      if status == reqwest::StatusCode::CREATED {
+        return created["id"].as_str().unwrap().to_owned();
+      }
+      assert!(tokio::time::Instant::now() < deadline, "{created}");
+      tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+  }
+
+  /// The session as the API shows it, waiting up to 10 seconds for it to
+  /// change.
+  async fn session(&self, id: &str) -> Value {
+    self
+      .call(
+        reqwest::Method::GET,
+        &format!("{}/projects/web/sessions/{id}?waitSeconds=10", self.org),
+        Value::Null,
+      )
+      .await
+      .1
+  }
+
+  async fn job(&self, session: &str) -> Option<uuid::Uuid> {
+    sqlx::query_scalar("SELECT id FROM jobs WHERE browser_session_id = $1::uuid")
+      .bind(session)
+      .fetch_optional(&self.pool)
+      .await
+      .unwrap()
+  }
+
+  /// Kills the runner outright: nothing of it runs to close anything.
+  async fn kill_runner(&mut self) {
+    let runner_pid = self.child.id().unwrap();
+    std::process::Command::new("kill")
+      .args(["-KILL", &runner_pid.to_string()])
+      .status()
+      .unwrap();
+    self.child.wait().await.unwrap();
+  }
+}
+
 /// A runner killed outright, with no chance to close anything, takes its
 /// sessions' browsers and their servers with it, a recording's detached
 /// session host included.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn no_browser_outlives_a_killed_runner(_: PgPoolOptions, connect: PgConnectOptions) {
-  let pool = PgPoolOptions::new()
-    .max_connections(10)
-    .connect_with(connect)
-    .await
-    .expect("connecting to the test database");
-  let scratch = std::env::temp_dir().join(format!("ferricheck-cli-sessions-{}", uuid::Uuid::now_v7()));
-  let state = ferricheck_server::AppState::new(pool.clone(), config(&scratch.join("storage"))).unwrap();
-  ferricheck_server::engine::spawn_hub(&state);
-  ferricheck_server::engine::spawn_all(&state);
-  let base = format!(
-    "http://{}",
-    serve(ferricheck_server::api::router(state.clone(), None)).await
-  );
-  let http = reqwest::Client::new();
-  let signup = http
-    .post(format!("{base}/api/v1/auth/signup"))
-    .header("origin", ORIGIN)
-    .json(
-      &json!({ "name": "Salama", "email": "salama@example.com", "password": "correct horse battery",
-                   "organization": "Acme" }),
-    )
-    .send()
-    .await
-    .unwrap();
-  let cookie = signup.headers()["set-cookie"]
-    .to_str()
-    .unwrap()
-    .split(';')
-    .next()
-    .unwrap()
-    .to_owned();
-  let org = signup.json::<Value>().await.unwrap()["organizations"][0]["slug"]
-    .as_str()
-    .unwrap()
-    .to_owned();
-  let call = |method: reqwest::Method, path: String, body: Value| {
-    let (http, cookie, base) = (&http, &cookie, &base);
-    async move {
-      let response = http
-        .request(method, format!("{base}/api/v1/orgs/{path}"))
-        .header("origin", ORIGIN)
-        .header("cookie", cookie)
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-      (response.status(), response.json::<Value>().await.unwrap_or(Value::Null))
-    }
-  };
-  call(
-    reqwest::Method::POST,
-    format!("{org}/projects"),
-    json!({ "name": "Web" }),
-  )
-  .await;
-  let (_, location) = call(
-    reqwest::Method::POST,
-    format!("{org}/locations"),
-    json!({ "name": "Office" }),
-  )
-  .await;
-  let location = location["id"].as_str().unwrap().to_owned();
-  let (_, runner) = call(
-    reqwest::Method::POST,
-    format!("{org}/locations/{location}/runners"),
-    json!({ "name": "runner-1" }),
-  )
-  .await;
-  let work_dir = scratch.join("runner");
-  let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_ferricheck"))
-    .arg("runner")
-    .env("FERRICHECK_URL", &base)
-    .env("FERRICHECK_RUNNER_TOKEN", runner["token"].as_str().unwrap())
-    .env("FERRICHECK_RUNNER_WORK_DIR", &work_dir)
-    .env("FERRICHECK_FERRIDRIVER", ferridriver())
-    .env("FERRICHECK_ALLOW_PRIVATE_TARGETS", "true")
-    .stdout(std::process::Stdio::null())
-    .stderr(std::process::Stdio::null())
-    .kill_on_drop(true)
-    .spawn()
-    .unwrap();
-
+  let mut stack = Stack::start(connect).await;
   let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
-  let session = loop {
-    let (status, created) = call(
-      reqwest::Method::POST,
-      format!("{org}/projects/web/sessions"),
-      json!({ "locationId": location, "kind": "mcp" }),
-    )
-    .await;
-    if status == reqwest::StatusCode::CREATED {
-      break created["id"].as_str().unwrap().to_owned();
-    }
-    assert!(tokio::time::Instant::now() < deadline, "{created}");
-    tokio::time::sleep(Duration::from_millis(500)).await;
-  };
+  let session = stack.open(json!({ "kind": "mcp" })).await;
   let pids = loop {
-    let (_, shown) = call(
-      reqwest::Method::GET,
-      format!("{org}/projects/web/sessions/{session}?waitSeconds=10"),
-      Value::Null,
-    )
-    .await;
-    let job: Option<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM jobs WHERE browser_session_id = $1::uuid")
-      .bind(&session)
-      .fetch_optional(&pool)
+    let shown = stack.session(&session).await;
+    let listed = stack
+      .job(&session)
       .await
-      .unwrap();
-    let listed = job
       .and_then(|job| {
-        std::fs::read_to_string(work_dir.join("sessions").join(job.to_string()).join("children.pid")).ok()
+        std::fs::read_to_string(
+          stack
+            .work_dir
+            .join("sessions")
+            .join(job.to_string())
+            .join("children.pid"),
+        )
+        .ok()
       })
       .unwrap_or_default();
     let pids: Vec<u32> = listed.split_whitespace().filter_map(|pid| pid.parse().ok()).collect();
@@ -417,30 +497,13 @@ async fn no_browser_outlives_a_killed_runner(_: PgPoolOptions, connect: PgConnec
   assert!(processes.len() > 2, "the browser runs under its server: {processes:?}");
 
   // A recording adds a session host, which runs detached from the runner.
-  let (_, recording) = call(
-    reqwest::Method::POST,
-    format!("{org}/projects/web/sessions"),
-    json!({ "locationId": location, "url": format!("{base}/readyz"), "recorder": true }),
-  )
-  .await;
-  let recording = recording["id"]
-    .as_str()
-    .unwrap_or_else(|| panic!("{recording}"))
-    .to_owned();
-  let host = loop {
-    let (_, shown) = call(
-      reqwest::Method::GET,
-      format!("{org}/projects/web/sessions/{recording}?waitSeconds=10"),
-      Value::Null,
-    )
+  let recording = stack
+    .open(json!({ "url": format!("{}/readyz", stack.base), "recorder": true }))
     .await;
-    let job: Option<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM jobs WHERE browser_session_id = $1::uuid")
-      .bind(&recording)
-      .fetch_optional(&pool)
-      .await
-      .unwrap();
-    let host = job.and_then(|job| {
-      std::fs::read_dir(work_dir.join("sessions").join(job.to_string()))
+  let host = loop {
+    let shown = stack.session(&recording).await;
+    let host = stack.job(&recording).await.and_then(|job| {
+      std::fs::read_dir(stack.work_dir.join("sessions").join(job.to_string()))
         .ok()?
         .flatten()
         .filter(|entry| entry.file_name().to_string_lossy().starts_with("session-"))
@@ -460,13 +523,7 @@ async fn no_browser_outlives_a_killed_runner(_: PgPoolOptions, connect: PgConnec
   processes.extend(tree(host));
   assert!(processes.iter().all(|pid| running(*pid)));
 
-  // Killed outright: nothing of it runs to close anything.
-  let runner_pid = child.id().unwrap();
-  std::process::Command::new("kill")
-    .args(["-KILL", &runner_pid.to_string()])
-    .status()
-    .unwrap();
-  child.wait().await.unwrap();
+  stack.kill_runner().await;
   let gone = tokio::time::Instant::now() + Duration::from_secs(30);
   while processes.iter().any(|pid| running(*pid)) {
     assert!(
@@ -476,5 +533,83 @@ async fn no_browser_outlives_a_killed_runner(_: PgPoolOptions, connect: PgConnec
     );
     tokio::time::sleep(Duration::from_millis(200)).await;
   }
-  std::fs::remove_dir_all(&scratch).ok();
+  std::fs::remove_dir_all(&stack.scratch).ok();
+}
+
+/// A session whose runner is killed outright keeps the replay its last
+/// checkpoint put up: the frames already up, the pages it visited and its
+/// network, readable once the control plane gives the runner up.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_session_keeps_its_replay_when_its_runner_dies(_: PgPoolOptions, connect: PgConnectOptions) {
+  let mut stack = Stack::start(connect).await;
+  let id = stack.open(json!({ "url": format!("{}/readyz", stack.base) })).await;
+  let org_id: uuid::Uuid = sqlx::query_scalar("SELECT org_id FROM browser_sessions WHERE id = $1::uuid")
+    .bind(&id)
+    .fetch_one(&stack.pool)
+    .await
+    .unwrap();
+  // The runner checkpoints every 30 seconds.
+  let kept = stack
+    .scratch
+    .join("storage")
+    .join(format!("orgs/{org_id}/sessions/{id}"));
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(75);
+  while !(kept.join("evidence.json.gz").exists() && kept.join("replay-0000.zip").exists()) {
+    assert!(
+      tokio::time::Instant::now() < deadline,
+      "no checkpoint went up: {}",
+      stack.session(&id).await
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+  }
+  assert_eq!(stack.session(&id).await["status"], "live");
+
+  stack.kill_runner().await;
+  // Its lease runs out without the runner to renew it, as 90 seconds would.
+  sqlx::query("UPDATE jobs SET lease_until = now() WHERE browser_session_id = $1::uuid")
+    .bind(&id)
+    .execute(&stack.pool)
+    .await
+    .unwrap();
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+  let ended = loop {
+    let shown = stack.session(&id).await;
+    if shown["status"] == "failed" {
+      break shown;
+    }
+    assert!(tokio::time::Instant::now() < deadline, "{shown}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+  };
+  assert_eq!(ended["endedReason"], "runner_lost", "{ended}");
+  assert!(ended["replay"]["frames"].as_u64().unwrap_or(0) > 0, "{ended}");
+
+  let sessions = format!("{}/projects/web/sessions/{id}", stack.org);
+  let (status, replay) = stack
+    .call(reqwest::Method::GET, &format!("{sessions}/replay"), Value::Null)
+    .await;
+  assert_eq!(status, reqwest::StatusCode::OK, "{replay}");
+  assert!(
+    replay["pages"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .any(|page| page["url"].as_str().is_some_and(|url| url.ends_with("/readyz"))),
+    "{replay}"
+  );
+  let frame = stack
+    .http
+    .get(format!("{}/api/v1/orgs/{sessions}/replay/frames/0", stack.base))
+    .header("origin", ORIGIN)
+    .header("cookie", &stack.cookie)
+    .send()
+    .await
+    .unwrap();
+  assert_eq!(frame.status(), reqwest::StatusCode::OK);
+  assert_eq!(&frame.bytes().await.unwrap()[..2], b"\xff\xd8", "a frame is a JPEG");
+  let (status, network) = stack
+    .call(reqwest::Method::GET, &format!("{sessions}/network"), Value::Null)
+    .await;
+  assert_eq!(status, reqwest::StatusCode::OK, "{network}");
+  assert!(!network["entries"].as_array().unwrap().is_empty(), "{network}");
+  std::fs::remove_dir_all(&stack.scratch).ok();
 }

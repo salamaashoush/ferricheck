@@ -69,13 +69,13 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
     }
   }
   // What a recording made is kept in the check saved from it; a replay goes
-  // with its session.
-  let sessions = sqlx::query!(
-    "DELETE FROM browser_sessions WHERE ended_at < now() - interval '30 days' RETURNING org_id, id, evidence"
-  )
-  .fetch_all(&state.db)
-  .await?;
-  for session in sessions.iter().filter(|session| session.evidence.is_some()) {
+  // with its session, kept or not: a session whose runner went before
+  // the end may have put some of it up.
+  let sessions =
+    sqlx::query!("DELETE FROM browser_sessions WHERE ended_at < now() - interval '30 days' RETURNING org_id, id")
+      .fetch_all(&state.db)
+      .await?;
+  for session in &sessions {
     let prefix = crate::storage::Storage::session_prefix(session.org_id, session.id);
     if let Err(error) = state.storage.delete_prefix(&prefix).await {
       tracing::warn!(%error, prefix, "deleting a session's replay failed");

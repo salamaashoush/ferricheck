@@ -2,9 +2,11 @@
 //! view watches, at most one per interval unless input came between, and
 //! from a `DevTools` connection of its own the pages every target opened,
 //! their console and their network, without bodies. Everything it keeps is
-//! redacted: the storage state's values and credential headers. At the end
-//! the frames are one stored zip and the rest one gzipped JSON document,
-//! uploaded through the job's artifact routes.
+//! redacted: the storage state's values and credential headers. The frames
+//! are stored zips, numbered segments that go up through the job's artifact
+//! routes as they fill, and the rest one gzipped JSON document, which goes
+//! up at every checkpoint naming the frames already up: a runner that dies
+//! takes only what came since the last one with it.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
@@ -15,15 +17,17 @@ use std::time::{Duration, Instant};
 
 use ferricheck_core::Viewport;
 use ferricheck_core::detail::{ConsoleEntry, ConsoleSource, Frame, NetworkEntry, RequestPhases};
+use ferricheck_core::protocol::Artifact;
 use ferricheck_core::session::{
-  EVIDENCE_LOG, EvidenceLog, PageEvent, PageEventKind, REPLAY_CONTENT_TYPE, REPLAY_FRAMES, ReplayLimits,
-  SessionEvidence, frame_entry,
+  EVIDENCE_LOG, EvidenceLog, PageEvent, PageEventKind, REPLAY_CONTENT_TYPE, ReplayLimits, SessionEvidence, frame_entry,
+  replay_segment,
 };
 use futures::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::client::ControlPlane;
@@ -35,6 +39,13 @@ const MAX_PAGES: usize = 1000;
 const MAX_TEXT: usize = 4000;
 /// The longest the end of a recording waits for its pages to answer.
 const SETTLE_TIME: Duration = Duration::from_secs(5);
+/// How often what the replay kept goes up while the session runs.
+const CHECKPOINT: Duration = Duration::from_secs(30);
+/// The frames one segment holds before it goes up without waiting for the
+/// next checkpoint.
+const SEGMENT_BYTES: u64 = 8 * 1024 * 1024;
+/// The longest an upload waits for the writer to close a segment.
+const CLOSE_TIME: Duration = Duration::from_secs(10);
 
 /// What the recorder has kept so far.
 #[derive(Default)]
@@ -47,6 +58,11 @@ struct Kept {
   /// replay ends on what the page settled on rather than mid-change.
   pending: Option<(Viewport, Vec<u8>, u32)>,
   truncated: bool,
+  /// The segment frames are written into now.
+  segment: u32,
+  segment_bytes: u64,
+  /// The first frame of each segment begun.
+  segments: Vec<u32>,
   pages: Vec<PageEvent>,
   /// Each page target, numbered in the order the session opened them.
   targets: HashMap<String, u32>,
@@ -60,10 +76,21 @@ struct Kept {
   requests: HashMap<String, (usize, f64)>,
 }
 
-/// One frame to write into the zip.
-struct Written {
-  entry: String,
-  jpeg: Vec<u8>,
+/// What the zip writer is asked to do.
+enum Write {
+  /// Write a frame into segment `segment`, closing the one before.
+  Frame { segment: u32, entry: String, jpeg: Vec<u8> },
+  /// Close the segment being written.
+  Close,
+}
+
+/// Where kept frames go to be written, and what tells the uploads a
+/// segment filled.
+struct Sink {
+  /// Taken at the end, which closes the writer's channel though the live
+  /// view still holds the tap.
+  frames: Mutex<Option<std::sync::mpsc::Sender<Write>>>,
+  filled: Notify,
 }
 
 pub(crate) struct Recorder {
@@ -72,15 +99,27 @@ pub(crate) struct Recorder {
   started: Instant,
   started_at: chrono::DateTime<chrono::Utc>,
   secrets: Arc<Secrets>,
-  /// Where kept frames go to be written; taken at the end, which closes
-  /// the writer's channel though the live view still holds the tap.
-  frames: Arc<Mutex<Option<std::sync::mpsc::Sender<Written>>>>,
+  sink: Arc<Sink>,
   writer: std::thread::JoinHandle<std::io::Result<()>>,
-  dir: PathBuf,
   /// Asks the watcher to read every open page once more before the end.
   settle: oneshot::Sender<oneshot::Sender<()>>,
   watcher: tokio::task::JoinHandle<()>,
   flusher: tokio::task::JoinHandle<()>,
+  /// Uploads what was kept at every checkpoint, until told to stop, and
+  /// hands back what went up.
+  checkpoints: tokio::task::JoinHandle<Uploads>,
+  stop: CancellationToken,
+  /// Ends the tasks of a recorder dropped without finishing, as a
+  /// discarded recording's is: nothing more of it goes up.
+  _tasks: [Abort; 3],
+}
+
+struct Abort(tokio::task::AbortHandle);
+
+impl Drop for Abort {
+  fn drop(&mut self) {
+    self.0.abort();
+  }
 }
 
 /// Where the live view's frames reach the recorder.
@@ -103,9 +142,140 @@ fn cut(text: &str) -> String {
   format!("{}…", &text[..end])
 }
 
+/// Writes frames into the segments they name, each one a stored zip in
+/// `dir`, and says how many segments are closed and whole.
+fn write_segments(
+  dir: &Path,
+  written: &std::sync::mpsc::Receiver<Write>,
+  closed: &watch::Sender<u32>,
+) -> std::io::Result<()> {
+  let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+  let mut open: Option<(u32, zip::ZipWriter<std::io::BufWriter<std::fs::File>>)> = None;
+  let close = |open: &mut Option<(u32, zip::ZipWriter<std::io::BufWriter<std::fs::File>>)>| -> std::io::Result<()> {
+    if let Some((segment, zip)) = open.take() {
+      zip.finish().map_err(std::io::Error::other)?.flush()?;
+      closed.send_replace(segment + 1);
+    }
+    Ok(())
+  };
+  for write in written {
+    match write {
+      Write::Frame { segment, entry, jpeg } => {
+        if open.as_ref().is_some_and(|(writing, _)| *writing != segment) {
+          close(&mut open)?;
+        }
+        if open.is_none() {
+          let file = std::fs::File::create(dir.join(replay_segment(segment)))?;
+          open = Some((segment, zip::ZipWriter::new(std::io::BufWriter::new(file))));
+        }
+        let Some((_, zip)) = &mut open else {
+          continue;
+        };
+        zip.start_file(entry, options).map_err(std::io::Error::other)?;
+        zip.write_all(&jpeg)?;
+      },
+      Write::Close => close(&mut open)?,
+    }
+  }
+  close(&mut open)
+}
+
+/// What went up so far, and what is needed to send the rest.
+struct Uploads {
+  plane: ControlPlane,
+  job: Uuid,
+  dir: PathBuf,
+  /// How many segments the writer closed.
+  closed: watch::Receiver<u32>,
+  /// The segments up, in order.
+  artifacts: Vec<Artifact>,
+}
+
+impl Uploads {
+  /// Uploads the segments before `through` not yet up, in order, as the
+  /// writer closes them; stops at the first that will not go.
+  async fn segments(&mut self, through: u32) {
+    let _ = tokio::time::timeout(CLOSE_TIME, self.closed.wait_for(|closed| *closed >= through)).await;
+    let closed = (*self.closed.borrow()).min(through);
+    while let Ok(up) = u32::try_from(self.artifacts.len())
+      && up < closed
+    {
+      let name = replay_segment(up);
+      let path = self.dir.join(&name);
+      match self.plane.upload(self.job, &name, REPLAY_CONTENT_TYPE, &path).await {
+        Ok(artifact) => {
+          self.artifacts.push(artifact);
+          let _ = tokio::fs::remove_file(&path).await;
+        },
+        Err(error) => {
+          tracing::warn!(job = %self.job, error = %error, segment = up, "could not upload a session's frames");
+          return;
+        },
+      }
+    }
+  }
+
+  /// Uploads `log`, holding only the frames of segments up.
+  async fn log(&self, log: &mut EvidenceLog, segments: &[u32]) -> Option<Artifact> {
+    if let Some(first) = segments.get(self.artifacts.len()) {
+      log.frames.truncate(usize::try_from(*first).unwrap_or(usize::MAX));
+    }
+    let path = self.dir.join(EVIDENCE_LOG);
+    let packed = serde_json::to_vec(&log).ok().and_then(|json| {
+      let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+      gz.write_all(&json).ok()?;
+      gz.finish().ok()
+    })?;
+    tokio::fs::write(&path, packed).await.ok()?;
+    match self
+      .plane
+      .upload(self.job, EVIDENCE_LOG, "application/gzip", &path)
+      .await
+    {
+      Ok(artifact) => Some(artifact),
+      Err(error) => {
+        tracing::warn!(job = %self.job, error = %error, "could not upload a session's replay");
+        None
+      },
+    }
+  }
+}
+
+/// What the replay holds now, redacted, written `duration_ms` into the
+/// session.
+fn log_of(kept: &Kept, started_at: chrono::DateTime<chrono::Utc>, duration_ms: u64, secrets: &Secrets) -> EvidenceLog {
+  let mut log = EvidenceLog {
+    started_at,
+    duration_ms,
+    frames: kept.frames.clone(),
+    truncated: kept.truncated,
+    pages: kept.pages.clone(),
+    console: kept.console.clone(),
+    network: kept.network.clone(),
+  };
+  for entry in &mut log.network {
+    entry.url = secrets.redact(&entry.url);
+  }
+  log
+}
+
+/// Closes the segment being written, if it holds a frame, so it can go up.
+fn rotate(kept: &mut Kept, sink: &Sink) {
+  let begun = kept.segments.len() > usize::try_from(kept.segment).unwrap_or(usize::MAX);
+  if !begun {
+    return;
+  }
+  if let Some(frames) = sink.frames.lock().as_ref() {
+    let _ = frames.send(Write::Close);
+  }
+  kept.segment += 1;
+  kept.segment_bytes = 0;
+}
+
 impl Recorder {
   /// Starts recording into `dir`, watching every page of the browser at
-  /// `endpoint` over a connection of its own. `secrets` are the values it
+  /// `endpoint` over a connection of its own and uploading what it kept as
+  /// `job`'s artifacts at every checkpoint. `secrets` are the values it
   /// redacts.
   pub(crate) async fn start(
     endpoint: &str,
@@ -113,28 +283,28 @@ impl Recorder {
     dir: &Path,
     limits: ReplayLimits,
     secrets: Secrets,
+    (plane, job): (ControlPlane, Uuid),
   ) -> anyhow::Result<Self> {
     tokio::fs::create_dir_all(dir).await?;
-    let file = std::fs::File::create(dir.join(REPLAY_FRAMES))?;
-    let (frames, written) = std::sync::mpsc::channel::<Written>();
-    let writer = std::thread::spawn(move || {
-      let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
-      let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-      for frame in written {
-        zip.start_file(frame.entry, options).map_err(std::io::Error::other)?;
-        zip.write_all(&frame.jpeg)?;
-      }
-      zip.finish().map_err(std::io::Error::other)?.flush()
-    });
+    let (frames, written) = std::sync::mpsc::channel::<Write>();
+    let (closed_tx, closed) = watch::channel(0);
+    let writer = {
+      let dir = dir.to_path_buf();
+      std::thread::spawn(move || write_segments(&dir, &written, &closed_tx))
+    };
     let kept = Arc::new(Mutex::new(Kept::default()));
     let started = Instant::now();
+    let started_at = chrono::Utc::now();
     let secrets = Arc::new(secrets);
     let socket = ferricheck_core::recording::websocket(local.get(endpoint.replacen("ws://", "http://", 1))).await?;
     let (settle, asked) = oneshot::channel();
     let watcher = tokio::spawn(watch(socket, kept.clone(), started, secrets.clone(), asked));
-    let frames = Arc::new(Mutex::new(Some(frames)));
+    let sink = Arc::new(Sink {
+      frames: Mutex::new(Some(frames)),
+      filled: Notify::new(),
+    });
     let flusher = {
-      let (kept, frames) = (kept.clone(), frames.clone());
+      let (kept, sink) = (kept.clone(), sink.clone());
       tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(u64::from(limits.frame_interval_ms)));
         loop {
@@ -144,23 +314,60 @@ impl Recorder {
             .last_frame
             .is_some_and(|last| last.elapsed() >= Duration::from_millis(u64::from(limits.frame_interval_ms)));
           if due && let Some((viewport, jpeg, at_ms)) = kept.pending.take() {
-            keep(&mut kept, &frames, limits, viewport, jpeg, at_ms);
+            keep(&mut kept, &sink, limits, viewport, jpeg, at_ms);
           }
         }
       })
     };
+    let stop = CancellationToken::new();
+    let uploads = Uploads {
+      plane,
+      job,
+      dir: dir.to_path_buf(),
+      closed,
+      artifacts: Vec::new(),
+    };
+    let checkpoints = {
+      let (kept, sink, secrets, stop) = (kept.clone(), sink.clone(), secrets.clone(), stop.clone());
+      tokio::spawn(async move {
+        let mut uploads = uploads;
+        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + CHECKPOINT, CHECKPOINT);
+        loop {
+          tokio::select! {
+            () = stop.cancelled() => return uploads,
+            _ = tick.tick() => {},
+            () = sink.filled.notified() => {},
+          }
+          let (mut log, segments, through) = {
+            let mut kept = kept.lock();
+            rotate(&mut kept, &sink);
+            let log = log_of(&kept, started_at, u64::from(ms_since(started)), &secrets);
+            (log, kept.segments.clone(), kept.segment)
+          };
+          uploads.segments(through).await;
+          uploads.log(&mut log, &segments).await;
+        }
+      })
+    };
+    let tasks = [
+      Abort(watcher.abort_handle()),
+      Abort(flusher.abort_handle()),
+      Abort(checkpoints.abort_handle()),
+    ];
     Ok(Self {
       kept,
       limits,
       started,
-      started_at: chrono::Utc::now(),
+      started_at,
       secrets,
-      frames,
+      sink,
       writer,
-      dir: dir.to_path_buf(),
       settle,
       watcher,
       flusher,
+      checkpoints,
+      stop,
+      _tasks: tasks,
     })
   }
 
@@ -168,7 +375,7 @@ impl Recorder {
   /// interval passed or input came since the last one, until the frames
   /// reach the size limit.
   pub(crate) fn tap(&self) -> FrameTap {
-    let (kept, frames, limits, started) = (self.kept.clone(), self.frames.clone(), self.limits, self.started);
+    let (kept, sink, limits, started) = (self.kept.clone(), self.sink.clone(), self.limits, self.started);
     Arc::new(move |viewport: Viewport, jpeg: &[u8]| {
       let mut kept = kept.lock();
       let due = kept.last_frame.is_none_or(|last| {
@@ -177,7 +384,7 @@ impl Recorder {
       let at_ms = ms_since(started);
       if due {
         kept.pending = None;
-        keep(&mut kept, &frames, limits, viewport, jpeg.to_vec(), at_ms);
+        keep(&mut kept, &sink, limits, viewport, jpeg.to_vec(), at_ms);
       } else {
         kept.pending = Some((viewport, jpeg.to_vec(), at_ms));
       }
@@ -191,64 +398,39 @@ impl Recorder {
     Arc::new(move || kept.lock().input_since = true)
   }
 
-  /// Ends the recording and uploads it as the job's artifacts; `None` when
+  /// Ends the recording and uploads what is not up yet; `None` when
   /// nothing could be kept.
-  pub(crate) async fn finish(self, plane: &ControlPlane, job: Uuid) -> Option<SessionEvidence> {
+  pub(crate) async fn finish(self) -> Option<SessionEvidence> {
     let (settled, answered) = oneshot::channel();
     if self.settle.send(settled).is_ok() {
       let _ = tokio::time::timeout(SETTLE_TIME, answered).await;
     }
     self.watcher.abort();
     self.flusher.abort();
+    self.stop.cancel();
+    let mut uploads = self.checkpoints.await.ok()?;
     {
       let mut kept = self.kept.lock();
       if let Some((viewport, jpeg, at_ms)) = kept.pending.take() {
-        keep(&mut kept, &self.frames, self.limits, viewport, jpeg, at_ms);
+        keep(&mut kept, &self.sink, self.limits, viewport, jpeg, at_ms);
       }
+      rotate(&mut kept, &self.sink);
     }
-    self.frames.lock().take();
-    let written = tokio::task::spawn_blocking(move || self.writer.join()).await;
-    let frames_ok = matches!(written, Ok(Ok(Ok(()))));
+    self.sink.frames.lock().take();
+    if !matches!(
+      tokio::task::spawn_blocking(move || self.writer.join()).await,
+      Ok(Ok(Ok(())))
+    ) {
+      tracing::warn!(job = %uploads.job, "could not write a session's frames");
+    }
     let kept = std::mem::take(&mut *self.kept.lock());
     let duration_ms = u64::from(ms_since(self.started));
-    let mut log = EvidenceLog {
-      started_at: self.started_at,
-      frames: if frames_ok { kept.frames } else { Vec::new() },
-      truncated: kept.truncated,
-      pages: kept.pages,
-      console: kept.console,
-      network: kept.network,
-    };
-    for entry in &mut log.network {
-      entry.url = self.secrets.redact(&entry.url);
-    }
-    let mut artifacts = Vec::new();
-    if !log.frames.is_empty() {
-      match plane
-        .upload(job, REPLAY_FRAMES, REPLAY_CONTENT_TYPE, &self.dir.join(REPLAY_FRAMES))
-        .await
-      {
-        Ok(artifact) => artifacts.push(artifact),
-        Err(error) => {
-          tracing::warn!(%job, error = %error, "could not upload a session's frames");
-          log.frames.clear();
-        },
-      }
-    }
-    let path = self.dir.join(EVIDENCE_LOG);
-    let packed = serde_json::to_vec(&log).ok().and_then(|json| {
-      let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-      gz.write_all(&json).ok()?;
-      gz.finish().ok()
-    })?;
-    tokio::fs::write(&path, packed).await.ok()?;
-    match plane.upload(job, EVIDENCE_LOG, "application/gzip", &path).await {
-      Ok(artifact) => artifacts.push(artifact),
-      Err(error) => {
-        tracing::warn!(%job, error = %error, "could not upload a session's replay");
-        return None;
-      },
-    }
+    uploads.segments(kept.segment).await;
+    let mut log = log_of(&kept, self.started_at, duration_ms, &self.secrets);
+    let evidence = uploads.log(&mut log, &kept.segments).await?;
+    let up = uploads.artifacts.len();
+    let mut artifacts = uploads.artifacts;
+    artifacts.push(evidence);
     Some(SessionEvidence {
       artifacts,
       frames: u32::try_from(log.frames.len()).unwrap_or(u32::MAX),
@@ -257,20 +439,15 @@ impl Recorder {
       console: u32::try_from(log.console.len()).unwrap_or(u32::MAX),
       requests: u32::try_from(log.network.len()).unwrap_or(u32::MAX),
       duration_ms,
+      segments: kept.segments.into_iter().take(up).collect(),
     })
   }
 }
 
-/// Keeps a frame: written into the zip and named in the index, until the
-/// frames reach the size limit.
-fn keep(
-  kept: &mut Kept,
-  frames: &Mutex<Option<std::sync::mpsc::Sender<Written>>>,
-  limits: ReplayLimits,
-  viewport: Viewport,
-  jpeg: Vec<u8>,
-  at_ms: u32,
-) {
+/// Keeps a frame: written into the segment being written and named in the
+/// index, until the frames reach the size limit. A segment that filled
+/// closes and goes up.
+fn keep(kept: &mut Kept, sink: &Sink, limits: ReplayLimits, viewport: Viewport, jpeg: Vec<u8>, at_ms: u32) {
   if kept.truncated {
     return;
   }
@@ -281,9 +458,11 @@ fn keep(
   let n = u32::try_from(kept.frames.len()).unwrap_or(u32::MAX);
   let entry = frame_entry(n);
   let size = jpeg.len() as u64;
-  let sent = frames.lock().as_ref().is_some_and(|frames| {
+  let segment = kept.segment;
+  let sent = sink.frames.lock().as_ref().is_some_and(|frames| {
     frames
-      .send(Written {
+      .send(Write::Frame {
+        segment,
         entry: entry.clone(),
         jpeg,
       })
@@ -292,16 +471,24 @@ fn keep(
   if !sent {
     return;
   }
+  if kept.segments.len() <= usize::try_from(segment).unwrap_or(usize::MAX) {
+    kept.segments.push(n);
+  }
   kept.frame_bytes += size;
+  kept.segment_bytes += size;
   kept.last_frame = Some(Instant::now());
   kept.input_since = false;
   kept.frames.push(Frame {
-    trace: REPLAY_FRAMES.to_owned(),
+    trace: replay_segment(segment),
     entry,
     at_ms,
     width: viewport.width,
     height: viewport.height,
   });
+  if kept.segment_bytes >= SEGMENT_BYTES {
+    rotate(kept, sink);
+    sink.filled.notify_one();
+  }
 }
 
 /// Reads the browser's targets and their pages' events into `kept` until
@@ -781,6 +968,52 @@ fn phases(timing: &Value) -> RequestPhases {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn frames_go_up_in_segments_closed_as_they_fill_or_at_a_checkpoint() {
+    let dir = std::env::temp_dir().join(format!("ferricheck-segments-{}", Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (frames, written) = std::sync::mpsc::channel();
+    let (closed_tx, closed) = watch::channel(0);
+    let writer = {
+      let dir = dir.clone();
+      std::thread::spawn(move || write_segments(&dir, &written, &closed_tx))
+    };
+    let sink = Sink {
+      frames: Mutex::new(Some(frames)),
+      filled: Notify::new(),
+    };
+    let limits = ReplayLimits {
+      max_bytes: 64 * 1024 * 1024,
+      frame_interval_ms: 500,
+    };
+    let viewport = Viewport {
+      width: 800,
+      height: 600,
+    };
+    let mut kept = Kept::default();
+    rotate(&mut kept, &sink);
+    assert_eq!(kept.segment, 0, "a checkpoint with no frame since closes nothing");
+    keep(&mut kept, &sink, limits, viewport, b"\xff\xd8first".to_vec(), 10);
+    rotate(&mut kept, &sink);
+    let full = vec![7u8; usize::try_from(SEGMENT_BYTES).unwrap()];
+    keep(&mut kept, &sink, limits, viewport, full, 20);
+    assert_eq!(kept.segment, 2, "a segment that filled closed without a checkpoint");
+    keep(&mut kept, &sink, limits, viewport, b"\xff\xd8third".to_vec(), 30);
+    assert_eq!(kept.segments, [0, 1, 2]);
+    let traces: Vec<&str> = kept.frames.iter().map(|frame| frame.trace.as_str()).collect();
+    assert_eq!(traces, ["replay-0000.zip", "replay-0001.zip", "replay-0002.zip"]);
+    sink.frames.lock().take();
+    writer.join().unwrap().unwrap();
+    assert_eq!(*closed.borrow(), 3);
+    for (segment, n) in [(0, 0), (1, 1), (2, 2)] {
+      let file = std::fs::File::open(dir.join(replay_segment(segment))).unwrap();
+      let mut zip = zip::ZipArchive::new(file).unwrap();
+      assert_eq!(zip.len(), 1);
+      assert_eq!(zip.by_index(0).unwrap().name().unwrap(), frame_entry(n));
+    }
+    std::fs::remove_dir_all(&dir).ok();
+  }
 
   fn kept() -> Mutex<Kept> {
     Mutex::new(Kept::default())

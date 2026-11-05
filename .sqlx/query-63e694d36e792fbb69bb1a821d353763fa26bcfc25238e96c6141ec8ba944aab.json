@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM browser_sessions WHERE ended_at < now() - interval '30 days' RETURNING org_id, id, evidence",
+  "query": "DELETE FROM browser_sessions WHERE ended_at < now() - interval '30 days' RETURNING org_id, id",
   "describe": {
     "columns": [
       {
@@ -24,17 +24,6 @@
             "name": "id"
           }
         }
-      },
-      {
-        "ordinal": 2,
-        "name": "evidence",
-        "type_info": "Jsonb",
-        "origin": {
-          "Table": {
-            "table": "browser_sessions",
-            "name": "evidence"
-          }
-        }
       }
     ],
     "parameters": {
@@ -42,9 +31,8 @@
     },
     "nullable": [
       false,
-      false,
-      true
+      false
     ]
   },
-  "hash": "36987b93f641f392ac0aec2f499276a50633aad084b2c77706d0b5ceb90637ea"
+  "hash": "63e694d36e792fbb69bb1a821d353763fa26bcfc25238e96c6141ec8ba944aab"
 }

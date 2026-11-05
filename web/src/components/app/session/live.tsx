@@ -161,7 +161,7 @@ export function SessionReplay({ org, project, session }: { org: string; project:
             !session.record
               ? "It was opened to keep none, or the organization keeps no replays of sessions."
               : session.endedReason === "runner_lost"
-                ? "Its runner stopped responding before it handed the replay over, and the replay went with it."
+                ? "Its runner stopped responding before the replay's first checkpoint, 30 seconds in."
                 : session.startedAt
                   ? "Its browser never showed a page, or the replay could not be kept."
                   : "Its browser never started."
@@ -193,6 +193,12 @@ export function SessionReplay({ org, project, session }: { org: string; project:
       />
       {kept.truncated && (
         <p className="type-meta text-faint">The frames stop where they reached the plan's size limit for a replay.</p>
+      )}
+      {session.endedReason === "runner_lost" && (
+        <p className="type-meta text-faint">
+          Its runner stopped responding, so the replay ends at its last checkpoint, up to 30 seconds before the runner
+          went.
+        </p>
       )}
     </div>
   );

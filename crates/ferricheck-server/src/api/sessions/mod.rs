@@ -1559,6 +1559,11 @@ pub(crate) async fn cancel(
   .await?;
   audit::record(&mut *tx, access, action, session.id, json!({})).await?;
   tx.commit().await?;
+  // What its checkpoints put up is kept nowhere, as nothing else of it is.
+  let prefix = crate::storage::Storage::session_prefix(access.org_id, session.id);
+  if let Err(error) = state.storage.delete_prefix(&prefix).await {
+    tracing::warn!(%error, prefix, "deleting a cancelled session's replay failed");
+  }
   crate::api::drafts::session_ended(state, session.id, "the draft's browser session was cancelled").await;
   Ok(())
 }

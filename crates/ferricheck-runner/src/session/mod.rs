@@ -117,7 +117,7 @@ async fn run(
     Some(limits) => {
       let secrets = crate::secrets::Secrets::new(Vec::new()).redacting("STORAGE_STATE", redacted);
       let dir = crate::exec::files::private_dir(&ctx.work_dir, job).join("replay");
-      match evidence::Recorder::start(&served.cdp_url, &local, &dir, limits, secrets).await {
+      match evidence::Recorder::start(&served.cdp_url, &local, &dir, limits, secrets, (plane.clone(), job)).await {
         Ok(recorder) => Some(recorder),
         Err(error) => {
           tracing::warn!(%job, error = %format!("{error:#}"), "the session keeps no replay");
@@ -143,7 +143,7 @@ async fn run(
   if let Some(recorder) = recorder
     && outcome.end != SessionEnd::Cancelled
   {
-    outcome.evidence = recorder.finish(plane, job).await;
+    outcome.evidence = recorder.finish().await;
   }
   (outcome, Some(served))
 }

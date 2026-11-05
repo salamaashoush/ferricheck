@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE browser_sessions SET evidence = $2 WHERE id = $1 AND evidence IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f78968b1b195d67370945cfe4abeb2d38d83996bb923b3ff798eb7743e130fde"
+}
