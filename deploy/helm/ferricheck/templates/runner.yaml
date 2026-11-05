@@ -2,6 +2,10 @@
 {{- $name := printf "%s-runner" (include "ferricheck.fullname" .) }}
 {{- $sandbox := .Values.runner.sandbox }}
 {{- $root := .Values.runner.workRoot }}
+{{- $jobs := $sandbox.namespace | default (printf "%s-sandbox" (include "ferricheck.fullname" .)) }}
+{{- if and $sandbox.enabled (eq $jobs .Release.Namespace) }}
+{{- fail "runner.sandbox.namespace must be a namespace of its own, not the release's: the runner may make and exec into any pod there" }}
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -9,12 +13,28 @@ metadata:
   labels:
     {{- include "ferricheck.labels" . | nindent 4 }}
 {{- if $sandbox.enabled }}
+{{- if $sandbox.createNamespace }}
 ---
-# What a runner needs to make its jobs' pods and nothing more.
+# Job pods live alone in a namespace, so what the runner may do there
+# reaches nothing of the control plane's.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $jobs }}
+  labels:
+    {{- include "ferricheck.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: {{ $sandbox.podSecurity.enforce }}
+    pod-security.kubernetes.io/warn: {{ $sandbox.podSecurity.warn }}
+    pod-security.kubernetes.io/audit: {{ $sandbox.podSecurity.audit }}
+{{- end }}
+---
+# What a runner needs to make its jobs' pods and nothing more, in the
+# jobs' namespace only.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ $name }}
+  namespace: {{ $jobs }}
   labels:
     {{- include "ferricheck.labels" . | nindent 4 }}
 rules:
@@ -33,6 +53,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: {{ $name }}
+  namespace: {{ $jobs }}
   labels:
     {{- include "ferricheck.labels" . | nindent 4 }}
 roleRef:
@@ -51,6 +72,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ include "ferricheck.fullname" . }}-sandbox-jobs
+  namespace: {{ $jobs }}
   labels:
     {{- include "ferricheck.labels" . | nindent 4 }}
 spec:
@@ -60,7 +82,10 @@ spec:
   policyTypes: ["Ingress", "Egress"]
   ingress:
     - from:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
             matchLabels:
               {{- include "ferricheck.selector" (dict "root" . "component" "runner") | nindent 14 }}
       ports:
@@ -156,13 +181,12 @@ spec:
             - { name: FERRICHECK_SANDBOX_CPUS, value: {{ $sandbox.cpus | quote }} }
             - { name: FERRICHECK_SANDBOX_MEMORY_MB, value: {{ $sandbox.memoryMb | quote }} }
             - { name: FERRICHECK_SANDBOX_DISK_MB, value: {{ $sandbox.diskMb | quote }} }
-            - name: FERRICHECK_SANDBOX_NAMESPACE
-              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            - { name: FERRICHECK_SANDBOX_NAMESPACE, value: {{ $jobs | quote }} }
             - name: FERRICHECK_SANDBOX_NODE
               valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
-            - { name: FERRICHECK_SANDBOX_OWNER_POD, value: "$(POD_NAME)" }
-            - name: FERRICHECK_SANDBOX_OWNER_UID
-              valueFrom: { fieldRef: { fieldPath: metadata.uid } }
+            # No owner reference to this pod: one across namespaces counts as
+            # absent, and the garbage collector would delete every job pod at
+            # once. A job pod a vanished runner left stops at its deadline.
             {{- end }}
           readinessProbe:
             httpGet: { path: /readyz, port: health }

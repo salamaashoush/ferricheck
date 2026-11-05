@@ -212,10 +212,25 @@ Kubernetes form of the Docker sandbox:
   `activeDeadlineSeconds` at the job's limit plus the grace. Kubernetes has
   no per-pod process limit; set the kubelet's `podPidsLimit` on runner
   nodes.
-- **Leftovers**: job pods are owned by their runner's pod, so deleting it
-  deletes them, and a runner starting again deletes any its pod's last run
-  left. The pod's bridge ends when the runner's connection does, and the
-  job's container with it.
+- **A namespace of their own**: job pods run in `runner.sandbox.namespace`
+  (`<release>-sandbox` by default, made by the chart unless
+  `createNamespace` is false), and only there may the runner's service
+  account create, read, delete and exec into pods and read the network
+  policy. It holds no Role in the release's namespace, so a runner that is
+  taken over reaches no control plane pod or secret. The chart refuses to
+  render with the sandbox namespace set to the release's own. The namespace
+  is labelled for Pod Security: `warn` and `audit` at `restricted`,
+  `enforce` at `privileged`, because a job pod mounts its directories from
+  the node and both `baseline` and `restricted` refuse host paths. An
+  operator who makes the namespace sets the same labels.
+- **Leftovers**: a runner starting again deletes the pods its pod's last
+  run left. Job pods carry no owner reference to the runner's pod, which a
+  namespace apart would make the garbage collector treat as gone, so the
+  pods of a runner pod that was deleted stop at their deadline
+  (`activeDeadlineSeconds`) and stay until removed:
+  `kubectl delete pods -n <sandbox namespace> --field-selector status.phase!=Running`.
+  The pod's bridge ends when the runner's connection does, and the job's
+  container with it.
 - The image is the kubelet's to pull; the first job on a node waits for it,
   so pin it by digest and pre-pull it on runner nodes.
 

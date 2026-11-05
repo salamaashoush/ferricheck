@@ -142,6 +142,21 @@ runner:
     # (runsc for gVisor, kata for Kata Containers) but no class for it.
     createRuntimeClass: false
     runtimeClassHandler: runsc
+    # The namespace job pods run in, which must hold nothing else: the
+    # runner may make, read and exec into any pod there, and nothing in the
+    # release's own namespace. "<fullname>-sandbox" by default, made by the
+    # chart unless createNamespace is false (then make it, with the labels
+    # below, before installing).
+    namespace: ""
+    createNamespace: true
+    # Pod Security admission for that namespace. A job pod mounts its
+    # directories from the node (hostPath), which both baseline and
+    # restricted refuse, so enforcing either would refuse every job; warn
+    # and audit report what restricted would refuse.
+    podSecurity:
+      enforce: privileged
+      warn: restricted
+      audit: restricted
     cpus: 2
     memoryMb: 2048
     diskMb: 2048
