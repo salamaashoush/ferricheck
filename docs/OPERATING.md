@@ -1086,13 +1086,13 @@ them after the run's job is deleted.
   settings do not cover, a browser of its own), so such a runner must sit
   in a network with no route to anything private.
 - Everything the control plane fetches from an address a customer chose
-  (webhooks and channels, OTLP collectors, web push, status subscribers,
-  secret stores, OAuth client metadata, identity providers and CI issuers,
-  and every endpoint their discovery documents name) goes through one
-  client that refuses private, loopback, link-local, NAT64 and 6to4 forms
-  of them, written as a name or as an address, and follows no redirect,
-  unless `FERRICHECK_ALLOW_PRIVATE_EGRESS` is set for a self-hosted install
-  that alerts internal services. That client ignores `HTTPS_PROXY`,
+  goes through one client: webhooks and channels, OTLP collectors, web
+  push, status subscribers, secret stores, OAuth client metadata, identity
+  providers and CI issuers, and every endpoint their discovery documents
+  name. It refuses private, loopback, link-local, NAT64 and 6to4 addresses,
+  written as a name or as an address, and follows no redirect. A
+  self-hosted install that alerts internal services sets
+  `FERRICHECK_ALLOW_PRIVATE_EGRESS` to lift that. That client ignores `HTTPS_PROXY`,
   `HTTP_PROXY` and `ALL_PROXY`: a proxy resolves names itself, so the check
   would not see where a request went. The control plane's own calls (the
   Messages API, Stripe, sign-in with GitHub or Google) still use them. A

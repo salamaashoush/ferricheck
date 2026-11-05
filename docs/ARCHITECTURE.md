@@ -1087,8 +1087,8 @@ organization admin shares it with (`secret_store_projects`, the store's
 `projects`) and, shared with none, the organization's own variables
 alone. Writing a project's or environment's variable that names a store,
 deploying one, or restoring a version that did, is refused unless the
-store is shared with the project, in the same words as for a store that
-does not exist; the claim asks again before anything is read, so taking a
+store is shared with the project. The refusal reads as for a store that
+does not exist. The claim asks again before anything is read, so taking a
 project off the list stops its runs reading at once (not judged, cause
 `configuration`). Every address of a store is https, since each is sent a
 token, and changing where a kept token goes (the address, the tunnel or
