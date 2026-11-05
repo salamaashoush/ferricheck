@@ -2714,12 +2714,17 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
           .any(|code| code.contains("toHaveTitle('Acme signup')"))
       })
       .await;
+    // A kind of message the server does not know is dropped quietly; one it
+    // knows, malformed, is refused with why.
     viewer.send(json!({ "type": "run", "code": "1" })).await;
+    viewer.send(json!({ "type": "insert_text" })).await;
     viewer
       .until("the refusal of a malformed message", |viewer| {
         !viewer.notices.is_empty()
       })
       .await;
+    assert_eq!(viewer.notices.len(), 1, "{:?}", viewer.notices);
+    assert!(viewer.notices[0].contains("could not read the message"), "{:?}", viewer.notices);
 
     // Stop on the other replica: the request reaches the runner through
     // the replica holding its socket, and the spec comes back.

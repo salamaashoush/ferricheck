@@ -96,12 +96,15 @@ test("a live session's running time hydrates without a mismatch", async ({ page,
     const { slow, release, close } = await slowLoad(page, browser, baseURL, path);
     // A mismatch makes React throw the server's page away and render it
     // again, which takes whatever the person had done to it with it.
-    await slow.locator("[data-page]").evaluate((element: Element) => element.setAttribute("data-kept", "true"));
+    // Every one: a streamed page can hold a placeholder beside the page.
+    await slow
+      .locator("[data-page]")
+      .evaluateAll((elements: Element[]) => elements.forEach((element) => element.setAttribute("data-kept", "true")));
     // The server rendered the time so far; the client renders it seconds later.
     await slow.waitForTimeout(2500);
     await release();
     await slow.waitForTimeout(1000);
-    await expect(slow.locator("[data-page][data-kept]"), `${path} was rendered again`).toHaveCount(1);
+    await expect(slow.locator("[data-page][data-kept]").first(), `${path} was rendered again`).toBeAttached();
     await close();
   }
   await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions/${id}/end`, {
