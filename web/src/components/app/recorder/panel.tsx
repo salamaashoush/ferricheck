@@ -105,11 +105,16 @@ function StepCode({ code }: { code: string }) {
   return <Truncate className="flex-1 font-mono type-meta">{content}</Truncate>;
 }
 
-/** The steps recorded so far, newest kept in view. */
+/**
+ * The steps recorded so far, newest kept in view. Only the list scrolls:
+ * moving the page would move the live view out from under the pointer of
+ * the person recording.
+ */
 export function StepList({ steps }: { steps: RecordedStep[] }) {
-  const end = useRef<HTMLLIElement>(null);
+  const list = useRef<HTMLOListElement>(null);
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "nearest" });
+    const element = list.current;
+    if (element) element.scrollTop = element.scrollHeight;
   }, [steps.length]);
   if (steps.length === 0) {
     return (
@@ -123,13 +128,9 @@ export function StepList({ steps }: { steps: RecordedStep[] }) {
     );
   }
   return (
-    <ol aria-label="Recorded steps" className="max-h-[28rem] overflow-y-auto rounded-lg border bg-card">
+    <ol ref={list} aria-label="Recorded steps" className="max-h-[28rem] overflow-y-auto rounded-lg border bg-card">
       {steps.map((step, index) => (
-        <li
-          key={index}
-          ref={index === steps.length - 1 ? end : undefined}
-          className={cn("flex h-11 items-center gap-3 px-3", index > 0 && "border-t")}
-        >
+        <li key={index} className={cn("flex h-11 items-center gap-3 px-3", index > 0 && "border-t")}>
           <span className="w-5 shrink-0 text-right type-meta text-faint tabular-nums">{index + 1}</span>
           <StepCode code={step.code} />
         </li>
