@@ -12,8 +12,8 @@ use base64::Engine as _;
 use ferricheck_core::Viewport;
 use ferricheck_core::recording::{MAX_VIEW, MouseButton, PageList, PageTab, Picker, RecorderCommand};
 use ferricheck_core::session::DeviceScreen;
-use ferridriver_types::keyboard::{KeyStroke, Keyboard, mac_editing_commands};
 use ferricheck_core::session::encode_tagged_frame;
+use ferridriver_types::keyboard::{KeyStroke, Keyboard, mac_editing_commands};
 use futures::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -1186,7 +1186,10 @@ async fn dispatch(cdp: &Cdp, session: &str, command: &RecorderCommand, keyboard:
       "Input.dispatchMouseEvent",
       json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": delta_x, "deltaY": delta_y, "modifiers": modifiers }),
     ),
-    RecorderCommand::KeyDown { key } => ("Input.dispatchKeyEvent", key_event(&keyboard.down(key, mac)?, false, mac)),
+    RecorderCommand::KeyDown { key } => (
+      "Input.dispatchKeyEvent",
+      key_event(&keyboard.down(key, mac)?, false, mac),
+    ),
     RecorderCommand::KeyUp { key } => ("Input.dispatchKeyEvent", key_event(&keyboard.up(key, mac)?, true, mac)),
     RecorderCommand::InsertText { text } => ("Input.insertText", json!({ "text": text })),
     RecorderCommand::Mode { .. }

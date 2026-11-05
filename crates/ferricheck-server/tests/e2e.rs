@@ -3204,9 +3204,7 @@ async fn shortcuts_in_the_live_view_reach_the_page(_: PgPoolOptions, connect: Pg
         common::ORIGIN,
       )
       .await;
-      viewer
-        .until("the page", |viewer| viewer.tab("start").is_some())
-        .await;
+      viewer.until("the page", |viewer| viewer.tab("start").is_some()).await;
       let taken = app.post(&format!("{sessions}/{id}/control"), &cookie, json!({})).await;
       assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
       viewer.click(100.0, 35.0).await;
@@ -3223,9 +3221,10 @@ async fn shortcuts_in_the_live_view_reach_the_page(_: PgPoolOptions, connect: Pg
         viewer.send(json!({ "type": kind, "key": key })).await;
       }
       viewer
-        .until(&format!("the field replaced with a shifted key (recorder {recorder})"), |viewer| {
-          viewer.tab("value B").is_some()
-        })
+        .until(
+          &format!("the field replaced with a shifted key (recorder {recorder})"),
+          |viewer| viewer.tab("value B").is_some(),
+        )
         .await;
       let ended = app
         .post(&format!("{sessions}/{id}/end"), &cookie, json!({ "discard": recorder }))
