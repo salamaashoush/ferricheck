@@ -154,9 +154,13 @@ archived". It resolves:
   membership's, so a guest key admin of one project does an admin's work
   there and nowhere else. The MCP server uses
   the same table to leave tools out of `tools/list`.
-- **MFA policy**: an organization with `require_mfa` refuses a person
-  without a second factor, unless the session came from the organization's
-  own identity provider.
+- **MFA policy**: an organization with `require_mfa` refuses a session in
+  which no second factor was presented (`sessions.second_factor`: a TOTP
+  or recovery code at sign-in, or the code that turned TOTP on), unless the
+  organization's own identity provider signed it in. Another
+  organization's provider vouches for nothing here, and having TOTP
+  enrolled is not presenting it. An agent is held to the same rule by the
+  session that consented to its grant.
 
 ### Sign-in
 
@@ -166,7 +170,9 @@ then the sign-in leaves a five-minute challenge row named by an HTTP-only
 cookie, and `POST /auth/mfa` with a code or a single-use recovery code
 starts the session. The last accepted time step is stored and the user's
 row locked while a code is checked, so a code cannot be used twice in its
-window, even by two replicas at once. A challenge takes five wrong codes.
+window, even by two replicas at once. A challenge takes five wrong codes,
+and an account ten in an hour through any challenge or session, which a
+new challenge does not reset.
 
 Single sign-on is OpenID Connect per organization, through the
 `openidconnect` crate (`oidc.rs`): discovery, authorization code with PKCE
@@ -180,7 +186,12 @@ server. An organization proves an email domain with a DNS TXT record, and
 its provider is trusted only for addresses in its proven domains, so it
 cannot sign in as an account it does not own the address of. A first
 sign-in links an existing account with the address or, with just-in-time
-provisioning, creates one and a membership in the default role. Group
+provisioning, creates one and a membership in the default role. An
+existing account whose address was never verified may have been made by
+anyone, so linking it to SSO, GitHub, Google or SCIM claims it first
+(`claim_unproven`): its password, TOTP, recovery codes, sessions, keys and
+agents go, it is marked verified, and `auth.unproven_account_claimed` is
+audited. A verified account links as it is. Group
 mappings (`group_roles`) turn the provider's groups claim, and SCIM groups,
 into an organization role at each sign-in or provisioning update: the
 highest any group grants, else guest when one of the person's groups holds
@@ -191,7 +202,8 @@ password and social sign-in for addresses in the domains, except for the
 organization's owners, who keep a way back in.
 
 An invitation is a row holding the SHA-256 hash of a token that only its
-email carries, good for seven days. Revoking deletes the row. The invite
+email carries, good for seven days, and only the account with that address
+accepts it, or signs up through it. Revoking deletes the row. The invite
 page reads `GET /api/v1/invitations/lookup?token=` without signing in: the
 organization's name, the inviter's name, the role, the expiry and whether
 it is pending, expired or accepted, which is all the token itself proves.
@@ -204,9 +216,14 @@ sign-in attempts.
 
 SCIM 2.0 (`/scim/v2`, `api/scim.rs`) is authenticated by an organization's
 SCIM token. Users are memberships: `active: false` suspends one, deletion
-removes it, and either ends the person's sessions and revokes the keys they
-made in the organization. Only addresses in the organization's verified
-domains are provisioned.
+removes it. Either, like leaving or being removed, revokes the keys the
+person made and the agents they connected in the organization
+(`orgs::cut_off`) and announces `access.updated`, which ends their event
+stream there; their sessions stay, refused in that organization by every
+route, since a session is not of one organization. Only addresses in the
+organization's verified domains are provisioned or changed, and a token
+changes an owner only while whoever made it is an owner, since an owner's
+address decides who can reset the account.
 
 Secrets are encrypted with AES-256-GCM in two layers (`crypto.rs`). Each
 organization has a data key of its own (`org_keys`), wrapped by the
@@ -1641,8 +1658,10 @@ person's shifts are a calendar feed at `/api/v1/calendar/{token}`, the
 token stored hashed and replaced when renewed.
 
 Anyone paged can respond from where the page arrived. At delivery the
-notifier issues a respond link (`respond_tokens`, hashed, 14 days, useless
-once the incident is resolved) into emails, push notifications and chat
+notifier issues a respond link (`respond_tokens`, hashed, 14 days, refused
+once the incident is resolved, its project deleted or its organization
+being deleted, and withheld from the request log, since the token is in
+the path) into emails, push notifications and chat
 messages: one for a person acts as them without a session, while their
 role still lets them respond in the project, and one in a chat room or to
 the admins names nobody, so the respond page asks for sign-in and uses the
@@ -1817,7 +1836,12 @@ window, and `rate_limit_take` moves every key of a request in one round
 trip, or none when any is spent. An API key draws on its own budget and on
 its organization's, which all its keys share; a browser session on the
 person's own. Sign-in, signup, reset and heartbeat pings use the same
-table, so every limit holds across replicas. Responses carry
+table, so every limit holds across replicas. Sign-in counts the address
+and, separately, the account (by the address typed, whether or not an
+account holds it), so rotating addresses gains nothing; second factors are
+counted per account as above. A client address is counted by itself, or
+for IPv6 by its /64, and behind `FERRICHECK_TRUST_PROXY` it is the
+right-most `X-Forwarded-For` entry, the one the proxy appended. Responses carry
 `RateLimit-Policy` and `RateLimit`; a refusal is 429 with `Retry-After`.
 
 ## Data controls
