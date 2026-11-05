@@ -1687,6 +1687,32 @@ async fn a_paged_person_acknowledges_from_the_link_they_were_sent(pool: PgPool) 
   let again = respond_link(&setup, &mine, Some(json!({ "action": "acknowledge" }))).await;
   assert_eq!(again.status, StatusCode::CONFLICT);
 
+  // A link goes with its project and with its organization.
+  for (gone, undo, what) in [
+    (
+      "UPDATE projects SET deleted_at = now() WHERE id = (SELECT project_id FROM incidents WHERE id = $1)",
+      "UPDATE projects SET deleted_at = NULL WHERE id = (SELECT project_id FROM incidents WHERE id = $1)",
+      "its project was deleted",
+    ),
+    (
+      "UPDATE organizations SET deletion_requested_at = now() WHERE id = (SELECT org_id FROM incidents WHERE id = $1)",
+      "UPDATE organizations SET deletion_requested_at = NULL WHERE id = (SELECT org_id FROM incidents WHERE id = $1)",
+      "its organization is being deleted",
+    ),
+  ] {
+    sqlx::query(gone).bind(incident).execute(&state.db).await.unwrap();
+    for link in [&mine, &room] {
+      assert_eq!(
+        respond_link(&setup, link, None).await.status,
+        StatusCode::NOT_FOUND,
+        "{what}"
+      );
+    }
+    let refused = respond_link(&setup, &mine, Some(json!({ "action": "resolve", "note": "x" }))).await;
+    assert_eq!(refused.status, StatusCode::NOT_FOUND, "{what}: {}", refused.body);
+    sqlx::query(undo).bind(incident).execute(&state.db).await.unwrap();
+  }
+
   let resolved = respond_link(
     &setup,
     &mine,
@@ -1695,6 +1721,12 @@ async fn a_paged_person_acknowledges_from_the_link_they_were_sent(pool: PgPool) 
   .await;
   assert_eq!(resolved.status, StatusCode::OK, "{}", resolved.body);
   assert_eq!(resolved.body["status"], "resolved");
+  // Resolved, every link to it stops working.
+  for link in [&mine, &room] {
+    assert_eq!(respond_link(&setup, link, None).await.status, StatusCode::NOT_FOUND);
+  }
+  let late = respond_link(&setup, &mine, Some(json!({ "action": "acknowledge" }))).await;
+  assert_eq!(late.status, StatusCode::NOT_FOUND, "{}", late.body);
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]

@@ -348,13 +348,30 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
               .get(REQUEST_ID)
               .and_then(|v| v.to_str().ok())
               .unwrap_or("");
-            tracing::info_span!("http", method = %request.method(), path = %request.uri().path(), request_id = %id)
+            let path = logged_path(request.uri().path());
+            tracing::info_span!("http", method = %request.method(), path = %path, request_id = %id)
           }),
         )
         .layer(PropagateRequestIdLayer::new(REQUEST_ID))
         .layer(CatchPanicLayer::new()),
     );
   secured(app, https)
+}
+
+/// Routes whose path segment after the prefix is a bearer credential.
+/// Invitations and resets keep theirs in the query, which is never logged;
+/// these links name theirs in the path.
+const TOKEN_PATHS: [&str; 2] = ["/api/v1/respond/", "/api/v1/public/subscriptions/"];
+
+/// The path as the request log records it, with any token in it withheld.
+fn logged_path(path: &str) -> std::borrow::Cow<'_, str> {
+  for prefix in TOKEN_PATHS {
+    if let Some(rest) = path.strip_prefix(prefix) {
+      let tail = rest.find('/').map_or("", |at| &rest[at..]);
+      return format!("{prefix}(withheld){tail}").into();
+    }
+  }
+  path.into()
 }
 
 /// Headers every response carries unless it set its own (a status page's
@@ -386,6 +403,22 @@ fn secured(app: Router, https: bool) -> Router {
 
 #[cfg(test)]
 mod tests {
+  #[test]
+  fn the_request_log_withholds_tokens_in_paths() {
+    assert_eq!(
+      super::logged_path("/api/v1/respond/fcp_secret"),
+      "/api/v1/respond/(withheld)"
+    );
+    assert_eq!(
+      super::logged_path("/api/v1/public/subscriptions/fcsub_secret/confirm"),
+      "/api/v1/public/subscriptions/(withheld)/confirm"
+    );
+    assert_eq!(
+      super::logged_path("/api/v1/orgs/acme/incidents"),
+      "/api/v1/orgs/acme/incidents"
+    );
+  }
+
   /// Every `$ref` resolves: a schema used only in a query parameter is not
   /// collected automatically, and the web client's type generator rejects
   /// a dangling reference.

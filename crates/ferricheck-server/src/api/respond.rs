@@ -68,6 +68,12 @@ pub struct RespondLink {
   pub person: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Resolved {
+  Refused,
+  Shown,
+}
+
 struct Found {
   link: RespondLink,
   user: Option<Uuid>,
@@ -75,19 +81,23 @@ struct Found {
   project_id: Uuid,
 }
 
-async fn find(state: &AppState, token: &str) -> ApiResult<Found> {
+/// A link stops working once its incident is resolved, its organization is
+/// being deleted or its project was deleted, as well as when it expires;
+/// `resolved` lets the request that resolved it show the result.
+async fn find(state: &AppState, token: &str, resolved: Resolved) -> ApiResult<Found> {
   let row = sqlx::query!(
     r#"SELECT t.user_id, i.id, i.title, i.severity, i.status, i.opened_at, i.acknowledged_at, i.resolved_at,
               a.name AS "acknowledged_by?", o.id AS org_id, o.name AS organization, o.slug AS org_slug,
               p.id AS project_id, p.name AS project, p.slug AS project_slug, u.name AS "person?"
        FROM respond_tokens t
        JOIN incidents i ON i.id = t.incident_id
-       JOIN organizations o ON o.id = i.org_id
-       JOIN projects p ON p.id = i.project_id
+       JOIN organizations o ON o.id = i.org_id AND o.deletion_requested_at IS NULL
+       JOIN projects p ON p.id = i.project_id AND p.deleted_at IS NULL
        LEFT JOIN users a ON a.id = i.acknowledged_by
        LEFT JOIN users u ON u.id = t.user_id
-       WHERE t.token_hash = $1 AND t.expires_at > now()"#,
+       WHERE t.token_hash = $1 AND t.expires_at > now() AND ($2 OR i.resolved_at IS NULL)"#,
     crate::crypto::hash_token(token),
+    resolved == Resolved::Shown,
   )
   .fetch_optional(&state.db)
   .await?
@@ -118,11 +128,12 @@ async fn find(state: &AppState, token: &str) -> ApiResult<Found> {
 }
 
 /// The incident a link stands for. It needs no session: the link is the
-/// credential, and it shows no more than the page it arrived in.
+/// credential, and it shows no more than the page it arrived in. The token
+/// rides in the path, which the request log redacts.
 #[utoipa::path(get, path = "/api/v1/respond/{token}", tag = "incidents", params(("token" = String, Path)),
   responses((status = 200, body = RespondLink), (status = 404)))]
 async fn view(State(state): State<AppState>, Path(token): Path<String>) -> ApiResult<Json<RespondLink>> {
-  Ok(Json(find(&state, &token).await?.link))
+  Ok(Json(find(&state, &token, Resolved::Refused).await?.link))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -144,7 +155,7 @@ async fn respond(
   Path(token): Path<String>,
   Json(input): Json<RespondInput>,
 ) -> ApiResult<Json<RespondLink>> {
-  let found = find(&state, &token).await?;
+  let found = find(&state, &token, Resolved::Refused).await?;
   let Some(user) = found.user else {
     return Err(ApiError::Forbidden(
       "this link was posted to a room and acts as nobody: sign in to respond",
@@ -189,5 +200,5 @@ async fn respond(
     _ => return Err(ApiError::invalid("action", "acknowledge or resolve")),
   }
   tx.commit().await?;
-  Ok(Json(find(&state, &token).await?.link))
+  Ok(Json(find(&state, &token, Resolved::Shown).await?.link))
 }
