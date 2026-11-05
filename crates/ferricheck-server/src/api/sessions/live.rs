@@ -1718,7 +1718,10 @@ mod tests {
   #[test]
   fn a_kind_of_message_this_version_does_not_know_is_dropped_quietly() {
     assert!(unknown_kind(r#"{"type":"zoom","level":2}"#));
-    assert!(!unknown_kind(r#"{"type":"insert_text"}"#), "a known kind, malformed, is refused");
+    assert!(
+      !unknown_kind(r#"{"type":"insert_text"}"#),
+      "a known kind, malformed, is refused"
+    );
     assert!(!unknown_kind(r#"{"type":"insert_text","text":"a"}"#));
     assert!(!unknown_kind("not json"));
     assert!(!unknown_kind(r#"{"kind":"zoom"}"#));
