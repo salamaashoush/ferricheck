@@ -3085,6 +3085,140 @@ async fn a_dropdown_s_options_are_offered_in_the_live_view(_: PgPoolOptions, con
   .await;
 }
 
+/// A dropdown in a frame, which tells the page above what was chosen.
+fn framed_dropdown(name: &str) -> String {
+  format!(
+    r#"<!doctype html><body style="margin: 0">
+<select style="position: absolute; left: 10px; top: 10px; width: 150px; height: 30px"
+        onchange="parent.postMessage('{name} ' + this.value, '*')">
+  <option>Small</option><option>Medium</option><option>Large</option>
+</select>"#
+  )
+}
+
+/// A page holding a dropdown in a frame of its own origin and in one of
+/// another site's, which a browser with site isolation runs in a process
+/// of its own.
+fn framed_page(other: SocketAddr) -> String {
+  format!(
+    r#"<!doctype html><title>framed</title><body style="margin: 0">
+<iframe src="/same" style="position: absolute; left: 20px; top: 100px; width: 300px; height: 80px; border: 5px solid"></iframe>
+<iframe src="http://localhost:{}/cross" style="position: absolute; left: 20px; top: 220px; width: 300px; height: 80px; border: 0"></iframe>
+<script>addEventListener('message', (event) => {{ document.title = event.data; }})</script>"#,
+    other.port()
+  )
+}
+
+/// A dropdown inside a frame is offered as one on the page is, where the
+/// frame shows it, and choosing an option chooses it in the frame: in a
+/// live view and in a recording, whose steps select it in the frame.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_dropdown_in_a_frame_is_offered_in_the_live_view(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let other = serve(Router::new().route(
+      "/cross",
+      get(|| async { axum::response::Html(framed_dropdown("cross")) }),
+    ))
+    .await;
+    let page = framed_page(other);
+    let site = serve(
+      Router::new()
+        .route("/", get(move || async move { axum::response::Html(page) }))
+        .route("/same", get(|| async { axum::response::Html(framed_dropdown("same")) })),
+    )
+    .await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = session_runner(plane, token, &shutdown);
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+    for recorder in [false, true] {
+      let created = app
+        .post(
+          &sessions,
+          &cookie,
+          json!({ "locationId": location, "url": format!("http://{site}/"), "recorder": recorder,
+                  "viewport": { "width": 800, "height": 600 } }),
+        )
+        .await;
+      assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+      let id = created.body["id"].as_str().unwrap().to_owned();
+      let mut viewer = Viewer::open(
+        plane,
+        &format!("{sessions}/{id}/socket?view=800x600"),
+        &cookie,
+        common::ORIGIN,
+      )
+      .await;
+      viewer.until("the page", |viewer| viewer.tab("framed").is_some()).await;
+      let taken = app.post(&format!("{sessions}/{id}/control"), &cookie, json!({})).await;
+      assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+      // The frames' dropdowns sit at 35 by 115 (inside a 5 pixel border)
+      // and 30 by 230 on the page.
+      for (name, x, y) in [("same", 35.0, 115.0), ("cross", 30.0, 230.0)] {
+        viewer.picker = Value::Null;
+        // The frame's document may still be loading when the page is.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        loop {
+          viewer.click(x + 20.0, y + 15.0).await;
+          let offered = tokio::time::timeout(
+            Duration::from_secs(2),
+            viewer.until("the dropdown's options", |viewer| viewer.picker["options"].is_array()),
+          )
+          .await;
+          if offered.is_ok() {
+            break;
+          }
+          assert!(
+            tokio::time::Instant::now() < deadline,
+            "the {name} frame's dropdown was not offered (recorder {recorder})"
+          );
+        }
+        let labels: Vec<&str> = viewer.picker["options"]
+          .as_array()
+          .unwrap()
+          .iter()
+          .map(|option| option["label"].as_str().unwrap())
+          .collect();
+        assert_eq!(labels, ["Small", "Medium", "Large"], "{name}");
+        assert_eq!(
+          (viewer.picker["x"].as_f64(), viewer.picker["y"].as_f64()),
+          (Some(x), Some(y)),
+          "the {name} frame's dropdown, where the page shows it: {}",
+          viewer.picker
+        );
+        assert_eq!(viewer.picker["width"], 150.0, "{}", viewer.picker);
+        viewer.send(json!({ "type": "pick", "index": 2 })).await;
+        let chosen = format!("{name} Large");
+        viewer
+          .until("the option chosen in the frame", |viewer| viewer.tab(&chosen).is_some())
+          .await;
+      }
+      if recorder {
+        viewer
+          .until("both choices recorded in their frames", |viewer| {
+            viewer
+              .codes()
+              .iter()
+              .filter(|code| code.contains("contentFrame()") && code.contains("selectOption('Large')"))
+              .count()
+              == 2
+          })
+          .await;
+      }
+      let ended = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+      assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
+    }
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
 const PHONE_PAGE: &str = r#"<!doctype html><meta name="viewport" content="width=device-width">
 <title>loading</title><button id="tap" style="position: absolute; left: 20px; top: 20px; width: 200px; height: 60px">Tap</button>
 <script>
