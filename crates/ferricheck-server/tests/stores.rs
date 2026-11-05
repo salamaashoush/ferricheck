@@ -29,11 +29,85 @@ use tokio_util::sync::CancellationToken;
 /// The tokens a stand-in store was given.
 type Seen = Arc<Mutex<Vec<String>>>;
 
+/// The authority every stand-in's certificate chains to, as a store names
+/// it, and the stand-ins' TLS settings.
+struct Authority {
+  pem: String,
+  tls: Arc<rustls::ServerConfig>,
+}
+
+fn authority() -> &'static Authority {
+  static AUTHORITY: std::sync::LazyLock<Authority> = std::sync::LazyLock::new(|| {
+    let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+    params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    params
+      .distinguished_name
+      .push(rcgen::DnType::CommonName, "Acme stores authority");
+    let ca = rcgen::CertifiedIssuer::self_signed(params, rcgen::KeyPair::generate().unwrap()).unwrap();
+    let key = rcgen::KeyPair::generate().unwrap();
+    let certificate = rcgen::CertificateParams::new(vec!["127.0.0.1".to_owned()])
+      .unwrap()
+      .signed_by(&key, &ca)
+      .unwrap();
+    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+      .with_safe_default_protocol_versions()
+      .unwrap()
+      .with_no_client_auth()
+      .with_single_cert(
+        vec![certificate.der().clone()],
+        rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der())),
+      )
+      .unwrap();
+    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Authority {
+      pem: ca.pem(),
+      tls: Arc::new(tls),
+    }
+  });
+  &AUTHORITY
+}
+
+/// A store's settings trusting the stand-ins' authority.
+fn trusting(mut store: Value) -> Value {
+  store["caCertificate"] = json!(authority().pem);
+  store
+}
+
+struct TlsListener {
+  listener: tokio::net::TcpListener,
+  acceptor: tokio_rustls::TlsAcceptor,
+}
+
+impl axum::serve::Listener for TlsListener {
+  type Io = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
+  type Addr = std::net::SocketAddr;
+
+  async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+    loop {
+      let Ok((socket, address)) = self.listener.accept().await else {
+        continue;
+      };
+      if let Ok(stream) = self.acceptor.accept(socket).await {
+        return (stream, address);
+      }
+    }
+  }
+
+  fn local_addr(&self) -> std::io::Result<Self::Addr> {
+    self.listener.local_addr()
+  }
+}
+
+/// Serves `router` over https, as every store is reached.
 async fn serve(router: Router) -> String {
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
   let address = listener.local_addr().unwrap();
+  let listener = TlsListener {
+    listener,
+    acceptor: tokio_rustls::TlsAcceptor::from(authority().tls.clone()),
+  };
   tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-  format!("http://{address}")
+  format!("https://{address}")
 }
 
 /// Vault's JWT login and KV version 2 read.
@@ -322,7 +396,9 @@ async fn secrets_are_read_from_vault_and_aws_with_ferricheck_s_own_token(pool: P
     .post(
       &format!("{base}/secret-stores"),
       &cookie,
-      json!({ "name": "vault-prod", "config": { "provider": "vault", "address": vault_url, "role": "ferricheck" } }),
+      trusting(
+        json!({ "name": "vault-prod", "config": { "provider": "vault", "address": vault_url, "role": "ferricheck" } }),
+      ),
     )
     .await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -338,8 +414,10 @@ async fn secrets_are_read_from_vault_and_aws_with_ferricheck_s_own_token(pool: P
     .post(
       &format!("{base}/secret-stores"),
       &cookie,
-      json!({ "name": "aws-prod", "config": { "provider": "aws", "region": "eu-west-1",
+      trusting(
+        json!({ "name": "aws-prod", "config": { "provider": "aws", "region": "eu-west-1",
               "roleArn": "arn:aws:iam::123456789012:role/ferricheck", "endpoint": aws_url, "stsEndpoint": aws_url } }),
+      ),
     )
     .await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -453,7 +531,9 @@ async fn a_secret_its_store_will_not_give_leaves_the_run_not_judged(pool: PgPool
     .post(
       &format!("{base}/secret-stores"),
       &cookie,
-      json!({ "name": "vault-prod", "config": { "provider": "vault", "address": vault_url, "role": "ferricheck" } }),
+      trusting(
+        json!({ "name": "vault-prod", "config": { "provider": "vault", "address": vault_url, "role": "ferricheck" } }),
+      ),
     )
     .await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -580,7 +660,7 @@ async fn secrets_are_read_from_gcp_azure_and_onepassword(pool: PgPool) {
     onepassword().await,
   );
   let stores = format!("{base}/secret-stores");
-  let store = |body: Value| app.post(&stores, &cookie, body);
+  let store = |body: Value| app.post(&stores, &cookie, trusting(body));
 
   let gcp_config = json!({ "provider": "gcp", "workloadProvider": GCP_PROVIDER, "project": "acme-prod",
                            "serviceAccount": "ferricheck@acme.example",
@@ -734,7 +814,9 @@ async fn a_store_on_a_private_network_is_reached_through_its_project_s_tunnel(
       .post(
         &format!("{base}/secret-stores"),
         &cookie,
-        json!({ "name": "vault-office", "config": config, "tunnelId": tunnel_id }),
+        trusting(
+          json!({ "name": "vault-office", "config": config, "tunnelId": tunnel_id, "projects": ["web", "payments"] }),
+        ),
       )
       .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -824,7 +906,9 @@ async fn a_store_on_a_private_network_is_reached_through_its_project_s_tunnel(
         Method::PATCH,
         &format!("{base}/secret-stores/{store}"),
         Some(&cookie),
-        Some(json!({ "config": config, "tunnelId": other.body["tunnel"]["id"] })),
+        Some(trusting(
+          json!({ "config": config, "tunnelId": other.body["tunnel"]["id"] }),
+        )),
       )
       .await;
     assert_eq!(moved.status, StatusCode::CONFLICT, "{}", moved.body);
@@ -839,7 +923,7 @@ async fn a_store_on_a_private_network_is_reached_through_its_project_s_tunnel(
         Method::PATCH,
         &format!("{base}/secret-stores/{store}"),
         Some(&cookie),
-        Some(json!({ "config": config })),
+        Some(trusting(json!({ "config": config }))),
       )
       .await;
     assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
@@ -869,7 +953,8 @@ async fn a_declaration_names_a_store_s_secrets_and_exports_them_back(pool: PgPoo
     .post(
       &format!("{base}/secret-stores"),
       &cookie,
-      json!({ "name": "vault-prod", "config": { "provider": "vault", "address": "https://vault.example.com", "role": "ferricheck" } }),
+      json!({ "name": "vault-prod", "config": { "provider": "vault", "address": "https://vault.example.com", "role": "ferricheck" },
+              "projects": ["web"] }),
     )
     .await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -943,4 +1028,312 @@ async fn a_declaration_names_a_store_s_secrets_and_exports_them_back(pool: PgPoo
     )
     .await;
   assert!(valued.status.is_client_error(), "a value is refused: {}", valued.body);
+}
+
+/// Claims the next offered job and asks for it, answering the refusal and
+/// the run it left.
+async fn refused_claim(app: &TestApp, cookie: &str, base: &str, runner: &str, check: &str) -> (Value, Value) {
+  let claimed = app
+    .post(
+      "/runner/v1/claim",
+      runner,
+      json!({ "capacity": 5, "waitMs": 0, "version": "test", "protocol": common::PROTOCOL,
+              "capabilities": common::every_job(5) }),
+    )
+    .await;
+  let offer = &claimed.body["offers"][0];
+  let refused = app
+    .post(
+      &format!("/runner/v1/jobs/{}/ack", offer["id"].as_str().unwrap()),
+      offer["token"].as_str().unwrap(),
+      json!({}),
+    )
+    .await;
+  assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+  let runs = app
+    .get(&format!("{base}/projects/web/checks/{check}/runs"), cookie)
+    .await;
+  (refused.body, runs.body["items"][0].clone())
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_store_serves_only_the_projects_it_is_shared_with(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let (location, runner) = app.location(&cookie, &org).await;
+  let base = format!("/api/v1/orgs/{org}");
+  let created = app
+    .post(
+      &format!("{base}/projects"),
+      &cookie,
+      json!({ "name": "Payments", "slug": "payments" }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let seen = Seen::default();
+  let vault_url = vault(seen.clone()).await;
+  let created = app
+    .post(
+      &format!("{base}/secret-stores"),
+      &cookie,
+      trusting(
+        json!({ "name": "vault-prod", "config": { "provider": "vault", "address": vault_url, "role": "ferricheck" } }),
+      ),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  assert_eq!(created.body["projects"], json!([]));
+  let store = created.body["id"].as_str().unwrap().to_owned();
+  let secret =
+    |store: &str| json!({ "kind": "secret", "name": "STRIPE_KEY", "store": store, "reference": "web/stripe#api_key" });
+
+  // Shared with no project, a store is the organization's own secrets'
+  // alone, and a project hears of it as of a store that does not exist.
+  for (project, store) in [("web", "vault-prod"), ("web", "vault-none"), ("payments", "vault-prod")] {
+    let refused = app
+      .post(&format!("{base}/projects/{project}/variables"), &cookie, secret(store))
+      .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+    assert_eq!(refused.body["error"]["field"], "store");
+    assert_eq!(
+      refused.body["error"]["message"],
+      format!("no store named {store} is shared with this project")
+    );
+  }
+  let deployed = app
+    .post(
+      &format!("{base}/projects/web/deploy"),
+      &cookie,
+      json!({ "secrets": { "STRIPE_KEY": { "store": "vault-prod", "reference": "web/stripe#api_key" } }, "checks": [] }),
+    )
+    .await;
+  assert_eq!(deployed.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", deployed.body);
+  assert_eq!(
+    deployed.body["error"]["message"],
+    "no store named vault-prod is shared with this project"
+  );
+
+  let shared = app
+    .request(
+      Method::PATCH,
+      &format!("{base}/secret-stores/{store}"),
+      Some(&cookie),
+      Some(json!({ "projects": ["web"] })),
+    )
+    .await;
+  assert_eq!(shared.status, StatusCode::OK, "{}", shared.body);
+  assert_eq!(shared.body["projects"][0]["slug"], "web");
+  assert_eq!(shared.body["projects"].as_array().unwrap().len(), 1);
+  let variable = app
+    .post(&format!("{base}/projects/web/variables"), &cookie, secret("vault-prod"))
+    .await;
+  assert_eq!(variable.status, StatusCode::CREATED, "{}", variable.body);
+  let variable = variable.body["id"].as_str().unwrap().to_owned();
+  let refused = app
+    .post(
+      &format!("{base}/projects/payments/variables"),
+      &cookie,
+      secret("vault-prod"),
+    )
+    .await;
+  assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+  let env = claimed_values(&app, &cookie, &base, "web", &location, &runner, &["STRIPE_KEY"]).await;
+  assert_eq!(env["STRIPE_KEY"], "vault-example-value");
+
+  // The organization's own secrets read from it in every project, shared
+  // or not.
+  let own = app
+    .post(&format!("{base}/variables"), &cookie, secret("vault-prod"))
+    .await;
+  assert_eq!(own.status, StatusCode::CREATED, "{}", own.body);
+  let env = claimed_values(&app, &cookie, &base, "payments", &location, &runner, &["STRIPE_KEY"]).await;
+  assert_eq!(env["STRIPE_KEY"], "vault-example-value");
+
+  // A sealed value replaces the reference, then the store is taken back:
+  // the reference cannot be restored, and nothing reads it at a claim.
+  let replaced = app
+    .request(
+      Method::PATCH,
+      &format!("{base}/projects/web/variables/{variable}"),
+      Some(&cookie),
+      Some(json!({ "value": "sk-kept" })),
+    )
+    .await;
+  assert_eq!(replaced.status, StatusCode::OK, "{}", replaced.body);
+  let unshared = app
+    .request(
+      Method::PATCH,
+      &format!("{base}/secret-stores/{store}"),
+      Some(&cookie),
+      Some(json!({ "projects": [] })),
+    )
+    .await;
+  assert_eq!(unshared.status, StatusCode::OK, "{}", unshared.body);
+  let restored = app
+    .post(
+      &format!("{base}/projects/web/variables/{variable}/versions/1/restore"),
+      &cookie,
+      json!({}),
+    )
+    .await;
+  assert_eq!(restored.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", restored.body);
+  assert_eq!(
+    restored.body["error"]["message"],
+    "the store is no longer shared with this project"
+  );
+
+  // A reference written while the store was shared stops reading as soon
+  // as it is not, before the store is asked anything.
+  app
+    .request(
+      Method::PATCH,
+      &format!("{base}/secret-stores/{store}"),
+      Some(&cookie),
+      Some(json!({ "projects": ["web"] })),
+    )
+    .await;
+  let restored = app
+    .post(
+      &format!("{base}/projects/web/variables/{variable}/versions/1/restore"),
+      &cookie,
+      json!({}),
+    )
+    .await;
+  assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+  app
+    .request(
+      Method::PATCH,
+      &format!("{base}/secret-stores/{store}"),
+      Some(&cookie),
+      Some(json!({ "projects": [] })),
+    )
+    .await;
+  let logins = seen.lock().unwrap().len();
+  let check = app
+    .post(
+      &format!("{base}/projects/web/checks"),
+      &cookie,
+      json!({ "name": "Payments", "kind": "http", "intervalSeconds": 300, "locations": [location],
+              "config": { "url": "https://example.com", "headers": [{ "name": "X", "value": "{{STRIPE_KEY}}" }] } }),
+    )
+    .await;
+  let check = check.body["id"].as_str().unwrap().to_owned();
+  app
+    .request(
+      Method::POST,
+      &format!("{base}/projects/web/checks/{check}/run"),
+      Some(&cookie),
+      None,
+    )
+    .await;
+  let (refusal, run) = refused_claim(&app, &cookie, &base, &runner, &check).await;
+  assert!(refusal["env"].is_null(), "nothing is sent: {refusal}");
+  assert_eq!(run["errorCause"], "configuration", "{run}");
+  assert_eq!(
+    run["error"],
+    "STRIPE_KEY could not be read from vault-prod: the store is not shared with this project"
+  );
+  assert_eq!(seen.lock().unwrap().len(), logins, "the store was not asked");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_kept_token_goes_only_where_it_was_given_for(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let base = format!("/api/v1/orgs/{org}");
+  let refused = app
+    .post(
+      &format!("{base}/secret-stores"),
+      &cookie,
+      json!({ "name": "vault-plain", "config": { "provider": "vault", "address": "http://vault.example.com", "role": "ferricheck" } }),
+    )
+    .await;
+  assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+  assert_eq!(refused.body["error"]["field"], "config.address");
+  assert_eq!(
+    refused.body["error"]["message"],
+    "http://vault.example.com is not an https address"
+  );
+
+  let op_url = onepassword().await;
+  let elsewhere: Seen = Seen::default();
+  let heard = elsewhere.clone();
+  let elsewhere_url = serve(Router::new().fallback(move |headers: HeaderMap| {
+    let heard = heard.clone();
+    async move {
+      heard.lock().unwrap().push(
+        headers
+          .get("authorization")
+          .and_then(|value| value.to_str().ok())
+          .unwrap_or_default()
+          .to_owned(),
+      );
+      reply(
+        StatusCode::UNAUTHORIZED,
+        json!({ "status": 401, "message": "Invalid token" }),
+      )
+    }
+  }))
+  .await;
+  let created = app
+    .post(
+      &format!("{base}/secret-stores"),
+      &cookie,
+      trusting(
+        json!({ "name": "op-prod", "config": { "provider": "onepassword", "address": op_url },
+                       "token": "op-connect-token" }),
+      ),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let store = format!("{base}/secret-stores/{}", created.body["id"].as_str().unwrap());
+  let change = |body: Value| app.request(Method::PATCH, &store, Some(&cookie), Some(body));
+
+  for moved in [
+    trusting(json!({ "config": { "provider": "onepassword", "address": elsewhere_url } })),
+    json!({ "config": { "provider": "onepassword", "address": op_url } }),
+  ] {
+    let refused = change(moved).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+    assert_eq!(refused.body["error"]["field"], "token", "{}", refused.body);
+  }
+  for kept in [
+    json!({ "cacheSeconds": 60 }),
+    trusting(json!({ "config": { "provider": "onepassword", "address": op_url } })),
+  ] {
+    let changed = change(kept).await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    assert_eq!(changed.body["hasToken"], true);
+  }
+  let tested = app
+    .post(
+      &format!("{store}/test"),
+      &cookie,
+      json!({ "reference": "Production/Stripe" }),
+    )
+    .await;
+  assert_eq!(tested.body["ok"], true, "{}", tested.body);
+
+  let moved = change(trusting(
+    json!({ "config": { "provider": "onepassword", "address": elsewhere_url },
+                                      "token": "elsewhere-token" }),
+  ))
+  .await;
+  assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
+  let tested = app
+    .post(
+      &format!("{store}/test"),
+      &cookie,
+      json!({ "reference": "Production/Stripe" }),
+    )
+    .await;
+  assert_eq!(tested.body["ok"], false, "{}", tested.body);
+  let heard = elsewhere.lock().unwrap().clone();
+  assert_ne!(heard, Vec::<String>::new(), "the new address was asked");
+  assert!(
+    heard
+      .iter()
+      .all(|authorization| authorization == "Bearer elsewhere-token"),
+    "{heard:?}"
+  );
 }

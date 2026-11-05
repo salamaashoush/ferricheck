@@ -15,8 +15,9 @@ use uuid::Uuid;
 
 use crate::access::OrgAction;
 use crate::api::audit;
+use crate::api::locations::GrantedProject;
 use crate::api::variables::VariableAction;
-use crate::auth::OrgAccess;
+use crate::auth::{OrgAccess, resolve_project};
 use crate::crypto::Purpose;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -46,6 +47,9 @@ pub struct SecretStore {
   /// The certificate authority its TLS certificate chains to, beside the
   /// public ones.
   pub ca_certificate: Option<String>,
+  /// The projects whose secrets may read from it. With none, only the
+  /// organization's own secrets do.
+  pub projects: Vec<GrantedProject>,
   /// Secret variables that read from it.
   pub used_by: i64,
   pub last_fetch_at: Option<DateTime<Utc>>,
@@ -116,12 +120,31 @@ async fn rows(state: &AppState, access: &OrgAccess, id: Option<Uuid>) -> ApiResu
   )
   .fetch_all(&state.db)
   .await?;
+  let shared = sqlx::query!(
+    r#"SELECT g.store_id, p.id, p.slug, p.name, p.archived_at IS NOT NULL AS "archived!"
+     FROM secret_store_projects g JOIN projects p ON p.id = g.project_id
+     WHERE g.org_id = $1 AND p.deleted_at IS NULL AND ($2::uuid IS NULL OR g.store_id = $2) ORDER BY p.name"#,
+    access.org_id,
+    id,
+  )
+  .fetch_all(&state.db)
+  .await?;
   let editable = access.require(OrgAction::ValuesEdit).is_ok();
   rows
     .into_iter()
     .map(|row| {
       let config: StoreConfig = serde_json::from_value(row.config).map_err(anyhow::Error::from)?;
       Ok(SecretStore {
+        projects: shared
+          .iter()
+          .filter(|project| project.store_id == row.id)
+          .map(|project| GrantedProject {
+            id: project.id,
+            slug: project.slug.clone(),
+            name: project.name.clone(),
+            archived: project.archived,
+          })
+          .collect(),
         trust: config.audience().map(|audience| StoreTrust {
           issuer: crate::issuer::issuer(state),
           subject: crate::issuer::subject(access.org_id, row.id),
@@ -201,6 +224,60 @@ pub struct SecretStoreInput {
   /// when it is not a public one.
   #[serde(default)]
   pub ca_certificate: Option<String>,
+  /// The projects whose secrets may read from it, by slug or id; none
+  /// leaves it to the organization's own secrets.
+  #[serde(default)]
+  pub projects: Vec<String>,
+}
+
+/// The projects `named`, by slug or id, each once.
+async fn chosen_projects(state: &AppState, org: Uuid, named: &[String]) -> ApiResult<Vec<Uuid>> {
+  let mut chosen = Vec::with_capacity(named.len());
+  for (at, name) in named.iter().enumerate() {
+    let project = resolve_project(state, org, name.trim())
+      .await?
+      .ok_or_else(|| ApiError::invalid(format!("projects.{at}"), format!("no project {name}")))?;
+    if !chosen.contains(&project.id) {
+      chosen.push(project.id);
+    }
+  }
+  Ok(chosen)
+}
+
+/// Shares the store with exactly `chosen` among the live projects. A
+/// deleted project's row stays, so its restore finds the store shared as
+/// it was.
+async fn share(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  org: Uuid,
+  store: Uuid,
+  chosen: &[Uuid],
+) -> ApiResult<()> {
+  sqlx::query!(
+    "DELETE FROM secret_store_projects g USING projects p
+     WHERE g.store_id = $1 AND p.id = g.project_id AND p.deleted_at IS NULL AND NOT (p.id = ANY($2))",
+    store,
+    chosen,
+  )
+  .execute(&mut **tx)
+  .await?;
+  sqlx::query!(
+    "INSERT INTO secret_store_projects (store_id, org_id, project_id) SELECT $1, $2, unnest($3::uuid[])
+     ON CONFLICT DO NOTHING",
+    store,
+    org,
+    chosen,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
+}
+
+/// Tells the web app and the other replicas a store changed: which projects
+/// may name it is part of what a variable form offers.
+async fn stores_changed(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, org: Uuid, store: Uuid) -> ApiResult<()> {
+  crate::events::publish(&mut **tx, org, None, "config.updated", json!({ "storeId": store })).await?;
+  Ok(())
 }
 
 fn checked(config: &StoreConfig, token: Option<&str>, cache: Option<i32>) -> ApiResult<()> {
@@ -313,6 +390,7 @@ async fn create_store(
   }
   checked(&input.config, input.token.as_deref(), input.cache_seconds)?;
   let ca = ca_certificate(input.ca_certificate.as_deref())?;
+  let projects = chosen_projects(&state, access.org_id, &input.projects).await?;
   let credential = match input.token.as_deref().filter(|token| !token.is_empty()) {
     Some(token) => Some(
       state
@@ -346,14 +424,16 @@ async fn create_store(
     },
     _ => error.into(),
   })?;
+  share(&mut tx, access.org_id, id, &projects).await?;
   audit::record(
     &mut *tx,
     &access,
     "secret_store.created",
     &name,
-    json!({ "provider": input.config.provider(), "config": input.config, "tunnelId": tunnel }),
+    json!({ "provider": input.config.provider(), "config": input.config, "tunnelId": tunnel, "projects": projects }),
   )
   .await?;
+  stores_changed(&mut tx, access.org_id, id).await?;
   tx.commit().await?;
   Ok((StatusCode::CREATED, Json(one(&state, &access, id).await?)))
 }
@@ -370,11 +450,18 @@ pub struct SecretStoreChange {
   pub tunnel_id: Option<Uuid>,
   #[serde(default)]
   pub ca_certificate: Option<String>,
-  /// A new token; an empty one keeps none.
+  /// A new token; an empty one keeps none. A kept token goes only where it
+  /// was given for, so changing the address, tunnel or certificate
+  /// authority of a store that keeps one takes the token again.
   #[serde(default)]
   pub token: Option<String>,
   #[serde(default)]
   pub cache_seconds: Option<i32>,
+  /// The projects whose secrets may read from it, by slug or id; absent,
+  /// unchanged. A project taken off the list stops reading from it at its
+  /// next run.
+  #[serde(default)]
+  pub projects: Option<Vec<String>>,
 }
 
 /// Changes where a store is or how ferricheck signs in; values it gave are
@@ -402,7 +489,7 @@ async fn update_store(
   .ok_or(ApiError::NotFound("secret store"))?;
   let previous: StoreConfig = serde_json::from_value(before.config).map_err(anyhow::Error::from)?;
   let moved = input.config.is_some();
-  let config = input.config.unwrap_or(previous);
+  let config = input.config.unwrap_or_else(|| previous.clone());
   let keeps_token = match &input.token {
     Some(token) => !token.is_empty(),
     None => before.has_token,
@@ -420,7 +507,19 @@ async fn update_store(
       ca_certificate(input.ca_certificate.as_deref())?,
     )
   } else {
-    (before.tunnel_id, before.ca_certificate)
+    (before.tunnel_id, before.ca_certificate.clone())
+  };
+  let redirected =
+    config.token_address() != previous.token_address() || tunnel != before.tunnel_id || ca != before.ca_certificate;
+  if redirected && before.has_token && input.token.is_none() {
+    return Err(ApiError::invalid(
+      "token",
+      "give the token again: a kept token goes only to the address it was given for",
+    ));
+  }
+  let projects = match &input.projects {
+    Some(named) => Some(chosen_projects(&state, access.org_id, named).await?),
+    None => None,
   };
   let credential = match input.token.as_deref() {
     Some("") => Some(None),
@@ -446,14 +545,19 @@ async fn update_store(
   )
   .execute(&mut *tx)
   .await?;
+  if let Some(projects) = &projects {
+    share(&mut tx, access.org_id, id, projects).await?;
+  }
   audit::record(
     &mut *tx,
     &access,
     "secret_store.updated",
     &before.name,
-    json!({ "config": config, "tunnelId": tunnel, "token": input.token.as_ref().map(|token| !token.is_empty()) }),
+    json!({ "config": config, "tunnelId": tunnel, "token": input.token.as_ref().map(|token| !token.is_empty()),
+            "projects": projects }),
   )
   .await?;
+  stores_changed(&mut tx, access.org_id, id).await?;
   tx.commit().await?;
   state.stores.forget(id).await;
   Ok(Json(one(&state, &access, id).await?))
@@ -501,6 +605,7 @@ async fn delete_store(
     .execute(&mut *tx)
     .await?;
   audit::record(&mut *tx, &access, "secret_store.deleted", &name, json!({})).await?;
+  stores_changed(&mut tx, access.org_id, id).await?;
   tx.commit().await?;
   state.stores.forget(id).await;
   Ok(StatusCode::NO_CONTENT)

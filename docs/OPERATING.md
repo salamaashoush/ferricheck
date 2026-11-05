@@ -1334,6 +1334,20 @@ needs it and kept in memory for the store's cache time (five minutes by
 default). If the store refuses, the run is not judged and the store shows
 the error; Test on the store tries a reference without showing it.
 
+A store reads anything its identity in your Vault or cloud reaches, so
+choose under Projects on its page which projects' secrets may name it. A
+store shared with none serves only the organization's own secrets, which
+every project's checks read. Taking a project off the list stops its runs
+reading from the store at once: they are not judged until the project's
+secrets read from somewhere else. Stores that projects' secrets already
+named were shared with those projects on upgrade.
+
+Every address of a store must be https. A store saved with an http
+address before that rule stops reading until its address is changed.
+Changing the address, tunnel or certificate authority of a store that
+keeps a token (Vault or 1Password) takes the token again, so a kept token
+is only ever sent where it was given for.
+
 A store on a private network is reached through one of a project's tunnels
 (Network on its page): add the store's host and port to the tunnel's
 allowlist, and give the store's certificate authority when it is your own.

@@ -876,15 +876,7 @@ async fn declared_value(
         },
         _ => {},
       }
-      let id = sqlx::query_scalar!(
-        "SELECT id FROM secret_stores WHERE org_id = $1 AND name = $2",
-        access.org_id,
-        store
-      )
-      .fetch_optional(&mut **tx)
-      .await?
-      .ok_or_else(|| ApiError::invalid("secrets", format!("the organization has no store named {store}")))?;
-      may_read_from(tx, Some(id), scope.project).await?;
+      let id = store_named(tx, access.org_id, store, scope.project, "secrets").await?;
       Ok(Some((
         VariableKind::Secret,
         Stored {
@@ -1351,10 +1343,12 @@ struct Stored {
 }
 
 /// The stored forms of a new value of `kind`: in clear, sealed with the
-/// organization's data key, or, for a secret naming `store`, a reference.
+/// organization's data key, or, for a secret naming `store`, a reference,
+/// which `owner`'s secrets may make only to a store they may read from.
 async fn stored(
   state: &AppState,
-  org: Uuid,
+  tx: &mut Transaction<'_, Postgres>,
+  owner: Owner<'_>,
   kind: VariableKind,
   value: &str,
   store: Option<&str>,
@@ -1375,7 +1369,7 @@ async fn stored(
         ciphertext: Some(
           state
             .keys
-            .seal(org, crate::crypto::Purpose::Variable, value.as_bytes())
+            .seal(owner.org().org_id, crate::crypto::Purpose::Variable, value.as_bytes())
             .await?,
         ),
         ..Stored::default()
@@ -1391,14 +1385,7 @@ async fn stored(
             "where in the store the value is, such as web/stripe#api_key",
           )
         })?;
-      let id = sqlx::query_scalar!(
-        "SELECT id FROM secret_stores WHERE org_id = $1 AND name = $2",
-        org,
-        store
-      )
-      .fetch_optional(&state.db)
-      .await?
-      .ok_or_else(|| ApiError::invalid("store", format!("the organization has no store named {store}")))?;
+      let id = store_named(tx, owner.org().org_id, store, owner.project(), "store").await?;
       Ok(Stored {
         store: Some(id),
         reference: Some(reference.to_owned()),
@@ -1408,33 +1395,98 @@ async fn stored(
   }
 }
 
-/// Refuses a store reached through another project's tunnel, whose
-/// secrets only that project's may be. The store's row stays locked until
-/// commit, so its tunnel cannot change in between.
+/// The store named `name` that a secret of `project` (none for the
+/// organization's own) may read from. A store not shared with the project
+/// is refused in the words used for one that does not exist, so a project
+/// admin learns nothing of the stores kept from it.
+pub(crate) async fn store_named(
+  tx: &mut Transaction<'_, Postgres>,
+  org: Uuid,
+  name: &str,
+  project: Option<Uuid>,
+  field: &'static str,
+) -> ApiResult<Uuid> {
+  let no_store = || {
+    ApiError::invalid(
+      field,
+      match project {
+        None => format!("the organization has no store named {name}"),
+        Some(_) => format!("no store named {name} is shared with this project"),
+      },
+    )
+  };
+  let id = sqlx::query_scalar!(
+    "SELECT id FROM secret_stores WHERE org_id = $1 AND name = $2",
+    org,
+    name
+  )
+  .fetch_optional(&mut **tx)
+  .await?
+  .ok_or_else(no_store)?;
+  match may_read_from(tx, Some(id), project).await {
+    Ok(()) => Ok(id),
+    Err(Refusal::Unshared) => Err(no_store()),
+    Err(Refusal::Api(error)) => Err(error),
+  }
+}
+
+/// Why a secret may not read from a store.
+pub(crate) enum Refusal {
+  /// The store is not shared with the secret's project.
+  Unshared,
+  Api(ApiError),
+}
+
+impl From<sqlx::Error> for Refusal {
+  fn from(error: sqlx::Error) -> Self {
+    Self::Api(error.into())
+  }
+}
+
+impl From<Refusal> for ApiError {
+  fn from(refusal: Refusal) -> Self {
+    match refusal {
+      Refusal::Unshared => Self::invalid("store", "the store is no longer shared with this project"),
+      Refusal::Api(error) => error,
+    }
+  }
+}
+
+/// Refuses a store a secret of `project` may not read from: one not shared
+/// with the project, or one reached through another project's tunnel,
+/// whose secrets only that project's may be. The organization's own
+/// secrets read from any store not behind a tunnel. The store's row stays
+/// locked until commit, so neither can change in between.
 pub(crate) async fn may_read_from(
   tx: &mut Transaction<'_, Postgres>,
   store: Option<Uuid>,
   project: Option<Uuid>,
-) -> ApiResult<()> {
+) -> Result<(), Refusal> {
   let Some(store) = store else {
     return Ok(());
   };
   let row = sqlx::query!(
-    r#"SELECT s.name, t.project_id AS "tunnel_project?", p.name AS "project_name?"
+    r#"SELECT s.name, t.project_id AS "tunnel_project?", p.name AS "project_name?",
+              EXISTS (SELECT 1 FROM secret_store_projects g WHERE g.store_id = s.id AND g.project_id = $2)
+                AS "shared!"
        FROM secret_stores s LEFT JOIN tunnels t ON t.id = s.tunnel_id LEFT JOIN projects p ON p.id = t.project_id
        WHERE s.id = $1 FOR SHARE OF s"#,
-    store
+    store,
+    project,
   )
   .fetch_one(&mut **tx)
   .await?;
+  if project.is_some() && !row.shared {
+    return Err(Refusal::Unshared);
+  }
   match (row.tunnel_project, row.project_name) {
-    (Some(owner), Some(owner_name)) if project != Some(owner) => Err(ApiError::invalid(
+    (Some(owner), Some(owner_name)) if project != Some(owner) => Err(Refusal::Api(ApiError::invalid(
       "store",
       format!(
         "{} is reached through {owner_name}'s tunnel, so only {owner_name}'s secrets read from it",
         row.name
       ),
-    )),
+    ))),
     _ => Ok(()),
   }
 }
@@ -1456,9 +1508,11 @@ async fn create_at(
   let scope = owner.scope(state, input.environment_id).await?;
   let org = owner.org().org_id;
   let name = checked_name(&input.name)?;
+  let mut tx = state.db.begin().await?;
   let new = stored(
     state,
-    org,
+    &mut tx,
+    owner,
     input.kind,
     &input.value,
     input.store.as_deref(),
@@ -1466,8 +1520,6 @@ async fn create_at(
   )
   .await?;
   let value = new.value.clone();
-  let mut tx = state.db.begin().await?;
-  may_read_from(&mut tx, new.store, scope.project).await?;
   let id = sqlx::query_scalar!(
     "INSERT INTO variables (org_id, project_id, environment_id, name, kind, value, ciphertext, store_id, reference)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
@@ -1576,7 +1628,8 @@ async fn update_at(state: &AppState, owner: Owner<'_>, id: Uuid, input: Variable
   if !unchanged {
     let new = stored(
       state,
-      org,
+      &mut tx,
+      owner,
       kind,
       &input.value,
       input.store.as_deref(),
@@ -1585,7 +1638,6 @@ async fn update_at(state: &AppState, owner: Owner<'_>, id: Uuid, input: Variable
     .await?;
     let value = new.value.clone();
     let version = before.version + 1;
-    may_read_from(&mut tx, new.store, scope.project).await?;
     write_version(&mut tx, owner.org(), id, version, kind, &new).await?;
     sqlx::query!(
       "UPDATE variables SET kind = $2, value = $3, ciphertext = $4, store_id = $5, reference = $6, version = $7,
@@ -1684,6 +1736,7 @@ async fn restore_at(state: &AppState, owner: Owner<'_>, id: Uuid, version: i32) 
       current.name
     )));
   }
+  may_read_from(&mut tx, earlier.store_id, current.project_id).await?;
   let next = current.version + 1;
   let again = Stored {
     value: earlier.value,

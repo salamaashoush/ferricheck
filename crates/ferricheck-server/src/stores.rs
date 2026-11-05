@@ -152,6 +152,16 @@ impl StoreConfig {
     }
   }
 
+  /// Where a kept token is sent: Vault's or the Connect server's address;
+  /// `None` for a provider that keeps none.
+  #[must_use]
+  pub fn token_address(&self) -> Option<&str> {
+    match self {
+      Self::Vault { address, .. } | Self::Onepassword { address } => Some(address),
+      Self::Aws { .. } | Self::Gcp { .. } | Self::Azure { .. } => None,
+    }
+  }
+
   /// The checks a store's settings must pass before they are kept.
   pub fn validate(&self) -> Result<(), (&'static str, String)> {
     match self {
@@ -220,12 +230,14 @@ impl StoreConfig {
   }
 }
 
+/// Every address of a store is sent a token, ferricheck's or a kept one, so
+/// each is https.
 fn url(field: &'static str, text: &str) -> Result<(), (&'static str, String)> {
   url::Url::parse(text)
     .ok()
-    .filter(|url| matches!(url.scheme(), "https" | "http") && url.host().is_some())
+    .filter(|url| url.scheme() == "https" && url.host().is_some())
     .map(|_| ())
-    .ok_or((field, format!("{text} is not an http or https address")))
+    .ok_or((field, format!("{text} is not an https address")))
 }
 
 fn optional_url(field: &'static str, text: Option<&str>) -> Result<(), (&'static str, String)> {
@@ -320,16 +332,33 @@ async fn load(state: &AppState, org: Uuid, store: Uuid) -> anyhow::Result<Store>
 }
 
 /// The value `reference` names in `org`'s store `store`, for a job in
-/// `project`, from this replica's cache while it is fresh. The error is a
-/// sentence for the run.
+/// `project`, from this replica's cache while it is fresh. `shared_with`
+/// is the project whose secret names the store, none for the
+/// organization's own: the store must still be shared with it, asked
+/// before anything is read so a project the store was taken from learns
+/// nothing of what the store holds. The error is a sentence for the run.
 pub async fn fetch(
   state: &AppState,
   org: Uuid,
   store: Uuid,
   reference: &str,
   project: Option<Uuid>,
+  shared_with: Option<Uuid>,
 ) -> Result<String, String> {
   let key = (store, reference.to_owned());
+  if let Some(reader) = shared_with {
+    let shared = sqlx::query_scalar!(
+      r#"SELECT EXISTS (SELECT 1 FROM secret_store_projects WHERE store_id = $1 AND project_id = $2) AS "shared!""#,
+      store,
+      reader
+    )
+    .fetch_one(&state.db)
+    .await
+    .map_err(|error| format!("{error:#}"))?;
+    if !shared {
+      return Err("the store is not shared with this project".to_owned());
+    }
+  }
   let loaded = load(state, org, store).await.map_err(|error| format!("{error:#}"))?;
   if let Some((_, owner)) = loaded.tunnel
     && project != Some(owner)
@@ -453,6 +482,13 @@ impl Store {
   /// `state.egress`, which refuses private addresses unless the operator
   /// allows them.
   async fn send(&self, state: &AppState, call: Call) -> anyhow::Result<Reply> {
+    // A store saved before addresses had to be https is refused here too.
+    if call.url.scheme() != "https" {
+      bail!(
+        "{} is not an https address; a store is reached only over https",
+        call.url
+      );
+    }
     match self.tunnel {
       Some((tunnel, _)) => tokio::time::timeout(TUNNELLED, tunnelled(state, tunnel, self.roots()?, call))
         .await
@@ -556,16 +592,12 @@ async fn tunnelled(
     request = request.header(name, value);
   }
   let request = request.body(Full::new(bytes::Bytes::from(call.body)))?;
-  let response = if call.url.scheme() == "https" {
-    let name = ServerName::try_from(host.clone()).with_context(|| format!("{host} is not a TLS server name"))?;
-    let stream = tokio_rustls::TlsConnector::from(tls)
-      .connect(name, near)
-      .await
-      .context("TLS with the store")?;
-    exchange(stream, request).await?
-  } else {
-    exchange(near, request).await?
-  };
+  let name = ServerName::try_from(host.clone()).with_context(|| format!("{host} is not a TLS server name"))?;
+  let stream = tokio_rustls::TlsConnector::from(tls)
+    .connect(name, near)
+    .await
+    .context("TLS with the store")?;
+  let response = exchange(stream, request).await?;
   let status = response.status();
   let body = http_body_util::Limited::new(response.into_body(), MAX_REPLY)
     .collect()

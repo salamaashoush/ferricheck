@@ -1077,6 +1077,18 @@ credential is stored. 1Password has no such trust, so its Connect token is
 kept, as a Vault that cannot trust ferricheck may keep one, sealed by the
 organization's data key. A store a variable names cannot be deleted.
 
+A store reads whatever its identity reaches, so it serves the projects an
+organization admin shares it with (`secret_store_projects`, the store's
+`projects`) and, shared with none, the organization's own variables
+alone. Writing a project's or environment's variable that names a store,
+deploying one, or restoring a version that did, is refused unless the
+store is shared with the project, in the same words as for a store that
+does not exist; the claim asks again before anything is read, so taking a
+project off the list stops its runs reading at once (not judged, cause
+`configuration`). Every address of a store is https, since each is sent a
+token, and changing where a kept token goes (the address, the tunnel or
+the certificate authority) takes the token again.
+
 A store is reached through `state.egress`, its address checked as a
 webhook's is, or, on a private network, through one of a project's tunnels
 (`secret_stores.tunnel_id`): the request is checked against the tunnel's
