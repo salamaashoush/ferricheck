@@ -191,7 +191,7 @@ pub async fn run(
     "quality": config.page_quality.is_some(),
     "trace": capture.trace != Keep::Never,
     "timeout": u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
-    "proxy": ctx.egress.as_ref().map(|egress| egress.browser(ferricheck_core::BrowserName::Chromium)),
+    "proxy": ctx.egress.as_ref().map(crate::egress::Settings::context_proxy),
   })
   .to_string();
   let mut child = command(ctx, &dir, &Secrets::default());

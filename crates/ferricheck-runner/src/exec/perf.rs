@@ -95,7 +95,7 @@ pub async fn run(
     &timeout_ms,
   ]);
   if let Some(egress) = &ctx.egress {
-    child.arg(egress.browser(ferricheck_core::BrowserName::Chromium).to_string());
+    child.arg(egress.context_proxy().to_string());
   }
   let finished = match run_child(child, timeout + Duration::from_secs(30), MAX_TRACE).await {
     Ok(finished) => finished,

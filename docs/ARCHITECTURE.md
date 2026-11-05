@@ -1171,9 +1171,11 @@ over CDP, before its first page opens. The live view is the runner's own
 DevTools connection to the browser: it follows the page opened last (an
 agent's or a test's context included, so a person watches what a client
 does), keeps the newest screencast frame, and dispatches the driver's input
-to that page. Each process started outside a sandbox gets a watchman, a
-shell reading a pipe the runner holds, which ends the process when the pipe
-closes, so a runner killed outright takes its browsers with it. The runner
+to that page. Each process started outside a sandbox reads a pipe the
+runner holds and runs with ferridriver's `--exit-with-stdin`, so it closes
+its browser and ends when the pipe closes, and a runner killed outright
+takes its browsers with it (a sandbox's container ends with the runner
+already). The runner
 then opens a WebSocket out to the control plane
 (`/runner/v1/sessions/{job}/socket`, the job's token), so a runner behind
 NAT needs nothing opened inbound and nothing on the runner listens beyond
@@ -1371,14 +1373,14 @@ opened its half as the request arrived, stops waiting when the end arrives.
 with credentials of its own (`crate::egress`), so no other process on the
 machine can use it. It speaks HTTP (`CONNECT` for anything, the absolute
 form for plain HTTP, kept alive per host) and SOCKS5 with names resolved on
-the far side. The browser context's proxy points at it (with `<-loopback>`
-on Chromium, so `localhost` on the far side is reached), as do the script's
-request client, route fetches and `HTTP(S)_PROXY` in the child's
-environment; HTTP, multistep, TCP and SSL checks dial through it, and DNS
-checks cannot use a tunnel. A session's browser is launched with it, and a
-`DevTools` connection of the runner's own attaches to every target as it
-starts and answers the proxy's challenges, for contexts a CDP client creates
-too. The proxy's upstream is the job's tunnel socket, opened with the first
+the far side. The browser context's proxy points at it with no bypass, so
+loopback leaves through it too and `localhost` on the far side is reached,
+on every engine; so do the script's request client, route fetches and
+`HTTP(S)_PROXY` in the child's environment. HTTP, multistep, TCP and SSL
+checks dial through it, and DNS checks cannot use a tunnel. A session's
+`browser serve` is started with it (`FERRIDRIVER_BROWSER_PROXY`, so the
+credentials stay off the command line) and answers the proxy's challenges
+itself, for contexts a CDP client creates too. The proxy's upstream is the job's tunnel socket, opened with the first
 connection and again after it drops; on a runner with
 `FERRICHECK_EGRESS_PROXY` the same proxy carries every browser job
 straight out instead, resolving each name once and refusing private,

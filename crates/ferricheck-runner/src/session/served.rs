@@ -18,7 +18,6 @@ use uuid::Uuid;
 
 use super::bridge::Endpoint;
 use super::ferridriver::session_token;
-use super::tether::{self, Tether};
 use super::{CHILDREN, registry};
 use crate::exec::Context;
 use crate::exec::browser::{command, job_dir};
@@ -37,8 +36,9 @@ pub(crate) struct Served {
   mcp: Option<Child>,
   /// A recording's recorder, on the same browser.
   pub(crate) recorder: Option<super::ferridriver::Session>,
-  /// Each process above, ended if the runner goes first.
-  tethers: Vec<Tether>,
+  /// The runner's ends of the pipes on each process's input: a process
+  /// ends when its pipe closes, with the runner if it goes first.
+  ties: Vec<std::io::PipeWriter>,
   /// The process groups of the browser and the MCP server, when they run
   /// outside a sandbox, so ending one ends what it launched.
   groups: Vec<crate::groups::Group>,
@@ -50,8 +50,6 @@ pub(crate) struct Served {
   pub(crate) inside_url: String,
   /// What clients of the session connect to; none for a live view alone.
   endpoint: Option<Endpoint>,
-  /// Answers the job's egress proxy for every page, when it has one.
-  credentials: Option<super::credentials::Credentials>,
 }
 
 /// A process's output, line by line from both its streams, read for as
@@ -115,20 +113,14 @@ fn mcp_endpoint(line: &str) -> Option<String> {
 }
 
 /// The Chromium switches the session's browser starts with: the device's
-/// window and user agent, and every context leaving through the job's
-/// proxy, loopback included, so a tunnel reaching `localhost` on its far
-/// side works.
-fn browser_switches(task: &SessionTask, egress: Option<&crate::egress::Settings>) -> Vec<String> {
+/// window and user agent.
+fn browser_switches(task: &SessionTask) -> Vec<String> {
   let mut switches = Vec::new();
   if let Some(viewport) = task.viewport {
     switches.push(format!("--arg=--window-size={},{}", viewport.width, viewport.height));
   }
   if let Some(agent) = &task.user_agent {
     switches.push(format!("--arg=--user-agent={agent}"));
-  }
-  if let Some(egress) = egress {
-    switches.push(format!("--arg=--proxy-server={}", egress.server()));
-    switches.push("--arg=--proxy-bypass-list=<-loopback>".to_owned());
   }
   switches
 }
@@ -144,12 +136,11 @@ impl Served {
       browser: None,
       mcp: None,
       recorder: None,
-      tethers: Vec::new(),
+      ties: Vec::new(),
       groups: Vec::new(),
       cdp_url: String::new(),
       inside_url: String::new(),
       endpoint: None,
-      credentials: None,
     };
     match served.launch(ctx, job, &dir, task).await {
       Ok(()) => Ok(served),
@@ -177,7 +168,14 @@ impl Served {
       "--port",
       "0",
     ]);
-    serve.args(browser_switches(task, ctx.egress.as_ref()));
+    serve.args(browser_switches(task));
+    self.ties.extend(serve.tie()?);
+    // Every context leaves through the job's proxy, loopback included, and
+    // `browser serve` answers its challenges for every client. The variable
+    // keeps the credentials off the command line.
+    if let Some(egress) = &ctx.egress {
+      serve.env("FERRIDRIVER_BROWSER_PROXY", egress.url());
+    }
     let mut browser = serve
       .command()
       .and_then(|mut command| command.spawn())
@@ -187,9 +185,6 @@ impl Served {
     self.remember(ctx).await;
     self.inside_url = wait_for(&mut output, "the browser", devtools_endpoint).await?;
     self.cdp_url = reached(ctx, &self.inside_url).await?;
-    if let Some(egress) = &ctx.egress {
-      self.credentials = Some(super::credentials::arm(&self.cdp_url, &super::local_client()?, egress).await?);
-    }
     match task.kind {
       SessionKind::Cdp => {
         self.endpoint = Some(Endpoint::Cdp {
@@ -212,6 +207,7 @@ impl Served {
           "--connect",
           &self.inside_url,
         ]);
+        self.ties.extend(mcp.tie()?);
         let mut child = mcp
           .command()
           .and_then(|mut command| command.spawn())
@@ -226,17 +222,13 @@ impl Served {
       SessionKind::Ferridriver => {},
     }
     if task.recorder {
-      let recorder = super::ferridriver::Session::open(ctx, job, task, &self.registry, &self.inside_url).await?;
-      if ctx.sandbox.is_none() {
-        self.tethers.push(tether::watch(recorder.pid()));
-      }
-      self.recorder = Some(recorder);
+      self.recorder = Some(super::ferridriver::Session::open(ctx, job, task, &self.registry, &self.inside_url).await?);
     }
     Ok(())
   }
 
   /// Notes the processes started, for a runner that starts after this one
-  /// was killed to end them, and ties each to this runner's life.
+  /// was killed to end them.
   async fn remember(&mut self, ctx: &Context) {
     let pids: Vec<u32> = [&self.browser, &self.mcp]
       .into_iter()
@@ -248,7 +240,6 @@ impl Served {
     if ctx.sandbox.is_none()
       && let Some(pid) = pids.last()
     {
-      self.tethers.push(tether::watch(*pid));
       self.groups.push(crate::groups::Group::track(*pid));
     }
     let list: Vec<String> = pids.iter().map(u32::to_string).collect();
@@ -263,7 +254,6 @@ impl Served {
   /// Ends the recorder, the MCP server and the browser, each asked first
   /// and killed if it does not go.
   pub(crate) async fn close(mut self) {
-    self.credentials = None;
     if let Some(recorder) = self.recorder.take() {
       recorder.close().await;
     }
@@ -274,7 +264,7 @@ impl Served {
         .map(|at| self.groups.swap_remove(at));
       stop(child, group).await;
     }
-    self.tethers.clear();
+    self.ties.clear();
     let _ = tokio::fs::remove_dir_all(&self.registry).await;
   }
 }
@@ -343,25 +333,10 @@ mod tests {
       user_agent: Some("Mozilla/5.0 (iPhone)".into()),
       ..task
     };
-    let switches = browser_switches(&task, None);
+    let switches = browser_switches(&task);
     assert_eq!(
       switches,
       ["--arg=--window-size=390,844", "--arg=--user-agent=Mozilla/5.0 (iPhone)"]
-    );
-    let egress = crate::egress::Settings {
-      address: "127.0.0.1:4100".parse().unwrap(),
-      username: "job".into(),
-      password: "secret".into(),
-    };
-    let proxied = browser_switches(&task, Some(&egress));
-    assert!(
-      proxied.contains(&"--arg=--proxy-server=http://127.0.0.1:4100".to_owned()),
-      "{proxied:?}"
-    );
-    assert!(proxied.contains(&"--arg=--proxy-bypass-list=<-loopback>".to_owned()));
-    assert!(
-      proxied.iter().all(|switch| !switch.contains("secret")),
-      "the proxy's credentials are answered over DevTools, never on a command line"
     );
   }
 }

@@ -52,6 +52,9 @@ pub(crate) struct Session {
   address: String,
   token: String,
   closed: bool,
+  /// The runner's end of the pipe on the session host's input: the host
+  /// ends, closing its browser, when it closes.
+  tie: Option<std::io::PipeWriter>,
 }
 
 #[derive(Deserialize)]
@@ -117,6 +120,7 @@ impl Session {
       address: String::new(),
       token: session_token(),
       closed: false,
+      tie: None,
     };
     let mut open = session.command(&session.dir);
     open.args([
@@ -133,6 +137,7 @@ impl Session {
       "--port",
       "0",
     ]);
+    session.tie = open.tie()?;
     let opened = run_child(open, STARTUP, MAX_LOG)
       .await
       .map_err(|(_, error)| anyhow::anyhow!("could not start the browser: {error}"))?;
@@ -159,11 +164,6 @@ impl Session {
       None => address.to_owned(),
     };
     Ok(session)
-  }
-
-  /// The process hosting the session, for the runner to end with it.
-  pub(crate) const fn pid(&self) -> u32 {
-    self.pid
   }
 
   async fn connect(&self) -> anyhow::Result<Connection> {
@@ -248,6 +248,7 @@ impl Drop for Session {
       address: String::new(),
       token: self.token.clone(),
       closed: true,
+      tie: self.tie.take(),
     };
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
       runtime.spawn(async move { orphan.shut().await });

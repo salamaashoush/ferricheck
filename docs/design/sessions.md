@@ -189,9 +189,9 @@ endpoint to clients, an `mcp` session adds `ferridriver mcp --connect`, and
 a recording adds a ferridriver session host connected to the same browser
 for its recorder. One runner path serves all of them, so the replay, the
 storage state and the live view are the same everywhere. Each process
-started outside a sandbox is tied to the runner by a watchman reading a
-pipe the runner holds, so a runner killed outright takes its browsers with
-it. The runner protocol is 5; the control plane refuses any older runner
+started outside a sandbox reads a pipe the runner holds and runs with
+ferridriver's `--exit-with-stdin`, so a runner killed outright takes its
+browsers with it. The runner protocol is 5; the control plane refuses any older runner
 every job, with a message naming the protocol it needs.
 
 ## Decisions
@@ -211,8 +211,9 @@ every job, with a message naming the protocol it needs.
   recording is driven by whoever records it.
 - **The killed-runner test lives with the CLI's tests,** since it needs the
   real runner binary to kill.
-- **Watchmen are POSIX `sh`.** Runners run on Linux and macOS; on any other
-  platform a session's processes are not tethered.
+- **A session's processes end with their input,** not with a watcher of
+  the runner's: the system closes a pipe whatever ended its holder, on
+  every platform, and ferridriver closes its browsers on the way out.
 - **Replays of an idempotent open are replayed whole,** connect token
   included, because only the same principal with the same key gets the
   stored answer.

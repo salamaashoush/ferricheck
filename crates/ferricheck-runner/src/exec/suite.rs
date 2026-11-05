@@ -582,7 +582,7 @@ fn ferridriver(
   if let Some(egress) = &ctx.egress {
     child.env(
       "FERRIDRIVER_TEST__BROWSER__USE__PROXY",
-      egress.browser(task.browser).to_string(),
+      egress.context_proxy().to_string(),
     );
   }
   if task.skip_web_server {

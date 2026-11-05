@@ -15,7 +15,6 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use bytes::Bytes;
-use ferricheck_core::BrowserName;
 use ferricheck_core::mux::{Control, Handlers, Streams, Tungstenite, drive, pump};
 use ferricheck_core::tunnel::{
   Halves, JOB_STREAMS, OPEN_TIMEOUT, Opened, Refusal, connect, literal, normalize_host, refuse_open,
@@ -268,20 +267,16 @@ impl Settings {
     format!("http://{}", self.address)
   }
 
-  /// Playwright's `proxy` option for a browser context. Chromium sends
-  /// loopback addresses around any proxy unless told otherwise, and a job
-  /// whose tunnel reaches `localhost` on the far side needs them through it.
+  /// The `proxy` option of a browser context. With no bypass, loopback
+  /// leaves through it too, so a tunnel reaching `localhost` on its far
+  /// side works.
   #[must_use]
-  pub fn browser(&self, browser: BrowserName) -> serde_json::Value {
-    let mut proxy = serde_json::json!({
+  pub fn context_proxy(&self) -> serde_json::Value {
+    serde_json::json!({
       "server": self.server(),
       "username": self.username,
       "password": self.password,
-    });
-    if browser == BrowserName::Chromium {
-      proxy["bypass"] = serde_json::json!("<-loopback>");
-    }
-    proxy
+    })
   }
 }
 
@@ -897,17 +892,16 @@ mod tests {
   }
 
   #[test]
-  fn the_browser_s_proxy_carries_credentials_and_proxies_loopback_on_chromium() {
+  fn the_context_proxy_carries_credentials_and_bypasses_nothing() {
     let settings = Settings {
       address: "127.0.0.1:4100".parse().unwrap(),
       username: "u".into(),
       password: "p".into(),
     };
-    let chromium = settings.browser(BrowserName::Chromium);
-    assert_eq!(chromium["server"], "http://127.0.0.1:4100");
-    assert_eq!(chromium["username"], "u");
-    assert_eq!(chromium["bypass"], "<-loopback>");
-    assert!(settings.browser(BrowserName::Firefox).get("bypass").is_none());
+    let proxy = settings.context_proxy();
+    assert_eq!(proxy["server"], "http://127.0.0.1:4100");
+    assert_eq!(proxy["username"], "u");
+    assert!(proxy.get("bypass").is_none(), "loopback goes through the proxy");
     assert_eq!(settings.url(), "http://u:p@127.0.0.1:4100");
     assert!(
       !format!("{settings:?}").contains("\"p\""),

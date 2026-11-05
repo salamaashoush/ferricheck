@@ -272,7 +272,8 @@ fn ferridriver() -> String {
 }
 
 /// A runner killed outright, with no chance to close anything, takes its
-/// sessions' browsers and their servers with it.
+/// sessions' browsers and their servers with it, a recording's detached
+/// session host included.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn no_browser_outlives_a_killed_runner(_: PgPoolOptions, connect: PgConnectOptions) {
   let pool = PgPoolOptions::new()
@@ -395,8 +396,51 @@ async fn no_browser_outlives_a_killed_runner(_: PgPoolOptions, connect: PgConnec
     assert!(tokio::time::Instant::now() < deadline, "{shown}");
     tokio::time::sleep(Duration::from_millis(250)).await;
   };
-  let processes: Vec<u32> = pids.iter().flat_map(|pid| tree(*pid)).collect();
+  let mut processes: Vec<u32> = pids.iter().flat_map(|pid| tree(*pid)).collect();
   assert!(processes.len() > 2, "the browser runs under its server: {processes:?}");
+
+  // A recording adds a session host, which runs detached from the runner.
+  let (_, recording) = call(
+    reqwest::Method::POST,
+    format!("{org}/projects/web/sessions"),
+    json!({ "locationId": location, "url": format!("{base}/readyz"), "recorder": true }),
+  )
+  .await;
+  let recording = recording["id"]
+    .as_str()
+    .unwrap_or_else(|| panic!("{recording}"))
+    .to_owned();
+  let host = loop {
+    let (_, shown) = call(
+      reqwest::Method::GET,
+      format!("{org}/projects/web/sessions/{recording}?waitSeconds=10"),
+      Value::Null,
+    )
+    .await;
+    let job: Option<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM jobs WHERE browser_session_id = $1::uuid")
+      .bind(&recording)
+      .fetch_optional(&pool)
+      .await
+      .unwrap();
+    let host = job.and_then(|job| {
+      std::fs::read_dir(work_dir.join("sessions").join(job.to_string()))
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("session-"))
+        .find_map(|entry| {
+          let descriptor: Value = serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
+          descriptor["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok())
+        })
+    });
+    if shown["status"] == "live"
+      && let Some(host) = host
+    {
+      break host;
+    }
+    assert!(tokio::time::Instant::now() < deadline, "{shown}");
+    tokio::time::sleep(Duration::from_millis(250)).await;
+  };
+  processes.extend(tree(host));
   assert!(processes.iter().all(|pid| running(*pid)));
 
   // Killed outright: nothing of it runs to close anything.

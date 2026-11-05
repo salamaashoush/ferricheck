@@ -31,9 +31,7 @@ use ferricheck_core::check_api::{self, ScriptMetric, ScriptNote};
 use ferricheck_core::detail::{ConsoleEntry, ConsoleSource, NETWORK_LOG, NetworkLog};
 use ferricheck_core::protocol::{ArtifactKind, LiveStep, RunDetail, TestOutcome};
 use ferricheck_core::suite::{ForwardedEvent, Listing, TestKey, UnitResults, UnitTest, exit};
-use ferricheck_core::{
-  BrowserConfig, BrowserContext, BrowserName, ErrorCause, Network, RunStatus, ScriptStyle, TraceContext,
-};
+use ferricheck_core::{BrowserConfig, BrowserContext, ErrorCause, Network, RunStatus, ScriptStyle, TraceContext};
 use ferridriver_trace::model::{TraceModel, TraceSource};
 use serde_json::json;
 use tokio::io::AsyncReadExt;
@@ -86,25 +84,17 @@ fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, lau
   if launch.storage_state.is_some() {
     context.insert("storageState".to_owned(), json!(format!("./{STORAGE_STATE}")));
   }
-  // One browser takes the context's proxy beside its other options; each of
-  // several takes its own, since Chromium alone needs loopback through it.
+  if let Some(proxy) = &launch.proxy {
+    context.insert("proxy".to_owned(), proxy.clone());
+  }
   let projects: Vec<serde_json::Value> = match targets.as_slice() {
     [only] => {
       browser["browser"] = json!(only.as_str());
-      if let Some(proxy) = launch.proxy_for(*only) {
-        context.insert("proxy".to_owned(), proxy.clone());
-      }
       Vec::new()
     },
     several => several
       .iter()
-      .map(|name| {
-        let mut project = json!({ "name": name.as_str(), "browser": { "browser": name.as_str() } });
-        if let Some(proxy) = launch.proxy_for(*name) {
-          project["use"] = json!({ "proxy": proxy });
-        }
-        project
-      })
+      .map(|name| json!({ "name": name.as_str(), "browser": { "browser": name.as_str() } }))
       .collect(),
   };
   if !context.is_empty() {
@@ -191,24 +181,15 @@ struct Launch<'a> {
   extension: String,
   /// The project's storage state, written beside the script.
   storage_state: Option<&'a JobFile>,
-  /// Playwright's `proxy` option per browser: the job's egress proxy, the
-  /// check's own, or the runner's from its environment.
-  proxy: Vec<(BrowserName, serde_json::Value)>,
+  /// The browser context's `proxy` option: the check's own, the job's
+  /// egress proxy, or the runner's from its environment.
+  proxy: Option<serde_json::Value>,
 }
 
-impl Launch<'_> {
-  fn proxy_for(&self, browser: BrowserName) -> Option<&serde_json::Value> {
-    self
-      .proxy
-      .iter()
-      .find_map(|(name, proxy)| (*name == browser).then_some(proxy))
-  }
-}
-
-/// The browser context's proxy for a job on `browser`.
-pub(crate) fn browser_proxy(ctx: &Context, browser: BrowserName) -> Option<serde_json::Value> {
+/// The browser context's proxy for a job without one of its own.
+pub(crate) fn browser_proxy(ctx: &Context) -> Option<serde_json::Value> {
   match &ctx.egress {
-    Some(egress) => Some(egress.browser(browser)),
+    Some(egress) => Some(egress.context_proxy()),
     None => proxy_from_env(),
   }
 }
@@ -455,6 +436,8 @@ pub(crate) struct Ferridriver {
   args: Vec<OsString>,
   env: Vec<(OsString, OsString)>,
   sandbox: Option<Arc<Container>>,
+  /// The process's end of the pipe [`Ferridriver::tie`] made, when it did.
+  input: Option<std::io::PipeReader>,
 }
 
 impl Ferridriver {
@@ -465,6 +448,7 @@ impl Ferridriver {
       args: Vec::new(),
       env: Vec::new(),
       sandbox: None,
+      input: None,
     }
   }
 
@@ -489,7 +473,25 @@ impl Ferridriver {
     self
   }
 
-  /// The process to spawn, its output piped and its input closed.
+  /// Ties a long-lived process to the runner: its standard input becomes a
+  /// pipe whose other end the runner holds, which the system closes when the
+  /// runner exits however it does, and `--exit-with-stdin` ends the process
+  /// then, browsers and all. Dropping the returned end ends it on purpose.
+  /// In a sandbox nothing is needed, and `None` comes back: the container
+  /// ends with the runner, and the sandbox's own input carries the
+  /// environment.
+  pub(crate) fn tie(&mut self) -> std::io::Result<Option<std::io::PipeWriter>> {
+    if self.sandbox.is_some() {
+      return Ok(None);
+    }
+    let (reader, writer) = std::io::pipe()?;
+    self.input = Some(reader);
+    self.arg("--exit-with-stdin");
+    Ok(Some(writer))
+  }
+
+  /// The process to spawn, its output piped and its input closed unless
+  /// [`Ferridriver::tie`] gave it a pipe.
   pub(crate) fn command(&self) -> std::io::Result<Command> {
     if let Some(container) = &self.sandbox {
       return container.exec(&self.dir, &self.env, "ferridriver", &self.args);
@@ -504,7 +506,10 @@ impl Ferridriver {
       .env_clear()
       .envs(self.env.iter().map(|(key, value)| (key, value)))
       .args(&self.args)
-      .stdin(Stdio::null())
+      .stdin(match &self.input {
+        Some(input) => Stdio::from(input.try_clone()?),
+        None => Stdio::null(),
+      })
       .stdout(Stdio::piped())
       .stderr(Stdio::piped())
       .kill_on_drop(true);
@@ -713,17 +718,10 @@ fn launch_for<'a>(config: &BrowserConfig, ctx: &Context, secrets: &Secrets, extr
     .trace
     .filter(|_| !config.trace_hosts.is_empty())
     .map(|trace| (trace, config.trace_hosts.as_slice()));
-  let proxy = config
-    .targets()
-    .into_iter()
-    .filter_map(|browser| {
-      let proxy = match &config.context.proxy {
-        Some(proxy) => Some(check_proxy(proxy, secrets)),
-        None => browser_proxy(ctx, browser),
-      };
-      proxy.map(|proxy| (browser, proxy))
-    })
-    .collect();
+  let proxy = match &config.context.proxy {
+    Some(proxy) => Some(check_proxy(proxy, secrets)),
+    None => browser_proxy(ctx),
+  };
   Launch {
     visual: extras.visual,
     video: extras.capture.video != Keep::Never,
@@ -1534,6 +1532,7 @@ pub(crate) fn first_lines(text: &str, lines: usize) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use ferricheck_core::BrowserName;
 
   #[tokio::test]
   async fn blames_the_runner_for_ferridriver_it_cannot_start_and_the_check_for_its_time() {
@@ -1677,7 +1676,7 @@ mod tests {
     let launch = Launch {
       video: false,
       extension: String::new(),
-      proxy: vec![(BrowserName::Chromium, json!({ "server": "http://proxy.internal:3128" }))],
+      proxy: Some(json!({ "server": "http://proxy.internal:3128" })),
       ..Launch::default()
     };
     let settings = config_json(&config, Duration::from_secs(30), &secrets, &launch);
@@ -1778,18 +1777,12 @@ mod tests {
   }
 
   #[test]
-  fn several_browsers_run_as_projects_each_with_its_proxy() {
+  fn several_browsers_run_as_projects_sharing_the_context_and_its_proxy() {
     let secrets = Secrets::default();
     let mut config = browser(&json!({ "locale": "de-DE" }));
     config.browsers = vec![BrowserName::Chromium, BrowserName::Firefox, BrowserName::Webkit];
     let launch = Launch {
-      proxy: vec![
-        (
-          BrowserName::Chromium,
-          json!({ "server": "http://127.0.0.1:1", "bypass": "<-loopback>" }),
-        ),
-        (BrowserName::Firefox, json!({ "server": "http://127.0.0.1:1" })),
-      ],
+      proxy: Some(json!({ "server": "http://127.0.0.1:1" })),
       ..Launch::default()
     };
     let settings = config_json(&config, Duration::from_secs(30), &secrets, &launch);
@@ -1799,13 +1792,12 @@ mod tests {
       test["browser"]["use"]["locale"], "de-DE",
       "every project shares the context"
     );
-    assert!(test["browser"]["use"].get("proxy").is_none());
+    assert_eq!(test["browser"]["use"]["proxy"]["server"], "http://127.0.0.1:1");
     let projects = test["projects"].as_array().unwrap();
     let names: Vec<&str> = projects.iter().map(|p| p["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["chromium", "firefox", "webkit"]);
     assert_eq!(projects[1]["browser"]["browser"], "firefox");
-    assert_eq!(projects[0]["use"]["proxy"]["bypass"], "<-loopback>");
-    assert!(projects[2].get("use").is_none());
+    assert!(projects.iter().all(|project| project.get("use").is_none()));
   }
 
   #[test]

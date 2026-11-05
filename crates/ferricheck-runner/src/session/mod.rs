@@ -15,12 +15,10 @@
 
 mod bridge;
 mod cdp;
-mod credentials;
 mod evidence;
 mod ferridriver;
 mod scripts;
 mod served;
-mod tether;
 
 use std::path::PathBuf;
 use std::sync::Arc;

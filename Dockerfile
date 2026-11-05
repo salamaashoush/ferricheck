@@ -9,7 +9,7 @@
 # elsewhere (for the image's architecture and a glibc no newer than Ubuntu
 # 24.04's) replaces this stage: `--build-context ferridriver=<dir>`.
 FROM rust:1-bookworm AS ferridriver
-ARG FERRIDRIVER_REV=9d170cb4df4ccf7b15b5040ee3a78c2aaeae0ac4
+ARG FERRIDRIVER_REV=76dbf884516afd54c4524b2e625625fb4ddc5314
 # ferridriver's `release` profile (fat LTO, one codegen unit) needs more
 # memory than a typical builder has; `release-fast` is its thin-LTO profile.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

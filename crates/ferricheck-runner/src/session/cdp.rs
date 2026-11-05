@@ -122,9 +122,8 @@ async fn open_pages(cdp: &Cdp, url: Option<&str>, viewport: Option<Viewport>) ->
     .collect();
   if url.is_some() || pages.is_empty() {
     // Opened blank and then navigated: a page created on its URL starts
-    // loading it before the runner's other connections (the proxy's
-    // credentials, the replay) have attached to it, and behind an egress
-    // proxy that first load never arrives.
+    // loading it before the runner's replay has attached to it, and the
+    // replay would miss that first load.
     let created = cdp
       .call("Target.createTarget", json!({ "url": "about:blank" }), None)
       .await?;
