@@ -267,6 +267,51 @@ async fn deleting_a_variable_checks_read_is_refused_unless_they_fall_back_by_con
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn what_deleting_would_change_names_only_checks_the_caller_reaches(pool: PgPool) {
+  let p = place(pool).await;
+  let homepage = json!({ "url": "https://example.com",
+                         "headers": [{ "name": "Authorization", "value": "Bearer {{API_TOKEN}}" }] });
+  p.check("Homepage", None, homepage.clone()).await;
+  let private = p
+    .app
+    .post(
+      &format!("{}/projects", p.base),
+      &p.cookie,
+      json!({ "name": "Ledger", "defaultAccess": "none" }),
+    )
+    .await;
+  assert_eq!(private.status, StatusCode::CREATED, "{}", private.body);
+  let ledger = private.body["id"].as_str().unwrap();
+  created(
+    &p.app,
+    &format!("{}/projects/{ledger}/checks", p.base),
+    &p.cookie,
+    json!({ "name": "Ledger export", "kind": "http", "intervalSeconds": 300, "locations": [p.location],
+            "config": homepage }),
+  )
+  .await;
+  let member = join(&p.app, &p.org, "member@example.com", "member").await;
+  let shared = p.row("API_TOKEN", "organization").await;
+  let path = format!("{}/variables/{}/impact", p.base, shared["id"].as_str().unwrap());
+
+  let everything = p.app.get(&path, &p.cookie).await;
+  assert_eq!(
+    everything.body["refused"],
+    "Homepage and Ledger export read API_TOKEN, and nothing else defines it; point them elsewhere or delete them first"
+  );
+  let impact = p.app.get(&path, &member).await;
+  assert_eq!(impact.status, StatusCode::OK, "{}", impact.body);
+  assert_eq!(impact.body["checks"].as_array().unwrap().len(), 1, "{}", impact.body);
+  assert_eq!(impact.body["checks"][0]["name"], "Homepage");
+  assert_eq!(impact.body["unreachedChecks"], 1);
+  assert_eq!(
+    impact.body["refused"],
+    "Homepage and 1 other check read API_TOKEN, and nothing else defines it; point them elsewhere or delete them first"
+  );
+  assert!(!impact.body.to_string().contains("Ledger"), "{}", impact.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn a_variable_says_what_reads_it_what_hides_it_and_each_version(pool: PgPool) {
   let p = place(pool).await;
   p.check(

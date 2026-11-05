@@ -1890,21 +1890,41 @@ pub struct VariableImpact {
   pub refused: Option<String>,
 }
 
+/// A check that reads a variable: its name and project.
+struct Dependent {
+  name: String,
+  project: Uuid,
+}
+
 struct Dependents {
   name: String,
   scope: Scope,
-  checks: Vec<String>,
+  checks: Vec<Dependent>,
   locations: Vec<String>,
   fallback: Option<Fallback>,
 }
 
 impl Dependents {
   /// Why it cannot be deleted: a check or location would read nothing, or
-  /// checks would read a broader value and that was not accepted.
-  fn refusal(&self, accept_fallback: bool) -> Option<String> {
+  /// checks would read a broader value and that was not accepted. Only the
+  /// checks of projects in `reachable` are named; the rest are counted.
+  fn refusal(&self, accept_fallback: bool, reachable: Option<&[Uuid]>) -> Option<String> {
     let mut dependents: Vec<String> = Vec::new();
     if !self.checks.is_empty() {
-      dependents.push(listed(&self.checks, "check"));
+      let named: Vec<String> = self
+        .checks
+        .iter()
+        .filter(|check| reachable.is_none_or(|reached| reached.contains(&check.project)))
+        .map(|check| check.name.clone())
+        .collect();
+      let others = self.checks.len() - 1;
+      dependents.push(match named.first() {
+        _ if named.len() == self.checks.len() => listed(&named, "check"),
+        None if others == 0 => "a check in a project you do not reach".to_owned(),
+        None => format!("{} checks in projects you do not reach", self.checks.len()),
+        Some(first) if others == 1 => format!("{first} and 1 other check"),
+        Some(first) => format!("{first} and {others} other checks"),
+      });
     }
     if !self.locations.is_empty() {
       dependents.push(listed(&self.locations, "location"));
@@ -1964,8 +1984,10 @@ async fn dependents(
   .fetch_optional(&mut **tx)
   .await?
   .ok_or(ApiError::NotFound("variable"))?;
-  let checks = sqlx::query_scalar!(
-    r#"SELECT c.name AS "name!" FROM variable_users($1) u JOIN checks c ON c.id = u.check_id ORDER BY c.name"#,
+  let checks = sqlx::query_as!(
+    Dependent,
+    r#"SELECT c.name AS "name!", c.project_id AS "project!"
+       FROM variable_users($1) u JOIN checks c ON c.id = u.check_id ORDER BY c.name"#,
     id
   )
   .fetch_all(&mut **tx)
@@ -2024,7 +2046,7 @@ async fn impact_at(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<Va
   tx.commit().await?;
   let checks = users(state, id, reachable).await?;
   Ok(VariableImpact {
-    refused: found.refusal(true),
+    refused: found.refusal(true, reachable),
     unreached_checks: i64::try_from(found.checks.len().saturating_sub(checks.len())).unwrap_or(i64::MAX),
     locations: locations_of(state, id).await?,
     suite_runs: suite_runs_of(state, id, reachable).await?,
@@ -2100,7 +2122,7 @@ async fn delete_at(state: &AppState, owner: Owner<'_>, id: Uuid, options: Delete
   let mut tx = state.db.begin().await?;
   hold(&mut tx, org, true).await?;
   let found = dependents(&mut tx, org, id, owner.project()).await?;
-  if let Some(refusal) = found.refusal(options.fallback) {
+  if let Some(refusal) = found.refusal(options.fallback, owner.org().reachable()) {
     return Err(ApiError::Conflict(refusal));
   }
   let removed = sqlx::query!("DELETE FROM variables WHERE id = $1 RETURNING kind, value, version", id)
