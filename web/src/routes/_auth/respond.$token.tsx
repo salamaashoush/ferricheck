@@ -51,25 +51,38 @@ function Respond() {
     setPending(action);
     setError(undefined);
     try {
+      const key = respondQuery(token).queryKey;
       if (link.person !== null) {
-        await unwrap(
+        // The answer is the incident as it now stands. Asked for again, a
+        // resolved incident's link no longer answers.
+        const answered = await unwrap(
           api.POST("/api/v1/respond/{token}", {
             params: { path: { token } },
             body: { action, note: action === "resolve" ? note.trim() || null : null },
           }),
         );
+        queryClient.setQueryData(key, answered);
       } else {
         const path = { org: link.orgSlug, project: link.projectSlug, id: link.incidentId };
-        await unwrap(
-          action === "acknowledge"
-            ? api.POST("/api/v1/orgs/{org}/projects/{project}/incidents/{id}/acknowledge", { params: { path } })
-            : api.POST("/api/v1/orgs/{org}/projects/{project}/incidents/{id}/resolve", {
-                params: { path },
-                body: { note: note.trim() || null },
-              }),
-        );
+        if (action === "acknowledge") {
+          await unwrap(
+            api.POST("/api/v1/orgs/{org}/projects/{project}/incidents/{id}/acknowledge", { params: { path } }),
+          );
+          await queryClient.invalidateQueries({ queryKey: key });
+        } else {
+          const resolved = await unwrap(
+            api.POST("/api/v1/orgs/{org}/projects/{project}/incidents/{id}/resolve", {
+              params: { path },
+              body: { note: note.trim() || null },
+            }),
+          );
+          queryClient.setQueryData(key, {
+            ...link,
+            status: "resolved",
+            resolvedAt: resolved.resolvedAt ?? new Date().toISOString(),
+          });
+        }
       }
-      await queryClient.invalidateQueries({ queryKey: respondQuery(token).queryKey });
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
