@@ -11,9 +11,9 @@ item names where the gap lives so it can be picked up cold.
   `just check`, the Rust suite (776 tests), the server e2e (42) and
   conformance (6), the web gates, and the web e2e (154 specs).
 - ferridriver `main` is ahead of origin by the commits listed under Landed
-  (from 164c2cb7 to e972fcf0); origin is at 60d7649a, whose CI was red on
+  (from 164c2cb7 to 93b281ab); origin is at 60d7649a, whose CI was red on
   three test fixtures that are fixed locally.
-- ferricheck pins ferridriver e972fcf0, so ferridriver must be pushed before
+- ferricheck pins ferridriver 93b281ab, so ferridriver must be pushed before
   ferricheck's CI can fetch it. The job image is built from that pin.
 
 ## Landed
@@ -83,6 +83,13 @@ under `docs/design/`:
   - Event streams lose reach on group-sync demotion, connect URLs die with
     their minter's access, suite blobs belong to the project that shipped
     them, and the Helm chart runs job pods in a namespace of their own.
+- Recording sessions showed a white live view. ferridriver opened a page
+  for a browser it connected to with none, left it frozen waiting for a
+  debugger, and the runner watched it while the recorder drove a second
+  page. ferridriver now resumes that page and hands it to the session, and
+  the runner follows the page that loads something. A viewer's clicks and
+  keys are read while its frames are still being sent, so a slow link
+  costs frames rather than input.
 - A suite run whose last two units finished together stayed running, and
   automatic status reports could stay open the same way.
 - Fixed along the way: a runner that said goodbye being marked online again
@@ -191,5 +198,10 @@ From the production foundations work, checked only partly on a laptop:
   test's own, not the CLI's (3600 seconds by default).
 - ferridriver's WebKit `goBack` in `navigation-overlap.test.ts` timed out
   once on macOS CI and never in 180 runs under load locally.
+- Replays kept before 2026-11-05 name a redirect's hops with one id, so
+  their network tab warns about duplicate keys until they expire.
+- The live view sends the page at full viewport size, about 70 to 120 KB a
+  frame and 4 MB a second while scrolling, which a slow link turns into
+  fewer frames. Sizing frames to what the viewer shows would cut that.
 - No web e2e plays a video on the run page: the free plan refuses a check that
   keeps video, so the player is covered in a form trial and a suite attempt.
