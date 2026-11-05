@@ -49,6 +49,11 @@ async fn stream(
       match next {
         Ok(event) if event.org_id == org => {
           let reached = event.project_id.is_some_and(|project| access.role_in(project).is_some());
+          // A membership that went or was suspended ends the stream now,
+          // not at the next recheck.
+          if event.kind == "access.updated" && !still_allowed(&state, &access).await {
+            break;
+          }
           // Who reaches what may have changed. Those who reached the
           // project before still hear of the change, so their pages learn
           // they lost it.

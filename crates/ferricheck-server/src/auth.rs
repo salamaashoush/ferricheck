@@ -70,8 +70,8 @@ pub enum Actor {
     method: SessionMethod,
     /// For an SSO session: the organization whose provider signed it in.
     sso_org: Option<Uuid>,
-    /// The account has a second factor enrolled.
-    mfa: bool,
+    /// A second factor was presented in this session.
+    second_factor: bool,
   },
   ApiKey {
     key_id: Uuid,
@@ -130,6 +130,24 @@ impl Actor {
       Self::ApiKey { key_id, .. } => Some(*key_id),
       Self::Agent { grant_id, .. } => Some(*grant_id),
       Self::User { .. } => None,
+    }
+  }
+
+  /// Whether a person meets `org`'s two-factor policy: a factor was
+  /// presented in the session, or `org`'s own identity provider signed it
+  /// in and asked for its own. Another organization's provider vouches for
+  /// nothing here. Keys are not held to the policy, and an agent is held to
+  /// it when its token is read.
+  #[must_use]
+  pub fn meets_mfa(&self, org: Uuid) -> bool {
+    match self {
+      Self::User {
+        method,
+        sso_org,
+        second_factor,
+        ..
+      } => *second_factor || (*method == SessionMethod::Sso && *sso_org == Some(org)),
+      Self::ApiKey { .. } | Self::Agent { .. } => true,
     }
   }
 
@@ -260,8 +278,7 @@ fn check_origin(parts: &Parts, state: &AppState) -> Result<(), ApiError> {
 
 async fn session(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Quota)>), ApiError> {
   let row = sqlx::query!(
-    r#"SELECT s.id, s.user_id, s.last_seen_at, s.method, s.sso_org_id, u.is_staff,
-              u.totp_enabled_at IS NOT NULL AS "mfa!"
+    r#"SELECT s.id, s.user_id, s.last_seen_at, s.method, s.sso_org_id, s.second_factor, u.is_staff
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = $1 AND s.expires_at > now()"#,
     hash_token(token),
@@ -277,7 +294,7 @@ async fn session(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
       is_staff: row.is_staff,
       method: SessionMethod::parse(&row.method),
       sso_org: row.sso_org_id,
-      mfa: row.mfa,
+      second_factor: row.second_factor,
     },
     vec![(format!("user:{}", row.user_id), SESSION_QUOTA)],
   ))
@@ -489,14 +506,13 @@ fn federated(key: Uuid, org: Uuid, claims: serde_json::Value, policy: FederatedP
 /// scope cap narrows it like the person's role.
 async fn agent(state: &AppState, token: &str, audiences: &[String]) -> Result<(Actor, Vec<(String, Quota)>), ApiError> {
   let row = sqlx::query!(
-    r#"SELECT g.id, g.user_id, g.org_id, g.client_id, g.client_name, g.sso_org_id, g.last_used_at, t.scopes,
-              o.name AS org_name, o.plan, o.require_mfa, o.agents_allowed, o.agent_scopes, o.agent_clients_limited,
-              o.agent_client_hosts, o.agent_client_ids, m.role, u.totp_enabled_at IS NOT NULL AS "mfa!"
+    r#"SELECT g.id, g.user_id, g.org_id, g.client_id, g.client_name, g.sso_org_id, g.second_factor, g.last_used_at,
+              t.scopes, o.name AS org_name, o.plan, o.require_mfa, o.agents_allowed, o.agent_scopes,
+              o.agent_clients_limited, o.agent_client_hosts, o.agent_client_ids, m.role
        FROM oauth_tokens t
        JOIN oauth_grants g ON g.id = t.grant_id AND g.revoked_at IS NULL AND g.resource = ANY($2)
        JOIN organizations o ON o.id = g.org_id AND o.deletion_requested_at IS NULL
        JOIN memberships m ON m.org_id = g.org_id AND m.user_id = g.user_id AND m.suspended_at IS NULL
-       JOIN users u ON u.id = g.user_id
        WHERE t.token_hash = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()"#,
     hash_token(token),
     audiences,
@@ -504,7 +520,7 @@ async fn agent(state: &AppState, token: &str, audiences: &[String]) -> Result<(A
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::Unauthenticated)?;
-  if row.require_mfa && !row.mfa && row.sso_org_id != Some(row.org_id) {
+  if row.require_mfa && !row.second_factor && row.sso_org_id != Some(row.org_id) {
     return Err(ApiError::MfaRequired);
   }
   let policy = AgentPolicy::from_columns(
@@ -789,14 +805,7 @@ impl FromRequestParts<AppState> for OrgAccess {
       .map(|(_, value)| value.to_owned())
       .ok_or_else(|| ApiError::BadRequest("missing organization".to_owned()))?;
     let (org_id, role, reach, scopes, members_create_projects) = match &actor {
-      Actor::User {
-        user_id,
-        is_staff,
-        method,
-        sso_org,
-        mfa,
-        ..
-      } => {
+      Actor::User { user_id, is_staff, .. } => {
         let row = sqlx::query!(
           r#"SELECT o.id, o.require_mfa, o.members_create_projects, m.role AS "role?"
              FROM organizations o
@@ -808,14 +817,11 @@ impl FromRequestParts<AppState> for OrgAccess {
         .fetch_optional(&state.db)
         .await?
         .ok_or(ApiError::NotFound("organization"))?;
-        // A session from this organization's own provider has passed
-        // whatever second factor the provider asks for.
-        let vouched = *method == SessionMethod::Sso && *sso_org == Some(row.id);
         let role: Option<Role> = row.role.as_deref().map(str::parse).transpose()?;
         if role.is_none() && !*is_staff {
           return Err(ApiError::NotFound("organization"));
         }
-        if row.require_mfa && !mfa && !vouched {
+        if row.require_mfa && !actor.meets_mfa(row.id) {
           return Err(ApiError::MfaRequired);
         }
         let (role, reach) = match role {
@@ -1196,22 +1202,29 @@ fn client_ip(parts: &Parts, state: &AppState) -> Option<std::net::IpAddr> {
   let forwarded = state
     .config
     .trust_proxy
-    .then(|| {
-      parts
-        .headers
-        .get("x-forwarded-for")?
-        .to_str()
-        .ok()?
-        .split(',')
-        .next()?
-        .trim()
-        .parse()
-        .ok()
-    })
+    .then(|| forwarded_for(&parts.headers))
     .flatten();
   let peer = parts
     .extensions
     .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
     .map(|info| info.0.ip());
   forwarded.or(peer)
+}
+
+/// The address the trusted proxy saw: the right-most `X-Forwarded-For`
+/// entry, the one it appended. Entries left of it are whatever the client
+/// sent, so a client could name any address there.
+#[must_use]
+pub fn forwarded_for(headers: &axum::http::HeaderMap) -> Option<std::net::IpAddr> {
+  headers
+    .get_all("x-forwarded-for")
+    .iter()
+    .next_back()?
+    .to_str()
+    .ok()?
+    .rsplit(',')
+    .next()?
+    .trim()
+    .parse()
+    .ok()
 }

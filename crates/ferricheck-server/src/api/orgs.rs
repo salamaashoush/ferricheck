@@ -204,9 +204,9 @@ async fn update_org(
   }
   // Whoever turns the policy on must already meet it, or they lock
   // themselves out with it.
-  if body.require_mfa == Some(true) && matches!(access.actor, Actor::User { mfa: false, .. }) {
+  if body.require_mfa == Some(true) && !access.actor.meets_mfa(access.org_id) {
     return Err(ApiError::Unprocessable(
-      "turn on two-factor authentication for your own account first".to_owned(),
+      "turn on two-factor authentication for your own account and sign in with it first".to_owned(),
     ));
   }
   let mut tx = state.db.begin().await?;
@@ -489,7 +489,7 @@ pub(crate) async fn join(
 }
 
 /// Ends a membership, with the person's place in the organization's
-/// provisioned groups.
+/// provisioned groups and what they left behind there ([`cut_off`]).
 pub(crate) async fn leave(tx: &mut Transaction<'_, Postgres>, org: Uuid, user: Uuid) -> sqlx::Result<()> {
   sqlx::query!(
     "DELETE FROM scim_group_members gm USING scim_groups g WHERE g.id = gm.group_id AND g.org_id = $1 AND gm.user_id = $2",
@@ -501,7 +501,31 @@ pub(crate) async fn leave(tx: &mut Transaction<'_, Postgres>, org: Uuid, user: U
   sqlx::query!("DELETE FROM memberships WHERE org_id = $1 AND user_id = $2", org, user)
     .execute(&mut **tx)
     .await?;
-  Ok(())
+  cut_off(tx, org, user).await
+}
+
+/// What a person's access to an organization ends with, whether they left,
+/// were removed or were suspended: the API keys they made there and the
+/// agents they connected there are revoked, so bringing them back restores
+/// neither. Their sessions stay, since a session is not of one
+/// organization; every route and the event stream refuse it here at once
+/// because the membership is gone or suspended.
+pub(crate) async fn cut_off(tx: &mut Transaction<'_, Postgres>, org: Uuid, user: Uuid) -> sqlx::Result<()> {
+  sqlx::query!(
+    "UPDATE api_keys SET revoked_at = now() WHERE org_id = $1 AND created_by = $2 AND revoked_at IS NULL",
+    org,
+    user
+  )
+  .execute(&mut **tx)
+  .await?;
+  sqlx::query!(
+    "UPDATE oauth_grants SET revoked_at = now() WHERE org_id = $1 AND user_id = $2 AND revoked_at IS NULL",
+    org,
+    user
+  )
+  .execute(&mut **tx)
+  .await?;
+  crate::events::publish(&mut **tx, org, None, "access.updated", json!({ "userId": user })).await
 }
 
 pub(crate) async fn ensure_another_owner(
@@ -596,7 +620,6 @@ async fn leave_org(State(state): State<AppState>, access: OrgAccess) -> ApiResul
   }
   leave(&mut tx, access.org_id, user).await?;
   audit::record(&mut *tx, &access, "member.left", user, json!({ "role": role })).await?;
-  crate::events::publish(&mut *tx, access.org_id, None, "access.updated", json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }

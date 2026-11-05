@@ -1845,6 +1845,8 @@ async fn sign_in_with_github(_: PgPoolOptions, connect: PgConnectOptions) {
     });
     let providers = app.request(Method::GET, "/api/v1/auth/providers", None, None).await;
     assert_eq!(providers.body, json!(["github"]));
+    // Someone signed up with the address first and never proved it.
+    let (squatter, _) = app.signup("salama@example.com", "Acme").await;
 
     let (status, to, session) = oauth_round_trip(&app, false).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -1853,17 +1855,49 @@ async fn sign_in_with_github(_: PgPoolOptions, connect: PgConnectOptions) {
     let me = app.get("/api/v1/me", &session).await;
     assert_eq!(me.body["user"]["email"], "salama@example.com");
     assert_eq!(me.body["user"]["emailVerified"], true);
-    assert_eq!(me.body["user"]["hasPassword"], false);
+    assert_eq!(
+      me.body["user"]["hasPassword"], false,
+      "GitHub proved the address, so the password whoever signed up first chose is gone"
+    );
     assert_eq!(me.body["user"]["providers"], json!(["github"]));
-    // An account made through a provider sets its first password without one.
+    assert_eq!(
+      app.get("/api/v1/me", &squatter).await.status,
+      StatusCode::UNAUTHORIZED,
+      "and so is their session"
+    );
+    // A first password comes through the emailed link, not from a session.
     let set = app
       .post(
         "/api/v1/me/password",
         &session,
-        json!({ "newPassword": "correct horse battery" }),
+        json!({ "currentPassword": "", "newPassword": "correct horse battery" }),
       )
       .await;
-    assert_eq!(set.status, StatusCode::NO_CONTENT, "{}", set.body);
+    assert_eq!(set.status, StatusCode::CONFLICT, "{}", set.body);
+    let asked = app
+      .request(
+        Method::POST,
+        "/api/v1/auth/forgot-password",
+        None,
+        Some(json!({ "email": "salama@example.com" })),
+      )
+      .await;
+    assert_eq!(asked.status, StatusCode::NO_CONTENT);
+    sqlx::query(
+      "UPDATE email_tokens SET token_hash = sha256(convert_to('fce_test_reset', 'UTF8')) WHERE purpose = 'reset'",
+    )
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let reset = app
+      .request(
+        Method::POST,
+        "/api/v1/auth/reset-password",
+        None,
+        Some(json!({ "token": "fce_test_reset", "password": "correct horse battery" })),
+      )
+      .await;
+    assert_eq!(reset.status, StatusCode::NO_CONTENT, "{}", reset.body);
     let login = app
       .request(
         Method::POST,
@@ -1873,6 +1907,7 @@ async fn sign_in_with_github(_: PgPoolOptions, connect: PgConnectOptions) {
       )
       .await;
     assert_eq!(login.status, StatusCode::OK);
+    let session = login.set_cookie.expect("a session cookie");
     let wrong = app
       .post(
         "/api/v1/me/password",

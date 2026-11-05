@@ -329,6 +329,7 @@ async fn finish(
     ClientIp(client.ip),
     SessionMethod::OAuth,
     None,
+    false,
   )
   .await?;
   Ok(Signed::In {
@@ -423,8 +424,9 @@ async fn identify(state: &AppState, provider: Provider, code: &str, verifier: &s
 }
 
 /// The user an identity signs in as: the one it is linked to, else the
-/// account with its verified email (linking it), else a new account when
-/// signup allows one.
+/// account with its verified email (linking it, and claiming it from
+/// whoever made it if that address was never proven), else a new account
+/// when signup allows one.
 async fn account_for(
   state: &AppState,
   provider: Provider,
@@ -449,12 +451,7 @@ async fn account_for(
     .fetch_optional(&mut *tx)
     .await?;
   let user = if let Some(user) = existing {
-    sqlx::query!(
-      "UPDATE users SET email_verified_at = coalesce(email_verified_at, now()) WHERE id = $1",
-      user
-    )
-    .execute(&mut *tx)
-    .await?;
+    crate::api::auth::claim_unproven(&mut tx, user, person(user, provider.as_str(), client)).await?;
     user
   } else {
     create_user(&mut tx, state, identity).await?

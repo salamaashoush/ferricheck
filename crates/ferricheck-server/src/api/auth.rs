@@ -260,12 +260,18 @@ pub(crate) const fn person<'a>(user: Uuid, method: &'static str, client: &'a Cli
 /// Counts an attempt at an abuse-prone route against `key`, shared by every
 /// replica; refused once the key has spent its attempts for fifteen minutes.
 pub(crate) async fn attempt(state: &AppState, key: &str, refusal: &'static str) -> ApiResult<()> {
+  attempts(state, &[key.to_owned()], refusal).await
+}
+
+/// [`attempt`] against every key at once, or none when any is spent.
+pub(crate) async fn attempts(state: &AppState, keys: &[String], refusal: &'static str) -> ApiResult<()> {
   let quota = Quota {
     name: "auth",
     limit: state.config.auth_attempts,
     window: std::time::Duration::from_mins(15),
   };
-  if limiter::take(&state.db, &[(key.to_owned(), quota)]).await?.allowed {
+  let buckets: Vec<(String, Quota)> = keys.iter().map(|key| (key.clone(), quota)).collect();
+  if limiter::take(&state.db, &buckets).await?.allowed {
     Ok(())
   } else {
     Err(ApiError::TooMany(refusal))
@@ -307,11 +313,12 @@ pub(crate) async fn start_session(
   ip: ClientIp,
   method: SessionMethod,
   sso_org: Option<Uuid>,
+  second_factor: bool,
 ) -> ApiResult<String> {
   let token = new_token("fcs");
   sqlx::query!(
-    r#"INSERT INTO sessions (user_id, token_hash, user_agent, ip, expires_at, method, sso_org_id)
-       VALUES ($1, $2, $3, $4::text::inet, now() + make_interval(secs => $5), $6, $7)"#,
+    r#"INSERT INTO sessions (user_id, token_hash, user_agent, ip, expires_at, method, sso_org_id, second_factor)
+       VALUES ($1, $2, $3, $4::text::inet, now() + make_interval(secs => $5), $6, $7, $8)"#,
     user_id,
     hash_token(&token),
     user_agent,
@@ -319,10 +326,42 @@ pub(crate) async fn start_session(
     SESSION_TTL.as_secs_f64(),
     method.as_str(),
     sso_org,
+    second_factor,
   )
   .execute(&state.db)
   .await?;
   Ok(token)
+}
+
+struct Invited {
+  id: Uuid,
+  org_id: Uuid,
+  role: String,
+}
+
+/// The pending invitation a signup names, which only the address it was
+/// sent to may sign up through.
+async fn invited(state: &AppState, token: &str, email: &str) -> ApiResult<Invited> {
+  let row = sqlx::query!(
+    r#"SELECT id, org_id, role, email = $2::text::citext AS "addressed!" FROM invitations
+       WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now()"#,
+    hash_token(token),
+    email,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::BadRequest("that invitation is invalid or expired".to_owned()))?;
+  if !row.addressed {
+    return Err(ApiError::invalid(
+      "email",
+      "this invitation was sent to another address; sign up with the address it reached",
+    ));
+  }
+  Ok(Invited {
+    id: row.id,
+    org_id: row.org_id,
+    role: row.role,
+  })
 }
 
 #[utoipa::path(post, path = "/api/v1/auth/signup", tag = "auth", request_body = SignupRequest,
@@ -336,7 +375,7 @@ async fn signup(
 ) -> ApiResult<(StatusCode, CookieJar, Json<Me>)> {
   attempt(
     &state,
-    &format!("signup:{:?}", client.ip),
+    &format!("signup:{}", limiter::address(client.ip)),
     "too many attempts, try again later",
   )
   .await?;
@@ -346,16 +385,7 @@ async fn signup(
   crate::api::sso::refuse_if_sso_required(&state, None, &email).await?;
 
   let invitation = match &body.invitation {
-    Some(token) => Some(
-      sqlx::query!(
-        "SELECT id, org_id, email::text AS \"email!\", role FROM invitations
-         WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now()",
-        hash_token(token),
-      )
-      .fetch_optional(&state.db)
-      .await?
-      .ok_or(ApiError::BadRequest("that invitation is invalid or expired".to_owned()))?,
-    ),
+    Some(token) => Some(invited(&state, token, &email).await?),
     None => None,
   };
   let first_user = !sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM users) AS "exists!""#)
@@ -368,7 +398,7 @@ async fn signup(
 
   let mut tx = state.db.begin().await?;
   // An invited address is verified by the invitation having reached it.
-  let verified = invitation.as_ref().is_some_and(|inv| inv.email == email);
+  let verified = invitation.is_some();
   let user_id = sqlx::query_scalar!(
     r#"INSERT INTO users (email, name, password_hash, email_verified_at, is_staff)
        VALUES ($1, $2, $3, CASE WHEN $4 THEN now() END, $5) RETURNING id"#,
@@ -431,6 +461,7 @@ async fn signup(
     ClientIp(client.ip),
     SessionMethod::Password,
     None,
+    false,
   )
   .await?;
   let me = load_me(&state, user_id).await?;
@@ -459,8 +490,15 @@ async fn login(
   Json(body): Json<LoginRequest>,
 ) -> ApiResult<Response> {
   let email = body.email.trim().to_lowercase();
-  let key = format!("login:{:?}:{email}", client.ip);
-  attempt(&state, &key, "too many attempts, try again in a few minutes").await?;
+  // The address and the account are each counted, so neither many
+  // addresses at one account nor one address at many accounts goes far. The
+  // account is named by its address whether or not one holds it, so the
+  // limit says nothing about which addresses have accounts.
+  let keys = [
+    format!("login:{}:{email}", limiter::address(client.ip)),
+    format!("password:{email}"),
+  ];
+  attempts(&state, &keys, "too many attempts, try again in a few minutes").await?;
   let row = sqlx::query!("SELECT id, password_hash FROM users WHERE email = $1", email)
     .fetch_optional(&state.db)
     .await?;
@@ -499,7 +537,9 @@ async fn login(
     }
     return Err(ApiError::Unauthenticated);
   };
-  limiter::forget(&state.db, &key).await?;
+  for key in &keys {
+    limiter::forget(&state.db, key).await?;
+  }
   crate::api::sso::refuse_if_sso_required(&state, Some(user_id), &email).await?;
   if mfa::enrolled(&state, user_id).await? {
     let challenge = mfa::challenge(&state, user_id, SessionMethod::Password, "/").await?;
@@ -528,6 +568,7 @@ async fn login(
     ClientIp(client.ip),
     SessionMethod::Password,
     None,
+    false,
   )
   .await?;
   Ok(
@@ -667,14 +708,16 @@ async fn update_me(
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangePassword {
-  /// Not needed when the account has no password yet.
-  #[serde(default)]
   pub current_password: String,
   pub new_password: String,
 }
 
-/// Signs out every other session.
-#[utoipa::path(post, path = "/api/v1/me/password", tag = "auth", request_body = ChangePassword, responses((status = 204)))]
+/// Signs out every other session and disconnects every agent the account
+/// authorized, as a reset does. An account with no password gets its first
+/// through the emailed reset link (`/auth/forgot-password`), never from a
+/// session alone, which may be borrowed.
+#[utoipa::path(post, path = "/api/v1/me/password", tag = "auth", request_body = ChangePassword,
+  responses((status = 204), (status = 409, description = "The account has no password; reset it by email")))]
 async fn change_password(
   State(state): State<AppState>,
   auth: Auth,
@@ -685,10 +728,18 @@ async fn change_password(
   check_password(&body.new_password)?;
   let current = sqlx::query_scalar!("SELECT password_hash FROM users WHERE id = $1", user_id)
     .fetch_one(&state.db)
-    .await?;
+    .await?
+    .ok_or_else(|| {
+      ApiError::Conflict("this account has no password yet; set one through the link we email you".to_owned())
+    })?;
+  attempt(
+    &state,
+    &format!("reauth:{user_id}"),
+    "too many attempts, try again later",
+  )
+  .await?;
   let given = body.current_password;
-  // An account made through a provider sets its first password without one.
-  let ok = tokio::task::spawn_blocking(move || current.as_deref().is_none_or(|hash| verify_password(&given, hash)))
+  let ok = tokio::task::spawn_blocking(move || verify_password(&given, &current))
     .await
     .map_err(anyhow::Error::from)?;
   if !ok {
@@ -708,13 +759,20 @@ async fn change_password(
     .execute(&mut *tx)
     .await?;
   }
+  let disconnected = sqlx::query!(
+    "UPDATE oauth_grants SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+    user_id
+  )
+  .execute(&mut *tx)
+  .await?
+  .rows_affected();
   audit::write(
     &mut *tx,
     Scope::MemberOrgs(user_id),
     person(user_id, "session", &client),
     "auth.password_changed",
     user_id,
-    json!({}),
+    json!({ "agentsDisconnected": disconnected }),
   )
   .await?;
   tx.commit().await?;
@@ -820,7 +878,7 @@ async fn forgot_password(
   let email = body.email.trim().to_lowercase();
   attempt(
     &state,
-    &format!("forgot:{:?}", client.ip),
+    &format!("forgot:{}", limiter::address(client.ip)),
     "too many attempts, try again later",
   )
   .await?;
@@ -999,7 +1057,7 @@ async fn look_up_invitation(
 ) -> ApiResult<Json<InvitationPreview>> {
   attempt(
     &state,
-    &format!("invitation:{:?}", client.ip),
+    &format!("invitation:{}", limiter::address(client.ip)),
     "too many attempts, try again later",
   )
   .await?;
@@ -1031,9 +1089,12 @@ async fn look_up_invitation(
   }))
 }
 
-/// For a signed-in user joining another organization.
+/// For a signed-in user joining another organization. Only the account
+/// with the address the invitation was sent to may accept it, so a link
+/// forwarded or leaked lets nobody else in.
 #[utoipa::path(post, path = "/api/v1/invitations/accept", tag = "organizations", request_body = TokenRequest,
-  responses((status = 200, body = OrgSummary)))]
+  responses((status = 200, body = OrgSummary),
+    (status = 403, description = "The invitation was sent to another address")))]
 async fn accept_invitation(
   State(state): State<AppState>,
   auth: Auth,
@@ -1043,13 +1104,26 @@ async fn accept_invitation(
   let user_id = auth.user()?;
   let mut tx = state.db.begin().await?;
   let invitation = sqlx::query!(
-    "UPDATE invitations SET accepted_at = now()
-     WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now() RETURNING id, org_id, role",
+    r#"SELECT i.id, i.org_id, i.role, i.email = u.email AS "addressed!"
+       FROM invitations i JOIN users u ON u.id = $2
+       WHERE i.token_hash = $1 AND i.accepted_at IS NULL AND i.expires_at > now() FOR UPDATE OF i"#,
     hash_token(&body.token),
+    user_id,
   )
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::BadRequest("that invitation is invalid or expired".to_owned()))?;
+  if !invitation.addressed {
+    return Err(ApiError::Forbidden(
+      "this invitation was sent to another address; sign in with the account for that address to accept it",
+    ));
+  }
+  sqlx::query!(
+    "UPDATE invitations SET accepted_at = now() WHERE id = $1",
+    invitation.id
+  )
+  .execute(&mut *tx)
+  .await?;
   crate::api::orgs::join(
     &mut tx,
     invitation.org_id,
@@ -1078,4 +1152,62 @@ async fn accept_invitation(
   .await?;
   tx.commit().await?;
   Ok(Json(org))
+}
+
+/// Hands an account whose address was never proven to the person an
+/// identity provider or SCIM now vouches holds the address. Anyone could
+/// have signed up with it, so nothing they set up survives: the password,
+/// the second factor and its recovery codes, every session, the API keys
+/// the account made and the agents it connected. The account is verified
+/// from here on. A verified account is left as it is.
+pub(crate) async fn claim_unproven(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  user: Uuid,
+  actor: audit::Actor<'_>,
+) -> ApiResult<()> {
+  let claimed = sqlx::query_scalar!(
+    r#"UPDATE users SET password_hash = NULL, totp_secret = NULL, totp_enabled_at = NULL, totp_last_step = NULL,
+                        email_verified_at = now()
+       WHERE id = $1 AND email_verified_at IS NULL RETURNING email::text AS "email!""#,
+    user
+  )
+  .fetch_optional(&mut **tx)
+  .await?;
+  let Some(email) = claimed else {
+    return Ok(());
+  };
+  sqlx::query!("DELETE FROM recovery_codes WHERE user_id = $1", user)
+    .execute(&mut **tx)
+    .await?;
+  let sessions = sqlx::query!("DELETE FROM sessions WHERE user_id = $1", user)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+  sqlx::query!("DELETE FROM mfa_challenges WHERE user_id = $1", user)
+    .execute(&mut **tx)
+    .await?;
+  let keys = sqlx::query!(
+    "UPDATE api_keys SET revoked_at = now() WHERE created_by = $1 AND revoked_at IS NULL",
+    user
+  )
+  .execute(&mut **tx)
+  .await?
+  .rows_affected();
+  let agents = sqlx::query!(
+    "UPDATE oauth_grants SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+    user
+  )
+  .execute(&mut **tx)
+  .await?
+  .rows_affected();
+  audit::write(
+    &mut **tx,
+    Scope::MemberOrgs(user),
+    actor,
+    "auth.unproven_account_claimed",
+    user,
+    json!({ "email": email, "sessionsEnded": sessions, "keysRevoked": keys, "agentsDisconnected": agents }),
+  )
+  .await?;
+  Ok(())
 }

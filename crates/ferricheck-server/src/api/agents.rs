@@ -286,6 +286,8 @@ struct Consent {
   org: Uuid,
   /// The organization, when its own identity provider signed the session in.
   sso_org: Option<Uuid>,
+  /// A second factor was presented in the consenting session.
+  second_factor: bool,
 }
 
 /// The client a pending request comes from.
@@ -302,7 +304,7 @@ async fn consenting(state: &AppState, actor: &Actor, client: &Requester, body: &
     user_id,
     method,
     sso_org,
-    mfa,
+    second_factor,
     ..
   } = actor
   else {
@@ -321,7 +323,7 @@ async fn consenting(state: &AppState, actor: &Actor, client: &Requester, body: &
   .await?
   .ok_or(ApiError::NotFound("organization"))?;
   let vouched = *method == SessionMethod::Sso && *sso_org == Some(membership.id);
-  if membership.require_mfa && !mfa && !vouched {
+  if membership.require_mfa && !actor.meets_mfa(membership.id) {
     return Err(ApiError::MfaRequired);
   }
   if *method != SessionMethod::Sso {
@@ -358,6 +360,7 @@ async fn consenting(state: &AppState, actor: &Actor, client: &Requester, body: &
     user: *user_id,
     org: membership.id,
     sso_org: vouched.then_some(membership.id),
+    second_factor: *second_factor,
   })
 }
 
@@ -400,8 +403,8 @@ async fn approve(
     .await?;
   let grant = sqlx::query_scalar!(
     "INSERT INTO oauth_grants (org_id, user_id, client_id, client_name, redirect_uri, scopes, resource, sso_org_id,
-                               device_name)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
+                               device_name, second_factor)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
     consent.org,
     user_id,
     pending.client_id,
@@ -411,6 +414,7 @@ async fn approve(
     pending.resource,
     consent.sso_org,
     pending.device_name,
+    consent.second_factor,
   )
   .fetch_one(&mut *tx)
   .await?;

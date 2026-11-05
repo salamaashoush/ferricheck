@@ -1607,12 +1607,9 @@ pub(crate) struct AgentTunnel {
 
 fn client_address(headers: &HeaderMap, state: &AppState, peer: std::net::SocketAddr) -> String {
   if state.config.trust_proxy
-    && let Some(forwarded) = headers
-      .get("x-forwarded-for")
-      .and_then(|value| value.to_str().ok())
-      .and_then(|value| value.split(',').next())
+    && let Some(forwarded) = crate::auth::forwarded_for(headers)
   {
-    return forwarded.trim().to_owned();
+    return forwarded.to_string();
   }
   peer.ip().to_string()
 }

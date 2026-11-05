@@ -3,13 +3,18 @@
 //! issue. Users are memberships: creating one adds a person to the
 //! organization (making their account when there is none), `active: false`
 //! suspends the membership, and deleting it removes them. Either way out
-//! ends every session the person has and revokes the API keys they made in
-//! the organization. Groups are kept as the provider sends them; the
-//! organization's group roles turn membership in them into access.
+//! revokes the API keys they made and the agents they connected in the
+//! organization, and refuses their sessions here; sessions are not of one
+//! organization, so the person stays signed in to the others. Groups are
+//! kept as the provider sends them; the organization's group roles turn
+//! membership in them into access.
 //!
 //! Only addresses in a domain the organization has verified are accepted:
 //! a token must not be able to provision, rename or lock out an account the
-//! organization does not own the address of.
+//! organization does not own the address of. A token cannot outrank whoever
+//! made it, as an API key cannot: it changes an owner only while its maker
+//! is an owner, since rewriting an owner's address would hand the account
+//! to whoever reads mail there.
 
 use axum::Json;
 use axum::extract::{FromRequestParts, Path, Query, State};
@@ -28,7 +33,7 @@ use uuid::Uuid;
 
 use crate::access::OrgAction;
 use crate::api::audit;
-use crate::api::orgs::{ensure_another_owner, leave};
+use crate::api::orgs::{cut_off, ensure_another_owner, leave};
 use crate::api::sso::apply_group_roles;
 use crate::api::types::required;
 use crate::auth::{Client, OrgAccess, bearer};
@@ -261,6 +266,8 @@ fn respond(status: StatusCode, body: Value) -> Response {
 pub struct Scim {
   org: Uuid,
   token: Uuid,
+  /// Whoever made the token is an owner of the organization now.
+  by_owner: bool,
   client: Client,
 }
 
@@ -273,7 +280,10 @@ impl FromRequestParts<AppState> for Scim {
       .filter(|token| token.starts_with(SCIM_TOKEN_PREFIX))
       .ok_or_else(unauthenticated)?;
     let row = sqlx::query!(
-      "SELECT id, org_id, last_used_at FROM scim_tokens WHERE token_hash = $1 AND revoked_at IS NULL",
+      r#"SELECT t.id, t.org_id, t.last_used_at,
+                EXISTS (SELECT 1 FROM memberships m WHERE m.org_id = t.org_id AND m.user_id = t.created_by
+                        AND m.role = 'owner' AND m.suspended_at IS NULL) AS "by_owner!"
+         FROM scim_tokens t WHERE t.token_hash = $1 AND t.revoked_at IS NULL"#,
       hash_token(token)
     )
     .fetch_optional(&state.db)
@@ -294,6 +304,7 @@ impl FromRequestParts<AppState> for Scim {
     Ok(Self {
       org: row.org_id,
       token: row.id,
+      by_owner: row.by_owner,
       client: Client::of(parts, state),
     })
   }
@@ -307,6 +318,21 @@ impl Scim {
       method: "scim",
       client: Some(&self.client),
     }
+  }
+
+  /// Refuses a change to a member the token may not touch: one whose
+  /// address is outside the organization's verified domains, or an owner
+  /// when the token's maker is not one.
+  async fn may_change(&self, conn: &mut PgConnection, role: &str, email: &str) -> ScimResult<()> {
+    owned_address(conn, self.org, email).await?;
+    if role == Role::Owner.as_str() && !self.by_owner {
+      return Err(ScimError::new(
+        StatusCode::FORBIDDEN,
+        None,
+        "only a SCIM token an owner made can change an owner",
+      ));
+    }
+    Ok(())
   }
 }
 
@@ -659,6 +685,7 @@ async fn create_user(State(state): State<AppState>, scim: Scim, Json(body): Json
         format!("{email} is already a member"),
       ));
     }
+    crate::api::auth::claim_unproven(&mut tx, user, scim.actor()).await?;
     user
   } else {
     let name = fields
@@ -724,13 +751,11 @@ async fn update_user(
   .fetch_optional(&mut **tx)
   .await?
   .ok_or_else(|| ScimError::not_found("user"))?;
+  scim.may_change(tx, &membership.role, &membership.email).await?;
   if let Some(email) = &fields.email
     && *email != membership.email
   {
     owned_address(tx, scim.org, email).await?;
-    // The account's address is the organization's to change only while the
-    // account's current address is in its domains too.
-    owned_address(tx, scim.org, &membership.email).await?;
     sqlx::query!("UPDATE users SET email = $2 WHERE id = $1", user, email)
       .execute(&mut **tx)
       .await?;
@@ -797,34 +822,6 @@ async fn update_user(
     },
     _ => {},
   }
-  Ok(())
-}
-
-/// Ends every session the person has and revokes the keys they made and the
-/// agents they connected here, so reactivating them restores none of it.
-/// Sessions are not per organization, so the person signs in again for any
-/// other organization they belong to.
-async fn cut_off(tx: &mut Transaction<'_, Postgres>, org: Uuid, user: Uuid) -> sqlx::Result<()> {
-  sqlx::query!("DELETE FROM sessions WHERE user_id = $1", user)
-    .execute(&mut **tx)
-    .await?;
-  sqlx::query!("DELETE FROM mfa_challenges WHERE user_id = $1", user)
-    .execute(&mut **tx)
-    .await?;
-  sqlx::query!(
-    "UPDATE api_keys SET revoked_at = now() WHERE org_id = $1 AND created_by = $2 AND revoked_at IS NULL",
-    org,
-    user
-  )
-  .execute(&mut **tx)
-  .await?;
-  sqlx::query!(
-    "UPDATE oauth_grants SET revoked_at = now() WHERE org_id = $1 AND user_id = $2 AND revoked_at IS NULL",
-    org,
-    user
-  )
-  .execute(&mut **tx)
-  .await?;
   Ok(())
 }
 
@@ -938,11 +935,11 @@ async fn delete_user(State(state): State<AppState>, scim: Scim, Path(id): Path<U
   .fetch_optional(&mut *tx)
   .await?
   .ok_or_else(|| ScimError::not_found("user"))?;
+  scim.may_change(&mut tx, &membership.role, &membership.email).await?;
   if membership.role == Role::Owner.as_str() {
     ensure_another_owner(&mut tx, scim.org, id).await?;
   }
   leave(&mut tx, scim.org, id).await?;
-  cut_off(&mut tx, scim.org, id).await?;
   audit::write(
     &mut *tx,
     audit::Scope::Org(scim.org),

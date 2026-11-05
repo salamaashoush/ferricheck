@@ -1059,6 +1059,25 @@ async fn live_events_reach_only_the_projects_a_member_sees(pool: PgPool) {
   assert!(more.contains("access.updated"), "{more}");
 }
 
+/// Whether the event stream ends within ten seconds, well before its
+/// periodic recheck would end it.
+async fn ends(body: &mut Body) -> bool {
+  tokio::time::timeout(std::time::Duration::from_secs(10), async {
+    while let Some(Ok(_)) = body.frame().await {}
+  })
+  .await
+  .is_ok()
+}
+
+/// Marks an address proven, as its verification link would.
+async fn verify_address(app: &TestApp, email: &str) {
+  sqlx::query("UPDATE users SET email_verified_at = now() WHERE email = $1")
+    .bind(email)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+}
+
 /// Reads the event stream until `wanted` shows, for up to ten seconds.
 async fn read_until(body: &mut Body, seen: &mut String, wanted: &str) -> bool {
   tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -3991,13 +4010,66 @@ async fn sso_signs_in_through_the_organizations_provider_and_refuses_forgeries(p
   let stale = app.post("/api/v1/me/mfa/totp", &dana, json!({})).await;
   assert_eq!(stale.status, StatusCode::FORBIDDEN, "{}", stale.body);
 
-  // An existing account with the address links on first sign-in.
-  app.signup("lee@acme.example", "Lee's").await;
+  // An existing account with the address links on first sign-in, keeping
+  // what it has when its address was proven.
+  let (lee_before, _) = app.signup("lee@acme.example", "Lee's").await;
+  verify_address(&app, "lee@acme.example").await;
   let lee = sign_in("idp-lee", "lee@acme.example", vec![]).await;
   assert_eq!(
     app.get("/api/v1/me", &lee).await.body["user"]["email"],
     "lee@acme.example"
   );
+  assert_eq!(
+    app.get("/api/v1/me", &lee_before).await.status,
+    StatusCode::OK,
+    "a verified account keeps its sessions"
+  );
+  let (status, _, body) = login(&app, "lee@acme.example").await;
+  assert_eq!(status, StatusCode::OK, "and its password: {body}");
+
+  // An account whose address was never proven may have been made by anyone,
+  // so linking it ends everything its maker set up.
+  let (pat_before, pat_org) = app.signup("pat@acme.example", "Pat's").await;
+  enroll(&app, &pat_before).await;
+  let pat_key = app
+    .post(
+      &format!("/api/v1/orgs/{pat_org}/api-keys"),
+      &pat_before,
+      json!({ "name": "pat's", "scopes": ["checks:read"] }),
+    )
+    .await
+    .body["token"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let pat = sign_in("idp-pat", "pat@acme.example", vec![]).await;
+  assert_eq!(
+    app.get("/api/v1/me", &pat_before).await.status,
+    StatusCode::UNAUTHORIZED,
+    "the maker's session ended"
+  );
+  assert_eq!(
+    app
+      .get(&format!("/api/v1/orgs/{pat_org}/projects/web/checks"), &pat_key)
+      .await
+      .status,
+    StatusCode::UNAUTHORIZED,
+    "the maker's key is revoked"
+  );
+  let (status, _, _) = login(&app, "pat@acme.example").await;
+  assert_eq!(status, StatusCode::UNAUTHORIZED, "the maker's password is gone");
+  let me = app.get("/api/v1/me", &pat).await;
+  assert_eq!(me.body["user"]["hasPassword"], false);
+  assert_eq!(me.body["user"]["emailVerified"], true);
+  let mfa = app.get("/api/v1/me/mfa", &pat).await;
+  assert_eq!(mfa.body["enabled"], false, "the maker's authenticator is gone");
+  assert_eq!(mfa.body["recoveryCodesLeft"], 0);
+  let claimed: i64 =
+    sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'auth.unproven_account_claimed'")
+      .fetch_one(&app.state.db)
+      .await
+      .unwrap();
+  assert!(claimed > 0, "the claim is audited");
 
   // Requiring SSO closes passwords to the domain, except for the owners.
   let required = app
@@ -4077,6 +4149,45 @@ async fn sso_signs_in_through_the_organizations_provider_and_refuses_forgeries(p
     StatusCode::OK
   );
 
+  // Elsewhere it vouches for nothing, and having TOTP on is not presenting
+  // it: only a session in which a code was given meets another
+  // organization's requirement.
+  let rival_checks = format!("/api/v1/orgs/{rival_org}/projects/web/checks");
+  sqlx::query(
+    "INSERT INTO memberships (org_id, user_id, role)
+     SELECT o.id, u.id, 'member' FROM organizations o, users u WHERE o.slug = $1 AND u.email = 'dana@acme.example'",
+  )
+  .bind(&rival_org)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  enroll(&app, &rival).await;
+  let rival_policy = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{rival_org}"),
+      Some(&rival),
+      Some(json!({ "requireMfa": true })),
+    )
+    .await;
+  assert_eq!(rival_policy.status, StatusCode::OK, "{}", rival_policy.body);
+  let enrolling = sign_in("idp-dana", "dana@acme.example", vec![]).await;
+  enroll(&app, &enrolling).await;
+  assert_eq!(
+    app.get(&rival_checks, &enrolling).await.status,
+    StatusCode::OK,
+    "the code that turned TOTP on was given in this session"
+  );
+  let sso_only = sign_in("idp-dana", "dana@acme.example", vec![]).await;
+  let refused = app.get(&rival_checks, &sso_only).await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+  assert_eq!(refused.body["error"]["code"], "mfa_required");
+  assert_eq!(
+    app.get(&format!("{base}/projects/web/checks"), &sso_only).await.status,
+    StatusCode::OK,
+    "its own provider still vouches for it"
+  );
+
   // Only admins see or change the configuration.
   let (member, _) = join(&app, &org, "mo@example.com", "member").await;
   enroll(&app, &member).await;
@@ -4112,7 +4223,8 @@ async fn scim(app: &TestApp, method: Method, path: &str, token: &str, body: Opti
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn scim_provisions_members_and_deprovisioning_cuts_them_off(pool: PgPool) {
-  let app = TestApp::new(pool);
+  let app = TestApp::new(pool.clone());
+  tokio::spawn(app.state.hub.clone().run(pool));
   let (owner, org) = app.signup("owner@acme.example", "Acme").await;
   let acme = org_id(&app, &org).await;
   let base = format!("/api/v1/orgs/{org}");
@@ -4150,8 +4262,10 @@ async fn scim_provisions_members_and_deprovisioning_cuts_them_off(pool: PgPool) 
   .await;
   assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
-  // An existing account joins; a new address gets an account.
-  let (kim_password, _) = app.signup("kim@acme.example", "Kim's").await;
+  // An existing account joins; a new address gets an account. Kim proved
+  // her address, so her account joins as it is.
+  let (kim_password, kim_org) = app.signup("kim@acme.example", "Kim's").await;
+  verify_address(&app, "kim@acme.example").await;
   let (status, kim) = scim(
     &app,
     Method::POST,
@@ -4206,6 +4320,24 @@ async fn scim_provisions_members_and_deprovisioning_cuts_them_off(pool: PgPool) 
     (all["totalResults"].clone(), all["itemsPerPage"].clone()),
     (json!(3), json!(1))
   );
+
+  // An account whose address was never proven is claimed as it joins.
+  let (rae_before, _) = app.signup("rae@acme.example", "Rae's").await;
+  let (status, rae) = scim(
+    &app,
+    Method::POST,
+    users,
+    &token,
+    Some(json!({ "userName": "rae@acme.example" })),
+  )
+  .await;
+  assert_eq!(status, StatusCode::CREATED, "{rae}");
+  assert_eq!(
+    app.get("/api/v1/me", &rae_before).await.status,
+    StatusCode::UNAUTHORIZED
+  );
+  let (status, _, _) = login(&app, "rae@acme.example").await;
+  assert_eq!(status, StatusCode::UNAUTHORIZED, "the maker's password is gone");
   let (status, _) = scim(
     &app,
     Method::GET,
@@ -4294,7 +4426,18 @@ async fn scim_provisions_members_and_deprovisioning_cuts_them_off(pool: PgPool) 
     StatusCode::OK
   );
 
-  // Deactivation (as Entra sends it) ends Kim's sessions and keys here.
+  // Deactivation (as Entra sends it) revokes Kim's keys here and refuses
+  // her here at once, the event stream too, but leaves her signed in to
+  // her other organizations.
+  let request = Request::builder()
+    .uri(format!("{base}/events"))
+    .header(header::COOKIE, &kim_session)
+    .body(Body::empty())
+    .unwrap();
+  let stream = app.router.clone().oneshot(request).await.unwrap();
+  assert_eq!(stream.status(), StatusCode::OK);
+  let mut stream = stream.into_body();
+  tokio::time::sleep(std::time::Duration::from_millis(500)).await;
   let (status, deactivated) = scim(
     &app,
     Method::PATCH,
@@ -4306,9 +4449,22 @@ async fn scim_provisions_members_and_deprovisioning_cuts_them_off(pool: PgPool) 
   .await;
   assert_eq!(status, StatusCode::OK, "{deactivated}");
   assert_eq!(deactivated["active"], false);
+  assert!(ends(&mut stream).await, "the event stream ended");
+  assert_eq!(app.get(&base, &kim_session).await.status, StatusCode::NOT_FOUND);
   assert_eq!(
-    app.get("/api/v1/me", &kim_session).await.status,
-    StatusCode::UNAUTHORIZED
+    app
+      .get(&format!("{base}/projects/web/checks"), &kim_session)
+      .await
+      .status,
+    StatusCode::NOT_FOUND
+  );
+  assert_eq!(
+    app
+      .get(&format!("/api/v1/orgs/{kim_org}/projects/web/checks"), &kim_session)
+      .await
+      .status,
+    StatusCode::OK,
+    "her own organization is untouched"
   );
   assert_eq!(
     app.get(&format!("{base}/projects/web/checks"), &kim_key).await.status,
@@ -4372,8 +4528,13 @@ async fn scim_provisions_members_and_deprovisioning_cuts_them_off(pool: PgPool) 
   assert_eq!(status, StatusCode::NOT_FOUND);
   assert_eq!(
     app.get(&base, &kim_again).await.status,
-    StatusCode::UNAUTHORIZED,
-    "signed out"
+    StatusCode::NOT_FOUND,
+    "no longer a member"
+  );
+  assert_eq!(
+    app.get("/api/v1/me", &kim_again).await.status,
+    StatusCode::OK,
+    "still signed in"
   );
   let accounts: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE email = 'kim@acme.example'")
     .fetch_one(&app.state.db)
@@ -4389,6 +4550,78 @@ async fn scim_provisions_members_and_deprovisioning_cuts_them_off(pool: PgPool) 
     .to_string();
   let (status, _) = scim(&app, Method::DELETE, &format!("{users}/{owner_id}"), &token, None).await;
   assert_eq!(status, StatusCode::CONFLICT);
+
+  // A token cannot outrank whoever made it: an admin's changes no owner,
+  // least of all the address a password reset goes to.
+  let (admin, _) = join(&app, &org, "ada@acme.example", "admin").await;
+  let admins_token = app
+    .post(&format!("{base}/scim-tokens"), &admin, json!({ "name": "Entra" }))
+    .await
+    .body["secret"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let owner_user = format!("{users}/{owner_id}");
+  for operation in [
+    json!({ "op": "replace", "path": "userName", "value": "taken@acme.example" }),
+    json!({ "op": "replace", "path": "displayName", "value": "Not Salama" }),
+    json!({ "op": "replace", "path": "active", "value": false }),
+  ] {
+    let (status, body) = scim(
+      &app,
+      Method::PATCH,
+      &owner_user,
+      &admins_token,
+      Some(json!({ "Operations": [operation] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+  }
+  let (status, _) = scim(
+    &app,
+    Method::PUT,
+    &owner_user,
+    &admins_token,
+    Some(json!({ "userName": "taken@acme.example" })),
+  )
+  .await;
+  assert_eq!(status, StatusCode::FORBIDDEN);
+  let (status, _) = scim(&app, Method::DELETE, &owner_user, &admins_token, None).await;
+  assert_eq!(status, StatusCode::FORBIDDEN);
+  let (_, owner_now) = scim(&app, Method::GET, &owner_user, &admins_token, None).await;
+  assert_eq!(owner_now["userName"], "owner@acme.example");
+  assert_eq!(owner_now["active"], true);
+  let (status, renamed) = scim(
+    &app,
+    Method::PATCH,
+    &owner_user,
+    &token,
+    Some(json!({ "Operations": [{ "op": "replace", "path": "displayName", "value": "Salama" }] })),
+  )
+  .await;
+  assert_eq!(status, StatusCode::OK, "an owner's token may: {renamed}");
+
+  // Nor does a token reach a member whose address is outside the verified
+  // domains.
+  let (lou, lou_id) = join(&app, &org, "lou@example.com", "member").await;
+  let lou_user = format!("{users}/{lou_id}");
+  for operation in [
+    json!({ "op": "replace", "path": "displayName", "value": "Somebody Else" }),
+    json!({ "op": "replace", "path": "active", "value": false }),
+  ] {
+    let (status, body) = scim(
+      &app,
+      Method::PATCH,
+      &lou_user,
+      &token,
+      Some(json!({ "Operations": [operation] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+  }
+  let (status, _) = scim(&app, Method::DELETE, &lou_user, &token, None).await;
+  assert_eq!(status, StatusCode::BAD_REQUEST);
+  assert_eq!(app.get(&base, &lou).await.status, StatusCode::OK, "Lou is untouched");
 
   // One organization's token sees nothing of another's.
   let (other, other_org) = app.signup("bob@globex.example", "Globex").await;
@@ -4418,7 +4651,16 @@ async fn scim_provisions_members_and_deprovisioning_cuts_them_off(pool: PgPool) 
 
   // A revoked token stops working; only admins manage tokens.
   let tokens = app.get(&format!("{base}/scim-tokens"), &owner).await;
-  let token_id = tokens.body[0]["id"].as_str().unwrap().to_owned();
+  let token_id = tokens
+    .body
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|t| t["name"] == "Okta")
+    .unwrap()["id"]
+    .as_str()
+    .unwrap()
+    .to_owned();
   let revoked = app
     .request(
       Method::DELETE,
@@ -4445,4 +4687,390 @@ async fn scim_provisions_members_and_deprovisioning_cuts_them_off(pool: PgPool) 
   ] {
     assert!(actions.contains(&action), "{action} missing from {actions:?}");
   }
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn leaving_or_being_removed_revokes_the_keys_a_member_made(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let base = format!("/api/v1/orgs/{org}");
+  let checks = format!("{base}/projects/web/checks");
+  let key = |cookie: String, name: &'static str| {
+    let (app, base) = (&app, base.clone());
+    async move {
+      let made = app
+        .post(
+          &format!("{base}/api-keys"),
+          &cookie,
+          json!({ "name": name, "scopes": ["checks:read"] }),
+        )
+        .await;
+      assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+      made.body["token"].as_str().unwrap().to_owned()
+    }
+  };
+  let owners = key(owner.clone(), "owner's").await;
+  for (email, left) in [("ana@example.com", false), ("ben@example.com", true)] {
+    let (cookie, user) = join(&app, &org, email, "admin").await;
+    let theirs = key(cookie.clone(), "theirs").await;
+    assert_eq!(app.get(&checks, &theirs).await.status, StatusCode::OK);
+    let gone = if left {
+      app.post(&format!("{base}/leave"), &cookie, json!({})).await
+    } else {
+      app
+        .request(Method::DELETE, &format!("{base}/members/{user}"), Some(&owner), None)
+        .await
+    };
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    assert_eq!(
+      app.get(&checks, &theirs).await.status,
+      StatusCode::UNAUTHORIZED,
+      "{email}'s key outlived the membership"
+    );
+    assert_eq!(app.get(&base, &cookie).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+      app.get("/api/v1/me", &cookie).await.status,
+      StatusCode::OK,
+      "the session is not the organization's to end"
+    );
+  }
+  assert_eq!(
+    app.get(&checks, &owners).await.status,
+    StatusCode::OK,
+    "other people's keys stay"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn changing_a_password_ends_other_sessions_and_agents(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let (_, headers, _) = login(&app, "salama@example.com").await;
+  let other = cookie_of(&headers, "fc_session").unwrap();
+  let grant: Uuid = sqlx::query_scalar(
+    "INSERT INTO oauth_grants (org_id, user_id, client_id, client_name, redirect_uri, scopes, resource)
+     SELECT o.id, u.id, 'ferricheck-cli', 'ferricheck', 'http://127.0.0.1/callback', '{checks:read}',
+            'http://localhost:3000/api'
+     FROM organizations o, users u WHERE o.slug = $1 AND u.email = 'salama@example.com' RETURNING id",
+  )
+  .bind(&org)
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap();
+  let change = |cookie: String, current: &'static str| {
+    let app = &app;
+    async move {
+      app
+        .post(
+          "/api/v1/me/password",
+          &cookie,
+          json!({ "currentPassword": current, "newPassword": "a better horse battery" }),
+        )
+        .await
+    }
+  };
+  let wrong = change(cookie.clone(), "not my password").await;
+  assert_eq!(wrong.status, StatusCode::FORBIDDEN, "{}", wrong.body);
+  let changed = change(cookie.clone(), "correct horse battery").await;
+  assert_eq!(changed.status, StatusCode::NO_CONTENT, "{}", changed.body);
+  assert_eq!(app.get("/api/v1/me", &cookie).await.status, StatusCode::OK);
+  assert_eq!(app.get("/api/v1/me", &other).await.status, StatusCode::UNAUTHORIZED);
+  let revoked: bool = sqlx::query_scalar("SELECT revoked_at IS NOT NULL FROM oauth_grants WHERE id = $1")
+    .bind(grant)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert!(revoked, "the agent was disconnected");
+
+  // An account with no password gets one through the emailed link only: a
+  // session alone, which may be borrowed, cannot set one.
+  let (bare, _) = app.signup("noor@example.com", "Noor's").await;
+  sqlx::query("UPDATE users SET password_hash = NULL WHERE email = 'noor@example.com'")
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let refused = change(bare.clone(), "").await;
+  assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+  let hash: Option<String> = sqlx::query_scalar("SELECT password_hash FROM users WHERE email = 'noor@example.com'")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert!(hash.is_none());
+  let asked = app
+    .request(
+      Method::POST,
+      "/api/v1/auth/forgot-password",
+      None,
+      Some(json!({ "email": "noor@example.com" })),
+    )
+    .await;
+  assert_eq!(asked.status, StatusCode::NO_CONTENT);
+  let raw = "fce_test_noor";
+  sqlx::query(
+    "UPDATE email_tokens SET token_hash = sha256(convert_to($1, 'UTF8'))
+     WHERE purpose = 'reset' AND user_id = (SELECT id FROM users WHERE email = 'noor@example.com')",
+  )
+  .bind(raw)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  let reset = app
+    .request(
+      Method::POST,
+      "/api/v1/auth/reset-password",
+      None,
+      Some(json!({ "token": raw, "password": "noor's own horse battery" })),
+    )
+    .await;
+  assert_eq!(reset.status, StatusCode::NO_CONTENT, "{}", reset.body);
+  let signed_in = app
+    .request(
+      Method::POST,
+      "/api/v1/auth/login",
+      None,
+      Some(json!({ "email": "noor@example.com", "password": "noor's own horse battery" })),
+    )
+    .await;
+  assert_eq!(signed_in.status, StatusCode::OK, "{}", signed_in.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_invitation_admits_only_the_address_it_was_sent_to(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let base = format!("/api/v1/orgs/{org}");
+  let invite = |email: &'static str| {
+    let (app, owner, base) = (&app, owner.clone(), base.clone());
+    async move {
+      let invited = app
+        .post(
+          &format!("{base}/invitations"),
+          &owner,
+          json!({ "email": email, "role": "member" }),
+        )
+        .await;
+      assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.body);
+      let id: Uuid = invited.body["id"].as_str().unwrap().parse().unwrap();
+      let raw = format!("fci_test_{id}");
+      sqlx::query("UPDATE invitations SET token_hash = sha256(convert_to($1, 'UTF8')) WHERE id = $2")
+        .bind(&raw)
+        .bind(id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+      raw
+    }
+  };
+
+  // Someone else holding the link cannot accept it from their own account.
+  let token = invite("ivy@example.com").await;
+  let (mallory, _) = app.signup("mallory@example.com", "Mallory's").await;
+  let refused = app
+    .post("/api/v1/invitations/accept", &mallory, json!({ "token": token }))
+    .await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+  assert_eq!(app.get(&base, &mallory).await.status, StatusCode::NOT_FOUND);
+  // Nor sign up through it with another address.
+  let signup = |email: &'static str, token: String| {
+    let app = &app;
+    async move {
+      app
+        .request(
+          Method::POST,
+          "/api/v1/auth/signup",
+          None,
+          Some(json!({ "name": "Ivy", "email": email, "password": "correct horse battery", "invitation": token })),
+        )
+        .await
+    }
+  };
+  let wrong = signup("not-ivy@example.com", token.clone()).await;
+  assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", wrong.body);
+  assert_eq!(wrong.body["error"]["field"], "email", "{}", wrong.body);
+  let ivy = signup("Ivy@Example.com", token.clone()).await;
+  assert_eq!(ivy.status, StatusCode::CREATED, "{}", ivy.body);
+  assert_eq!(ivy.body["organizations"][0]["slug"], org.as_str());
+  assert_eq!(ivy.body["user"]["emailVerified"], true);
+
+  // The account with the address accepts it.
+  let token = invite("jo@example.com").await;
+  let (jo, _) = app.signup("jo@example.com", "Jo's").await;
+  let accepted = app
+    .post("/api/v1/invitations/accept", &jo, json!({ "token": token }))
+    .await;
+  assert_eq!(accepted.status, StatusCode::OK, "{}", accepted.body);
+  assert_eq!(app.get(&base, &jo).await.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn sign_in_is_limited_per_account_and_by_the_address_the_proxy_saw(pool: PgPool) {
+  let app = TestApp::with(pool.clone(), |config| {
+    config.auth_attempts = 3;
+    config.trust_proxy = true;
+  });
+  app.signup("salama@example.com", "Acme").await;
+  app.signup("kai@example.com", "Kai's").await;
+  let post = |path: &'static str, body: Value, cookie: Option<String>, from: String| {
+    let app = &app;
+    async move {
+      app
+        .request_with(
+          Method::POST,
+          path,
+          cookie.as_deref(),
+          Some(body),
+          &[("x-forwarded-for", from.as_str())],
+        )
+        .await
+    }
+  };
+  let password = |email: &str, password: &str| json!({ "email": email, "password": password });
+
+  // Each new address gets its own tries, but the account does not.
+  for n in 1..=3 {
+    let wrong = post(
+      "/api/v1/auth/login",
+      password("salama@example.com", "wrong password"),
+      None,
+      format!("198.51.100.{n}"),
+    )
+    .await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED, "{}", wrong.body);
+  }
+  for attempt in ["wrong password", "correct horse battery"] {
+    let refused = post(
+      "/api/v1/auth/login",
+      password("salama@example.com", attempt),
+      None,
+      "198.51.100.200".to_owned(),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS, "{}", refused.body);
+  }
+  let other = post(
+    "/api/v1/auth/login",
+    password("kai@example.com", "wrong password"),
+    None,
+    "198.51.100.1".to_owned(),
+  )
+  .await;
+  assert_eq!(other.status, StatusCode::UNAUTHORIZED, "another account is its own");
+
+  // The address is the right-most entry, the one the proxy appended; what
+  // the client put left of it changes nothing.
+  for n in 1..=3 {
+    let asked = post(
+      "/api/v1/auth/forgot-password",
+      json!({ "email": "nobody@example.com" }),
+      None,
+      format!("10.0.0.{n}, 203.0.113.7"),
+    )
+    .await;
+    assert_eq!(asked.status, StatusCode::NO_CONTENT);
+  }
+  let spoofed = post(
+    "/api/v1/auth/forgot-password",
+    json!({ "email": "nobody@example.com" }),
+    None,
+    "10.0.0.99, 203.0.113.7".to_owned(),
+  )
+  .await;
+  assert_eq!(spoofed.status, StatusCode::TOO_MANY_REQUESTS);
+  // An IPv6 address counts as its /64.
+  for host in ["1", "2", "3", "99"] {
+    let asked = post(
+      "/api/v1/auth/forgot-password",
+      json!({ "email": "nobody@example.com" }),
+      None,
+      format!("2001:db8:1:2::{host}"),
+    )
+    .await;
+    let expected = if host == "99" {
+      StatusCode::TOO_MANY_REQUESTS
+    } else {
+      StatusCode::NO_CONTENT
+    };
+    assert_eq!(asked.status, expected, "2001:db8:1:2::{host}");
+  }
+  let elsewhere = post(
+    "/api/v1/auth/forgot-password",
+    json!({ "email": "nobody@example.com" }),
+    None,
+    "2001:db8:1:3::1".to_owned(),
+  )
+  .await;
+  assert_eq!(elsewhere.status, StatusCode::NO_CONTENT, "another /64 is its own");
+
+  // Wrong codes count against the account across challenges: the right
+  // password mints a fresh challenge, but not fresh tries.
+  let kai = app
+    .request_with(
+      Method::POST,
+      "/api/v1/auth/login",
+      None,
+      Some(password("kai@example.com", "correct horse battery")),
+      &[("x-forwarded-for", "192.0.2.250")],
+    )
+    .await
+    .set_cookie
+    .unwrap();
+  let (secret, _) = enroll(&app, &kai).await;
+  let mut address = 0;
+  let mut next = || {
+    address += 1;
+    format!("192.0.2.{address}")
+  };
+  let challenge = |from: String| {
+    let app = &app;
+    async move {
+      let started = app
+        .request_with(
+          Method::POST,
+          "/api/v1/auth/login",
+          None,
+          Some(json!({ "email": "kai@example.com", "password": "correct horse battery" })),
+          &[("x-forwarded-for", from.as_str())],
+        )
+        .await;
+      assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.body);
+      started.set_cookie.unwrap()
+    }
+  };
+  for _ in 0..5 {
+    let cookie = challenge(next()).await;
+    for _ in 0..2 {
+      let wrong = post(
+        "/api/v1/auth/mfa",
+        json!({ "code": "000000" }),
+        Some(cookie.clone()),
+        next(),
+      )
+      .await;
+      assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", wrong.body);
+    }
+  }
+  let good = code_at(&secret, last_step(&app, "kai@example.com").await + 1);
+  let cookie = challenge(next()).await;
+  let refused = post(
+    "/api/v1/auth/mfa",
+    json!({ "code": good.clone() }),
+    Some(cookie.clone()),
+    next(),
+  )
+  .await;
+  assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS, "{}", refused.body);
+  let kai_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'kai@example.com'")
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  ferricheck_server::limiter::forget(&pool, &format!("factor:{kai_id}"))
+    .await
+    .unwrap();
+  let passed = post("/api/v1/auth/mfa", json!({ "code": good }), Some(cookie), next()).await;
+  assert_eq!(
+    passed.status,
+    StatusCode::OK,
+    "only the account's limit stood in the way: {}",
+    passed.body
+  );
 }

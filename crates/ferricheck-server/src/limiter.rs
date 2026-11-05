@@ -8,6 +8,7 @@
 //! Responses carry `RateLimit-Policy` and `RateLimit`
 //! (draft-ietf-httpapi-ratelimit-headers), and `Retry-After` on 429.
 
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -100,6 +101,21 @@ pub async fn take(db: &PgPool, buckets: &[(String, Quota)]) -> sqlx::Result<Deci
     });
   }
   Ok(decision)
+}
+
+/// Names a client address in a key. An IPv6 address counts by its /64, the
+/// smallest prefix a subscriber is handed, or one host could take a new
+/// budget with every address it holds.
+#[must_use]
+pub fn address(ip: Option<IpAddr>) -> String {
+  match ip {
+    Some(IpAddr::V4(ip)) => ip.to_string(),
+    Some(IpAddr::V6(ip)) => ip.to_ipv4_mapped().map_or_else(
+      || format!("{}/64", Ipv6Addr::from(u128::from(ip) & !((1_u128 << 64) - 1))),
+      |ip| ip.to_string(),
+    ),
+    None => "unknown".to_owned(),
+  }
 }
 
 /// Forgets a key's history: a successful sign-in clears its failures.
@@ -201,6 +217,19 @@ pub async fn headers(mut request: Request, next: Next) -> Response {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn ipv6_counts_by_its_64() {
+    let one: IpAddr = "2001:db8:1:2:aaaa::1".parse().unwrap();
+    let two: IpAddr = "2001:db8:1:2:bbbb::9".parse().unwrap();
+    let other: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+    assert_eq!(address(Some(one)), "2001:db8:1:2::/64");
+    assert_eq!(address(Some(one)), address(Some(two)));
+    assert_ne!(address(Some(one)), address(Some(other)));
+    assert_eq!(address(Some("203.0.113.7".parse().unwrap())), "203.0.113.7");
+    assert_eq!(address(Some("::ffff:203.0.113.7".parse().unwrap())), "203.0.113.7");
+    assert_eq!(address(None), "unknown");
+  }
 
   #[test]
   fn headers_follow_the_draft() {

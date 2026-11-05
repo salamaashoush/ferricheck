@@ -1116,6 +1116,25 @@ async fn consent_meets_the_organization_policies(pool: PgPool) {
   assert_eq!(refused.body["error"]["code"], "mfa_required");
   // An agent granted before the policy meets it too: it sees nothing.
   assert_eq!(tools(&app, &agent.access).await, Vec::<String>::new());
+  // Having TOTP on is not presenting it: consent needs a session in which a
+  // code was given, and the grant keeps that for its tokens.
+  let set = |sql: &'static str| {
+    let app = &app;
+    async move {
+      sqlx::query(sql).execute(&app.state.db).await.unwrap();
+    }
+  };
+  set("UPDATE users SET totp_enabled_at = now() WHERE email = 'salama@example.com'").await;
+  let enrolled = approve(&app, &owner, &request, &org, &["checks:read"]).await;
+  assert_eq!(enrolled.body["error"]["code"], "mfa_required", "{}", enrolled.body);
+  set("UPDATE sessions SET second_factor = true").await;
+  let presented = connect(&app, &owner, &org, &["checks:read"]).await;
+  assert!(
+    !tools(&app, &presented.access).await.is_empty(),
+    "a grant consented with a factor meets the policy"
+  );
+  assert_eq!(tools(&app, &agent.access).await, Vec::<String>::new());
+  set("UPDATE users SET totp_enabled_at = NULL WHERE email = 'salama@example.com'").await;
 
   // Denied: back to the client with access_denied, and the request is spent.
   sqlx::query("UPDATE organizations SET require_mfa = false WHERE slug = $1")

@@ -289,7 +289,7 @@ fn pkce_shaped(value: &str) -> bool {
 }
 
 async fn within_quota(state: &AppState, client: &Client) -> Result<(), ApiError> {
-  let who = client.ip.map_or_else(|| "unknown".to_owned(), |ip| ip.to_string());
+  let who = limiter::address(client.ip);
   let decision = limiter::take(&state.db, &[(format!("oauth:{who}"), PER_ADDRESS)]).await?;
   if decision.allowed {
     Ok(())

@@ -598,7 +598,12 @@ async fn sso_discover(
   ip: ClientIp,
   Json(body): Json<DiscoverRequest>,
 ) -> ApiResult<Json<Discovered>> {
-  crate::api::auth::attempt(&state, &format!("sso:{:?}", ip.0), "too many attempts, try again later").await?;
+  crate::api::auth::attempt(
+    &state,
+    &format!("sso:{}", crate::limiter::address(ip.0)),
+    "too many attempts, try again later",
+  )
+  .await?;
   let email = body.email.trim().to_lowercase();
   let domain = email
     .rsplit_once('@')
@@ -839,7 +844,16 @@ async fn finish(
     mcp: None,
   };
   let user = account_for(state, login.org_id, jit, &identity, &client).await?;
-  let session = start_session(state, user, user_agent, ip, SessionMethod::Sso, Some(login.org_id)).await?;
+  let session = start_session(
+    state,
+    user,
+    user_agent,
+    ip,
+    SessionMethod::Sso,
+    Some(login.org_id),
+    false,
+  )
+  .await?;
   Ok((session, login.redirect))
 }
 
@@ -873,11 +887,16 @@ async fn account_for(state: &AppState, org: Uuid, jit: Jit, identity: &Identity,
   }
   let mut tx = state.db.begin().await?;
   let user = user_for(&mut tx, org, jit, identity).await?;
-  sqlx::query!(
-    "UPDATE users SET email_verified_at = coalesce(email_verified_at, now()) WHERE id = $1",
-    user
+  crate::api::auth::claim_unproven(
+    &mut tx,
+    user,
+    audit::Actor {
+      user: Some(user),
+      key: None,
+      method: "sso",
+      client: Some(client),
+    },
   )
-  .execute(&mut *tx)
   .await?;
   sqlx::query!(
     "INSERT INTO sso_identities (org_id, subject, user_id, email, groups) VALUES ($1, $2, $3, $4, $5)

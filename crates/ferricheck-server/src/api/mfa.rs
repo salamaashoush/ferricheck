@@ -24,6 +24,7 @@ use crate::api::auth::{session_cookie, start_session};
 use crate::auth::{Actor, Auth, ClientIp, SessionMethod};
 use crate::crypto::{hash_token, new_token, verify_password};
 use crate::error::{ApiError, ApiResult};
+use crate::limiter::{self, Quota};
 use crate::state::AppState;
 use crate::totp;
 
@@ -33,6 +34,14 @@ const CHALLENGE_SECONDS: i32 = 300;
 /// Wrong codes a challenge takes before it is thrown away: a six-digit
 /// code is guessable only with many tries.
 const MAX_ATTEMPTS: i16 = 5;
+/// Wrong codes an account takes in an hour, through any challenge or
+/// session. A correct password mints a new challenge with its own five
+/// tries, so this is what holds someone who knows the password.
+const FACTOR_FAILURES: Quota = Quota {
+  name: "factor",
+  limit: 10,
+  window: std::time::Duration::from_mins(60),
+};
 const RECOVERY_CODES: usize = 10;
 const ISSUER: &str = "ferricheck";
 
@@ -198,6 +207,10 @@ async fn confirm(
     sqlx::query!("DELETE FROM sessions WHERE user_id = $1 AND id <> $2", user, session_id)
       .execute(&mut *tx)
       .await?;
+    // The code just given is a factor presented in this session.
+    sqlx::query!("UPDATE sessions SET second_factor = true WHERE id = $1", session_id)
+      .execute(&mut *tx)
+      .await?;
   }
   tx.commit().await?;
   Ok(Json(RecoveryCodes { recovery_codes: codes }))
@@ -222,7 +235,7 @@ async fn disable(State(state): State<AppState>, auth: Auth, Json(body): Json<Cod
     )));
   }
   let mut tx = state.db.begin().await?;
-  if !accept(&mut tx, &state, user, &body.code).await? {
+  if !check_code(&mut tx, &state, user, &body.code).await? {
     return Err(wrong_code("use a current code or a recovery code"));
   }
   sqlx::query!(
@@ -232,6 +245,14 @@ async fn disable(State(state): State<AppState>, auth: Auth, Json(body): Json<Cod
   .execute(&mut *tx)
   .await?;
   sqlx::query!("DELETE FROM recovery_codes WHERE user_id = $1", user)
+    .execute(&mut *tx)
+    .await?;
+  // With no factor left, nothing the account signed in with before counts
+  // as one if an organization asks for it later.
+  sqlx::query!("UPDATE sessions SET second_factor = false WHERE user_id = $1", user)
+    .execute(&mut *tx)
+    .await?;
+  sqlx::query!("UPDATE oauth_grants SET second_factor = false WHERE user_id = $1", user)
     .execute(&mut *tx)
     .await?;
   tx.commit().await?;
@@ -248,7 +269,7 @@ async fn regenerate(
 ) -> ApiResult<Json<RecoveryCodes>> {
   let user = auth.user()?;
   let mut tx = state.db.begin().await?;
-  if !accept(&mut tx, &state, user, &body.code).await? {
+  if !check_code(&mut tx, &state, user, &body.code).await? {
     return Err(wrong_code("use a current code from your authenticator"));
   }
   let codes = replace_recovery_codes(&mut tx, user).await?;
@@ -275,7 +296,7 @@ async fn verify(
 ) -> ApiResult<(CookieJar, Json<MfaPassed>)> {
   crate::api::auth::attempt(
     &state,
-    &format!("mfa:{:?}", ip.0),
+    &format!("mfa:{}", limiter::address(ip.0)),
     "too many attempts, try again in a few minutes",
   )
   .await?;
@@ -297,7 +318,7 @@ async fn verify(
     return Err(ApiError::TooMany("too many wrong codes; sign in again"));
   }
   let mut tx = state.db.begin().await?;
-  if !accept(&mut tx, &state, challenge.user_id, &body.code).await? {
+  if !check_code(&mut tx, &state, challenge.user_id, &body.code).await? {
     return Err(wrong_code("try the newest code, or a recovery code"));
   }
   let consumed = sqlx::query!("DELETE FROM mfa_challenges WHERE id = $1", challenge.id)
@@ -319,6 +340,7 @@ async fn verify(
     ip,
     method,
     None,
+    true,
   )
   .await?;
   let jar = jar
@@ -391,6 +413,25 @@ pub(crate) async fn challenge(
       .max_age(time::Duration::seconds(i64::from(CHALLENGE_SECONDS)))
       .build(),
   )
+}
+
+/// [`accept`], counted against the account's [`FACTOR_FAILURES`]: refused
+/// once they are spent, and forgiven by a code that passes.
+async fn check_code(conn: &mut PgConnection, state: &AppState, user: Uuid, code: &str) -> ApiResult<bool> {
+  let key = format!("factor:{user}");
+  if !limiter::take(&state.db, &[(key.clone(), FACTOR_FAILURES)])
+    .await?
+    .allowed
+  {
+    return Err(ApiError::TooMany(
+      "too many wrong codes for this account; try again later",
+    ));
+  }
+  let passed = accept(conn, state, user, code).await?;
+  if passed {
+    limiter::forget(&state.db, &key).await?;
+  }
+  Ok(passed)
 }
 
 /// Takes a current TOTP code or an unused recovery code, consuming it. The

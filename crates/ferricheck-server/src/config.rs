@@ -95,12 +95,12 @@ pub struct ServerConfig {
   pub signup: Signup,
 
   /// Sign-in, signup and password-reset attempts allowed per address in
-  /// fifteen minutes.
+  /// fifteen minutes, and password attempts per account.
   #[arg(long, env = "FERRICHECK_AUTH_ATTEMPTS", default_value_t = 20)]
   pub auth_attempts: u32,
 
-  /// Take the client address from `X-Forwarded-For` (set only behind a proxy
-  /// that overwrites it).
+  /// Take the client address from the right-most `X-Forwarded-For` entry,
+  /// the one the proxy in front appended (set only behind such a proxy).
   #[arg(long, env = "FERRICHECK_TRUST_PROXY", default_value_t = false)]
   pub trust_proxy: bool,
 

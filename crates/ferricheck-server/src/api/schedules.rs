@@ -905,7 +905,7 @@ async fn shifts_of(state: &AppState, user: Uuid, from: DateTime<Utc>, to: DateTi
   let schedules = sqlx::query!(
     r#"SELECT DISTINCT s.id, s.name, o.slug FROM on_call_schedules s
        JOIN organizations o ON o.id = s.org_id
-       JOIN memberships m ON m.org_id = s.org_id AND m.user_id = $1
+       JOIN memberships m ON m.org_id = s.org_id AND m.user_id = $1 AND m.suspended_at IS NULL
        WHERE s.deleted_at IS NULL
          AND (EXISTS (SELECT 1 FROM on_call_layers l JOIN on_call_layer_members lm ON lm.layer_id = l.id
                       WHERE l.schedule_id = s.id AND lm.user_id = $1)
