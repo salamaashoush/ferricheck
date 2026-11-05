@@ -1221,6 +1221,7 @@ async fn unstarted(plane: &ControlPlane, job: &Job, error: &str) {
             error: Some(error.to_owned()),
             snapshot: None,
             evidence: None,
+            secrets: Vec::new(),
           },
         )
         .await

@@ -298,11 +298,13 @@ impl Session {
         RunnerEvent::Recorded {
           step,
           replaces_previous,
+          replaces_index,
         } => {
-          RecordedStep::push(&mut state.steps, step.clone(), replaces_previous);
+          RecordedStep::push(&mut state.steps, step.clone(), replaces_previous, replaces_index);
           RecorderUpdate::Recorded {
             step,
             replaces_previous,
+            replaces_index,
           }
         },
         RunnerEvent::Mode { mode } => {
@@ -424,10 +426,18 @@ mod tests {
     session.runner_event(RunnerEvent::Recorded {
       step: step("click"),
       replaces_previous: false,
+      replaces_index: None,
     });
     session.runner_event(RunnerEvent::Recorded {
       step: step("dblclick"),
       replaces_previous: true,
+      replaces_index: None,
+    });
+    // A step the recorder rewrote in place, as a fill made a secret.
+    session.runner_event(RunnerEvent::Recorded {
+      step: step("goto again"),
+      replaces_previous: false,
+      replaces_index: Some(0),
     });
     session.runner_event(RunnerEvent::Mode {
       mode: RecorderMode::AssertingText,
@@ -444,7 +454,7 @@ mod tests {
       panic!("a snapshot is the step list");
     };
     let codes: Vec<&str> = steps.iter().map(|s| s.code.as_str()).collect();
-    assert_eq!(codes, ["goto", "dblclick"]);
+    assert_eq!(codes, ["goto again", "dblclick"]);
     assert_eq!(mode, RecorderMode::AssertingText);
   }
 

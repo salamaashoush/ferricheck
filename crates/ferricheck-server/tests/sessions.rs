@@ -1318,3 +1318,199 @@ async fn webhooks_hear_a_session_end_and_nothing_is_kept_unasked(pool: PgPool) {
     assert_eq!(none.status, StatusCode::NOT_FOUND, "{path}: {}", none.body);
   }
 }
+
+/// What a recording's runner reports when the person typed a password into
+/// a secret field: the spec reads it from `process.env`, and the value
+/// comes in the finish report alone.
+fn recorded_with_a_password(end: &str) -> Value {
+  json!({
+    "end": end,
+    "spec": "await page.goto('https://shop.example.com/login');\n\
+             await page.getByLabel('Password').fill(process.env.PASSWORD);\n\
+             await page.getByLabel('Email').fill('salama@example.com');\n\
+             await page.getByLabel('API key').fill('sk-typed-later-1');\n",
+    "actions": [
+      { "type": "navigate", "url": "https://shop.example.com/login" },
+      { "type": "fill", "locator": "getByLabel('Password')", "value": null, "secret": "PASSWORD" },
+      { "type": "fill", "locator": "getByLabel('Email')", "value": "salama@example.com" },
+      { "type": "fill", "locator": "getByLabel('API key')", "value": "sk-typed-later-1" },
+    ],
+    "secrets": [{ "name": "PASSWORD", "value": "hunter2-typed" }],
+  })
+}
+
+/// A secret typed while recording is sealed with the recording and never
+/// shown; the Steps tab learns its name and where it was typed. A fill
+/// the recorder missed becomes one after, purged from the spec. Use as
+/// check saves one as a project secret or lets it go, and only whoever
+/// recorded it, or an admin, may.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn secrets_typed_while_recording_stay_sealed(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  advertise(&app, &acme.runner, 4).await;
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
+  let record = || {
+    app.post(
+      &base,
+      &acme.cookie,
+      json!({ "locationId": acme.location, "recorder": true, "url": "https://shop.example.com/login" }),
+    )
+  };
+  let created = record().await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let id = created.body["id"].as_str().unwrap().to_owned();
+  let (job, token, _) = host(&app, &acme.runner).await;
+  let finished = app
+    .post(
+      &format!("/runner/v1/sessions/{job}/finish"),
+      &token,
+      recorded_with_a_password("stopped"),
+    )
+    .await;
+  assert_eq!(finished.status, StatusCode::NO_CONTENT, "{}", finished.body);
+
+  let shown = app.get(&format!("{base}/{id}"), &acme.cookie).await;
+  assert!(!shown.body.to_string().contains("hunter2"), "{}", shown.body);
+  assert_eq!(
+    shown.body["recording"]["secrets"],
+    json!([{ "name": "PASSWORD", "field": "Password", "host": "shop.example.com" }])
+  );
+  assert!(may(&shown.body, "edit_recording") && may(&shown.body, "save_secrets"));
+  let (sealed,): (Vec<u8>,) =
+    sqlx::query_as("SELECT ciphertext FROM browser_session_secrets WHERE session_id = $1::uuid")
+      .bind(&id)
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+  assert!(
+    !sealed.windows(6).any(|window| window == b"hunter"),
+    "the value is kept sealed"
+  );
+
+  // A fill the recorder took for plain text is made a secret afterwards.
+  let missed = app
+    .post(
+      &format!("{base}/{id}/secrets"),
+      &acme.cookie,
+      json!({ "step": 3, "name": "API_KEY" }),
+    )
+    .await;
+  assert_eq!(missed.status, StatusCode::OK, "{}", missed.body);
+  let spec = missed.body["recording"]["spec"].as_str().unwrap();
+  assert!(!spec.contains("sk-typed-later-1"), "{spec}");
+  assert!(spec.contains("fill(process.env.API_KEY)"), "{spec}");
+  assert!(spec.contains("fill('salama@example.com')"), "{spec}");
+  assert_eq!(missed.body["recording"]["actions"][3]["secret"], "API_KEY");
+  assert!(!missed.body.to_string().contains("sk-typed-later-1"));
+  assert_eq!(missed.body["recording"]["secrets"][1]["field"], "API key");
+  let taken = app
+    .post(
+      &format!("{base}/{id}/secrets"),
+      &acme.cookie,
+      json!({ "step": 2, "name": "PASSWORD" }),
+    )
+    .await;
+  assert_eq!(
+    taken.status,
+    StatusCode::CONFLICT,
+    "another value's name: {}",
+    taken.body
+  );
+  let nothing_typed = app
+    .post(
+      &format!("{base}/{id}/secrets"),
+      &acme.cookie,
+      json!({ "step": 0, "name": "URL" }),
+    )
+    .await;
+  assert_eq!(
+    nothing_typed.status,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "{}",
+    nothing_typed.body
+  );
+  let badly_named = app
+    .post(
+      &format!("{base}/{id}/secrets"),
+      &acme.cookie,
+      json!({ "step": 2, "name": "email" }),
+    )
+    .await;
+  assert_eq!(badly_named.status, StatusCode::BAD_REQUEST, "{}", badly_named.body);
+
+  // Someone else in the project neither changes nor saves it.
+  let member = join(&app, &acme.slug, "member@example.com", "member").await;
+  let other = app.get(&format!("{base}/{id}"), &member).await;
+  assert!(!may(&other.body, "edit_recording"), "{}", other.body);
+  let refused = app
+    .post(&format!("{base}/{id}/secrets/PASSWORD/save"), &member, json!({}))
+    .await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+
+  // Saved as the project's secret, it is the project's to read and the
+  // recording's copy goes.
+  let saved = app
+    .post(&format!("{base}/{id}/secrets/PASSWORD/save"), &acme.cookie, json!({}))
+    .await;
+  assert_eq!(saved.status, StatusCode::CREATED, "{}", saved.body);
+  assert_eq!(saved.body["name"], "PASSWORD");
+  assert_eq!(saved.body["kind"], "secret");
+  assert!(!saved.body.to_string().contains("hunter2"), "{}", saved.body);
+  let (org_id, variable): (uuid::Uuid, Vec<u8>) =
+    sqlx::query_as("SELECT org_id, ciphertext FROM variables WHERE name = 'PASSWORD' AND project_id IS NOT NULL")
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+  let opened = app
+    .state
+    .keys
+    .open(org_id, ferricheck_server::crypto::Purpose::Variable, &variable)
+    .await
+    .unwrap();
+  assert_eq!(opened, b"hunter2-typed");
+  let discarded = app
+    .request(
+      Method::DELETE,
+      &format!("{base}/{id}/secrets/API_KEY"),
+      Some(&acme.cookie),
+      None,
+    )
+    .await;
+  assert_eq!(discarded.status, StatusCode::NO_CONTENT, "{}", discarded.body);
+  let after = app.get(&format!("{base}/{id}"), &acme.cookie).await;
+  assert_eq!(after.body["recording"]["secrets"], json!([]));
+  let audited: Vec<(String,)> =
+    sqlx::query_as("SELECT action FROM audit_log WHERE action LIKE 'recording.secret%' ORDER BY id")
+      .fetch_all(&pool)
+      .await
+      .unwrap();
+  let audited: Vec<&str> = audited.iter().map(|(action,)| action.as_str()).collect();
+  assert_eq!(
+    audited,
+    [
+      "recording.secret_kept",
+      "recording.secret_saved",
+      "recording.secret_discarded"
+    ]
+  );
+
+  // A recording that failed keeps no spec, and so none of its secrets.
+  let failed = record().await;
+  let failed = failed.body["id"].as_str().unwrap().to_owned();
+  let (job, token, _) = host(&app, &acme.runner).await;
+  let finished = app
+    .post(
+      &format!("/runner/v1/sessions/{job}/finish"),
+      &token,
+      recorded_with_a_password("error"),
+    )
+    .await;
+  assert_eq!(finished.status, StatusCode::NO_CONTENT, "{}", finished.body);
+  let (kept,): (i64,) = sqlx::query_as("SELECT count(*) FROM browser_session_secrets WHERE session_id = $1::uuid")
+    .bind(&failed)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  assert_eq!(kept, 0);
+}

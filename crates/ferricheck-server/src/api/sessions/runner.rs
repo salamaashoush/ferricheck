@@ -356,11 +356,15 @@ pub async fn finish(
   let mut tx = state.db.begin().await?;
   let ended = finish_row(&mut tx, id, outcome.end, outcome.error.as_deref()).await?;
   if ended {
+    let actions = if keeps { outcome.actions } else { Vec::new() };
+    if keeps && outcome.spec.is_some() {
+      super::secrets::keep(&mut tx, &state, (leased.org, id), outcome.secrets, &actions).await?;
+    }
     sqlx::query!(
       "UPDATE browser_sessions SET spec = $2, actions = $3, evidence = $4 WHERE id = $1",
       id,
       outcome.spec.as_deref().filter(|_| keeps),
-      serde_json::Value::Array(if keeps { outcome.actions } else { Vec::new() }),
+      serde_json::Value::Array(actions),
       evidence
         .as_ref()
         .map(serde_json::to_value)

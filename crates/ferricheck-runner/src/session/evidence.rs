@@ -23,7 +23,7 @@ use ferricheck_core::session::{
   replay_segment,
 };
 use futures::{SinkExt as _, StreamExt as _};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
@@ -98,7 +98,8 @@ pub(crate) struct Recorder {
   limits: ReplayLimits,
   started: Instant,
   started_at: chrono::DateTime<chrono::Utc>,
-  secrets: Arc<Secrets>,
+  /// What it redacts, which grows as secrets are typed while recording.
+  secrets: Arc<RwLock<Secrets>>,
   sink: Arc<Sink>,
   writer: std::thread::JoinHandle<std::io::Result<()>>,
   /// Asks the watcher to read every open page once more before the end.
@@ -126,6 +127,9 @@ impl Drop for Abort {
 pub(crate) type FrameTap = Arc<dyn Fn(Viewport, &[u8]) + Send + Sync>;
 /// What tells the recorder input reached the page.
 pub(crate) type InputMark = Arc<dyn Fn() + Send + Sync>;
+/// What gives the recorder a value to redact as a name from now on, and
+/// from everything it kept when it next writes it.
+pub(crate) type Redact = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 fn ms_since(started: Instant) -> u32 {
   u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX)
@@ -242,7 +246,8 @@ impl Uploads {
 }
 
 /// What the replay holds now, redacted, written `duration_ms` into the
-/// session.
+/// session. Text kept before a value became one to redact (a secret typed
+/// while recording) is redacted here too.
 fn log_of(kept: &Kept, started_at: chrono::DateTime<chrono::Utc>, duration_ms: u64, secrets: &Secrets) -> EvidenceLog {
   let mut log = EvidenceLog {
     started_at,
@@ -253,8 +258,26 @@ fn log_of(kept: &Kept, started_at: chrono::DateTime<chrono::Utc>, duration_ms: u
     console: kept.console.clone(),
     network: kept.network.clone(),
   };
+  if !secrets.hides_anything() {
+    return log;
+  }
+  for page in &mut log.pages {
+    page.url = secrets.redact(&page.url);
+    page.title = page.title.as_deref().map(|title| secrets.redact(title));
+  }
+  for entry in &mut log.console {
+    entry.text = secrets.redact(&entry.text);
+    entry.location = entry.location.as_deref().map(|location| secrets.redact(location));
+  }
   for entry in &mut log.network {
     entry.url = secrets.redact(&entry.url);
+    for (_, value) in entry
+      .request_headers
+      .iter_mut()
+      .chain(entry.response_headers.iter_mut())
+    {
+      *value = secrets.redact(value);
+    }
   }
   log
 }
@@ -295,7 +318,7 @@ impl Recorder {
     let kept = Arc::new(Mutex::new(Kept::default()));
     let started = Instant::now();
     let started_at = chrono::Utc::now();
-    let secrets = Arc::new(secrets);
+    let secrets = Arc::new(RwLock::new(secrets));
     let socket = ferricheck_core::recording::websocket(local.get(endpoint.replacen("ws://", "http://", 1))).await?;
     let (settle, asked) = oneshot::channel();
     let watcher = tokio::spawn(watch(socket, kept.clone(), started, secrets.clone(), asked));
@@ -341,7 +364,7 @@ impl Recorder {
           let (mut log, segments, through) = {
             let mut kept = kept.lock();
             rotate(&mut kept, &sink);
-            let log = log_of(&kept, started_at, u64::from(ms_since(started)), &secrets);
+            let log = log_of(&kept, started_at, u64::from(ms_since(started)), &secrets.read());
             (log, kept.segments.clone(), kept.segment)
           };
           uploads.segments(through).await;
@@ -391,6 +414,15 @@ impl Recorder {
     })
   }
 
+  /// What to call with a secret typed while recording, by its name.
+  pub(crate) fn redactor(&self) -> Redact {
+    let secrets = self.secrets.clone();
+    Arc::new(move |name: &str, value: &str| {
+      let mut secrets = secrets.write();
+      *secrets = std::mem::take(&mut *secrets).redacting(name, vec![value.to_owned()]);
+    })
+  }
+
   /// What to call when a person's input reached the page: the next frame
   /// is kept whatever the interval, so the replay shows what it did.
   pub(crate) fn marker(&self) -> InputMark {
@@ -426,7 +458,7 @@ impl Recorder {
     let kept = std::mem::take(&mut *self.kept.lock());
     let duration_ms = u64::from(ms_since(self.started));
     uploads.segments(kept.segment).await;
-    let mut log = log_of(&kept, self.started_at, duration_ms, &self.secrets);
+    let mut log = log_of(&kept, self.started_at, duration_ms, &self.secrets.read());
     let evidence = uploads.log(&mut log, &kept.segments).await?;
     let up = uploads.artifacts.len();
     let mut artifacts = uploads.artifacts;
@@ -499,7 +531,7 @@ async fn watch(
   socket: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>,
   kept: Arc<Mutex<Kept>>,
   started: Instant,
-  secrets: Arc<Secrets>,
+  secrets: Arc<RwLock<Secrets>>,
   settle: oneshot::Receiver<oneshot::Sender<()>>,
 ) {
   let (mut sink, mut stream) = socket.split();
@@ -568,7 +600,8 @@ async fn watch(
     let Ok(value) = serde_json::from_str::<Value>(&text) else {
       continue;
     };
-    for (method, params, session) in take(&value, &kept, started, &secrets) {
+    let calls = take(&value, &kept, started, &secrets.read());
+    for (method, params, session) in calls {
       if sink.send(message(method, params, session.as_deref())).await.is_err() {
         return;
       }
@@ -968,6 +1001,44 @@ fn phases(timing: &Value) -> RequestPhases {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// A secret typed while recording becomes known after the page may have
+  /// logged or requested it; what the replay writes is redacted all the
+  /// same.
+  #[test]
+  fn a_secret_learned_later_is_redacted_from_what_was_kept_before() {
+    let kept = kept();
+    let started = Instant::now();
+    let none = Secrets::default();
+    attached(&kept, "s1", "t1");
+    take(
+      &event(
+        "Runtime.consoleAPICalled",
+        Some("s1"),
+        &json!({ "type": "log", "args": [{ "type": "string", "value": "signing in with hunter2-typed" }] }),
+      ),
+      &kept,
+      started,
+      &none,
+    );
+    take(
+      &event(
+        "Network.requestWillBeSent",
+        Some("s1"),
+        &json!({ "requestId": "r1", "timestamp": 10.0,
+                "request": { "method": "GET", "url": "https://shop.example.com/login?pw=hunter2-typed",
+                             "headers": { "X-Debug": "hunter2-typed" } } }),
+      ),
+      &kept,
+      started,
+      &none,
+    );
+    let learned = Secrets::default().redacting("PASSWORD", vec!["hunter2-typed".into()]);
+    let log = log_of(&kept.lock(), chrono::Utc::now(), 0, &learned);
+    let written = serde_json::to_string(&log).unwrap();
+    assert!(!written.contains("hunter2"), "{written}");
+    assert!(written.contains("<secret>PASSWORD</secret>"), "{written}");
+  }
 
   #[test]
   fn frames_go_up_in_segments_closed_as_they_fill_or_at_a_checkpoint() {

@@ -1343,7 +1343,8 @@ async fn dispatch(cdp: &Cdp, session: &str, command: &RecorderCommand, keyboard:
     | RecorderCommand::SaveState { .. }
     | RecorderCommand::View { .. }
     | RecorderCommand::SelectPage { .. }
-    | RecorderCommand::Pick { .. } => {
+    | RecorderCommand::Pick { .. }
+    | RecorderCommand::TreatAsSecret { .. } => {
       return Ok(());
     },
   };

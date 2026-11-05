@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE browser_sessions SET spec = $2, actions = $3 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7ab69dc653c8915edf69e1edc7a9ac3422e64d8a58e61f7fb0d992d7eea13a61"
+}

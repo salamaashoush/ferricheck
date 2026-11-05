@@ -154,6 +154,27 @@ pub struct SessionOutcome {
   /// What the replay kept, uploaded through the job's artifact routes.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub evidence: Option<SessionEvidence>,
+  /// The values typed into secret fields while recording, which the spec
+  /// reads from `process.env` instead. Only this report carries them.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub secrets: Vec<RecordedSecret>,
+}
+
+/// A value typed into a secret field while recording, and the name the
+/// spec reads it by.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordedSecret {
+  pub name: String,
+  pub value: String,
+}
+
+impl std::fmt::Debug for RecordedSecret {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("RecordedSecret")
+      .field("name", &self.name)
+      .field("value", &"<secret>")
+      .finish()
+  }
 }
 
 /// A session's replay as kept: the artifacts and what they hold.

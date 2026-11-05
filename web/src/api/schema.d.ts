@@ -3603,6 +3603,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keeps the value a recorded fill typed out of an ended recording's spec:
+         *     that step and every other typing the same value read
+         *     `process.env.<name>`, and the value is sealed with the recording.
+         */
+        post: operations["sessions_keep_secret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/secrets/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Lets go of a value a recording kept: a check made from it reads another
+         *     secret, or one typed anew.
+         */
+        delete: operations["sessions_discard_secret"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/secrets/{name}/save": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Saves the value a recording kept as one of the project's secrets, for a
+         *     check made from it to read, and lets go of the recording's copy.
+         */
+        post: operations["sessions_save_secret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/socket": {
         parameters: {
             query?: never;
@@ -8703,6 +8764,24 @@ export interface components {
             /** @description Browser tests: the steps so far while it runs. */
             progress?: components["schemas"]["LiveStep"][] | null;
         };
+        KeepSecret: {
+            /**
+             * Format: int32
+             * @description The recorded step, by its place in the recording's actions: a fill.
+             */
+            step: number;
+            /** @description What the spec reads the value by, `process.env.<name>`. */
+            name: string;
+        };
+        /** @description A secret a recording kept out of its spec, and where it was typed. */
+        KeptSecret: {
+            /** @description What the spec reads it by, `process.env.<name>`. */
+            name: string;
+            /** @description The field's label, as the step finds it. */
+            field?: string | null;
+            /** @description The host of the page it was typed on. */
+            host?: string | null;
+        };
         KeyAccess: {
             /** Format: uuid */
             keyId: string;
@@ -11191,6 +11270,12 @@ export interface components {
             index: number;
             /** @enum {string} */
             type: "pick";
+        } | {
+            /** Format: int32 */
+            step: number;
+            name: string;
+            /** @enum {string} */
+            type: "treat_as_secret";
         };
         /**
          * @description What the next click on the recorded page means.
@@ -11209,6 +11294,8 @@ export interface components {
         } | {
             step: components["schemas"]["RecordedStep"];
             replacesPrevious?: boolean;
+            /** Format: int32 */
+            replacesIndex?: number | null;
             /** @enum {string} */
             type: "recorded";
         } | {
@@ -11233,6 +11320,11 @@ export interface components {
             style: components["schemas"]["ScriptStyle"];
             /** @description ferridriver's recorded actions. */
             actions: Record<string, never>[];
+            /**
+             * @description The values typed into secret fields, which the spec reads from
+             *     `process.env` instead; kept until a check made from it uses them.
+             */
+            secrets: components["schemas"]["KeptSecret"][];
         };
         RecoveryCodes: {
             /** @description Shown once. Each signs in once in place of a code. */
@@ -12094,6 +12186,16 @@ export interface components {
          * @enum {string}
          */
         RunnerStatus: "never_connected" | "online" | "paused" | "draining" | "disconnected" | "lost" | "removed";
+        SaveSecret: {
+            /** @description The project secret's name; the recording's when absent. */
+            name?: string | null;
+            /**
+             * Format: uuid
+             * @description One of the project's environments, whose checks read it over the
+             *     project's value.
+             */
+            environmentId?: string | null;
+        };
         SaveStateInput: {
             /** @description The browser file's name: letters, digits, `-`, `_` and `.`. */
             name: string;
@@ -12282,7 +12384,7 @@ export interface components {
          *     `save_state` (save its storage state as a browser file).
          * @enum {string}
          */
-        SessionAction: "drive" | "take_over" | "end" | "connect" | "save_state";
+        SessionAction: "drive" | "take_over" | "end" | "connect" | "save_state" | "edit_recording" | "save_secrets";
         SessionConsole: {
             /** Format: date-time */
             startedAt: string;
@@ -21183,6 +21285,111 @@ export interface operations {
                     "image/jpeg": number[];
                 };
             };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_keep_secret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeepSecret"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+            /** @description The name holds another value */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The step typed no value, or the spec writes it elsewhere */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_discard_secret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The recording keeps no such secret */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_save_secret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveSecret"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Variable"];
+                };
+            };
+            /** @description The recording keeps no such secret */
             404: {
                 headers: {
                     [name: string]: unknown;

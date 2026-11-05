@@ -9,6 +9,8 @@ use ferridriver_trace::redact::Redactor;
 #[derive(Debug, Default, Clone)]
 pub struct Secrets {
   vars: Vec<EnvVar>,
+  /// Values redacted without being handed to the child, by name.
+  redacted: Vec<(String, String)>,
   redactor: Redactor,
   /// Whether anything at all is redacted.
   hiding: bool,
@@ -24,7 +26,12 @@ impl Secrets {
         .map(|var| (var.name.clone(), var.value.clone())),
     );
     let hiding = vars.iter().any(|var| var.secret);
-    Self { vars, redactor, hiding }
+    Self {
+      vars,
+      redacted: Vec::new(),
+      redactor,
+      hiding,
+    }
   }
 
   /// Whether any value is redacted, so a report with none need not be
@@ -35,22 +42,26 @@ impl Secrets {
   }
 
   /// The same values, and `values` redacted as `name` too without being
-  /// handed to the child: what a storage state signs the page in with.
+  /// handed to the child: what a storage state signs the page in with, or
+  /// a secret typed while recording.
   #[must_use]
   pub fn redacting(self, name: &str, values: Vec<String>) -> Self {
     if values.is_empty() {
       return self;
     }
+    let mut redacted = self.redacted;
+    redacted.extend(values.into_iter().map(|value| (name.to_owned(), value)));
     let redactor = Redactor::new(
       self
         .vars
         .iter()
         .filter(|var| var.secret)
         .map(|var| (var.name.clone(), var.value.clone()))
-        .chain(values.into_iter().map(|value| (name.to_owned(), value))),
+        .chain(redacted.iter().cloned()),
     );
     Self {
       vars: self.vars,
+      redacted,
       redactor,
       hiding: true,
     }
@@ -108,6 +119,17 @@ impl Secrets {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn values_redacted_one_after_another_all_stay_redacted() {
+    let secrets = Secrets::default()
+      .redacting("STORAGE_STATE", vec!["cookie-value-123".into()])
+      .redacting("PASSWORD", vec!["hunter2-typed".into()]);
+    assert_eq!(
+      secrets.redact("sid=cookie-value-123&pw=hunter2-typed"),
+      "sid=<secret>STORAGE_STATE</secret>&pw=<secret>PASSWORD</secret>"
+    );
+  }
 
   fn secrets() -> Secrets {
     Secrets::new(vec![EnvVar {

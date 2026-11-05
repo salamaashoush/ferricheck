@@ -22,6 +22,7 @@
 mod evidence;
 mod live;
 mod runner;
+mod secrets;
 
 use std::collections::BTreeMap;
 
@@ -88,6 +89,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(person_asked))
     .routes(routes!(answer_person))
     .merge(evidence::router())
+    .merge(secrets::router())
 }
 
 // ── the model ──
@@ -178,6 +180,12 @@ pub enum SessionAction {
   End,
   Connect,
   SaveState,
+  /// Keep a typed value out of an ended recording's spec, or let go of
+  /// one it kept: whoever recorded it, or a project admin.
+  EditRecording,
+  /// Save a value an ended recording kept as one of the project's
+  /// secrets: who may edit the recording and the project's values.
+  SaveSecrets,
 }
 
 /// The one person whose input the live view takes.
@@ -236,6 +244,9 @@ pub struct RecordingOutput {
   /// ferridriver's recorded actions.
   #[schema(value_type = Vec<Object>)]
   pub actions: serde_json::Value,
+  /// The values typed into secret fields, which the spec reads from
+  /// `process.env` instead; kept until a check made from it uses them.
+  pub secrets: Vec<secrets::KeptSecret>,
 }
 
 /// The AI draft a session explored for.
@@ -369,6 +380,7 @@ struct Row {
   evidence: Option<serde_json::Value>,
   spec: Option<String>,
   actions: serde_json::Value,
+  secrets: serde_json::Value,
   script_style: String,
   draft_id: Option<Uuid>,
   draft_goal: Option<String>,
@@ -475,6 +487,7 @@ impl Row {
           ScriptStyle::Test
         },
         actions: self.actions,
+        secrets: serde_json::from_value(self.secrets).unwrap_or_default(),
       }),
       draft: self
         .draft_id
@@ -494,6 +507,13 @@ fn can(access: &ProjectAccess, session: &BrowserSession) -> Vec<SessionAction> {
   let own = started_by_caller(access, session.started_by.user_id, session.started_by.api_key_id);
   let admin = access.role == ProjectRole::Admin;
   let drive = allowed && (own || admin) && session.status.open();
+  let edit_recording = allowed
+    && (own || admin)
+    && !session.status.open()
+    && session
+      .recording
+      .as_ref()
+      .is_some_and(|recording| recording.spec.is_some());
   let me = access.actor.user_id();
   let driving = me.is_some() && session.driver.as_ref().map(|driver| driver.user_id) == me;
   let save_state = allowed
@@ -509,6 +529,11 @@ fn can(access: &ProjectAccess, session: &BrowserSession) -> Vec<SessionAction> {
       drive && matches!(session.kind, SessionKind::Cdp | SessionKind::Mcp),
     ),
     (SessionAction::SaveState, save_state),
+    (SessionAction::EditRecording, edit_recording),
+    (
+      SessionAction::SaveSecrets,
+      edit_recording && access.allow(ProjectAction::ValuesEdit).is_ok(),
+    ),
   ]
   .into_iter()
   .filter_map(|(action, allowed)| allowed.then_some(action))
@@ -526,7 +551,11 @@ pub(crate) async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> 
               s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at, s.idle_at, s.labels,
               s.record, s.browser_file_name, s.driver_id,
               (SELECT u.name FROM users u WHERE u.id = s.driver_id) AS driver_name, s.driver_since, s.clients,
-              s.human_request, s.evidence, s.spec, s.actions, s.script_style,
+              s.human_request, s.evidence, s.spec, s.actions,
+              (SELECT coalesce(jsonb_agg(jsonb_build_object('name', k.name, 'field', k.field, 'host', k.host)
+                                         ORDER BY k.created_at, k.name), '[]')
+               FROM browser_session_secrets k WHERE k.session_id = s.id) AS "secrets!",
+              s.script_style,
               d.id AS "draft_id?", d.goal AS "draft_goal?"
        FROM browser_sessions s JOIN projects p ON p.id = s.project_id JOIN locations l ON l.id = s.location_id
        LEFT JOIN tunnels t ON t.id = s.tunnel_id LEFT JOIN check_drafts d ON d.session_id = s.id
@@ -726,7 +755,11 @@ async fn sessions(
               s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at, s.idle_at, s.labels,
               s.record, s.browser_file_name, s.driver_id,
               (SELECT u.name FROM users u WHERE u.id = s.driver_id) AS driver_name, s.driver_since, s.clients,
-              s.human_request, s.evidence, s.spec, s.actions, s.script_style,
+              s.human_request, s.evidence, s.spec, s.actions,
+              (SELECT coalesce(jsonb_agg(jsonb_build_object('name', k.name, 'field', k.field, 'host', k.host)
+                                         ORDER BY k.created_at, k.name), '[]')
+               FROM browser_session_secrets k WHERE k.session_id = s.id) AS "secrets!",
+              s.script_style,
               d.id AS "draft_id?", d.goal AS "draft_goal?"
        FROM browser_sessions s JOIN projects p ON p.id = s.project_id JOIN locations l ON l.id = s.location_id
        LEFT JOIN tunnels t ON t.id = s.tunnel_id LEFT JOIN check_drafts d ON d.session_id = s.id
@@ -1559,6 +1592,9 @@ pub(crate) async fn cancel(
   .await?;
   audit::record(&mut *tx, access, action, session.id, json!({})).await?;
   tx.commit().await?;
+  sqlx::query!("DELETE FROM browser_session_secrets WHERE session_id = $1", session.id)
+    .execute(&state.db)
+    .await?;
   // What its checkpoints put up is kept nowhere, as nothing else of it is.
   let prefix = crate::storage::Storage::session_prefix(access.org_id, session.id);
   if let Err(error) = state.storage.delete_prefix(&prefix).await {
