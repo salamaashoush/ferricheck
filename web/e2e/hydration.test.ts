@@ -61,3 +61,50 @@ test("text typed into a plain input before the page has loaded goes through its 
   await expect(slow.getByText("Name saved")).toBeVisible();
   await close();
 });
+
+test("a live session's running time hydrates without a mismatch", async ({ page, browser, baseURL }) => {
+  const org = await signUp(page, "Hydration");
+  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  let id = "";
+  await expect
+    .poll(
+      async () => {
+        const opened = await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions`, {
+          headers: { origin: new URL(page.url()).origin },
+          data: { locationId: locations[0]!.id, kind: "cdp" },
+        });
+        if (opened.status() === 201) id = ((await opened.json()) as { id: string }).id;
+        return opened.status();
+      },
+      { timeout: 90000, intervals: [3000] },
+    )
+    .toBe(201);
+  await expect
+    .poll(
+      async () =>
+        (
+          (await (await page.request.get(`/api/v1/orgs/${org}/projects/web/sessions/${id}`)).json()) as {
+            status: string;
+          }
+        ).status,
+      {
+        timeout: 60000,
+      },
+    )
+    .toBe("live");
+  for (const path of [`/${org}/web/sessions/${id}`, `/${org}/web/sessions`]) {
+    const { slow, release, close } = await slowLoad(page, browser, baseURL, path);
+    // A mismatch makes React throw the server's page away and render it
+    // again, which takes whatever the person had done to it with it.
+    await slow.locator("[data-page]").evaluate((element: Element) => element.setAttribute("data-kept", "true"));
+    // The server rendered the time so far; the client renders it seconds later.
+    await slow.waitForTimeout(2500);
+    await release();
+    await slow.waitForTimeout(1000);
+    await expect(slow.locator("[data-page][data-kept]"), `${path} was rendered again`).toHaveCount(1);
+    await close();
+  }
+  await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions/${id}/end`, {
+    headers: { origin: new URL(page.url()).origin },
+  });
+});

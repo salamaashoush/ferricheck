@@ -21,7 +21,7 @@ import {
   useProjectNames,
 } from "#/components/app/scope";
 import { StatusBadge } from "#/components/app/status";
-import { Timestamp } from "#/components/app/time";
+import { Elapsed, Timestamp } from "#/components/app/time";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
@@ -30,7 +30,6 @@ import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { useRights } from "#/hooks/use-rights";
 import { endedWhy, isOpen, kindLabel, sessionTitle, startedBy } from "#/lib/browser-sessions";
 import type { BrowserSession } from "#/lib/browser-sessions";
-import { duration } from "#/lib/format";
 
 const KINDS = ["live", "recording", "cdp", "mcp"] as const;
 type Kind = (typeof KINDS)[number];
@@ -358,11 +357,10 @@ function columns(org: string): Column<BrowserSession>[] {
       align: "end",
       width: "w-20",
       hideBelow: "lg",
-      cell: (session) => (
-        <span className="text-muted-foreground tabular-nums">
-          {session.startedAt ? duration(session.startedAt, session.endedAt) : ""}
-        </span>
-      ),
+      cell: (session) =>
+        session.startedAt ? (
+          <Elapsed from={session.startedAt} to={session.endedAt} className="text-muted-foreground" />
+        ) : null,
     },
     {
       id: "started",

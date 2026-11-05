@@ -12,7 +12,7 @@ import { KeyValue } from "#/components/app/key-value";
 import { PageHeader, Panel, Section } from "#/components/app/page";
 import { useLive } from "#/components/app/session/live";
 import { StatusBadge, StatusDot } from "#/components/app/status";
-import { Remaining, Timestamp } from "#/components/app/time";
+import { Elapsed, Remaining, Timestamp } from "#/components/app/time";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import {
@@ -27,7 +27,7 @@ import { Spinner } from "#/components/ui/spinner";
 import { useAction } from "#/hooks/use-action";
 import { clientsText, endedWhy, isOpen, kindLabel, may, sessionTitle, startedBy } from "#/lib/browser-sessions";
 import type { BrowserSession } from "#/lib/browser-sessions";
-import { duration, ms } from "#/lib/format";
+import { ms } from "#/lib/format";
 import { toast } from "sonner";
 
 const EXTEND = [
@@ -188,9 +188,7 @@ export function SessionHeader({
               <Remaining until={until} /> left
             </span>
           ) : session.startedAt ? (
-            <span key="duration" className="tabular-nums">
-              {duration(session.startedAt, session.endedAt)}
-            </span>
+            <Elapsed key="duration" from={session.startedAt} to={session.endedAt} />
           ) : undefined,
           open ? clientsText(session) : undefined,
           drivenBy(session, me) && (

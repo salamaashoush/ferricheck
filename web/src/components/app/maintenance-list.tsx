@@ -24,7 +24,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
-import { duration } from "#/lib/format";
+import { Elapsed } from "#/components/app/time";
 
 type Window = Schemas["MaintenanceWindow"];
 
@@ -126,7 +126,7 @@ export function MaintenanceList({
       header: "Length",
       align: "end",
       hideBelow: "sm",
-      cell: (window) => duration(window.startsAt, window.endsAt),
+      cell: (window) => <Elapsed from={window.startsAt} to={window.endsAt} />,
     },
     ...(editable
       ? [
