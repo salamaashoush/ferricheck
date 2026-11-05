@@ -2724,7 +2724,11 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
       })
       .await;
     assert_eq!(viewer.notices.len(), 1, "{:?}", viewer.notices);
-    assert!(viewer.notices[0].contains("could not read the message"), "{:?}", viewer.notices);
+    assert!(
+      viewer.notices[0].contains("could not read the message"),
+      "{:?}",
+      viewer.notices
+    );
 
     // Stop on the other replica: the request reaches the runner through
     // the replica holding its socket, and the spec comes back.
