@@ -3237,6 +3237,99 @@ async fn shortcuts_in_the_live_view_reach_the_page(_: PgPoolOptions, connect: Pg
   .await;
 }
 
+const SHOP_PAGE: &str = r#"<!doctype html><title>Shop</title>
+<a href="/help" target="_blank" style="position: absolute; left: 20px; top: 20px; width: 120px; height: 30px; display: block">Help</a>
+<button style="position: absolute; left: 20px; top: 80px; width: 120px; height: 30px">Here</button>"#;
+const HELP_PAGE: &str = r#"<!doctype html><title>Help</title>
+<button style="position: absolute; left: 20px; top: 20px; width: 120px; height: 30px">Helpful</button>"#;
+
+/// A recording follows the tab the person opens and records what they do
+/// in the tab the live view shows, the opener again once they switch back.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_recording_follows_its_tabs(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = serve(
+      Router::new()
+        .route("/", get(|| async { axum::response::Html(SHOP_PAGE) }))
+        .route("/help", get(|| async { axum::response::Html(HELP_PAGE) }))
+        .route("/phone", get(|| async { axum::response::Html(PHONE_PAGE) })),
+    )
+    .await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = session_runner(plane, token, &shutdown);
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+    let record = |body: Value| app.post(&sessions, &cookie, body);
+
+    let created = record(
+      json!({ "locationId": location, "url": format!("http://{site}/"), "recorder": true,
+                                 "viewport": { "width": 800, "height": 600 } }),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let id = created.body["id"].as_str().unwrap().to_owned();
+    let mut viewer = Viewer::open(
+      plane,
+      &format!("{sessions}/{id}/socket?view=800x600"),
+      &cookie,
+      common::ORIGIN,
+    )
+    .await;
+    viewer.until("the shop", |viewer| viewer.showing("Shop")).await;
+    let taken = app.post(&format!("{sessions}/{id}/control"), &cookie, json!({})).await;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    viewer.click(60.0, 35.0).await;
+    viewer
+      .until("the tab the link opened", |viewer| viewer.showing("Help"))
+      .await;
+    viewer.click(60.0, 35.0).await;
+    viewer
+      .until("the click in the new tab, on the new tab", |viewer| {
+        viewer
+          .codes()
+          .iter()
+          .any(|code| code.contains("page1.getByRole('button', { name: 'Helpful' })"))
+      })
+      .await;
+    let shop = viewer.tab("Shop").unwrap();
+    viewer.send(json!({ "type": "select_page", "page": shop })).await;
+    viewer.until("the shop again", |viewer| viewer.showing("Shop")).await;
+    viewer.click(60.0, 95.0).await;
+    viewer
+      .until("the click in the shop, on the shop", |viewer| {
+        viewer
+          .codes()
+          .iter()
+          .any(|code| code.contains("await page.getByRole('button', { name: 'Here' })"))
+      })
+      .await;
+    let ended = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
+    let finished = eventually("the spec", || async {
+      let row = app.get(&format!("{sessions}/{id}"), &cookie).await.body;
+      row["recording"]["spec"].is_string().then_some(row)
+    })
+    .await;
+    let spec = finished["recording"]["spec"].as_str().unwrap();
+    for line in [
+      "waitForEvent('popup')",
+      "page1.getByRole('button', { name: 'Helpful' }).click()",
+      "page.getByRole('button', { name: 'Here' }).click()",
+    ] {
+      assert!(spec.contains(line), "{line} missing from the spec:\n{spec}");
+    }
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
 const TAB_PAGE: &str = r#"<!doctype html><title>TITLE</title><input id="field" autofocus>"#;
 
 /// An agent opens two tabs and goes back to type in the first: the live

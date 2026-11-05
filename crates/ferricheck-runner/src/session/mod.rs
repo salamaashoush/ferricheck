@@ -410,9 +410,11 @@ struct Driver {
 }
 
 impl Driver {
-  async fn dispatch(&mut self, command: &RecorderCommand) -> anyhow::Result<()> {
+  /// `shown` is the tab the live view shows: the person's input is for it,
+  /// whichever page the recorder last drove.
+  async fn dispatch(&mut self, command: &RecorderCommand, shown: Option<&str>) -> anyhow::Result<()> {
     match &mut self.session {
-      Some(connection) => connection.dispatch(command).await,
+      Some(connection) => connection.dispatch(command, shown).await,
       None => self.input.dispatch(command.clone()).await,
     }
   }
@@ -719,7 +721,8 @@ impl Live {
         if let Some(mark) = &self.mark {
           mark();
         }
-        if let Err(error) = self.driver.dispatch(&command).await {
+        let shown = self.pages.borrow().watched.clone();
+        if let Err(error) = self.driver.dispatch(&command, shown.as_deref()).await {
           self.notice(format!("{error:#}"));
         }
       },

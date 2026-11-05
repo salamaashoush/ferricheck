@@ -71,6 +71,16 @@ fn host_config(task: &SessionTask) -> serde_json::Value {
   if let Some(viewport) = task.viewport {
     browser["viewport"] = json!({ "width": viewport.width, "height": viewport.height });
   }
+  // The device's screen as context options, so the recording's pages,
+  // popups included, are the device's as a check's would be.
+  if let Some(screen) = task.screen {
+    browser["deviceScaleFactor"] = json!(screen.scale_factor);
+    browser["isMobile"] = json!(screen.mobile);
+    browser["hasTouch"] = json!(screen.touch);
+  }
+  if let Some(agent) = &task.user_agent {
+    browser["userAgent"] = json!(agent);
+  }
   json!({ "mcp": { "browser": browser } })
 }
 
@@ -366,10 +376,17 @@ impl Connection {
   }
 
   /// Carries out one of the recorder's controls.
-  pub(crate) async fn dispatch(&mut self, command: &RecorderCommand) -> anyhow::Result<()> {
-    let Some((verb, args)) = session_call(command) else {
+  /// Carries out `command` on the page `page` names (a target id), the
+  /// tab the live view shows, or else the context's active page.
+  pub(crate) async fn dispatch(&mut self, command: &RecorderCommand, page: Option<&str>) -> anyhow::Result<()> {
+    let Some((verb, mut args)) = session_call(command) else {
       return Ok(());
     };
+    if verb == "input"
+      && let Some(page) = page
+    {
+      args["page"] = json!(page);
+    }
     let reply = tokio::time::timeout(COMMAND_TIMEOUT, self.call(verb, args))
       .await
       .map_err(|_| anyhow::anyhow!("the browser did not answer in time"))??;
