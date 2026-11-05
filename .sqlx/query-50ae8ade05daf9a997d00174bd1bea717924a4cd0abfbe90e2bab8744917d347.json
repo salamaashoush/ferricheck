@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id FROM status_report_incidents ri JOIN status_reports r ON r.id = ri.report_id\n     WHERE ri.incident_id = $1 AND r.automatic AND r.resolved_at IS NULL ORDER BY r.id FOR UPDATE OF r",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_reports",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "50ae8ade05daf9a997d00174bd1bea717924a4cd0abfbe90e2bab8744917d347"
+}

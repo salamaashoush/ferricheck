@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO suite_units (suite_run_id, ordinal, tests, expected_ms, timeout_ms, status)\n           VALUES ($1, $2, '{}', 0, 60000, 'running') RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7e4bf7c094a244207274408720ec82c803c596fe5cce9ad0f317363bfba0d479"
+}

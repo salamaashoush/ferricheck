@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.status, r.org_id, r.project_id, r.reason,\n              EXISTS (SELECT 1 FROM suite_units u WHERE u.suite_run_id = r.id AND u.status IN ('queued', 'running'))\n                AS \"open!\",\n              (SELECT u.error FROM suite_units u WHERE u.suite_run_id = r.id AND u.status = 'error' AND u.cause = 'check'\n               ORDER BY u.ordinal LIMIT 1) AS suite_error,\n              (SELECT u.error FROM suite_units u WHERE u.suite_run_id = r.id AND u.status = 'error'\n                 AND u.cause = 'platform' ORDER BY u.ordinal LIMIT 1) AS platform_error\n       FROM suite_runs r WHERE r.id = $1 FOR UPDATE OF r",
+  "query": "SELECT r.status, r.org_id, r.project_id, r.reason,\n              EXISTS (SELECT 1 FROM suite_units u WHERE u.suite_run_id = r.id AND u.status IN ('queued', 'running'))\n                AS \"open!\",\n              (SELECT u.error FROM suite_units u WHERE u.suite_run_id = r.id AND u.status = 'error' AND u.cause = 'check'\n               ORDER BY u.ordinal LIMIT 1) AS suite_error,\n              (SELECT u.error FROM suite_units u WHERE u.suite_run_id = r.id AND u.status = 'error'\n                 AND u.cause = 'platform' ORDER BY u.ordinal LIMIT 1) AS platform_error\n       FROM suite_runs r WHERE r.id = $1",
   "describe": {
     "columns": [
       {
@@ -81,5 +81,5 @@
       null
     ]
   },
-  "hash": "722c89d6bd9828d766fcc72df9c0672b96283b56c99c82b72485cb098efcc4fd"
+  "hash": "54c49517a3665664cff9535ed3023aa6c0090a8d080969338850caa069c60155"
 }

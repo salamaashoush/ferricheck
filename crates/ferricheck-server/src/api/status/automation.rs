@@ -181,13 +181,23 @@ pub(crate) async fn incident_opened(tx: &mut Transaction<'_, Postgres>, incident
 /// incidents are all resolved says so and closes, or, still a draft that
 /// never went out, is deleted.
 pub(crate) async fn incident_resolved(tx: &mut Transaction<'_, Postgres>, incident: Uuid) -> sqlx::Result<()> {
+  // Locked first, and read in a statement of its own: a statement that
+  // waits for the lock still reads with the snapshot it began with, so two
+  // of a report's incidents resolving together would each see the other
+  // open and neither would close the report.
+  sqlx::query!(
+    "SELECT r.id FROM status_report_incidents ri JOIN status_reports r ON r.id = ri.report_id
+     WHERE ri.incident_id = $1 AND r.automatic AND r.resolved_at IS NULL ORDER BY r.id FOR UPDATE OF r",
+    incident,
+  )
+  .fetch_all(&mut **tx)
+  .await?;
   let reports = sqlx::query!(
     r#"SELECT r.id, r.page_id, r.draft, p.org_id FROM status_report_incidents ri
        JOIN status_reports r ON r.id = ri.report_id JOIN status_pages p ON p.id = r.page_id
        WHERE ri.incident_id = $1 AND r.automatic AND r.resolved_at IS NULL
          AND NOT EXISTS (SELECT 1 FROM status_report_incidents other JOIN incidents i ON i.id = other.incident_id
-                         WHERE other.report_id = r.id AND i.status <> 'resolved')
-       FOR UPDATE OF r"#,
+                         WHERE other.report_id = r.id AND i.status <> 'resolved')"#,
     incident,
   )
   .fetch_all(&mut **tx)

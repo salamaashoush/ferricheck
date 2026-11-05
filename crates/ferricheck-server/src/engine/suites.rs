@@ -916,6 +916,17 @@ where
 /// failed or the suite itself could not run, not judged when the platform
 /// gave up on some tests, otherwise passed.
 async fn settle(conn: &mut PgConnection, run: Uuid) -> sqlx::Result<()> {
+  // Locked first, and read in a statement of its own: a statement that
+  // waits for the lock still reads with the snapshot it began with, so two
+  // units finishing together would each see the other still running and
+  // neither would settle the run.
+  if sqlx::query_scalar!("SELECT id FROM suite_runs WHERE id = $1 FOR UPDATE", run)
+    .fetch_optional(&mut *conn)
+    .await?
+    .is_none()
+  {
+    return Ok(());
+  }
   let Some(row) = sqlx::query!(
     r#"SELECT r.status, r.org_id, r.project_id, r.reason,
               EXISTS (SELECT 1 FROM suite_units u WHERE u.suite_run_id = r.id AND u.status IN ('queued', 'running'))
@@ -924,7 +935,7 @@ async fn settle(conn: &mut PgConnection, run: Uuid) -> sqlx::Result<()> {
                ORDER BY u.ordinal LIMIT 1) AS suite_error,
               (SELECT u.error FROM suite_units u WHERE u.suite_run_id = r.id AND u.status = 'error'
                  AND u.cause = 'platform' ORDER BY u.ordinal LIMIT 1) AS platform_error
-       FROM suite_runs r WHERE r.id = $1 FOR UPDATE OF r"#,
+       FROM suite_runs r WHERE r.id = $1"#,
     run,
   )
   .fetch_optional(&mut *conn)
@@ -1135,7 +1146,87 @@ pub async fn give_up(state: &AppState, units: &[(Uuid, String)]) -> anyhow::Resu
 
 #[cfg(test)]
 mod tests {
-  use super::{Planned, plan, unit_timeout_ms};
+  use super::{Planned, plan, settle, settle_unit, unit_timeout_ms};
+
+  /// Two units finishing at once, each in its own transaction: the second
+  /// waits for the first's lock on the run, and must then see that unit
+  /// finished, or the run stays running with nothing left to settle it.
+  #[sqlx::test(migrator = "crate::MIGRATOR")]
+  async fn units_finishing_together_settle_their_run(pool: sqlx::PgPool) {
+    let org = sqlx::query_scalar!("INSERT INTO organizations (slug, name) VALUES ('acme', 'Acme') RETURNING id")
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+    let project = sqlx::query_scalar!(
+      "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'web', 'Web') RETURNING id",
+      org
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let location = sqlx::query_scalar!("INSERT INTO locations (slug, name) VALUES ('office', 'Office') RETURNING id")
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+    let suite = sqlx::query_scalar!(
+      "INSERT INTO suites (org_id, project_id, source, name) VALUES ($1, $2, 'local', 'default') RETURNING id",
+      org,
+      project
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let run = sqlx::query_scalar!(
+      "INSERT INTO suite_runs (org_id, project_id, location_id, suite_id, mode, manifest, listing, total)
+       VALUES ($1, $2, $3, $4, 'test', '', '', 0) RETURNING id",
+      org,
+      project,
+      location,
+      suite
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mut units = Vec::new();
+    for ordinal in 1..=2 {
+      units.push(
+        sqlx::query_scalar!(
+          "INSERT INTO suite_units (suite_run_id, ordinal, tests, expected_ms, timeout_ms, status)
+           VALUES ($1, $2, '{}', 0, 60000, 'running') RETURNING id",
+          run,
+          ordinal
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+      );
+    }
+
+    let mut first = pool.begin().await.unwrap();
+    settle_unit(&mut first, units[0], "passed", None, None, Some(0))
+      .await
+      .unwrap();
+    settle(&mut first, run).await.unwrap();
+    let second = {
+      let (pool, unit) = (pool.clone(), units[1]);
+      tokio::spawn(async move {
+        let mut tx = pool.begin().await.unwrap();
+        settle_unit(&mut tx, unit, "passed", None, None, Some(0)).await.unwrap();
+        settle(&mut tx, run).await.unwrap();
+        tx.commit().await.unwrap();
+      })
+    };
+    // The second is waiting on the run's lock by now.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    first.commit().await.unwrap();
+    second.await.unwrap();
+
+    let status = sqlx::query_scalar!("SELECT status FROM suite_runs WHERE id = $1", run)
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+    assert_eq!(status, "passed");
+  }
 
   fn units(planned: &[Planned]) -> Vec<Vec<usize>> {
     planned.iter().map(|unit| unit.tests.clone()).collect()

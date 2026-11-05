@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.page_id, r.draft, p.org_id FROM status_report_incidents ri\n       JOIN status_reports r ON r.id = ri.report_id JOIN status_pages p ON p.id = r.page_id\n       WHERE ri.incident_id = $1 AND r.automatic AND r.resolved_at IS NULL\n         AND NOT EXISTS (SELECT 1 FROM status_report_incidents other JOIN incidents i ON i.id = other.incident_id\n                         WHERE other.report_id = r.id AND i.status <> 'resolved')\n       FOR UPDATE OF r",
+  "query": "SELECT r.id, r.page_id, r.draft, p.org_id FROM status_report_incidents ri\n       JOIN status_reports r ON r.id = ri.report_id JOIN status_pages p ON p.id = r.page_id\n       WHERE ri.incident_id = $1 AND r.automatic AND r.resolved_at IS NULL\n         AND NOT EXISTS (SELECT 1 FROM status_report_incidents other JOIN incidents i ON i.id = other.incident_id\n                         WHERE other.report_id = r.id AND i.status <> 'resolved')",
   "describe": {
     "columns": [
       {
@@ -60,5 +60,5 @@
       false
     ]
   },
-  "hash": "0fe7697bf2366eebb9a17c423a88ab560fee0d01315e7cc938d02d45fd898be6"
+  "hash": "9f73e7a6b453efe47f6dd7faeb3fa308976d95944a2250f167973dccdbd57262"
 }
