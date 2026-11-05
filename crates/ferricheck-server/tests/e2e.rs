@@ -2525,10 +2525,18 @@ impl Viewer {
               self.mode = update["mode"].as_str().unwrap().to_owned();
             },
             "recorded" => {
-              if update["replacesPrevious"] == true {
-                self.steps.pop();
+              let rewritten = update["replacesIndex"]
+                .as_u64()
+                .and_then(|index| self.steps.get_mut(usize::try_from(index).ok()?));
+              // The recorder rewrote an earlier step, as a value made a secret.
+              if let Some(earlier) = rewritten {
+                *earlier = update["step"].clone();
+              } else {
+                if update["replacesPrevious"] == true {
+                  self.steps.pop();
+                }
+                self.steps.push(update["step"].clone());
               }
-              self.steps.push(update["step"].clone());
             },
             "mode" => self.mode = update["mode"].as_str().unwrap().to_owned(),
             "pages" => self.pages = update,
@@ -3094,6 +3102,140 @@ async fn a_dropdown_s_options_are_offered_in_the_live_view(_: PgPoolOptions, con
   .await;
 }
 
+/// A dropdown in a frame, which tells the page above what was chosen.
+fn framed_dropdown(name: &str) -> String {
+  format!(
+    r#"<!doctype html><body style="margin: 0">
+<select style="position: absolute; left: 10px; top: 10px; width: 150px; height: 30px"
+        onchange="parent.postMessage('{name} ' + this.value, '*')">
+  <option>Small</option><option>Medium</option><option>Large</option>
+</select>"#
+  )
+}
+
+/// A page holding a dropdown in a frame of its own origin and in one of
+/// another site's, which a browser with site isolation runs in a process
+/// of its own.
+fn framed_page(other: SocketAddr) -> String {
+  format!(
+    r#"<!doctype html><title>framed</title><body style="margin: 0">
+<iframe src="/same" style="position: absolute; left: 20px; top: 100px; width: 300px; height: 80px; border: 5px solid"></iframe>
+<iframe src="http://localhost:{}/cross" style="position: absolute; left: 20px; top: 220px; width: 300px; height: 80px; border: 0"></iframe>
+<script>addEventListener('message', (event) => {{ document.title = event.data; }})</script>"#,
+    other.port()
+  )
+}
+
+/// A dropdown inside a frame is offered as one on the page is, where the
+/// frame shows it, and choosing an option chooses it in the frame: in a
+/// live view and in a recording, whose steps select it in the frame.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_dropdown_in_a_frame_is_offered_in_the_live_view(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let other = serve(Router::new().route(
+      "/cross",
+      get(|| async { axum::response::Html(framed_dropdown("cross")) }),
+    ))
+    .await;
+    let page = framed_page(other);
+    let site = serve(
+      Router::new()
+        .route("/", get(move || async move { axum::response::Html(page) }))
+        .route("/same", get(|| async { axum::response::Html(framed_dropdown("same")) })),
+    )
+    .await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = session_runner(plane, token, &shutdown);
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+    for recorder in [false, true] {
+      let created = app
+        .post(
+          &sessions,
+          &cookie,
+          json!({ "locationId": location, "url": format!("http://{site}/"), "recorder": recorder,
+                  "viewport": { "width": 800, "height": 600 } }),
+        )
+        .await;
+      assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+      let id = created.body["id"].as_str().unwrap().to_owned();
+      let mut viewer = Viewer::open(
+        plane,
+        &format!("{sessions}/{id}/socket?view=800x600"),
+        &cookie,
+        common::ORIGIN,
+      )
+      .await;
+      viewer.until("the page", |viewer| viewer.tab("framed").is_some()).await;
+      let taken = app.post(&format!("{sessions}/{id}/control"), &cookie, json!({})).await;
+      assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+      // The frames' dropdowns sit at 35 by 115 (inside a 5 pixel border)
+      // and 30 by 230 on the page.
+      for (name, x, y) in [("same", 35.0, 115.0), ("cross", 30.0, 230.0)] {
+        viewer.picker = Value::Null;
+        // The frame's document may still be loading when the page is.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        loop {
+          viewer.click(x + 20.0, y + 15.0).await;
+          let offered = tokio::time::timeout(
+            Duration::from_secs(2),
+            viewer.until("the dropdown's options", |viewer| viewer.picker["options"].is_array()),
+          )
+          .await;
+          if offered.is_ok() {
+            break;
+          }
+          assert!(
+            tokio::time::Instant::now() < deadline,
+            "the {name} frame's dropdown was not offered (recorder {recorder})"
+          );
+        }
+        let labels: Vec<&str> = viewer.picker["options"]
+          .as_array()
+          .unwrap()
+          .iter()
+          .map(|option| option["label"].as_str().unwrap())
+          .collect();
+        assert_eq!(labels, ["Small", "Medium", "Large"], "{name}");
+        assert_eq!(
+          (viewer.picker["x"].as_f64(), viewer.picker["y"].as_f64()),
+          (Some(x), Some(y)),
+          "the {name} frame's dropdown, where the page shows it: {}",
+          viewer.picker
+        );
+        assert_eq!(viewer.picker["width"], 150.0, "{}", viewer.picker);
+        viewer.send(json!({ "type": "pick", "index": 2 })).await;
+        let chosen = format!("{name} Large");
+        viewer
+          .until("the option chosen in the frame", |viewer| viewer.tab(&chosen).is_some())
+          .await;
+      }
+      if recorder {
+        viewer
+          .until("both choices recorded in their frames", |viewer| {
+            viewer
+              .codes()
+              .iter()
+              .filter(|code| code.contains("contentFrame()") && code.contains("selectOption('Large')"))
+              .count()
+              == 2
+          })
+          .await;
+      }
+      let ended = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+      assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
+    }
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
 const PHONE_PAGE: &str = r#"<!doctype html><meta name="viewport" content="width=device-width">
 <title>loading</title><button id="tap" style="position: absolute; left: 20px; top: 20px; width: 200px; height: 60px">Tap</button>
 <script>
@@ -3102,8 +3244,8 @@ const PHONE_PAGE: &str = r#"<!doctype html><meta name="viewport" content="width=
 </script>"#;
 
 /// A session on a phone is a phone: its pages lay out at the phone's size
-/// and pixel ratio with a touch screen, frames show the phone's screen,
-/// and the person's press reaches the page as a touch.
+/// and pixel ratio with a touch screen, frames show the phone's screen at
+/// its device pixels, and the person's press reaches the page as a touch.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn a_phone_session_is_a_phone(_: PgPoolOptions, connect: PgConnectOptions) {
   common::system(connect, |pool| async move {
@@ -3153,9 +3295,12 @@ async fn a_phone_session_is_a_phone(_: PgPoolOptions, connect: PgConnectOptions)
       title, "3 true 5 393 659",
       "pixel ratio, coarse pointer, touch points, width, height"
     );
-    // The screencast draws an emulated screen at its CSS size.
+    // Frames carry the phone's device pixels, three to each CSS pixel, so
+    // the screen is as sharp on a viewer's HiDPI display as on the phone.
     viewer
-      .until("frames of the phone's screen", |viewer| viewer.jpeg == Some((393, 659)))
+      .until("frames of the phone's screen in device pixels", |viewer| {
+        viewer.jpeg == Some((1179, 1977))
+      })
       .await;
     assert_eq!(viewer.viewport, Some((393, 659)), "input is in the page's CSS pixels");
 
@@ -3168,6 +3313,158 @@ async fn a_phone_session_is_a_phone(_: PgPoolOptions, connect: PgConnectOptions)
 
     let ended = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
     assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+const SIGN_IN_PAGE: &str = r#"<!doctype html><title>Sign in</title>
+<label style="position: absolute; left: 20px; top: 20px">Password
+  <input type="password" name="password" style="width: 200px; height: 30px"></label>
+<label style="position: absolute; left: 20px; top: 80px">Email
+  <input name="email" style="width: 200px; height: 30px"></label>
+<button style="position: absolute; left: 20px; top: 140px; width: 120px; height: 30px" onclick="signIn()">Sign in</button>
+<script>
+function signIn() {
+  const password = document.querySelector('[name=password]').value;
+  console.log('signing in with ' + password);
+  fetch('/session?password=' + encodeURIComponent(password));
+  document.title = 'Signed in';
+}
+</script>"#;
+
+/// A password typed while recording never reaches the steps, the spec, a
+/// viewer or the replay: the steps read it from `process.env`, the replay
+/// redacts it, and the recording keeps it sealed. A value typed into a
+/// field the recorder took for plain text is made a secret while recording,
+/// and leaves its step.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_password_typed_while_recording_stays_out_of_everything(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = serve(
+      Router::new()
+        .route("/", get(|| async { axum::response::Html(SIGN_IN_PAGE) }))
+        .route("/session", get(|| async { "ok" })),
+    )
+    .await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = session_runner(plane, token, &shutdown);
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+    let created = app
+      .post(
+        &sessions,
+        &cookie,
+        json!({ "locationId": location, "url": format!("http://{site}/"), "recorder": true,
+                "viewport": { "width": 800, "height": 600 } }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let id = created.body["id"].as_str().unwrap().to_owned();
+    let mut viewer = Viewer::open(
+      plane,
+      &format!("{sessions}/{id}/socket?view=800x600"),
+      &cookie,
+      common::ORIGIN,
+    )
+    .await;
+    viewer
+      .until("the page", |viewer| {
+        viewer.codes().iter().any(|code| code.contains("page.goto"))
+      })
+      .await;
+    let taken = app.post(&format!("{sessions}/{id}/control"), &cookie, json!({})).await;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    viewer.click(150.0, 42.0).await;
+    viewer
+      .send(json!({ "type": "insert_text", "text": "hunter2-typed-e2e" }))
+      .await;
+    viewer.click(150.0, 102.0).await;
+    viewer
+      .send(json!({ "type": "insert_text", "text": "salama@example.com" }))
+      .await;
+    viewer.click(80.0, 155.0).await;
+    viewer
+      .until("the password read from process.env and the address typed", |viewer| {
+        let codes = viewer.codes();
+        codes.iter().any(|code| code.contains("fill(process.env.PASSWORD)"))
+          && codes.iter().any(|code| code.contains("fill('salama@example.com')"))
+      })
+      .await;
+    let seen = serde_json::to_string(&viewer.steps).unwrap();
+    assert!(!seen.contains("hunter2"), "a viewer never sees the password: {seen}");
+
+    // The address the recorder took for plain text is made a secret too.
+    let typed = viewer
+      .steps
+      .iter()
+      .position(|step| {
+        step["code"]
+          .as_str()
+          .is_some_and(|code| code.contains("fill('salama@example.com')"))
+      })
+      .unwrap();
+    viewer
+      .send(json!({ "type": "treat_as_secret", "step": typed, "name": "EMAIL" }))
+      .await;
+    viewer
+      .until("the address read from process.env", |viewer| {
+        viewer
+          .codes()
+          .iter()
+          .any(|code| code.contains("fill(process.env.EMAIL)"))
+      })
+      .await;
+    let seen = serde_json::to_string(&viewer.steps).unwrap();
+    assert!(!seen.contains("salama@example.com"), "{seen}");
+
+    let ended = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
+    let recording = eventually("the recording's spec", || async {
+      let shown = app.get(&format!("{sessions}/{id}"), &cookie).await;
+      (shown.body["status"] == "ended").then_some(shown.body)
+    })
+    .await;
+    let spec = recording["recording"]["spec"].as_str().unwrap();
+    assert!(
+      spec.contains("process.env.PASSWORD") && spec.contains("process.env.EMAIL"),
+      "{spec}"
+    );
+    let names: Vec<&str> = recording["recording"]["secrets"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|secret| secret["name"].as_str().unwrap())
+      .collect();
+    assert_eq!(
+      names,
+      ["EMAIL", "PASSWORD"],
+      "kept as the finish reported them, by name"
+    );
+    assert_eq!(recording["recording"]["secrets"][1]["field"], "Password");
+    let network = app.get(&format!("{sessions}/{id}/network"), &cookie).await;
+    let console = app.get(&format!("{sessions}/{id}/console"), &cookie).await;
+    for (what, kept) in [
+      ("recording", &recording),
+      ("network", &network.body),
+      ("console", &console.body),
+    ] {
+      let text = kept.to_string();
+      assert!(!text.contains("hunter2"), "the {what} holds the password: {text}");
+    }
+    assert!(
+      network.body.to_string().contains("<secret>PASSWORD</secret>"),
+      "{}",
+      network.body
+    );
     shutdown.cancel();
     runner.await.unwrap().unwrap();
   })

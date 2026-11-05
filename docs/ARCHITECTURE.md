@@ -1216,10 +1216,21 @@ screencast frame and dispatches the driver's input to the tab shown. A
 press on a dropdown (`<select>`) does not reach the page: the browser
 draws its list where no screencast sees it, so the runner reads the
 options and the viewer offers them, and the choice is made as choosing it
-in the browser's list would (`input`, then `change`). A session opened on
+in the browser's list would (`input`, then `change`). The press is hit
+tested as the browser would: a frame at the point is looked into, at the
+point in its own coordinates, in a world of the watcher's own there (a
+frame in another process, under site isolation, through a `DevTools`
+session on its own target), and the list is offered where the page shows
+the select. A session opened on
 a device emulates its screen (pixel ratio, mobile layout, touch) on the
 pages of its own browser context, a client's own contexts bringing their
-own emulation, and on a touch screen the person's presses are touches. Each process started outside a sandbox reads a pipe the
+own emulation, and on a touch screen the person's presses are touches.
+Chromium screencasts an emulated screen at its CSS size whatever the
+override's scale factor, so a device with a pixel ratio above 1 starts
+its browser at that scale (`--force-device-scale-factor`): frames carry
+device pixels, fitted to the viewer, at the same frame rate (an iPhone
+at 3: 1179 by 1977 rather than 393 by 659, 59.6 frames a second fitted to
+a 786 by 1318 view against 50 at CSS size). Each process started outside a sandbox reads a pipe the
 runner holds and runs with ferridriver's `--exit-with-stdin`, so it closes
 its browser and ends when the pipe closes, and a runner killed outright
 takes its browsers with it (a sandbox's container ends with the runner
@@ -1241,7 +1252,16 @@ target) the pages each tab opened and navigated to, their console and
 their network without bodies. URLs, console text and header values are
 redacted as a check's are: the session's storage-state values and
 credential headers. Frames stop at the plan's `max_video_mb` and the replay
-says so. A page open before the replay started (a recording's first page)
+says so. Frames go into numbered stored zips (`replay-0000.zip`, ...),
+each closed and uploaded once it holds 8 MiB or at the next checkpoint,
+every 30 seconds, which uploads `evidence.json.gz` too, naming only
+frames whose segment is up; the row's `evidence` lists each segment's
+first frame. A runner that dies takes only what came since its last
+checkpoint: when the control plane gives the session up (`runner_lost`,
+or past its limit) it attaches the checkpoint it finds under the
+session's prefix, and so does a finish report whose last upload failed.
+A discarded recording's uploads are deleted at once, and maintenance
+deletes every expired session's prefix, replay kept or not. A page open before the replay started (a recording's first page)
 is attached both by auto-attach and by the replay's look at the pages
 already open; one session is kept per page and the other let go, so its
 requests are logged once. No connection hears a page's title change, so
@@ -1251,12 +1271,36 @@ then, sending no `Page.frameNavigated` for it; so the recorder reads each
 page's frame tree once its events are on, and every open page's again at
 the end, which also reads what the page sent before. A session that ends
 before the screencast sent the watched page's first frame gets one
-captured instead. At the end the zip (`replay.zip`) and a gzipped JSON document of
-the rest (`evidence.json.gz`) go up through the job's artifact routes under
-the session's own storage prefix, and the finish report names them on the
+captured instead. At the end the last segment and the gzipped JSON document of the rest
+(`evidence.json.gz`) go up through the job's artifact routes under the
+session's own storage prefix, and the finish report names them on the
 row's `evidence`. `GET .../sessions/{id}/replay`, `.../replay/frames/{n}`
-(one zip entry, read by range), `.../console`, `.../network` and
-`.../timeline` serve them; maintenance deletes the prefix with the row.
+(one zip entry of the segment holding it, read by range), `.../console`,
+`.../network` and `.../timeline` serve them; maintenance deletes the
+prefix with the row. Replays kept as one `replay.zip` before segments
+are read as one segment.
+
+**Secrets typed while recording.** A recording asks ferridriver's
+recorder for `"secrets": "env"`: a value typed into a password field, or
+one whose `autocomplete` names a credential, a one-time code or a card,
+is written `fill(process.env.NAME)`, `NAME` from the field's label, and
+reaches the runner once, in a `secret` event no viewer is sent. The runner
+keeps it in memory, redacts it from the replay from then on and from what
+the replay kept before when it next writes it, and reports it in the
+finish alone. The control plane seals each with the organization's data
+key in `browser_session_secrets`, with the field's label and the page's
+host, for a recording that kept its spec, and no API returns a value. The
+person in control can make a fill the recorder took for plain text a
+secret (`treat_as_secret` on the socket, ferridriver's `recorder.secret`),
+which rewrites that step and every later one typing the value. Once the
+recording ended, whoever recorded it or a project admin can still do so:
+`POST .../sessions/{id}/secrets` replaces the value's TypeScript literal
+in the stored spec and its actions, refusing when the spec would still
+hold it, and seals it. `POST .../secrets/{name}/save` copies one into a
+project secret (audited, for whoever may edit the project's values) and
+`DELETE .../secrets/{name}` lets one go; Use as check does one or the
+other per secret. They go with the session, and when a recording is
+discarded.
 
 **Streams.** The runner's socket carries, beside frames and recorder
 messages, one byte stream per client of the session's endpoint, through

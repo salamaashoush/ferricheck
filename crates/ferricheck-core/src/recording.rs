@@ -186,6 +186,13 @@ pub enum RecorderCommand {
   Pick {
     index: u32,
   },
+  /// Keep the value typed in the recorded step at `step` out of the spec,
+  /// read from `process.env.<name>` instead, as every later step typing
+  /// the same value: for a secret field the recorder did not recognize.
+  TreatAsSecret {
+    step: u32,
+    name: String,
+  },
 }
 
 /// A dropdown the person pressed on in the live view. The browser draws its
@@ -273,6 +280,7 @@ impl RecorderCommand {
       Self::Mode { .. } | Self::Assert { .. } | Self::Stop | Self::Pick { .. } => true,
       Self::View { width, height } => *width <= MAX_VIEW && *height <= MAX_VIEW,
       Self::SelectPage { page } => !page.is_empty() && page.len() <= MAX_KEY * 4,
+      Self::TreatAsSecret { name, .. } => is_secret_name(name),
       Self::Cancel => return Err("a recording is cancelled through the API, not the socket".to_owned()),
       Self::Extend { .. } | Self::SaveState { .. } => {
         return Err(format!("{} is asked for through the API, not the socket", self.name()));
@@ -303,8 +311,27 @@ impl RecorderCommand {
       Self::View { .. } => "view",
       Self::SelectPage { .. } => "select_page",
       Self::Pick { .. } => "pick",
+      Self::TreatAsSecret { .. } => "treat_as_secret",
     }
   }
+}
+
+/// The longest name a secret typed into a recording may take.
+pub const MAX_SECRET_NAME: usize = 64;
+
+/// Whether `name` can name a secret a recording kept out of its spec, as
+/// `process.env.<name>`: upper-case ASCII letters, digits and underscores,
+/// not starting with a digit.
+#[must_use]
+pub fn is_secret_name(name: &str) -> bool {
+  name.len() <= MAX_SECRET_NAME
+    && name
+      .bytes()
+      .next()
+      .is_some_and(|first| first.is_ascii_uppercase() || first == b'_')
+    && name
+      .bytes()
+      .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
 /// One action the recorder turned into code.
@@ -322,8 +349,14 @@ pub struct RecordedStep {
 
 impl RecordedStep {
   /// Appends `step` to `steps`, in place of the last one when it supersedes
-  /// it (a click that turned into a double click).
-  pub fn push(steps: &mut Vec<Self>, step: Self, replaces_previous: bool) {
+  /// it (a click that turned into a double click), or of the one at
+  /// `replaces_index` when the recorder rewrote an earlier step (a value
+  /// made a secret, a popup announced late).
+  pub fn push(steps: &mut Vec<Self>, step: Self, replaces_previous: bool, replaces_index: Option<u32>) {
+    if let Some(earlier) = replaces_index.and_then(|index| steps.get_mut(usize::try_from(index).ok()?)) {
+      *earlier = step;
+      return;
+    }
     if replaces_previous {
       steps.pop();
     }
@@ -346,6 +379,8 @@ pub enum RunnerEvent {
     step: RecordedStep,
     #[serde(default, rename = "replacesPrevious")]
     replaces_previous: bool,
+    #[serde(default, rename = "replacesIndex", skip_serializing_if = "Option::is_none")]
+    replaces_index: Option<u32>,
   },
   Mode {
     mode: RecorderMode,
@@ -387,6 +422,8 @@ pub enum RecorderUpdate {
     step: RecordedStep,
     #[serde(default, rename = "replacesPrevious")]
     replaces_previous: bool,
+    #[serde(default, rename = "replacesIndex", skip_serializing_if = "Option::is_none")]
+    replaces_index: Option<u32>,
   },
   Mode {
     mode: RecorderMode,
@@ -529,9 +566,43 @@ mod tests {
       code: code.to_owned(),
     };
     let mut steps = vec![step("goto")];
-    RecordedStep::push(&mut steps, step("click"), false);
-    RecordedStep::push(&mut steps, step("dblclick"), true);
+    RecordedStep::push(&mut steps, step("click"), false, None);
+    RecordedStep::push(&mut steps, step("dblclick"), true, None);
     let codes: Vec<&str> = steps.iter().map(|s| s.code.as_str()).collect();
     assert_eq!(codes, ["goto", "dblclick"]);
+    RecordedStep::push(&mut steps, step("fill(process.env.PASSWORD)"), false, Some(0));
+    RecordedStep::push(&mut steps, step("press"), false, Some(9));
+    let codes: Vec<&str> = steps.iter().map(|s| s.code.as_str()).collect();
+    assert_eq!(
+      codes,
+      ["fill(process.env.PASSWORD)", "dblclick", "press"],
+      "a rewritten step takes its place; one past the end is appended"
+    );
+  }
+
+  #[test]
+  fn a_secret_s_name_is_one_process_env_reads() {
+    for name in ["PASSWORD", "_2FA_CODE", "CARD_NUMBER_2"] {
+      assert!(is_secret_name(name), "{name}");
+    }
+    for name in [
+      "",
+      "password",
+      "2FA",
+      "CARD-NUMBER",
+      "PASS WORD",
+      &"A".repeat(MAX_SECRET_NAME + 1),
+    ] {
+      assert!(!is_secret_name(name), "{name}");
+    }
+    let treat = |name: &str| {
+      RecorderCommand::TreatAsSecret {
+        step: 1,
+        name: name.to_owned(),
+      }
+      .validate()
+    };
+    assert!(treat("PASSWORD").is_ok());
+    assert!(treat("process.env.X").is_err());
   }
 }

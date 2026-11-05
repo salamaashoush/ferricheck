@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ListVideo } from "lucide-react";
+import { toast } from "sonner";
 import { cn } from "cn";
 import { highlight } from "#/components/app/code/highlight";
 import { Truncate } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { Panel } from "#/components/app/page";
 import type { Command } from "#/components/app/recorder/input";
+import { TreatAsSecretButton, TreatAsSecretDialog, fieldOf, typesAValue } from "#/components/app/recorder/secrets";
 import type { RecordedStep, RecorderMode } from "#/components/app/recorder/socket";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
@@ -110,7 +112,14 @@ function StepCode({ code }: { code: string }) {
  * moving the page would move the live view out from under the pointer of
  * the person recording.
  */
-export function StepList({ steps }: { steps: RecordedStep[] }) {
+export function StepList({
+  steps,
+  onTreatAsSecret,
+}: {
+  steps: RecordedStep[];
+  /** Offered on each step that typed a value, for the person in control. */
+  onTreatAsSecret?: (step: number) => void;
+}) {
   const list = useRef<HTMLOListElement>(null);
   useEffect(() => {
     const element = list.current;
@@ -133,8 +142,45 @@ export function StepList({ steps }: { steps: RecordedStep[] }) {
         <li key={index} className={cn("flex h-11 items-center gap-3 px-3", index > 0 && "border-t")}>
           <span className="w-5 shrink-0 text-right type-meta text-faint tabular-nums">{index + 1}</span>
           <StepCode code={step.code} />
+          {onTreatAsSecret && typesAValue(step.action) && (
+            <TreatAsSecretButton label={fieldOf(step.action)} onClick={() => onTreatAsSecret(index)} />
+          )}
         </li>
       ))}
     </ol>
+  );
+}
+
+/**
+ * A recording's steps as they come. The person in control may treat the
+ * value a step typed as a secret, which the recorder takes out of that
+ * step and every later one typing it.
+ */
+export function LiveSteps({
+  steps,
+  send,
+  driving,
+}: {
+  steps: RecordedStep[];
+  send: (command: Command) => void;
+  driving: boolean;
+}) {
+  const [step, setStep] = useState<number>();
+  const field = step === undefined ? undefined : fieldOf(steps[step]?.action ?? {});
+  return (
+    <>
+      <StepList steps={steps} onTreatAsSecret={driving ? setStep : undefined} />
+      <TreatAsSecretDialog
+        key={step}
+        open={step !== undefined}
+        onOpenChange={(open) => !open && setStep(undefined)}
+        field={field}
+        onKeep={(name) => {
+          if (step === undefined) return;
+          send({ type: "treat_as_secret", step, name });
+          toast.success(`The steps read it as process.env.${name}`);
+        }}
+      />
+    </>
   );
 }

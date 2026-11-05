@@ -154,6 +154,27 @@ pub struct SessionOutcome {
   /// What the replay kept, uploaded through the job's artifact routes.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub evidence: Option<SessionEvidence>,
+  /// The values typed into secret fields while recording, which the spec
+  /// reads from `process.env` instead. Only this report carries them.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub secrets: Vec<RecordedSecret>,
+}
+
+/// A value typed into a secret field while recording, and the name the
+/// spec reads it by.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordedSecret {
+  pub name: String,
+  pub value: String,
+}
+
+impl std::fmt::Debug for RecordedSecret {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("RecordedSecret")
+      .field("name", &self.name)
+      .field("value", &"<secret>")
+      .finish()
+  }
 }
 
 /// A session's replay as kept: the artifacts and what they hold.
@@ -170,10 +191,49 @@ pub struct SessionEvidence {
   pub console: u32,
   pub requests: u32,
   pub duration_ms: u64,
+  /// The first frame each segment of the frames holds, segment `i` being
+  /// the artifact [`replay_segment`]`(i)`; empty for a replay kept as one
+  /// [`REPLAY_FRAMES`].
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub segments: Vec<u32>,
 }
 
-/// The artifact holding a replay's frames, one stored JPEG entry each.
+impl SessionEvidence {
+  /// The artifact holding frame `n`.
+  #[must_use]
+  pub fn frames_artifact(&self, n: u32) -> String {
+    match self.segments.partition_point(|first| *first <= n).checked_sub(1) {
+      Some(segment) => replay_segment(u32::try_from(segment).unwrap_or(u32::MAX)),
+      None if self.segments.is_empty() => REPLAY_FRAMES.to_owned(),
+      None => replay_segment(0),
+    }
+  }
+}
+
+/// The artifact a replay kept before its frames went up in segments held
+/// its frames in, one stored JPEG entry each.
 pub const REPLAY_FRAMES: &str = "replay.zip";
+
+/// The artifact holding segment `n` of a replay's frames: a stored zip of
+/// the frames from the one [`SessionEvidence::segments`] names on, each
+/// entry named by [`frame_entry`]. The runner uploads a segment once it
+/// fills or a checkpoint closes it, so a runner that dies loses only the
+/// frames since.
+#[must_use]
+pub fn replay_segment(n: u32) -> String {
+  format!("replay-{n:04}.zip")
+}
+
+/// The segment a name of [`replay_segment`]'s is, if it is one.
+#[must_use]
+pub fn segment_of(name: &str) -> Option<u32> {
+  let digits = name.strip_prefix("replay-")?.strip_suffix(".zip")?;
+  if digits.len() < 4 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+    return None;
+  }
+  let n = digits.parse().ok()?;
+  (replay_segment(n) == name).then_some(n)
+}
 
 /// The content type [`REPLAY_FRAMES`] is uploaded as, which holds it to the
 /// plan's video limit.
@@ -184,7 +244,9 @@ pub const REPLAY_CONTENT_TYPE: &str = "application/vnd.ferricheck.replay+zip";
 pub fn frame_entry(n: u32) -> String {
   format!("frames/{n:06}.jpg")
 }
-/// The artifact holding a replay's index, pages, console and network.
+/// The artifact holding a replay's index, pages, console and network. The
+/// runner uploads it at every checkpoint while the session runs, naming
+/// only frames already up, and once more at the end.
 pub const EVIDENCE_LOG: &str = "evidence.json.gz";
 
 /// What [`EVIDENCE_LOG`] holds. Times are milliseconds from `started_at`.
@@ -193,6 +255,9 @@ pub const EVIDENCE_LOG: &str = "evidence.json.gz";
 #[serde(rename_all = "camelCase")]
 pub struct EvidenceLog {
   pub started_at: chrono::DateTime<chrono::Utc>,
+  /// How long the session had run when it was written.
+  #[serde(default)]
+  pub duration_ms: u64,
   #[serde(default)]
   pub frames: Vec<crate::detail::Frame>,
   /// Frames stopped at the size limit.
@@ -300,6 +365,30 @@ pub fn decode_binary(message: &[u8]) -> Option<Binary<'_>> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_frame_is_found_in_its_segment() {
+    let evidence = SessionEvidence {
+      segments: vec![0, 40, 95],
+      ..SessionEvidence::default()
+    };
+    assert_eq!(evidence.frames_artifact(0), "replay-0000.zip");
+    assert_eq!(evidence.frames_artifact(39), "replay-0000.zip");
+    assert_eq!(evidence.frames_artifact(40), "replay-0001.zip");
+    assert_eq!(evidence.frames_artifact(200), "replay-0002.zip");
+    assert_eq!(SessionEvidence::default().frames_artifact(3), REPLAY_FRAMES);
+    assert_eq!(segment_of("replay-0002.zip"), Some(2));
+    assert_eq!(segment_of(&replay_segment(12_345)), Some(12_345));
+    for name in [
+      "replay.zip",
+      "replay-2.zip",
+      "replay-00002.zip",
+      "replay-+002.zip",
+      "evidence.json.gz",
+    ] {
+      assert_eq!(segment_of(name), None, "{name}");
+    }
+  }
 
   #[test]
   fn binary_messages_carry_their_tag() {

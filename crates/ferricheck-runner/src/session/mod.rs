@@ -82,6 +82,7 @@ fn failed(error: impl Into<String>) -> SessionOutcome {
     error: Some(error.into()),
     snapshot: None,
     evidence: None,
+    secrets: Vec::new(),
   }
 }
 
@@ -117,7 +118,7 @@ async fn run(
     Some(limits) => {
       let secrets = crate::secrets::Secrets::new(Vec::new()).redacting("STORAGE_STATE", redacted);
       let dir = crate::exec::files::private_dir(&ctx.work_dir, job).join("replay");
-      match evidence::Recorder::start(&served.cdp_url, &local, &dir, limits, secrets).await {
+      match evidence::Recorder::start(&served.cdp_url, &local, &dir, limits, secrets, (plane.clone(), job)).await {
         Ok(recorder) => Some(recorder),
         Err(error) => {
           tracing::warn!(%job, error = %format!("{error:#}"), "the session keeps no replay");
@@ -143,7 +144,7 @@ async fn run(
   if let Some(recorder) = recorder
     && outcome.end != SessionEnd::Cancelled
   {
-    outcome.evidence = recorder.finish(plane, job).await;
+    outcome.evidence = recorder.finish().await;
   }
   (outcome, Some(served))
 }
@@ -187,10 +188,13 @@ async fn live(
     watched_tx,
   )
   .await?;
+  let typed = ferridriver::Typed::new(recorder.map(evidence::Recorder::redactor));
   let (session, done) = match &served.recorder {
     Some(host) => {
       let (done_tx, done) = oneshot::channel();
-      let controls = host.record(task, history.clone(), updates_tx, done_tx).await?;
+      let controls = host
+        .record(task, (history.clone(), typed.clone()), updates_tx, done_tx)
+        .await?;
       (Some(controls), done)
     },
     None => (None, watched),
@@ -216,6 +220,7 @@ async fn live(
     served.endpoint(),
   );
   live.explored = explored;
+  live.typed = Some(typed);
   live.mark = recorder.map(evidence::Recorder::marker);
   live.state = Some(state);
   Ok(live)
@@ -456,6 +461,8 @@ struct Live {
   explored: Option<oneshot::Receiver<anyhow::Result<String>>>,
   /// Tells the replay input reached the page.
   mark: Option<evidence::InputMark>,
+  /// The secrets typed while recording.
+  typed: Option<ferridriver::Typed>,
   state: Option<StateReader>,
   /// The deadlines last reported: idle (none while busy) and the limit.
   reported: Option<(Option<Instant>, Instant)>,
@@ -498,6 +505,7 @@ impl Live {
       streams: None,
       explored: None,
       mark: None,
+      typed: None,
       state: None,
       reported: None,
       released: false,
@@ -760,17 +768,22 @@ impl Live {
           error: None,
           snapshot: Some(snapshot),
           evidence: None,
+          secrets: Vec::new(),
         });
       },
       Ending::Failed(error) => return Err(error),
     };
     let recorded = matches!(end, SessionEnd::Stopped | SessionEnd::TimeLimit | SessionEnd::Idle) && self.recorder;
-    let (spec, actions) = match &mut self.driver.session {
+    let (spec, actions, secrets) = match &mut self.driver.session {
       Some(connection) if recorded => {
-        let (spec, actions) = connection.stop_recorder().await?;
-        (Some(spec), actions)
+        let recorded = connection.stop_recorder().await?;
+        let secrets = match &self.typed {
+          Some(typed) => typed.all(recorded.secrets),
+          None => recorded.secrets,
+        };
+        (Some(recorded.spec), recorded.actions, secrets)
       },
-      _ => (None, Vec::new()),
+      _ => (None, Vec::new(), Vec::new()),
     };
     Ok(SessionOutcome {
       end,
@@ -779,6 +792,7 @@ impl Live {
       error: None,
       snapshot: None,
       evidence: None,
+      secrets,
     })
   }
 }

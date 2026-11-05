@@ -10,8 +10,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ferricheck_core::recording::{RecordedStep, RecorderCommand, RecorderMode, RunnerEvent};
-use ferricheck_core::session::SessionTask;
+use ferricheck_core::recording::{RecordedStep, RecorderCommand, RecorderMode, RunnerEvent, is_secret_name};
+use ferricheck_core::session::{RecordedSecret, SessionTask};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
@@ -187,12 +187,18 @@ impl Session {
   pub(crate) async fn record(
     &self,
     task: &SessionTask,
-    history: Shared,
+    (history, typed): (Shared, Typed),
     updates: mpsc::UnboundedSender<(u64, RunnerEvent)>,
     done: oneshot::Sender<anyhow::Result<()>>,
   ) -> anyhow::Result<Connection> {
     let controls = self.connect().await?;
-    tokio::spawn(recorder(self.connect().await?, task.clone(), history, updates, done));
+    tokio::spawn(recorder(
+      self.connect().await?,
+      task.clone(),
+      (history, typed),
+      updates,
+      done,
+    ));
     Ok(controls)
   }
 
@@ -293,6 +299,15 @@ enum EventPayload {
     code: String,
     #[serde(default)]
     replaces_previous: bool,
+    /// The earlier step this one rewrites, when the recorder rewrote one.
+    #[serde(default, alias = "replacesIndex")]
+    replaces_index: Option<u32>,
+  },
+  /// A value typed into a secret field, which the steps read as
+  /// `process.env.<name>`: the only message carrying it.
+  Secret {
+    name: String,
+    value: String,
   },
   RecorderMode {
     mode: String,
@@ -400,8 +415,9 @@ impl Connection {
     }
   }
 
-  /// Stops the recorder and returns the spec and actions it wrote.
-  pub(crate) async fn stop_recorder(&mut self) -> anyhow::Result<(String, Vec<serde_json::Value>)> {
+  /// Stops the recorder and returns what it wrote: the spec, its actions
+  /// and the secrets the spec reads.
+  pub(crate) async fn stop_recorder(&mut self) -> anyhow::Result<Recorded> {
     let reply = tokio::time::timeout(STOP_TIMEOUT, self.call("recorder.stop", json!({})))
       .await
       .map_err(|_| anyhow::anyhow!("the recorder did not hand back the spec in time"))??;
@@ -409,7 +425,11 @@ impl Connection {
       anyhow::bail!("the recorder could not finish: {}", reply.error.unwrap_or_default());
     }
     let result: RecorderResult = serde_json::from_str(&reply.text)?;
-    Ok((result.source, result.actions))
+    Ok(Recorded {
+      spec: result.source,
+      actions: result.actions,
+      secrets: result.secrets,
+    })
   }
 }
 
@@ -439,6 +459,7 @@ fn session_call(command: &RecorderCommand) -> Option<(&'static str, serde_json::
     RecorderCommand::InsertText { text } => input(json!({ "type": "insert_text", "text": text })),
     RecorderCommand::Mode { mode } => Some(("recorder.mode", json!({ "mode": mode.as_str() }))),
     RecorderCommand::Assert { kind } => Some(("recorder.assert", json!({ "kind": kind }))),
+    RecorderCommand::TreatAsSecret { step, name } => Some(("recorder.secret", json!({ "step": step, "name": name }))),
     RecorderCommand::Stop
     | RecorderCommand::Cancel
     | RecorderCommand::Extend { .. }
@@ -449,21 +470,27 @@ fn session_call(command: &RecorderCommand) -> Option<(&'static str, serde_json::
   }
 }
 
+/// `recorder.start`'s arguments for `task`. A value typed into a secret
+/// field becomes `process.env.NAME` in the steps, and only the `secret`
+/// event carries it.
+fn start_args(task: &SessionTask) -> serde_json::Value {
+  let target = match task.style {
+    ferricheck_core::ScriptStyle::Test => "test",
+    ferricheck_core::ScriptStyle::Script => "plain",
+  };
+  json!({ "language": "ts", "target": target, "title": task.title, "url": task.url, "secrets": "env" })
+}
+
 /// Starts the recorder and reads what it records until it ends, answering
 /// with its end: an error, when it ended without being asked to.
 async fn recorder(
   mut connection: Connection,
   task: SessionTask,
-  history: Shared,
+  (history, typed): (Shared, Typed),
   updates: mpsc::UnboundedSender<(u64, RunnerEvent)>,
   done: oneshot::Sender<anyhow::Result<()>>,
 ) {
-  let target = match task.style {
-    ferricheck_core::ScriptStyle::Test => "test",
-    ferricheck_core::ScriptStyle::Script => "plain",
-  };
-  let args = json!({ "language": "ts", "target": target, "title": task.title, "url": task.url });
-  let started = connection.send("recorder.start", args).await;
+  let started = connection.send("recorder.start", start_args(&task)).await;
   let result = async {
     started?;
     loop {
@@ -484,19 +511,29 @@ async fn recorder(
               action,
               code,
               replaces_previous,
+              replaces_index,
             },
         } => {
           let step = RecordedStep { action, code };
           let mut history = history.lock();
-          RecordedStep::push(&mut history.steps, step.clone(), replaces_previous);
+          RecordedStep::push(&mut history.steps, step.clone(), replaces_previous, replaces_index);
           history.sequence += 1;
           (
             history.sequence,
             RunnerEvent::Recorded {
               step,
               replaces_previous,
+              replaces_index,
             },
           )
+        },
+        // Kept on the runner and in the finish report alone: nothing of
+        // it goes up the socket.
+        ServerFrame::Event {
+          payload: EventPayload::Secret { name, value },
+        } => {
+          typed.keep(RecordedSecret { name, value });
+          continue;
         },
         ServerFrame::Event {
           payload: EventPayload::RecorderMode { mode },
@@ -523,6 +560,56 @@ struct RecorderResult {
   source: String,
   #[serde(default)]
   actions: Vec<serde_json::Value>,
+  #[serde(default)]
+  secrets: Vec<RecordedSecret>,
+}
+
+/// What a recording wrote.
+pub(crate) struct Recorded {
+  pub spec: String,
+  pub actions: Vec<serde_json::Value>,
+  pub secrets: Vec<RecordedSecret>,
+}
+
+/// The secrets typed while recording, kept in memory on the runner until
+/// the finish report carries them, each redacted from the replay as it
+/// arrives.
+#[derive(Clone)]
+pub(crate) struct Typed {
+  kept: std::sync::Arc<parking_lot::Mutex<Vec<RecordedSecret>>>,
+  redact: Option<super::evidence::Redact>,
+}
+
+impl Typed {
+  pub(crate) fn new(redact: Option<super::evidence::Redact>) -> Self {
+    Self {
+      kept: std::sync::Arc::default(),
+      redact,
+    }
+  }
+
+  /// Keeps `secret`, in place of one of the same name. A name the spec
+  /// could not read it by is not a secret the recorder made.
+  pub(crate) fn keep(&self, secret: RecordedSecret) {
+    if !is_secret_name(&secret.name) {
+      return;
+    }
+    if let Some(redact) = &self.redact {
+      redact(&secret.name, &secret.value);
+    }
+    let mut kept = self.kept.lock();
+    kept.retain(|kept| kept.name != secret.name);
+    kept.push(secret);
+  }
+
+  /// Every secret kept, with the recorder's own final list taking
+  /// precedence.
+  pub(crate) fn all(&self, last: Vec<RecordedSecret>) -> Vec<RecordedSecret> {
+    for secret in last {
+      self.keep(secret);
+    }
+    self.kept.lock().clone()
+  }
 }
 
 #[cfg(test)]
@@ -622,6 +709,73 @@ mod tests {
         payload: EventPayload::Other
       }
     ));
+  }
+
+  #[test]
+  fn recordings_keep_typed_secrets_out_of_their_steps() {
+    let task: SessionTask = serde_json::from_value(json!({
+      "sessionId": Uuid::nil(), "kind": "ferridriver", "url": "https://shop.example.com/", "recorder": true,
+      "maxSeconds": 900, "idleSeconds": 300,
+    }))
+    .unwrap();
+    assert_eq!(start_args(&task)["secrets"], "env");
+    assert_eq!(
+      session_call(&RecorderCommand::TreatAsSecret {
+        step: 3,
+        name: "API_KEY".into()
+      }),
+      Some(("recorder.secret", json!({ "step": 3, "name": "API_KEY" })))
+    );
+    let secret: ServerFrame = serde_json::from_value(
+      json!({ "type": "event", "id": 1, "event": "secret", "name": "PASSWORD", "value": "hunter2-typed" }),
+    )
+    .unwrap();
+    assert!(matches!(
+      secret,
+      ServerFrame::Event {
+        payload: EventPayload::Secret { ref name, ref value }
+      } if name == "PASSWORD" && value == "hunter2-typed"
+    ));
+    for replaced in [json!({ "replaces_index": 2 }), json!({ "replacesIndex": 2 })] {
+      let mut frame = json!({ "type": "event", "id": 1, "event": "recorded",
+                              "action": { "type": "fill", "value": null, "secret": "PASSWORD" },
+                              "code": "await page.getByLabel('Password').fill(process.env.PASSWORD);" });
+      frame
+        .as_object_mut()
+        .unwrap()
+        .extend(replaced.as_object().unwrap().clone());
+      let ServerFrame::Event {
+        payload: EventPayload::Recorded { replaces_index, .. },
+      } = serde_json::from_value(frame).unwrap()
+      else {
+        panic!("a recorded step");
+      };
+      assert_eq!(replaces_index, Some(2));
+    }
+
+    let redacted = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let typed = Typed::new(Some({
+      let redacted = redacted.clone();
+      std::sync::Arc::new(move |name: &str, value: &str| redacted.lock().push((name.to_owned(), value.to_owned())))
+    }));
+    typed.keep(RecordedSecret {
+      name: "PASSWORD".into(),
+      value: "hunter2-typed".into(),
+    });
+    typed.keep(RecordedSecret {
+      name: "not a name".into(),
+      value: "elsewhere".into(),
+    });
+    let all = typed.all(vec![RecordedSecret {
+      name: "PASSWORD".into(),
+      value: "hunter2-typed".into(),
+    }]);
+    assert_eq!(all.len(), 1, "one per name, and only names the spec can read");
+    assert_eq!(redacted.lock()[0], ("PASSWORD".to_owned(), "hunter2-typed".to_owned()));
+    assert!(
+      !format!("{all:?}").contains("hunter2"),
+      "a secret's value is never printed"
+    );
   }
 
   #[test]

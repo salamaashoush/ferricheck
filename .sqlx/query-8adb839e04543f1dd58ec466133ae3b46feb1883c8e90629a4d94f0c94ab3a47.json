@@ -1,50 +1,53 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM browser_sessions WHERE ended_at < now() - interval '30 days' RETURNING org_id, id, evidence",
+  "query": "SELECT spec AS \"spec!\", actions, url FROM browser_sessions\n       WHERE id = $1 AND project_id = $2 AND spec IS NOT NULL FOR UPDATE",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "org_id",
-        "type_info": "Uuid",
+        "name": "spec!",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "browser_sessions",
-            "name": "org_id"
+            "name": "spec"
           }
         }
       },
       {
         "ordinal": 1,
-        "name": "id",
-        "type_info": "Uuid",
+        "name": "actions",
+        "type_info": "Jsonb",
         "origin": {
           "Table": {
             "table": "browser_sessions",
-            "name": "id"
+            "name": "actions"
           }
         }
       },
       {
         "ordinal": 2,
-        "name": "evidence",
-        "type_info": "Jsonb",
+        "name": "url",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "browser_sessions",
-            "name": "evidence"
+            "name": "url"
           }
         }
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
     },
     "nullable": [
-      false,
+      true,
       false,
       true
     ]
   },
-  "hash": "36987b93f641f392ac0aec2f499276a50633aad084b2c77706d0b5ceb90637ea"
+  "hash": "8adb839e04543f1dd58ec466133ae3b46feb1883c8e90629a4d94f0c94ab3a47"
 }

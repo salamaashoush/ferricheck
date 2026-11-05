@@ -474,6 +474,7 @@ const EVENT: Record<string, (item: { actor?: string | null; data: Record<string,
   person_asked: (item) => `${item.actor ?? "An agent"} asked for a person`,
   person_answered: (item) => `${item.actor} answered ${item.data.answer === "done" ? "Done" : "Give up"}`,
   ended: (item) => (item.actor ? `${item.actor} ended it` : "It ended"),
+  secret_kept: (item) => `${item.actor} kept a typed value out of the spec as ${String(item.data.name)}`,
 };
 
 /** What happened to the session, beside its pages. */

@@ -1,7 +1,8 @@
 //! What a session showed and logged, kept once it ended: its frames, the
 //! pages it visited, its console and its network, as the runner recorded
-//! them with secrets and credentials redacted. They live in two artifacts
-//! under the session's own prefix and go with its row.
+//! them with secrets and credentials redacted. They live under the
+//! session's own prefix, the frames in numbered segments and the rest in one
+//! log, and go with its row.
 
 use std::io::Read as _;
 
@@ -10,7 +11,7 @@ use axum::http::header;
 use axum::response::{IntoResponse as _, Response};
 use chrono::{DateTime, Utc};
 use ferricheck_core::detail::{ConsoleEntry, Frame, NetworkEntry};
-use ferricheck_core::session::{EVIDENCE_LOG, EvidenceLog, PageEvent, REPLAY_FRAMES, SessionEvidence};
+use ferricheck_core::session::{EVIDENCE_LOG, EvidenceLog, PageEvent, SessionEvidence};
 use serde::Serialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -62,19 +63,17 @@ fn key_of<'a>(evidence: &'a SessionEvidence, name: &str) -> ApiResult<&'a str> {
 async fn log(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<EvidenceLog> {
   let evidence = kept(state, access, id).await?;
   let key = key_of(&evidence, EVIDENCE_LOG)?;
-  let packed = state
-    .storage
-    .get(key)
-    .await?
-    .bytes()
-    .await
-    .map_err(anyhow::Error::from)?;
+  Ok(read_log(state, key).await?)
+}
+
+/// The evidence log stored at `key`.
+pub(crate) async fn read_log(state: &AppState, key: &str) -> anyhow::Result<EvidenceLog> {
+  let packed = state.storage.get(key).await?.bytes().await?;
   let mut unpacked = Vec::new();
   flate2::read::GzDecoder::new(packed.as_ref())
     .take(MAX_LOG)
-    .read_to_end(&mut unpacked)
-    .map_err(anyhow::Error::from)?;
-  Ok(serde_json::from_slice(&unpacked).map_err(anyhow::Error::from)?)
+    .read_to_end(&mut unpacked)?;
+  Ok(serde_json::from_slice(&unpacked)?)
 }
 
 /// A session's replay: its frames, each served by `.../replay/frames/{n}`,
@@ -121,7 +120,7 @@ async fn frame(
 ) -> ApiResult<Response> {
   let (_, _, id, n) = path;
   let evidence = kept(&state, &access, id).await?;
-  let key = key_of(&evidence, REPLAY_FRAMES)?;
+  let key = key_of(&evidence, &evidence.frames_artifact(n))?;
   let entry = ferricheck_core::session::frame_entry(n);
   let image = state
     .storage

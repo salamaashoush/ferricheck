@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO browser_session_secrets (session_id, name, ciphertext, field, host) VALUES ($1, $2, $3, $4, $5)\n     ON CONFLICT (session_id, name) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f77bfad1e40488892149b421fc9b643571357091412825898d152e0f74e25fb8"
+}

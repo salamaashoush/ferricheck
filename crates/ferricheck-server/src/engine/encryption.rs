@@ -96,6 +96,13 @@ const SEALED: &[Sealed] = &[
     column: "token_sealed",
     purpose: Purpose::StatusSubscriberToken,
   },
+  Sealed {
+    table: "browser_session_secrets",
+    from: "browser_session_secrets t JOIN browser_sessions s ON s.id = t.session_id",
+    org: "s.org_id",
+    column: "ciphertext",
+    purpose: Purpose::RecordedSecret,
+  },
 ];
 
 /// Rows per batch, each batch its own transaction.

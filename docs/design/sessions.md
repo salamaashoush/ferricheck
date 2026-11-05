@@ -84,13 +84,15 @@ an organization whose data controls turn off "Keep replays of browser
 sessions", keeps none. The runner writes it while the session runs: a
 frame of the page the live view watches at most every 500 ms, plus one
 after any input, and from a DevTools connection of its own the page
-timeline, console and network of every target. At the end the frames go
-up as one stored zip (`replay.zip`, one JPEG per entry) and the rest as one
-gzipped JSON document (`evidence.json.gz`), through the job's artifact
-routes, under the session's own storage prefix. They are deleted with the
-row. While someone watches, the screencast and so the replay's frames are
-the size the largest viewer shows; unwatched, the page's own. A session
-whose runner went keeps no replay, since it goes up at the end.
+timeline, console and network of every target. The frames go up in
+numbered stored zips (`replay-0000.zip`, one JPEG per entry) as each fills
+or a checkpoint closes it, and every 30 seconds the rest goes up as one
+gzipped JSON document (`evidence.json.gz`) naming only frames already up,
+through the job's artifact routes, under the session's own storage prefix.
+They are deleted with the row. While someone watches, the screencast and
+so the replay's frames are the size the largest viewer shows; unwatched,
+the page's CSS size. A session whose runner went keeps the replay as its
+last checkpoint left it, up to 30 seconds short of the end, and says so.
 
 Measured on the runner's screencast (JPEG quality 70, 1280 by 720, a frame
 at most every 500 ms and one after input):
@@ -118,7 +120,17 @@ opens New session with the Recording preset. The session's page is the
 recording: the person who started it is given control as it comes up, the
 recorder's controls and its steps sit under the live view, and the header
 carries Stop recording. Once it ends its Steps tab holds the spec and Use
-as check opens New check from it. The recordings API, its socket and the
+as check opens New check from it.
+
+A value typed into a secret field (a password, or a field whose
+`autocomplete` names a credential, a one-time code or a card) never
+becomes a literal: the step reads `process.env.NAME`, `NAME` the field's
+label in upper snake case, and the value reaches only the runner, which
+redacts it from the replay and hands it over in its finish report. It is
+kept sealed with the recording and shown to nobody. A fill the recorder
+took for plain text is made a secret with Treat as secret, while
+recording or after; after, the stored spec is rewritten and the value it
+held sealed. The recordings API, its socket and the
 `/recordings` pages are gone with no alias.
 
 ## Drafts
@@ -164,7 +176,17 @@ Chromium only, as sessions are.
 - **Live tab.** The browser's tabs by title when it has more than one, the
   one shown selected and the others for the person in control to show;
   the page drawn to fit the column, frames sent at that size; a dropdown
-  pressed on opens as a list over it.
+  pressed on opens as a list over it, one inside a frame too.
+- **Steps tab.** While recording, the steps as they come, with Treat as
+  secret on each fill for the person in control. Once ended: "Kept out of
+  the spec", each secret's name and where it was typed ("from the field
+  'Password' on shop.example.com"), the fills still typed in clear with
+  Treat as secret for whoever recorded it or an admin, and the spec.
+- **Use as check** from a recording that kept secrets adds a Recorded
+  secrets section to New check: per secret, save the recorded value as a
+  project secret (in every environment or one), read one of the project's
+  secrets instead (the script is renamed), or type a value. Each is done
+  as the check is created, and the recording lets go of its copy.
 
 ## API
 
@@ -238,7 +260,20 @@ every job, with a message naming the protocol it needs.
   browser's own list makes it.
 - **A device is the session's own pages',** its pixel ratio, mobile layout
   and touch screen, while a client's own contexts keep the emulation they
-  ask for. The screencast draws an emulated screen at its CSS size.
+  ask for. Its browser draws at the device's scale, the only way Chromium
+  screencasts device pixels under emulation (the override's scale factor
+  and `Emulation`'s `scale` both leave frames at CSS size), so a phone is
+  sharp on a HiDPI viewer; a client's context with no emulation of its
+  own gets that scale too.
+- **A replay goes up as it is recorded,** in segments and a checkpoint
+  every 30 seconds, so a runner that dies loses at most the last half
+  minute rather than the whole session; a shorter interval costs an upload
+  of the log each time for little more kept.
+- **A recording's secrets are named by their field,** in upper snake
+  case, and the same value typed again reuses the name, so the spec reads
+  like what the person did; Use as check lets each be saved, mapped to a
+  project secret or typed, because the recorded value is often a test
+  account's real password that belongs in a secret anyway.
 - **The header counts down the time limit,** not the idle deadline, which
   moves with every use; the condition alert warns of going idle once it is
   three minutes away.

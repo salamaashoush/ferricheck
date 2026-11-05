@@ -66,16 +66,24 @@ impl Screen {
     self.view.0 > 0 && self.view.1 > 0
   }
 
-  /// `Page.startScreencast`'s parameters, or `None` when nothing needs
-  /// frames. Frames for viewers fit the largest of them; the replay alone
-  /// takes the page at its own size.
-  fn screencast(self) -> Option<Value> {
+  const fn casts(self) -> bool {
+    self.watched() || self.replay
+  }
+
+  /// `Page.startScreencast`'s parameters for a page of `page` CSS pixels,
+  /// or `None` when nothing needs frames. Frames for viewers fit the
+  /// largest of them; the replay alone takes the page at its CSS size,
+  /// which a device's screen draws at several device pixels to each.
+  fn screencast(self, page: Option<Viewport>) -> Option<Value> {
     let mut params = json!({ "format": "jpeg", "quality": SCREENCAST_QUALITY, "everyNthFrame": 1 });
     if self.watched() {
       params["maxWidth"] = json!(self.view.0);
       params["maxHeight"] = json!(self.view.1);
     } else if !self.replay {
       return None;
+    } else if let Some(page) = page {
+      params["maxWidth"] = json!(page.width);
+      params["maxHeight"] = json!(page.height);
     }
     Some(params)
   }
@@ -233,18 +241,32 @@ const ACTIVITY_SCRIPT: &str = r"(() => {
 /// The most of a title the tab list carries.
 const MAX_TITLE: usize = 200;
 
-/// Finds a dropdown at a point of the page, in a world of the watcher's own
-/// so the page's scripts cannot change what it sees. A list box (`multiple`,
-/// or `size` over 1) is drawn on the page and needs no help.
+/// Finds a dropdown at a point of a frame, in a world of the watcher's own
+/// so the page's scripts cannot change what it sees, or else the frame
+/// shown at the point, to look in next. A list box (`multiple`, or `size`
+/// over 1) is drawn on the page and needs no help.
 const PICK_TARGET: &str = r"(x, y) => {
   let element = document.elementFromPoint(x, y);
+  if (element instanceof HTMLIFrameElement || element instanceof HTMLFrameElement) return element;
   if (element instanceof HTMLOptionElement || element instanceof HTMLOptGroupElement) element = element.closest('select');
   return element instanceof HTMLSelectElement && !element.disabled && !element.multiple && element.size <= 1 ? element : null;
 }";
-/// The dropdown's options and place, focusing it as a press would.
+/// The deepest frames inside frames a press looks through.
+const MAX_FRAME_DEPTH: usize = 8;
+/// The dropdown's options and place, focusing it as a press would; for a
+/// frame, where its document's top left corner is, inside its border and
+/// padding.
 const PICK_DESCRIBE: &str = r"function () {
-  this.focus();
   const box = this.getBoundingClientRect();
+  if (!(this instanceof HTMLSelectElement)) {
+    const style = getComputedStyle(this);
+    return {
+      frame: true,
+      x: box.left + this.clientLeft + parseFloat(style.paddingLeft),
+      y: box.top + this.clientTop + parseFloat(style.paddingTop),
+    };
+  }
+  this.focus();
   const options = [...this.options].map((option) => ({
     label: option.label || option.text,
     selected: option.selected,
@@ -570,8 +592,8 @@ pub(crate) async fn watch(
   let (input, mut commands) = mpsc::channel::<Request>(64);
   tokio::spawn(async move {
     let mut reader = reader;
-    // The dropdown last offered: the session it is on and the element.
-    let mut picking: Option<(String, String)> = None;
+    // The dropdown last offered.
+    let mut picking: Option<Picking> = None;
     // A finger is down on a touch screen.
     let mut touching = false;
     let mut keyboard = Keyboard::new();
@@ -605,13 +627,16 @@ pub(crate) async fn watch(
             }
           },
           Some(Request::PickerAt(x, y, answer)) => {
-            let found = picker_at(&cdp, &watched, x, y).await;
-            picking = found.as_ref().map(|(object, _)| object.clone());
-            let _ = answer.send(found.map(|(_, picker)| picker));
+            if let Some(offered) = picking.take() {
+              forget(&cdp, offered).await;
+            }
+            let (found, picker) = picker_at(&cdp, &watched, x, y).await.unzip();
+            picking = found;
+            let _ = answer.send(picker);
           },
           Some(Request::Pick(index)) => {
-            if let Some((session, object)) = picking.take() {
-              choose(&cdp, &session, &object, index).await;
+            if let Some(offered) = picking.take() {
+              choose(&cdp, offered, index).await;
             }
           },
           // The session is over; nothing listens for the browser now.
@@ -689,53 +714,167 @@ async fn listen_again(cdp: &Cdp, session: &str, frame: &str) {
   }
 }
 
-/// The dropdown at `x`, `y` on the watched page, and the element itself:
-/// `None` when there is none, or when the page cannot be asked.
-async fn picker_at(cdp: &Cdp, watched: &Mutex<Watched>, x: f64, y: f64) -> Option<((String, String), Picker)> {
-  let (session, target) = {
+/// The dropdown a press would open: the session of the frame it is in,
+/// the element in the watcher's world there, and the `DevTools` session
+/// the watcher attached to reach a frame in another process, if it did.
+struct Picking {
+  session: String,
+  object: String,
+  attached: Option<String>,
+}
+
+/// The dropdown at `x`, `y` on the watched page, looking into the frame
+/// at the point as the browser's hit test would: `None` when there is
+/// none, or when the page cannot be asked. A frame in the page's own
+/// process is reached on the page's session; one in another process
+/// (another site's, under site isolation) is a target of its own.
+async fn picker_at(cdp: &Cdp, watched: &Mutex<Watched>, x: f64, y: f64) -> Option<(Picking, Picker)> {
+  let (mut session, target) = {
     let watched = watched.lock();
     (watched.session.clone()?, watched.target.clone()?)
   };
   // A page's top frame has the page's own id.
+  let mut frame = target;
+  let mut point = (x, y);
+  let mut origin = (0.0, 0.0);
+  let mut attached: Option<String> = None;
+  // The frame last reached as a target of its own.
+  let mut reached: Option<String> = None;
+  let mut found = None;
+  for _ in 0..MAX_FRAME_DEPTH {
+    let object = match world(cdp, &session, &frame).await {
+      Some(context) => pick_target(cdp, &session, context, point).await,
+      // A frame in a process of its own is a target of its own; once
+      // attached, it is that session's frame.
+      None if reached.as_ref() != Some(&frame) => match reach(cdp, &frame).await {
+        Some(on) => {
+          if let Some(previous) = attached.replace(on.clone()) {
+            detach(cdp, &previous).await;
+          }
+          session = on;
+          reached = Some(frame.clone());
+          continue;
+        },
+        None => None,
+      },
+      None => None,
+    };
+    let Some(object) = object else {
+      break;
+    };
+    let Some(value) = cdp
+      .call(
+        "Runtime.callFunctionOn",
+        json!({ "objectId": object, "functionDeclaration": PICK_DESCRIBE, "returnByValue": true }),
+        Some(&session),
+      )
+      .await
+      .ok()
+      .map(|described| described["result"]["value"].clone())
+    else {
+      break;
+    };
+    if value["frame"] != true {
+      found = serde_json::from_value::<Picker>(value).ok().map(|mut picker| {
+        picker.x += origin.0;
+        picker.y += origin.1;
+        (object, picker)
+      });
+      break;
+    }
+    let inner = cdp
+      .call("DOM.describeNode", json!({ "objectId": object }), Some(&session))
+      .await
+      .ok()
+      .and_then(|node| node["node"]["frameId"].as_str().map(str::to_owned));
+    let (Some(inner), Some(left), Some(top)) = (inner, value["x"].as_f64(), value["y"].as_f64()) else {
+      break;
+    };
+    point = (point.0 - left, point.1 - top);
+    origin = (origin.0 + left, origin.1 + top);
+    frame = inner;
+  }
+  if let Some((object, picker)) = found {
+    return Some((
+      Picking {
+        session,
+        object,
+        attached,
+      },
+      picker,
+    ));
+  }
+  if let Some(attached) = attached {
+    detach(cdp, &attached).await;
+  }
+  None
+}
+
+/// The watcher's own world in `frame`, on `session`; `None` when the frame
+/// is not that session's.
+async fn world(cdp: &Cdp, session: &str, frame: &str) -> Option<Value> {
   let world = cdp
     .call(
       "Page.createIsolatedWorld",
-      json!({ "frameId": target, "worldName": PICK_WORLD }),
-      Some(&session),
+      json!({ "frameId": frame, "worldName": PICK_WORLD }),
+      Some(session),
     )
     .await
     .ok()?;
+  Some(world["executionContextId"].clone())
+}
+
+/// A session on the frame `frame`, a target of its own.
+async fn reach(cdp: &Cdp, frame: &str) -> Option<String> {
+  let attached = cdp
+    .call(
+      "Target.attachToTarget",
+      json!({ "targetId": frame, "flatten": true }),
+      None,
+    )
+    .await
+    .ok()?;
+  attached["sessionId"].as_str().map(str::to_owned)
+}
+
+/// The dropdown or frame at `x`, `y` of the frame whose watcher's world
+/// is `context`, as an object of that world.
+async fn pick_target(cdp: &Cdp, session: &str, context: Value, (x, y): (f64, f64)) -> Option<String> {
   let found = cdp
     .call(
       "Runtime.evaluate",
-      json!({ "expression": format!("({PICK_TARGET})({x}, {y})"), "contextId": world["executionContextId"] }),
-      Some(&session),
+      json!({ "expression": format!("({PICK_TARGET})({x}, {y})"), "contextId": context }),
+      Some(session),
     )
     .await
     .ok()?;
-  let object = found["result"]["objectId"].as_str()?.to_owned();
-  let described = cdp
-    .call(
-      "Runtime.callFunctionOn",
-      json!({ "objectId": object, "functionDeclaration": PICK_DESCRIBE, "returnByValue": true }),
-      Some(&session),
-    )
-    .await
-    .ok()?;
-  let picker: Picker = serde_json::from_value(described["result"]["value"].clone()).ok()?;
-  Some(((session, object), picker))
+  found["result"]["objectId"].as_str().map(str::to_owned)
 }
 
-async fn choose(cdp: &Cdp, session: &str, object: &str, index: u32) {
+async fn detach(cdp: &Cdp, session: &str) {
+  let _ = cdp
+    .call("Target.detachFromTarget", json!({ "sessionId": session }), None)
+    .await;
+}
+
+async fn choose(cdp: &Cdp, picking: Picking, index: u32) {
   let chosen = cdp
     .call(
       "Runtime.callFunctionOn",
-      json!({ "objectId": object, "functionDeclaration": PICK_CHOOSE, "arguments": [{ "value": index }] }),
-      Some(session),
+      json!({ "objectId": picking.object, "functionDeclaration": PICK_CHOOSE, "arguments": [{ "value": index }] }),
+      Some(&picking.session),
     )
     .await;
   if let Err(error) = chosen {
     tracing::debug!(error = %format!("{error:#}"), "could not choose an option");
+  }
+  forget(cdp, picking).await;
+}
+
+/// Lets go of a dropdown offered and not chosen from.
+async fn forget(cdp: &Cdp, picking: Picking) {
+  if let Some(attached) = picking.attached {
+    detach(cdp, &attached).await;
   }
 }
 
@@ -904,7 +1043,7 @@ async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, target: &s
   };
   // A viewer joining now waits for the new page rather than seeing the old.
   cdp.frames.send_replace(None);
-  let casting = cdp.screen.lock().screencast().is_some();
+  let casting = cdp.screen.lock().casts();
   if let Some(session) = previous
     && casting
   {
@@ -930,11 +1069,11 @@ async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, target: &s
     touch: own && cdp.device.is_some_and(|device| device.screen.touch),
   };
   if let Some(session) = session {
-    start_screencast(cdp, &session).await;
+    start_screencast(cdp, &session, viewport).await;
   }
 }
-async fn start_screencast(cdp: &Cdp, session: &str) {
-  let Some(params) = cdp.screen.lock().screencast() else {
+async fn start_screencast(cdp: &Cdp, session: &str, page: Option<Viewport>) {
+  let Some(params) = cdp.screen.lock().screencast(page) else {
     return;
   };
   if let Err(error) = cdp.call("Page.startScreencast", params, Some(session)).await {
@@ -953,19 +1092,23 @@ async fn resize(cdp: &Cdp, watched: &Mutex<Watched>, view: (u32, u32)) {
     (before, *screen)
   };
   let started = after.watched() && !before.watched();
-  if before.screencast() == after.screencast() && !started {
+  let (session, page) = {
+    let watched = watched.lock();
+    (watched.session.clone(), watched.viewport)
+  };
+  if before.screencast(page) == after.screencast(page) && !started {
     return;
   }
   if !after.watched() {
     cdp.frames.send_replace(None);
   }
-  let Some(session) = watched.lock().session.clone() else {
+  let Some(session) = session else {
     return;
   };
-  if before.screencast().is_some() {
+  if before.casts() {
     let _ = cdp.call("Page.stopScreencast", json!({}), Some(&session)).await;
   }
-  start_screencast(cdp, &session).await;
+  start_screencast(cdp, &session, page).await;
 }
 
 /// Follows the tab in use as tabs come, go and are used: the one opened,
@@ -1200,7 +1343,8 @@ async fn dispatch(cdp: &Cdp, session: &str, command: &RecorderCommand, keyboard:
     | RecorderCommand::SaveState { .. }
     | RecorderCommand::View { .. }
     | RecorderCommand::SelectPage { .. }
-    | RecorderCommand::Pick { .. } => {
+    | RecorderCommand::Pick { .. }
+    | RecorderCommand::TreatAsSecret { .. } => {
       return Ok(());
     },
   };
@@ -1213,16 +1357,21 @@ mod tests {
 
   #[test]
   fn the_screencast_fits_the_largest_viewer_and_stops_when_nothing_needs_it() {
-    let screen = |view, replay| Screen { view, replay }.screencast();
+    let phone = Some(Viewport {
+      width: 393,
+      height: 659,
+    });
+    let screen = |view, replay| Screen { view, replay }.screencast(phone);
     let fitted = screen((794, 446), false).unwrap();
     assert_eq!(
       (fitted["maxWidth"].as_u64(), fitted["maxHeight"].as_u64()),
       (Some(794), Some(446))
     );
     let replay_only = screen((0, 0), true).unwrap();
-    assert!(
-      replay_only.get("maxWidth").is_none(),
-      "the replay keeps the page at its own size"
+    assert_eq!(
+      (replay_only["maxWidth"].as_u64(), replay_only["maxHeight"].as_u64()),
+      (Some(393), Some(659)),
+      "the replay alone keeps the page at its CSS size, not its device pixels"
     );
     assert_eq!(screen((0, 0), false), None, "no viewer and no replay needs no frames");
   }

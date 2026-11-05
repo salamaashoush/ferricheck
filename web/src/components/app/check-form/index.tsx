@@ -88,6 +88,7 @@ export function CheckForm({
   deployKey,
   proposal,
   recordAction,
+  recordedSecrets,
 }: {
   org: string;
   project: string;
@@ -103,6 +104,8 @@ export function CheckForm({
   proposal?: string;
   /** Offered beside a browser check's script: record one instead of writing it. */
   recordAction?: ReactNode;
+  /** For a check made from a recording: where it reads the secrets the recording kept out of its spec. */
+  recordedSecrets?: ReactNode;
 }) {
   const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
   const environments = useQuery(environmentsQuery(org, project)).data;
@@ -198,6 +201,7 @@ export function CheckForm({
   const sections = [
     { id: "details", label: "Details" },
     { id: "target", label: TARGET[kind].title },
+    ...(recordedSecrets ? [{ id: "recorded-secrets", label: "Recorded secrets" }] : []),
     ...(kind !== "heartbeat" ? [{ id: "variables", label: "Variables" }] : []),
     ...(kind === "browser" || kind === "performance" || kind === "accessibility"
       ? [{ id: "evidence", label: "Evidence" }]
@@ -352,6 +356,15 @@ export function CheckForm({
           )}
         </FormSection>
 
+        {recordedSecrets && (
+          <FormSection
+            id="recorded-secrets"
+            title="Recorded secrets"
+            description="The recording kept these out of its spec, so the script reads them from process.env. Choose where the check finds each."
+          >
+            {recordedSecrets}
+          </FormSection>
+        )}
         {kind !== "heartbeat" && (
           <FormSection
             id="variables"

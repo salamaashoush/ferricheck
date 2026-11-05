@@ -1,12 +1,25 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
-import { api, unwrap } from "#/api/client";
+import { ApiError, api, unwrap } from "#/api/client";
 import { CircleDot } from "lucide-react";
-import { browserSessionQuery, draftQuery, keys, projectLocationsQuery } from "#/api/queries";
+import {
+  browserSessionQuery,
+  draftQuery,
+  environmentsQuery,
+  keys,
+  projectLocationsQuery,
+  projectVariablesQuery,
+} from "#/api/queries";
+import type { Schemas } from "#/api/client";
 import { CheckForm, defaults } from "#/components/app/check-form";
 import { KindPicker } from "#/components/app/check-form/kind-picker";
+import { SecretChoices } from "#/components/app/recorder/secret-choices";
+import { choiceMissing, defaultChoice, renamed } from "#/components/app/recorder/secrets";
+import type { SecretChoice } from "#/components/app/recorder/secrets";
+import { may } from "#/lib/browser-sessions";
 import { Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { KindIcon, kindLabel } from "#/components/app/status";
@@ -59,6 +72,19 @@ function NewCheck() {
   const queryClient = useQueryClient();
   const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
   const kind: CheckKind | undefined = draftId || recordingId ? "browser" : chosen;
+  const kept = recording?.recording?.secrets ?? [];
+  const environments = useQuery({ ...environmentsQuery(org, project), enabled: kept.length > 0 }).data ?? [];
+  const projectSecrets = (useQuery({ ...projectVariablesQuery(org, project), enabled: kept.length > 0 }).data ?? [])
+    .filter((row) => row.kind === "secret" && row.level !== "environment")
+    .map((row) => row.name);
+  const maySave = recording ? may(recording, "save_secrets") : false;
+  const [chosenSecrets, setChosenSecrets] = useState<Record<string, SecretChoice>>({});
+  const secretChoices = Object.fromEntries(
+    kept.map((secret) => [
+      secret.name,
+      chosenSecrets[secret.name] ?? defaultChoice(secret.name, projectSecrets, maySave),
+    ]),
+  );
 
   if (!kind) {
     return (
@@ -120,7 +146,24 @@ function NewCheck() {
             </Link>
           </Button>
         }
-        onSubmit={async (input) => {
+        recordedSecrets={
+          recording && kept.length > 0 ? (
+            <SecretChoices
+              secrets={kept}
+              choices={secretChoices}
+              onChange={(name, choice) => setChosenSecrets((current) => ({ ...current, [name]: choice }))}
+              maySave={maySave}
+              projectSecrets={projectSecrets}
+              environments={environments}
+            />
+          ) : undefined
+        }
+        onSubmit={async (submitted) => {
+          const input =
+            recording && kept.length > 0
+              ? await readSecrets(org, project, recording.id, secretChoices, submitted)
+              : submitted;
+          await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "variables"] });
           const check = await unwrap(
             api.POST("/api/v1/orgs/{org}/projects/{project}/checks", {
               params: { path: { org, project } },
@@ -134,4 +177,58 @@ function NewCheck() {
       />
     </Page>
   );
+}
+
+/**
+ * Carries out where a check made from a recording reads each secret the
+ * recording kept: the recorded value saved as a project secret, a value
+ * typed here saved as one, or another secret read in its place; the
+ * recording lets go of each as it is used. Answers the check's input with
+ * its script reading the names chosen.
+ */
+async function readSecrets(
+  org: string,
+  project: string,
+  session: string,
+  choices: Record<string, SecretChoice>,
+  input: Schemas["CheckInput"],
+): Promise<Schemas["CheckInput"]> {
+  const missing = Object.entries(choices)
+    .map(([name, choice]) => choiceMissing(name, choice))
+    .filter(Boolean);
+  if (missing.length > 0) throw new Error(missing.join(" "));
+  let script = input.kind === "browser" ? input.config.script : "";
+  // A retry after the check itself failed finds the recording's copies
+  // already used; what was done holds.
+  const once = (request: Promise<unknown>) =>
+    request.catch((cause: unknown) => {
+      if (!(cause instanceof ApiError && cause.status === 404)) throw cause;
+    });
+  for (const [name, choice] of Object.entries(choices)) {
+    const path = { org, project, id: session, name };
+    if (choice.how === "existing") script = renamed(script, name, choice.name);
+    if (choice.how === "save") {
+      await once(
+        unwrap(
+          api.POST("/api/v1/orgs/{org}/projects/{project}/sessions/{id}/secrets/{name}/save", {
+            params: { path },
+            body: { environmentId: choice.environmentId || null },
+          }),
+        ),
+      );
+      continue;
+    }
+    if (choice.how === "type") {
+      await unwrap(
+        api.POST("/api/v1/orgs/{org}/projects/{project}/variables", {
+          params: { path: { org, project } },
+          body: { name, kind: "secret", value: choice.value, environmentId: choice.environmentId || null },
+        }),
+      );
+    }
+    await once(
+      unwrap(api.DELETE("/api/v1/orgs/{org}/projects/{project}/sessions/{id}/secrets/{name}", { params: { path } })),
+    );
+  }
+  return input.kind === "browser" ? { ...input, config: { ...input.config, script } } : input;
 }

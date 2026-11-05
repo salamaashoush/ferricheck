@@ -9,7 +9,7 @@ use ferricheck_core::Viewport;
 use ferricheck_core::protocol::Artifact;
 use ferricheck_core::session::{
   DeviceScreen, EVIDENCE_LOG, REPLAY_FRAMES, ReplayLimits, SavedState, SessionEnd, SessionEvidence, SessionOutcome,
-  SessionTask,
+  SessionTask, replay_segment, segment_of,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -91,8 +91,16 @@ pub(crate) async fn finish_row(
 }
 
 /// Ends sessions the control plane gave up on, telling whoever watches.
+/// One whose runner went keeps the replay as its last checkpoint left it.
 pub(crate) async fn end_all(state: &AppState, ended: &[(Uuid, SessionEnd, &str)]) -> anyhow::Result<()> {
   for (id, how, error) in ended {
+    let org = sqlx::query_scalar!("SELECT org_id FROM browser_sessions WHERE id = $1", id)
+      .fetch_optional(&state.db)
+      .await?;
+    let evidence = match org {
+      Some(org) if *how != SessionEnd::Cancelled => checkpointed(state, org, *id).await,
+      _ => None,
+    };
     let mut tx = state.db.begin().await?;
     let finished = finish_row(&mut tx, *id, *how, Some(error)).await?;
     if finished
@@ -100,6 +108,15 @@ pub(crate) async fn end_all(state: &AppState, ended: &[(Uuid, SessionEnd, &str)]
         .fetch_optional(&mut *tx)
         .await?
     {
+      if let Some(evidence) = &evidence {
+        sqlx::query!(
+          "UPDATE browser_sessions SET evidence = $2 WHERE id = $1 AND evidence IS NULL",
+          id,
+          serde_json::to_value(evidence)?,
+        )
+        .execute(&mut *tx)
+        .await?;
+      }
       publish(
         &mut *tx,
         session.org_id,
@@ -253,7 +270,7 @@ async fn settle(state: &AppState, org: Uuid, id: Uuid, evidence: Option<SessionE
   let prefix = Storage::session_prefix(org, id);
   let mut kept: Vec<Artifact> = Vec::new();
   for mut artifact in std::mem::take(&mut evidence.artifacts) {
-    let named = matches!(artifact.name.as_str(), REPLAY_FRAMES | EVIDENCE_LOG);
+    let named = matches!(artifact.name.as_str(), REPLAY_FRAMES | EVIDENCE_LOG) || segment_of(&artifact.name).is_some();
     if !named || !artifact.key.starts_with(&prefix) {
       continue;
     }
@@ -267,6 +284,54 @@ async fn settle(state: &AppState, org: Uuid, id: Uuid, evidence: Option<SessionE
   }
   evidence.artifacts = kept;
   Some(evidence)
+}
+
+/// The replay as the runner's last checkpoint left it under the session's
+/// prefix: its log, which names only frames whose segments were already up,
+/// and those segments.
+pub(crate) async fn checkpointed(state: &AppState, org: Uuid, id: Uuid) -> Option<SessionEvidence> {
+  let key = Storage::session_artifact_key(org, id, EVIDENCE_LOG);
+  let size = state.storage.size(&key).await.ok()?;
+  let log = super::evidence::read_log(state, &key).await.ok()?;
+  let mut segments: Vec<u32> = Vec::new();
+  for (n, frame) in log.frames.iter().enumerate() {
+    let segment = segment_of(&frame.trace)?;
+    if usize::try_from(segment).ok()? == segments.len() {
+      segments.push(u32::try_from(n).ok()?);
+    }
+  }
+  let mut artifacts = Vec::new();
+  for segment in 0..u32::try_from(segments.len()).ok()? {
+    let name = replay_segment(segment);
+    let key = Storage::session_artifact_key(org, id, &name);
+    let size = state.storage.size(&key).await.ok()?;
+    artifacts.push(Artifact {
+      name,
+      key,
+      content_type: ferricheck_core::session::REPLAY_CONTENT_TYPE.to_owned(),
+      size,
+      kind: None,
+      expires_at: None,
+    });
+  }
+  artifacts.push(Artifact {
+    name: EVIDENCE_LOG.to_owned(),
+    key,
+    content_type: "application/gzip".to_owned(),
+    size,
+    kind: None,
+    expires_at: None,
+  });
+  Some(SessionEvidence {
+    artifacts,
+    frames: u32::try_from(log.frames.len()).unwrap_or(u32::MAX),
+    truncated: log.truncated,
+    pages: u32::try_from(log.pages.len()).unwrap_or(u32::MAX),
+    console: u32::try_from(log.console.len()).unwrap_or(u32::MAX),
+    requests: u32::try_from(log.network.len()).unwrap_or(u32::MAX),
+    duration_ms: log.duration_ms,
+    segments,
+  })
 }
 
 /// How the session ended, with a recording's spec, a draft's look at its
@@ -283,15 +348,23 @@ pub async fn finish(
     return Err(ApiError::BadRequest("the spec is too large".to_owned()));
   }
   let keeps = outcome.end.keeps_spec();
-  let evidence = settle(&state, leased.org, id, outcome.evidence).await;
+  // A replay whose last upload failed keeps what its checkpoints put up.
+  let evidence = match settle(&state, leased.org, id, outcome.evidence).await {
+    Some(evidence) => Some(evidence),
+    None => checkpointed(&state, leased.org, id).await,
+  };
   let mut tx = state.db.begin().await?;
   let ended = finish_row(&mut tx, id, outcome.end, outcome.error.as_deref()).await?;
   if ended {
+    let actions = if keeps { outcome.actions } else { Vec::new() };
+    if keeps && outcome.spec.is_some() {
+      super::secrets::keep(&mut tx, &state, (leased.org, id), outcome.secrets, &actions).await?;
+    }
     sqlx::query!(
       "UPDATE browser_sessions SET spec = $2, actions = $3, evidence = $4 WHERE id = $1",
       id,
       outcome.spec.as_deref().filter(|_| keeps),
-      serde_json::Value::Array(if keeps { outcome.actions } else { Vec::new() }),
+      serde_json::Value::Array(actions),
       evidence
         .as_ref()
         .map(serde_json::to_value)

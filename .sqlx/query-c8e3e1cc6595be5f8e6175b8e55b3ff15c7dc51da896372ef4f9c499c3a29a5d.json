@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO browser_session_secrets (session_id, name, ciphertext, field, host) VALUES ($1, $2, $3, $4, $5)\n       ON CONFLICT (session_id, name) DO UPDATE SET ciphertext = EXCLUDED.ciphertext",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c8e3e1cc6595be5f8e6175b8e55b3ff15c7dc51da896372ef4f9c499c3a29a5d"
+}

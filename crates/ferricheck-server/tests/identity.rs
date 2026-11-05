@@ -2008,6 +2008,29 @@ const ROWS: &[Row] = &[
     "/projects/{project}/drafts/{draft}/retry",
     None,
   ),
+  // What an ended recording wrote is changed by whoever may write checks;
+  // this one has not ended, which is a conflict and not a refusal.
+  (
+    Some("checks.edit"),
+    "POST",
+    "/projects/{project}/sessions/{id}/secrets",
+    "/projects/{project}/sessions/{recording}/secrets",
+    Some(r#"{"step": 0, "name": "PASSWORD"}"#),
+  ),
+  (
+    Some("checks.edit"),
+    "DELETE",
+    "/projects/{project}/sessions/{id}/secrets/{name}",
+    "/projects/{project}/sessions/{recording}/secrets/PASSWORD",
+    None,
+  ),
+  (
+    Some("values.edit"),
+    "POST",
+    "/projects/{project}/sessions/{id}/secrets/{name}/save",
+    "/projects/{project}/sessions/{recording}/secrets/PASSWORD/save",
+    Some("{}"),
+  ),
   // A recording is ended by whoever may write checks.
   (
     Some("checks.edit"),

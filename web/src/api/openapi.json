@@ -11251,6 +11251,187 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/secrets": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Keeps the value a recorded fill typed out of an ended recording's spec:\nthat step and every other typing the same value read\n`process.env.<name>`, and the value is sealed with the recording.",
+        "operationId": "sessions_keep_secret",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeepSecret"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserSession"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The name holds another value"
+          },
+          "422": {
+            "description": "The step typed no value, or the spec writes it elsewhere"
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/secrets/{name}": {
+      "delete": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Lets go of a value a recording kept: a check made from it reads another\nsecret, or one typed anew.",
+        "operationId": "sessions_discard_secret",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "description": "The recording keeps no such secret"
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/secrets/{name}/save": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Saves the value a recording kept as one of the project's secrets, for a\ncheck made from it to read, and lets go of the recording's copy.",
+        "operationId": "sessions_save_secret",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveSecret"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Variable"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The recording keeps no such secret"
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/socket": {
       "get": {
         "tags": [
@@ -27165,6 +27346,52 @@
           }
         }
       },
+      "KeepSecret": {
+        "type": "object",
+        "required": [
+          "step",
+          "name"
+        ],
+        "properties": {
+          "step": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The recorded step, by its place in the recording's actions: a fill.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "What the spec reads the value by, `process.env.<name>`."
+          }
+        }
+      },
+      "KeptSecret": {
+        "type": "object",
+        "description": "A secret a recording kept out of its spec, and where it was typed.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "What the spec reads it by, `process.env.<name>`."
+          },
+          "field": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The field's label, as the step finds it."
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host of the page it was typed on."
+          }
+        }
+      },
       "KeyAccess": {
         "type": "object",
         "required": [
@@ -33977,6 +34204,31 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Keep the value typed in the recorded step at `step` out of the spec,\nread from `process.env.<name>` instead, as every later step typing\nthe same value: for a secret field the recorder did not recognize.",
+            "required": [
+              "step",
+              "name",
+              "type"
+            ],
+            "properties": {
+              "step": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "treat_as_secret"
+                ]
+              }
+            }
           }
         ],
         "description": "One message from the person recording, relayed to the runner. Mouse\ncoordinates are CSS pixels in the viewport of the frames."
@@ -34047,6 +34299,14 @@
               },
               "replacesPrevious": {
                 "type": "boolean"
+              },
+              "replacesIndex": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
               },
               "type": {
                 "type": "string",
@@ -34146,7 +34406,8 @@
         "description": "What a recording wrote, once it ended.",
         "required": [
           "style",
-          "actions"
+          "actions",
+          "secrets"
         ],
         "properties": {
           "spec": {
@@ -34165,6 +34426,13 @@
               "type": "object"
             },
             "description": "ferridriver's recorded actions."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeptSecret"
+            },
+            "description": "The values typed into secret fields, which the spec reads from\n`process.env` instead; kept until a check made from it uses them."
           }
         }
       },
@@ -36603,6 +36871,26 @@
           "removed"
         ]
       },
+      "SaveSecret": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The project secret's name; the recording's when absent."
+          },
+          "environmentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "One of the project's environments, whose checks read it over the\nproject's value."
+          }
+        }
+      },
       "SaveStateInput": {
         "type": "object",
         "required": [
@@ -37138,7 +37426,9 @@
           "take_over",
           "end",
           "connect",
-          "save_state"
+          "save_state",
+          "edit_recording",
+          "save_secrets"
         ]
       },
       "SessionConsole": {
