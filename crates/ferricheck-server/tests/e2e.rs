@@ -2714,7 +2714,9 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
           .any(|code| code.contains("toHaveTitle('Acme signup')"))
       })
       .await;
-    viewer.send(json!({ "type": "run", "code": "1" })).await;
+    // A kind the relay knows, malformed. One it does not know is dropped
+    // quietly, as a newer web app's would be.
+    viewer.send(json!({ "type": "insert_text" })).await;
     viewer
       .until("the refusal of a malformed message", |viewer| {
         !viewer.notices.is_empty()
