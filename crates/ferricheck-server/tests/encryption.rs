@@ -127,6 +127,68 @@ async fn an_organizations_values_are_sealed_with_its_own_key_which_it_can_rotate
   assert_eq!(viewer.status, StatusCode::UNAUTHORIZED);
 }
 
+/// A secret store's credential moves to the new key like every value, so
+/// the retired key can go.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_rotation_moves_a_secret_store_s_credential_too(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let org_id: Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
+    .bind(&org)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  let sealed = app
+    .state
+    .keys
+    .seal(org_id, ferricheck_server::crypto::Purpose::SecretStore, b"vault-token")
+    .await
+    .unwrap();
+  let store: Uuid = sqlx::query_scalar(
+    "INSERT INTO secret_stores (org_id, name, provider, config, credential)
+     VALUES ($1, 'vault-prod', 'vault', '{}', $2) RETURNING id",
+  )
+  .bind(org_id)
+  .bind(&sealed)
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap();
+  let key = Uuid::from_slice(&sealed[1..17]).unwrap();
+
+  let encryption = format!("/api/v1/orgs/{org}/encryption");
+  let rotated = app
+    .request(Method::POST, &format!("{encryption}/rotate"), Some(&cookie), None)
+    .await;
+  assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.body);
+  ferricheck_server::engine::encryption::rotate(&app.state).await.unwrap();
+  let moved: Vec<u8> = sqlx::query_scalar("SELECT credential FROM secret_stores WHERE id = $1")
+    .bind(store)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_ne!(&moved[1..17], key.as_bytes(), "the credential moved to the new key");
+  let opened = app
+    .state
+    .keys
+    .open(org_id, ferricheck_server::crypto::Purpose::SecretStore, &moved)
+    .await
+    .unwrap();
+  assert_eq!(opened, b"vault-token");
+
+  sqlx::query("UPDATE org_keys SET retired_at = now() - interval '2 days' WHERE id = $1")
+    .bind(key)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  ferricheck_server::engine::encryption::rotate(&app.state).await.unwrap();
+  let left: i64 = sqlx::query_scalar("SELECT count(*) FROM org_keys WHERE id = $1")
+    .bind(key)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(left, 0, "nothing holds the retired key any more");
+}
+
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn a_new_operator_key_rewraps_data_keys_and_a_replica_without_it_is_not_ready(pool: PgPool) {
   let app = TestApp::new(pool.clone());

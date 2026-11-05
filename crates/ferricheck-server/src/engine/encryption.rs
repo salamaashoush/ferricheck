@@ -62,6 +62,13 @@ const SEALED: &[Sealed] = &[
     purpose: Purpose::OtlpHeaders,
   },
   Sealed {
+    table: "secret_stores",
+    from: "secret_stores t",
+    org: "t.org_id",
+    column: "credential",
+    purpose: Purpose::SecretStore,
+  },
+  Sealed {
     table: "sso_connections",
     from: "sso_connections t",
     org: "t.org_id",
