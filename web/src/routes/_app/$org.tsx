@@ -6,8 +6,14 @@ import { findProject } from "#/lib/projects";
 import { cookie } from "#/lib/session";
 import { titleOf } from "#/lib/trail";
 
+const ORG_SLUG = /^[a-z0-9][a-z0-9-]*$/;
+
 export const Route = createFileRoute("/_app/$org")({
   beforeLoad: ({ context, params }) => {
+    // A slug is lowercase letters, digits and dashes; a path like a
+    // browser's own /.well-known request names no organization, and is
+    // not asked about.
+    if (!ORG_SLUG.test(params.org)) throw notFound();
     const membership = context.me.organizations.find((o) => o.slug === params.org);
     if (!membership && !context.me.user.isStaff) throw notFound();
     // The sidebar keeps its collapsed state in a cookie; reading it while
