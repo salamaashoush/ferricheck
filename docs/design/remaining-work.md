@@ -11,9 +11,9 @@ item names where the gap lives so it can be picked up cold.
   `just check`, the Rust suite (776 tests), the server e2e (42) and
   conformance (6), the web gates, and the web e2e (154 specs).
 - ferridriver `main` is ahead of origin by the commits listed under Landed
-  (from 164c2cb7 to 93b281ab); origin is at 60d7649a, whose CI was red on
+  (from 164c2cb7 to adb6aace); origin is at 60d7649a, whose CI was red on
   three test fixtures that are fixed locally.
-- ferricheck pins ferridriver 93b281ab, so ferridriver must be pushed before
+- ferricheck pins ferridriver adb6aace, so ferridriver must be pushed before
   ferricheck's CI can fetch it. The job image is built from that pin.
 
 ## Landed
@@ -92,6 +92,41 @@ under `docs/design/`:
   costs frames rather than input.
 - A suite run whose last two units finished together stayed running, and
   automatic status reports could stay open the same way.
+- Sessions made robust for people and agents (2026-11-05), each fix with a
+  regression test and a negative control:
+  - Frames fit the largest viewer and stop while nobody watches: scrolling
+    an article fell from 104 KB a frame and 4.75 MB/s to 65 KB and 2.95
+    MB/s at 44.5 frames a second; input reaches the next frame in 7 to 30 ms.
+  - The live view follows the tab in use, given input or loaded last by
+    anyone (it showed the tab opened last while an agent worked in
+    another), lists tabs by title, and the person in control switches them;
+    pages written in place (`setContent`) are followed too.
+  - Dropdowns open in the viewer, which the screencast never showed;
+    modifiers are held, so select-all and Shift+click work, with the
+    person's shortcut key sent as `ControlOrMeta`; a click right after Take
+    control is no longer dropped; the steps list no longer scrolls the page
+    out from under the pointer.
+  - A session opened on a device emulates its screen and touch, and the
+    person's presses are touches there.
+  - Replays log a page's requests once and name pages by title; the header
+    counts down the time limit rather than the idle deadline; an ended
+    session without a replay says why.
+  - A malformed id is a 404, and every refusal of a path, query or body
+    carries the error envelope; a `no_capacity` refusal says whether no
+    runner is online, none runs sessions or every browser is busy; MCP
+    `create_session` waits for a browser as the CLI does, and the CLI
+    reports a full plan as `quota_exceeded`.
+  - ferridriver's keyboard keeps held modifiers across calls on every
+    backend, with the US layout and macOS editing commands shared in
+    `ferridriver-types` (b427ea56).
+  - ferridriver's recorder matches Playwright's codegen line for line: the
+    click into a field, `selectOption` from a select set by script, frames
+    (`contentFrame()`), popups (`waitForEvent('popup')`); `fill` types
+    through the input domain; a `noopener` popup is paused until its routes
+    are on; a served browser's popups become pages of the session host's
+    context, whose `input` verb takes the tab a viewer shows; `mcp.browser`
+    takes a device and its context options, applied to taken-over pages
+    too. A recording therefore follows its tabs and is made on its device.
 - Fixed along the way: a runner that said goodbye being marked online again
   by a late call; due browser jobs settling as unrunnable while a restarted
   runner was still detecting browsers; a short session's replay losing its
@@ -117,6 +152,13 @@ under `docs/design/`:
   `e2e-17*@example.com` users and organizations were written to it by an old
   e2e fallback on 2026-10-22. Deleting them means writing to that database.
 - **Old local scratch containers** from earlier work, no longer used.
+- **Secrets typed while recording.** A password typed into a recording
+  lands as a literal `fill('...')` in the steps every viewer sees, in the
+  spec kept 30 days and in the check made from it. Proposed: the runner
+  rewrites a fill into a password field, or of a value equal to one of the
+  project's secrets, to `fill(process.env.NAME)` before anyone sees it,
+  `NAME` from the field's label, and Use as check lists it as a read to
+  define. The naming rule is the decision.
 
 ## Next, in order
 
@@ -198,10 +240,29 @@ From the production foundations work, checked only partly on a laptop:
   test's own, not the CLI's (3600 seconds by default).
 - ferridriver's WebKit `goBack` in `navigation-overlap.test.ts` timed out
   once on macOS CI and never in 180 runs under load locally.
+- ferridriver's WebKit `proxy-loopback.test.ts` (three cases) fails in the
+  full four-project run on main and passes alone.
+- ferridriver's session host, connected to a served browser, adopts every
+  page target into its default context, other clients' contexts' pages
+  included, and reuses any blank tab as its own. Design: adopt only the
+  default context's targets on connect.
+- ferridriver's recorder: Firefox inserts typed text key by key where
+  Playwright inserts it from a page script; frames two deep keep the full
+  frame path where Playwright uses an any-frame selector; click modifiers,
+  middle button, position and triple clicks are not recorded; a popup
+  announced after another action is set only in the final spec, not
+  re-streamed to the steps list.
 - Replays kept before 2026-11-05 name a redirect's hops with one id, so
   their network tab warns about duplicate keys until they expire.
-- The live view sends the page at full viewport size, about 70 to 120 KB a
-  frame and 4 MB a second while scrolling, which a slow link turns into
-  fewer frames. Sizing frames to what the viewer shows would cut that.
+- A session whose runner dies keeps no replay: it goes up when the session
+  ends. Design: the runner uploads `evidence.json.gz` every 30 seconds and
+  frames in numbered zip segments as they fill; on `runner_lost` the
+  control plane attaches the newest checkpoint and the replay API reads
+  the segments in order.
+- The screencast draws an emulated device at its CSS size, so a phone's
+  frames are soft on a HiDPI screen.
+- A dropdown inside an iframe is not offered in the viewer: the hit test
+  reads the top document. Design: resolve the frame under the point with
+  `DOM.getNodeForLocation` and run the same script in that frame's world.
 - No web e2e plays a video on the run page: the free plan refuses a check that
   keeps video, so the player is covered in a form trial and a suite attempt.
