@@ -259,13 +259,12 @@ async fn admitted(remote: &Remote, path: &str, body: &Value, deadline: tokio::ti
         };
         let wait = refused.retry_after.unwrap_or(Duration::from_secs(10));
         if tokio::time::Instant::now() + wait > deadline {
-          return Err(
-            Failure::new(
-              "no_capacity",
-              format!("{}; gave up waiting after --timeout", refused.message),
-            )
-            .into(),
-          );
+          let code = if refused.code == "quota_exceeded" {
+            "quota_exceeded"
+          } else {
+            "no_capacity"
+          };
+          return Err(Failure::new(code, format!("{}; gave up waiting after --timeout", refused.message)).into());
         }
         eprintln!("{}; trying again in {} s", refused.message, wait.as_secs());
         tokio::time::sleep(wait).await;

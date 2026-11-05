@@ -104,6 +104,8 @@ struct Asked {
   opens: Vec<(Option<String>, Value)>,
   ends: Vec<Value>,
   refusals: usize,
+  /// Refuse for the plan's quota rather than for want of room.
+  quota: bool,
 }
 
 type Shared = Arc<Mutex<Asked>>;
@@ -127,11 +129,17 @@ fn stand_in(asked: Shared) -> Router {
             .map(str::to_owned);
           asked.opens.push((key, body));
           if asked.opens.len() <= asked.refusals {
+            let error = if asked.quota {
+              json!({ "code": "quota_exceeded",
+                      "message": "at most 5 sessions can be open at once on your plan; end one first" })
+            } else {
+              json!({ "code": "no_capacity",
+                      "message": "no runner at this location can start a browser session now" })
+            };
             return (
               StatusCode::TOO_MANY_REQUESTS,
               [("retry-after", "1")],
-              Json(json!({ "error": { "code": "no_capacity",
-                                    "message": "no runner at this location can start a browser session now" } })),
+              Json(json!({ "error": error })),
             );
           }
           (
@@ -230,6 +238,15 @@ async fn session_open_waits_for_room_and_end_ends_by_label() {
   let (code, document, _) = cli(&url, &short).await;
   assert_ne!(code, 0, "{document}");
   assert_eq!(document["error"]["code"], "no_capacity", "{document}");
+  // A plan's quota is told as itself, so CI knows to end a session.
+  asked.lock().unwrap().quota = true;
+  let (code, document, _) = cli(&url, &short).await;
+  assert_ne!(code, 0, "{document}");
+  assert_eq!(document["error"]["code"], "quota_exceeded", "{document}");
+  assert!(
+    document["error"]["message"].as_str().unwrap().contains("end one first"),
+    "{document}"
+  );
 
   let (code, document, stderr) = cli(
     &url,
