@@ -10,9 +10,10 @@ import { ActionError } from "#/components/app/inline-alert";
 import { PROVIDER } from "#/components/app/secret-stores";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { useAction } from "#/hooks/use-action";
+import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
-import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
+import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
@@ -169,6 +170,7 @@ type Draft = {
   tunnelId: string;
   caCertificate: string;
   cacheSeconds: string;
+  projects: string[];
 };
 
 export function draftOf(store?: Store): Draft {
@@ -189,6 +191,7 @@ export function draftOf(store?: Store): Draft {
     tunnelId: store?.tunnel?.id ?? "",
     caCertificate: store?.caCertificate ?? "",
     cacheSeconds: String(store?.cacheSeconds ?? 300),
+    projects: (store?.projects ?? []).map((project) => project.id).sort(),
   };
 }
 
@@ -218,7 +221,15 @@ export function StoreForm({ org, store }: { org: string; store?: Store }) {
   const projectName = (slug: string) => projects.find((p) => p.slug === slug)?.name ?? slug;
   const tunnel = standing.find((t) => t.id === draft.tunnelId);
   const token = takesToken(draft.provider, draft.settings);
+  // A kept token is sent only where it was given for, so moving the store takes it again.
+  const moved =
+    (draft.settings.address?.trim() ?? "") !== (initial.settings.address?.trim() ?? "") ||
+    draft.tunnelId !== initial.tunnelId ||
+    draft.caCertificate.trim() !== initial.caCertificate.trim();
+  const retype = Boolean(store?.hasToken) && token && moved;
   const cache = Number(draft.cacheSeconds);
+  const toggleProject = (id: string, on: boolean) =>
+    set({ projects: on ? [...draft.projects, id].sort() : draft.projects.filter((chosen) => chosen !== id) });
   const save = useAction(
     () => {
       const shared = {
@@ -226,6 +237,7 @@ export function StoreForm({ org, store }: { org: string; store?: Store }) {
         tunnelId: draft.tunnelId || null,
         caCertificate: draft.caCertificate.trim() || null,
         cacheSeconds: Number.isFinite(cache) ? cache : null,
+        projects: draft.projects,
       };
       if (store) {
         // A typed token replaces the kept one; an empty one forgets it, when it is dropped or no longer used.
@@ -257,7 +269,7 @@ export function StoreForm({ org, store }: { org: string; store?: Store }) {
   const missing =
     !draft.name.trim() ||
     SETTINGS[draft.provider].some((setting) => !setting.optional && !draft.settings[setting.key]?.trim()) ||
-    (token && !draft.token && !(store?.hasToken && !draft.dropToken));
+    (token && !draft.token && (retype || !(store?.hasToken && !draft.dropToken)));
   return (
     <form
       method="post"
@@ -355,13 +367,17 @@ export function StoreForm({ org, store }: { org: string; store?: Store }) {
               type="password"
               value={draft.token}
               autoComplete="off"
-              placeholder={store?.hasToken ? "Kept; type a new one to replace it" : undefined}
+              placeholder={
+                retype ? "Type it again" : store?.hasToken ? "Kept; type a new one to replace it" : undefined
+              }
               onChange={(e) => set({ token: e.target.value })}
             />
             <FieldDescription>
-              {draft.provider === "onepassword"
-                ? "An access token of the Connect server, for the vaults these secrets are in."
-                : "Only for a Vault that cannot trust ferricheck's tokens."}
+              {retype
+                ? "The store is somewhere else now, and the kept token goes only where it was given for: type it again."
+                : draft.provider === "onepassword"
+                  ? "An access token of the Connect server, for the vaults these secrets are in."
+                  : "Only for a Vault that cannot trust ferricheck's tokens."}
             </FieldDescription>
           </Field>
         ) : (
@@ -376,6 +392,36 @@ export function StoreForm({ org, store }: { org: string; store?: Store }) {
             </div>
           )
         )}
+      </FormSection>
+      <FormSection
+        title="Projects"
+        description="Whose secrets may read from this store. It reads anything its identity reaches, so share it only with the projects that belong there. The organization's own secrets read from it either way, in every project."
+      >
+        <FieldSet>
+          <FieldLegend variant="label">Shared with</FieldLegend>
+          <div className="flex flex-col divide-y rounded-md border">
+            {projects.map((project) => (
+              <label
+                key={project.id}
+                htmlFor={`store-project-${project.id}`}
+                className="flex h-11 cursor-pointer items-center gap-3 px-3"
+              >
+                <Checkbox
+                  id={`store-project-${project.id}`}
+                  checked={draft.projects.includes(project.id)}
+                  onCheckedChange={(checked) => toggleProject(project.id, checked === true)}
+                />
+                <span className="min-w-0 flex-1 truncate">{project.name}</span>
+                {project.archivedAt && <Badge variant="outline">Archived</Badge>}
+              </label>
+            ))}
+          </div>
+          <FieldDescription>
+            {draft.projects.length === 0
+              ? "With none ticked, only the organization's own secrets read from it."
+              : "A project left out stops reading from the store at its next run."}
+          </FieldDescription>
+        </FieldSet>
       </FormSection>
       <FormSection
         title="Network"

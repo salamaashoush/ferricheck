@@ -341,6 +341,11 @@ export function StoresPanel({
                 <span className="block text-muted-foreground">Trusting its own certificate authority.</span>
               )}
             </SheetField>
+            <SheetField label="Shared with">
+              {open.projects.length > 0
+                ? open.projects.map((project) => project.name).join(", ")
+                : "No project: only the organization's own secrets read from it"}
+            </SheetField>
             <SheetField label="Status">
               {open.lastError ? (
                 <>
