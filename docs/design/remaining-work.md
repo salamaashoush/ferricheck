@@ -8,12 +8,13 @@ item names where the gap lives so it can be picked up cold.
 
 - ferricheck `main` is local only: nothing has been pushed since 2026-10-23,
   so CI has never run on any of the work below. Every gate passes locally:
-  `just check`, the Rust suite (753 tests), the web gates and the web e2e
-  (154 specs).
-- ferridriver `main` is pushed (60d7649a). Its CI run for that commit was
-  still in its test matrix when work stopped; check it first (see
-  ferridriver below).
-- ferricheck pins ferridriver 9d170cb4, behind ferridriver `main`.
+  `just check`, the Rust suite (776 tests), the server e2e (42) and
+  conformance (6), the web gates, and the web e2e (154 specs).
+- ferridriver `main` is ahead of origin by the commits listed under Landed
+  (from 164c2cb7 to e972fcf0); origin is at 60d7649a, whose CI was red on
+  three test fixtures that are fixed locally.
+- ferricheck pins ferridriver e972fcf0, so ferridriver must be pushed before
+  ferricheck's CI can fetch it. The job image is built from that pin.
 
 ## Landed
 
@@ -51,6 +52,39 @@ under `docs/design/`:
   platform alerts with Prometheus rules and a Grafana dashboard, public pools
   requiring a sandbox, `/metrics` off unless a token or bind is set
   (`OPERATING.md`).
+- ferridriver follow-ups: CI fixtures fixed (a fake server answering before
+  the request, a timing test measuring one run, cookie tests not waiting for
+  WebKit's asynchronous write); every browser resolved from ferridriver's own
+  cache before Playwright's, by one lookup; `--exit-with-stdin` on `browser
+  serve`, `mcp` and `session open`. ferricheck dropped its own proxy
+  answerer, Chromium-only loopback handling and per-process watchman for
+  them.
+- ferridriver gaps closed: `video = "on"` under `[test]`, videos sized from
+  the viewport within 800x800, fixtures given `testInfo` or `workerInfo`,
+  routes seeing requests the browser's caches would answer, step values
+  passed to the page rather than spliced into its source.
+- Security review by reviewers who did not build it, every finding fixed:
+  - A runner reads a job's files only beneath its directory, by descriptor,
+    and writes what it derives only into a directory of its own: a
+    sandboxed suite could have had any runner file uploaded as an artifact.
+  - Account claims scrub unverified accounts; SCIM tokens cannot outrank
+    their creator; a session counts as MFA only where a factor was
+    presented or the organization's own SSO vouched; per-account sign-in
+    limits; respond links end with their incident; removing a member
+    revokes their keys; invitations bind to the invited address.
+  - Secret stores are shared with chosen projects, a kept token is resent
+    only where it was given and only over https, and the egress client
+    checks every address itself, IP literals included, with no proxy from
+    the environment; NAT64 and 6to4 are judged by the IPv4 they carry.
+  - Credentials and cookies are blanked in HARs and traces, secrets are
+    found in form, lowercase-hex, JSON-escaped and URL-safe base64 spellings
+    and in binary bodies, every text attachment is redacted, and values are
+    redacted before they are cut.
+  - Event streams lose reach on group-sync demotion, connect URLs die with
+    their minter's access, suite blobs belong to the project that shipped
+    them, and the Helm chart runs job pods in a namespace of their own.
+- A suite run whose last two units finished together stayed running, and
+  automatic status reports could stay open the same way.
 - Fixed along the way: a runner that said goodbye being marked online again
   by a late call; due browser jobs settling as unrunnable while a restarted
   runner was still detecting browsers; a short session's replay losing its
@@ -58,7 +92,17 @@ under `docs/design/`:
 
 ## Decisions waiting on the owner
 
-- **Push ferricheck.** Push ferridriver first (done), then ferricheck, and
+- **Behaviour changes from the security fixes**, each the safer default:
+  - Agents in organizations that require MFA reconnect once, since existing
+    grants have no presented factor.
+  - Per-account limits let anyone hold an account out of password sign-in
+    for 15 minutes.
+  - IdP syncs get 403 on owners from admin-made SCIM tokens, and 400 on
+    people outside verified domains.
+  - Stores must be shared with a project before its secrets read them, and
+    http stores stop reading until moved to https.
+  - The old organization-level blob and manifest routes are gone.
+- **Push ferridriver, then ferricheck**, and
   watch the first CI run: the test job's disk (test binaries are about 16 GB),
   the `sqlx-cli` install, image pulls for the deploy job, Postgres started
   with `max_connections=300`, and the first cold ferridriver build.
@@ -69,34 +113,39 @@ under `docs/design/`:
 
 ## Next, in order
 
-1. **ferridriver follow-ups.**
-   - Confirm CI on 60d7649a is green, including the macOS `e2e-webkit` job.
-     The four proxied-loopback specs expect what Playwright's own tests
-     expect; on macOS 27 Playwright's WebKit build itself proxies loopback
-     only some of the time, which is accepted while ferridriver matches
-     Playwright.
-   - Headless Chromium resolution checks Playwright's browser cache before
-     ferridriver's own, so whatever Playwright last installed on the machine
-     changes the browser ferridriver runs. Prefer ferridriver's own cache.
-   - Bump ferricheck's ferridriver pin to the latest `main`, then drop the
-     runner's Chromium-only loopback handling and its own proxy-credential
-     answerer for sessions in favour of `browser serve --proxy` and
-     `--proxy-bypass`.
-2. **Security review** by someone who did not build it: authentication (the
-   OAuth server, CLI login, SSO, SCIM, respond links), egress and private
-   addresses, the Docker and Kubernetes sandboxes, secrets and external
-   stores, and guest and viewer access across every section.
-3. **Onboarding and customer documentation.** A first-run flow (create a
+1. **Onboarding and customer documentation.** A first-run flow (create a
    project, write the first check, invite people, connect CI or an agent) and
    a public documentation site: guides, the CLI and API reference, MCP setup.
-4. **Load proof.** `just load sessions --sessions 200` on runner hosts with
+2. **Load proof.** `just load sessions --sessions 200` on runner hosts with
    room (a `cdp` session costs about 365 MiB; 40 were measured), and the soak
    tests on the final build.
-5. **First deployment.** The cheapest reliable setup: one Hetzner ARM server
+3. **First deployment.** The cheapest reliable setup: one Hetzner ARM server
    running the production compose file, off-machine backups to a Storage Box,
    an SMTP provider on port 587 (Hetzner blocks 25), Cloudflare DNS in front,
    and an external dead-man's switch watching ferricheck itself. Runners in
    two more regions once customers depend on it.
+
+## Security hardening left
+
+Lower than anything fixed, each with its design:
+
+- On a runner with `FERRICHECK_ALLOW_PRIVATE_TARGETS`, a job reaches the
+  runner's own loopback listeners. Every one requires its own token, so
+  nothing is drivable; refusing the runner's own listener addresses in the
+  egress policy would close it entirely.
+- Behind an operator's upstream proxy the runner checks a name, then the
+  proxy resolves it again (DNS rebinding). Hand the proxy the address the
+  runner checked rather than the name.
+- Docker jobs run as the runner's own uid without a user namespace;
+  document rootless or userns-remap runtimes as the hardened setup.
+- Kubernetes job pods mount work directories with hostPath, so their
+  namespace enforces only `privileged` (warn and audit at `restricted`).
+  Moving the work directory to an emptyDir or CSI volume allows `restricted`.
+  Pods a deleted runner pod leaves stop at their deadline but are not
+  garbage-collected.
+- JWT-signed stores (AWS, GCP, Azure, Vault with a role) accept an endpoint
+  change without re-confirmation, so a short-lived signed token can be sent
+  to a new endpoint by an admin.
 
 ## Not yet verified
 
@@ -123,11 +172,9 @@ From the production foundations work, checked only partly on a laptop:
 - **ferridriver capability gaps.** Firefox cannot emulate `colorScheme` or
   `reducedMotion`, and it ignores `permissions: ["notifications"]`. Any
   `permissions` value crashes WebKit on macOS, and WebKit drops
-  `ignoreHTTPSErrors`. There is no `clientCertificates`. Videos are not sized
-  to the viewport, and `video = "on"` under `[test]` fails to parse.
-  `defineFixtures` functions do not get `testInfo`. `page.route` misses
-  requests the memory cache answers. The MCP `select_option` and the BDD
-  storage steps paste values into a single-quoted literal.
+  `ignoreHTTPSErrors`. There is no `clientCertificates`. Firefox reuses a
+  stylesheet its document already parsed without a request, so a route
+  added later does not see it.
 - **Performance.** ferridriver bundles and a long-lived runner taking further
   assignments on stdin; QUIC for tunnels; Firecracker sandboxes; rootless
   Podman tested end to end; disk quotas instead of a sized tmpfs, and a job
@@ -139,10 +186,10 @@ From the production foundations work, checked only partly on a laptop:
 ## Known issues
 
 - `crates/ferricheck/tests/run.rs` `suites_run_on_the_grid_through_the_cli`
-  times out when the machine is heavily loaded: the CLI gives up following a
-  run after about two minutes. It passes alone in a few seconds.
-- A runner killed outright leaves its sessions' browsers running until a
-  runner sweeps them; ferridriver's `browser serve` and `mcp` could exit when
-  their parent goes, so nothing depends on a sweep.
+  can exceed the `--timeout 120` it gives the CLI when the whole suite runs
+  at once on one machine; it passes alone in a few seconds. The limit is the
+  test's own, not the CLI's (3600 seconds by default).
+- ferridriver's WebKit `goBack` in `navigation-overlap.test.ts` timed out
+  once on macOS CI and never in 180 runs under load locally.
 - No web e2e plays a video on the run page: the free plan refuses a check that
   keeps video, so the player is covered in a form trial and a suite attempt.
