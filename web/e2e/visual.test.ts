@@ -44,7 +44,7 @@ async function runSuite(
   ];
   const listing = JSON.stringify({ schema: 1, tests, errors: [] });
   const pack = [source, CONFIG, listing].map((text) => `${sha("sha256", text)} ${text.length}\n${text}`).join("");
-  const uploaded = await page.request.post(`${base}/blobs`, {
+  const uploaded = await page.request.post(`${base}/projects/web/blobs`, {
     headers: { ...headers, "content-type": "application/octet-stream" },
     data: pack,
   });
@@ -55,7 +55,7 @@ async function runSuite(
       { path: "ferridriver.toml", digest: sha("sha256", CONFIG), size: CONFIG.length },
     ],
   });
-  const named = await page.request.put(`${base}/manifests/${sha("sha256", manifest)}`, {
+  const named = await page.request.put(`${base}/projects/web/manifests/${sha("sha256", manifest)}`, {
     headers: { ...headers, "content-type": "application/json" },
     data: manifest,
   });

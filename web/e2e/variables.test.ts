@@ -332,6 +332,8 @@ test("a secret can name a value in the organization's own store, which is kept w
   await editing.getByRole("radio", { name: "Through a tunnel" }).click();
   await expect(editing.getByText("Only Web's secrets can read from this store.", { exact: false })).toBeVisible();
   await editing.getByLabel("Address").fill("https://vault.internal:8200");
+  // A store reads whatever its identity reaches, so a project reads from it only once it is shared.
+  await editing.getByRole("checkbox", { name: "Web" }).check();
   await editing.getByRole("button", { name: "Save store" }).click();
   await expect(page.getByRole("dialog", { name: "vault-prod" }).getByRole("link", { name: "office" })).toBeVisible();
   const refused = await page.request.post(`/api/v1/orgs/${org}/variables`, {

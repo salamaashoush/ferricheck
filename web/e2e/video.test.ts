@@ -82,7 +82,7 @@ test("a suite test's recording plays in its attempt", async ({ page }) => {
     ],
   });
   const pack = [SCRIPT, config, listing].map((text) => `${sha("sha256", text)} ${text.length}\n${text}`).join("");
-  const uploaded = await page.request.post(`${base}/blobs`, {
+  const uploaded = await page.request.post(`${base}/projects/web/blobs`, {
     headers: { ...headers, "content-type": "application/octet-stream" },
     data: pack,
   });
@@ -93,7 +93,7 @@ test("a suite test's recording plays in its attempt", async ({ page }) => {
       { path: "ferridriver.toml", digest: sha("sha256", config), size: config.length },
     ],
   });
-  const named = await page.request.put(`${base}/manifests/${sha("sha256", manifest)}`, {
+  const named = await page.request.put(`${base}/projects/web/manifests/${sha("sha256", manifest)}`, {
     headers: { ...headers, "content-type": "application/json" },
     data: manifest,
   });
