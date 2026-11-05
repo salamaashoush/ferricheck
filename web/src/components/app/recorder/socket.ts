@@ -3,6 +3,20 @@ import type { Schemas } from "#/api/client";
 import type { Command } from "#/components/app/recorder/input";
 
 export type RecordedStep = Schemas["RecordedStep"];
+
+/**
+ * The steps with a recorded one in its place: appended, in place of the
+ * last when it supersedes it, or in place of an earlier one the recorder
+ * rewrote (a value made a secret).
+ */
+export function placed(
+  steps: RecordedStep[],
+  update: { step: RecordedStep; replacesPrevious?: boolean; replacesIndex?: number | null },
+): RecordedStep[] {
+  const at = update.replacesIndex;
+  if (at != null && at < steps.length) return steps.map((step, index) => (index === at ? update.step : step));
+  return [...(update.replacesPrevious ? steps.slice(0, -1) : steps), update.step];
+}
 export type RecorderMode = Schemas["RecorderMode"];
 export type PageList = Schemas["PageList"];
 /** A dropdown the person pressed on, numbered so the same one offered twice opens twice. */
@@ -74,7 +88,7 @@ export function useRecorderSocket({
           break;
         case "recorded":
           setNotice(undefined);
-          setSteps((current) => [...(update.replacesPrevious ? current.slice(0, -1) : current), update.step]);
+          setSteps((current) => placed(current, update));
           break;
         case "mode":
           setMode(update.mode);

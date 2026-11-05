@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { api, unwrap } from "#/api/client";
 import { browserSessionQuery, keys, meQuery } from "#/api/queries";
 import { PanelSkeleton, PanelToolbar } from "#/components/app/detail-tabs";
-import { RecorderControls, StepList } from "#/components/app/recorder/panel";
+import { LiveSteps, RecorderControls } from "#/components/app/recorder/panel";
 import { SessionReplay, SessionScreen, useLive } from "#/components/app/session/live";
 import { isOpen, may } from "#/lib/browser-sessions";
 
@@ -50,7 +50,7 @@ function LiveOrReplay() {
       {session.recorder && (
         <div className="grid gap-4 lg:grid-cols-2">
           <RecorderControls mode={live.mode} send={live.send} disabled={!driving || live.connection !== "live"} />
-          <StepList steps={live.steps} />
+          <LiveSteps steps={live.steps} send={live.send} driving={driving && live.connection === "live"} />
         </div>
       )}
     </div>
