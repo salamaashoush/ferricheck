@@ -1202,10 +1202,24 @@ to the same browser, whose recorder writes the steps and through which the
 driver's input reaches the page, so the recorder sees it. A session given a
 browser file is signed in from its storage state, by a script connected
 over CDP, before its first page opens. The live view is the runner's own
-DevTools connection to the browser: it follows the page opened last (an
-agent's or a test's context included, so a person watches what a client
-does), keeps the newest screencast frame, and dispatches the driver's input
-to that page. Each process started outside a sandbox reads a pipe the
+DevTools connection to the browser. It keeps a session of its own on every
+tab and follows the tab in use: the one opened, navigated or given input
+last, by anyone (an agent's or a test's context included, so a person
+watches what a client does). Headless Chromium tells no connection when a
+client brings a tab to the front, so input is what shows use: a script in
+an isolated world, which the page's own scripts cannot see, reports
+trusted input and the top document's title through a binding, and is put
+back when a document is written over (`document.open`, `setContent`),
+which erases a window's listeners. Viewers get the tab list, and the
+person in control can show another tab. The live view keeps the newest
+screencast frame and dispatches the driver's input to the tab shown. A
+press on a dropdown (`<select>`) does not reach the page: the browser
+draws its list where no screencast sees it, so the runner reads the
+options and the viewer offers them, and the choice is made as choosing it
+in the browser's list would (`input`, then `change`). A session opened on
+a device emulates its screen (pixel ratio, mobile layout, touch) on the
+pages of its own browser context, a client's own contexts bringing their
+own emulation, and on a touch screen the person's presses are touches. Each process started outside a sandbox reads a pipe the
 runner holds and runs with ferridriver's `--exit-with-stdin`, so it closes
 its browser and ends when the pipe closes, and a runner killed outright
 takes its browsers with it (a sandbox's container ends with the runner
@@ -1227,7 +1241,11 @@ target) the pages each tab opened and navigated to, their console and
 their network without bodies. URLs, console text and header values are
 redacted as a check's are: the session's storage-state values and
 credential headers. Frames stop at the plan's `max_video_mb` and the replay
-says so. A page's events flow only once `Page.enable` takes effect, and a
+says so. A page open before the replay started (a recording's first page)
+is attached both by auto-attach and by the replay's look at the pages
+already open; one session is kept per page and the other let go, so its
+requests are logged once. No connection hears a page's title change, so
+each page is asked its title once its document is in. A page's events flow only once `Page.enable` takes effect, and a
 page created blank and sent straight to a site can commit the site before
 then, sending no `Page.frameNavigated` for it; so the recorder reads each
 page's frame tree once its events are on, and every open page's again at
@@ -1284,7 +1302,10 @@ takes it over) and `DELETE` gives it back, each recorded in
 `browser_session_events` and published as `session.updated`. The holding
 replica, and every replica that relays a live view to it, follows the
 driver on the row, and the one a viewer connects to drops input from
-anyone but the driver before applying or relaying it. Control is let go 30 seconds
+anyone but the driver before applying or relaying it. It hears of a new
+driver from the event stream a moment after the API answered, so input it
+would drop is checked against the row first: a click made right after
+Take control is the new driver's. Control is let go 30 seconds
 after its holder's last live view closes. CDP and MCP clients are not
 arbitrated.
 
@@ -1300,6 +1321,18 @@ the API that asked waits up to 30 seconds for it and seals it as a browser
 file. An agent's `request_human` is a row field too: the session's page
 shows its instructions with Done and Give up, and the agent's tool call
 waits for the answer.
+
+**Frames fit their viewers.** Every viewer says how large it shows the
+live view in device pixels (`view` on the socket, and a `view` message when
+it changes; 0 by 0 while it shows none, as on the Steps tab), and the
+replica holding the session tells the runner the largest any viewer shows,
+relayed viewers included. The runner screencasts at that size, sends no
+frames while nobody watches, and stops the screencast altogether when
+nobody watches and no replay is kept; the replay alone takes the page at
+its own size. Input stays in the page's CSS pixels whatever a frame's size.
+Measured scrolling an article (1280 by 720 page, a 986 by 554 view): 65 KB
+a frame and 2.95 MB/s at 44.5 frames a second, against 104 KB and 4.75
+MB/s at the page's own size; input reached the next frame in 7 to 30 ms.
 
 **Nothing queues without bound.** Frames are the newest one only, at the
 runner and at the holding replica: each socket is sent the latest frame
@@ -1368,7 +1401,11 @@ connect URL names `/sockets/sessions/{org}/{project}/{id}/cdp` for the same
 reason. `ferricheck session open` opens one for CI and keeps it alive,
 `ferricheck session end --all --label` ends a CI run's, and the MCP tools
 `create_session`, `list_sessions`, `get_session`, `connect_session`,
-`extend_session`, `request_human` and `end_session` do the same for agents.
+`extend_session`, `request_human` and `end_session` do the same for agents;
+`create_session`, like the CLI, asks again through `no_capacity` until its
+`timeout_seconds`, with one idempotency key. A path segment that does not
+parse (a malformed id) is `404 not_found`, and every refusal of a path,
+query or body carries the error envelope with its code.
 
 ## Tunnels
 

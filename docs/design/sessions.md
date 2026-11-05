@@ -88,7 +88,9 @@ timeline, console and network of every target. At the end the frames go
 up as one stored zip (`replay.zip`, one JPEG per entry) and the rest as one
 gzipped JSON document (`evidence.json.gz`), through the job's artifact
 routes, under the session's own storage prefix. They are deleted with the
-row.
+row. While someone watches, the screencast and so the replay's frames are
+the size the largest viewer shows; unwatched, the page's own. A session
+whose runner went keeps no replay, since it goes up at the end.
 
 Measured on the runner's screencast (JPEG quality 70, 1280 by 720, a frame
 at most every 500 ms and one after input):
@@ -159,6 +161,10 @@ Chromium only, as sessions are.
   detail's components); Steps for a recording; Connect for an open CDP or
   MCP session, with Playwright, Puppeteer and ferridriver snippets or an
   MCP client's configuration.
+- **Live tab.** The browser's tabs by title when it has more than one, the
+  one shown selected and the others for the person in control to show;
+  the page drawn to fit the column, frames sent at that size; a dropdown
+  pressed on opens as a list over it.
 
 ## API
 
@@ -219,6 +225,23 @@ every job, with a message naming the protocol it needs.
   stored answer.
 - **The shortest session is 10 seconds and its idle timeout must be under
   its limit,** so an idle timeout never silently becomes the limit.
+- **The live view follows the tab in use,** the one opened, navigated or
+  given input last by anyone, since headless Chromium says nothing when a
+  client brings a tab forward; the tab strip lets the person in control
+  show another, for everyone watching, as a shared screen would.
+- **Frames are as large as the largest viewer shows them,** and none go up
+  while nobody watches. The replay takes the same frames, so it is as
+  sharp as what was watched; a floor for it would have kept every desktop
+  session at full size.
+- **A dropdown opens in the viewer,** over the select, because the browser
+  draws its list where no screencast sees it; the choice is made as the
+  browser's own list makes it.
+- **A device is the session's own pages',** its pixel ratio, mobile layout
+  and touch screen, while a client's own contexts keep the emulation they
+  ask for. The screencast draws an emulated screen at its CSS size.
+- **The header counts down the time limit,** not the idle deadline, which
+  moves with every use; the condition alert warns of going idle once it is
+  three minutes away.
 
 ## What others do, and what we took
 
