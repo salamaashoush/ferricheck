@@ -141,10 +141,9 @@ under `docs/design/`:
     pixels under emulation.
   - Secrets typed while recording stay out of the steps, the spec, the
     viewers and the replay, sealed per session; Treat as secret while
-    recording and after; Use as check saves, maps or types each. The
-    ferricheck half is tested against the interface; its end-to-end tests
-    (`a_password_typed_while_recording_stays_out_of_everything` and the
-    web recorder spec) need ferridriver's `"secrets": "env"` recorder.
+    recording and after; Use as check saves, maps or types each. Tested
+    end to end on ferridriver 6ea884be's `"secrets": "env"` recorder, in
+    the server e2e and the web recorder spec.
 - Fixed along the way: a runner that said goodbye being marked online again
   by a late call; due browser jobs settling as unrunnable while a restarted
   runner was still detecting browsers; a short session's replay losing its
