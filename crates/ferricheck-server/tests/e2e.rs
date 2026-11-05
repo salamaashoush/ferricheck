@@ -2577,6 +2577,7 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
       })
       .await;
     assert_eq!(viewer.viewport, Some((800, 600)), "frames depict the chosen viewport");
+    let first_frames = viewer.frames;
     let row = app
       .get(&format!("/api/v1/orgs/{org}/projects/web/sessions/{id}"), &cookie)
       .await;
@@ -2619,6 +2620,13 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
           && codes
             .iter()
             .any(|code| code.contains("getByRole('button', { name: 'Sign up' })") && code.contains("click()"))
+      })
+      .await;
+    // The view is of the page being recorded: typing into it repaints it, so
+    // frames keep coming. A view of some other, blank page stops at one.
+    viewer
+      .until("frames of the recorded page as it changes", |viewer| {
+        viewer.frames > first_frames
       })
       .await;
     viewer.send(json!({ "type": "mode", "mode": "assertingText" })).await;
@@ -2721,6 +2729,105 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
     for action in ["recording.created", "recording.stopped"] {
       assert!(actions.contains(&action), "{action} not audited: {actions:?}");
     }
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+/// A page that never stops painting, with a button that says it was pressed.
+const ANIMATED_PAGE: &str = r#"<!doctype html>
+<style>
+  body { margin: 0; font: 16px sans-serif; }
+  #spin { position: absolute; left: 300px; top: 100px; width: 300px; height: 300px;
+          background: conic-gradient(red, yellow, lime, aqua, blue, magenta, red); animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #go { position: absolute; left: 20px; top: 20px; width: 120px; height: 40px; }
+</style>
+<div id="spin"></div>
+<button id="go" onclick="this.textContent = 'Pressed'">Press</button>"#;
+
+/// A viewer whose frames back up, its link too slow to take them, still gets
+/// its input through: what it sends is read while frames wait to go out.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_viewer_s_input_reaches_the_page_while_its_frames_back_up(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::with(pool.clone(), |_| {});
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = serve(Router::new().route("/", get(|| async { axum::response::Html(ANIMATED_PAGE) }))).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{plane}").parse().unwrap(),
+        location_key: None,
+        token: Some(token),
+        name: None,
+        concurrency: 2,
+        browsers: 1,
+        ferridriver: ferridriver(),
+        work_dir: None,
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+        egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
+      },
+      shutdown.clone(),
+    ));
+    let created = app
+      .post(
+        &format!("/api/v1/orgs/{org}/projects/web/sessions"),
+        &cookie,
+        json!({ "locationId": location, "url": format!("http://{site}/"), "recorder": true,
+                "viewport": { "width": 800, "height": 600 } }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let id = created.body["id"].as_str().unwrap().to_owned();
+
+    let mut stalled = Viewer::connect(plane, &org, &id, &cookie, common::ORIGIN).await;
+    stalled
+      .until("the page and its frames", |viewer| {
+        viewer.frames > 0 && viewer.codes().iter().any(|code| code.contains("page.goto"))
+      })
+      .await;
+    let taken = app
+      .post(
+        &format!("/api/v1/orgs/{org}/projects/web/sessions/{id}/control"),
+        &cookie,
+        json!({}),
+      )
+      .await;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    // The stalled viewer reads nothing from here on, so the frames the page
+    // keeps painting fill what the connection can hold.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    stalled.click(80.0, 40.0).await;
+
+    let mut watching = Viewer::connect(plane, &org, &id, &cookie, common::ORIGIN).await;
+    watching
+      .until("the click from the stalled viewer to be recorded", |viewer| {
+        viewer
+          .codes()
+          .iter()
+          .any(|code| code.contains("getByRole('button', { name: 'Press' })") && code.contains("click()"))
+      })
+      .await;
+    drop(stalled);
+    let ended = app
+      .post(
+        &format!("/api/v1/orgs/{org}/projects/web/sessions/{id}/end"),
+        &cookie,
+        json!({ "discard": true }),
+      )
+      .await;
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
 
     shutdown.cancel();
     runner.await.unwrap().unwrap();

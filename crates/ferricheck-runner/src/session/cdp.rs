@@ -104,20 +104,36 @@ struct Watched {
   /// The page's layout viewport when watching began, in CSS pixels: what
   /// input coordinates are in. A frame's own metadata can lag behind it.
   viewport: Option<Viewport>,
+  /// It has shown nothing but a blank page yet.
+  blank: bool,
 }
 
-/// The browser's pages, oldest first, after opening `url` (or a blank page
-/// when there is none to watch) in `viewport`.
-async fn open_pages(cdp: &Cdp, url: Option<&str>, viewport: Option<Viewport>) -> anyhow::Result<Vec<String>> {
+/// A page that has loaded nothing yet.
+fn is_blank(url: &str) -> bool {
+  url.is_empty() || url == "about:blank"
+}
+
+/// The browser's pages after opening `url` (or a blank page when there is
+/// none to watch) in `viewport`, the one to watch last: the page opened, or
+/// else one that has loaded something. The browser lists its pages in no
+/// promised order, and whoever drives the session (a recorder, a client)
+/// may already have a page of its own beside a blank one.
+/// Also answers whether that page has loaded anything yet.
+async fn open_pages(cdp: &Cdp, url: Option<&str>, viewport: Option<Viewport>) -> anyhow::Result<(Vec<String>, bool)> {
   cdp
     .call("Target.setDiscoverTargets", json!({ "discover": true }), None)
     .await?;
   let targets = cdp.call("Target.getTargets", json!({}), None).await?;
-  let mut pages: Vec<String> = targets["targetInfos"]
+  let (blank, loaded): (Vec<&Value>, Vec<&Value>) = targets["targetInfos"]
     .as_array()
     .into_iter()
     .flatten()
     .filter(|info| info["type"] == "page")
+    .partition(|info| is_blank(info["url"].as_str().unwrap_or_default()));
+  let mut loaded_last = !loaded.is_empty();
+  let mut pages: Vec<String> = blank
+    .into_iter()
+    .chain(loaded)
     .filter_map(|info| info["targetId"].as_str().map(str::to_owned))
     .collect();
   if url.is_some() || pages.is_empty() {
@@ -131,9 +147,10 @@ async fn open_pages(cdp: &Cdp, url: Option<&str>, viewport: Option<Viewport>) ->
       prepare(cdp, target, url, viewport).await?;
       pages.retain(|page| page != target);
       pages.push(target.to_owned());
+      loaded_last = url.is_some();
     }
   }
-  Ok(pages)
+  Ok((pages, loaded_last))
 }
 
 /// How the live view watches a browser.
@@ -206,9 +223,9 @@ pub(crate) async fn watch(
       }
     })
   };
-  let mut pages = open_pages(&cdp, url, viewport).await?;
+  let (mut pages, loaded) = open_pages(&cdp, url, viewport).await?;
   if let Some(last) = pages.last().cloned() {
-    follow(&cdp, &watched, &last).await;
+    follow(&cdp, &watched, &last, !loaded).await;
   }
   let (input, mut commands) = mpsc::channel::<Request>(64);
   tokio::spawn(async move {
@@ -377,7 +394,7 @@ async fn capture(cdp: &Cdp, watched: &Mutex<Watched>, tap: &super::evidence::Fra
 }
 
 /// Moves the screencast to `target`.
-async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, target: &str) {
+async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, target: &str, blank: bool) {
   let previous = {
     let watched = watched.lock();
     if watched.target.as_deref() == Some(target) {
@@ -415,6 +432,7 @@ async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, target: &str) {
     target: session.as_ref().map(|_| target.to_owned()),
     session: session.clone(),
     viewport,
+    blank,
   };
   if let Some(session) = session {
     let started = cdp
@@ -440,7 +458,31 @@ async fn on_event(cdp: &Cdp, watched: &Mutex<Watched>, pages: &mut Vec<String>, 
         && !pages.iter().any(|page| page == target)
       {
         pages.push(target.to_owned());
-        follow(cdp, watched, target).await;
+        follow(cdp, watched, target, is_blank(info["url"].as_str().unwrap_or_default())).await;
+      }
+    },
+    // A page that loads something while the one watched has shown nothing
+    // is the page in use: a recorder or a client drives a page of its own.
+    Some("Target.targetInfoChanged") if info["type"] == "page" => {
+      let (Some(target), Some(url)) = (info["targetId"].as_str(), info["url"].as_str()) else {
+        return;
+      };
+      if is_blank(url) {
+        return;
+      }
+      let watching_blank = {
+        let mut current = watched.lock();
+        if current.target.as_deref() == Some(target) {
+          current.blank = false;
+          false
+        } else {
+          current.blank
+        }
+      };
+      if watching_blank && pages.iter().any(|page| page == target) {
+        pages.retain(|page| page != target);
+        pages.push(target.to_owned());
+        follow(cdp, watched, target, false).await;
       }
     },
     Some("Target.targetDestroyed") => {
@@ -451,7 +493,7 @@ async fn on_event(cdp: &Cdp, watched: &Mutex<Watched>, pages: &mut Vec<String>, 
       if lost {
         *watched.lock() = Watched::default();
         if let Some(last) = pages.last().cloned() {
-          follow(cdp, watched, &last).await;
+          follow(cdp, watched, &last, true).await;
         }
       }
     },
@@ -461,7 +503,7 @@ async fn on_event(cdp: &Cdp, watched: &Mutex<Watched>, pages: &mut Vec<String>, 
       if watching {
         *watched.lock() = Watched::default();
         if let Some(last) = pages.last().cloned() {
-          follow(cdp, watched, &last).await;
+          follow(cdp, watched, &last, true).await;
         }
       }
     },
@@ -599,6 +641,7 @@ mod tests {
       target: Some("page-1".into()),
       session: Some("session-1".into()),
       viewport: None,
+      blank: false,
     });
     let jpeg = base64::engine::general_purpose::STANDARD.encode(b"\xff\xd8jpeg");
     let event = |session: &str| {

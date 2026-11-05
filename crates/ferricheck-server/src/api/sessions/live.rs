@@ -651,14 +651,21 @@ enum Left {
   Runner,
 }
 
-async fn send(socket: &mut WebSocket, update: &RecorderUpdate) -> bool {
+/// A viewer's socket, its two directions apart: input is read while a frame
+/// is still on its way out, so a slow link costs the viewer frames, never
+/// the person's clicks and keys.
+type Sink = futures::stream::SplitSink<WebSocket, Message>;
+type Stream = futures::stream::SplitStream<WebSocket>;
+
+async fn send(sink: &mut Sink, update: &RecorderUpdate) -> bool {
   let text = serde_json::to_string(update).unwrap_or_default();
-  socket.send(Message::Text(text.into())).await.is_ok()
+  sink.send(Message::Text(text.into())).await.is_ok()
 }
 
-async fn serve_client(state: AppState, id: Uuid, rights: Rights, mut socket: WebSocket) {
+async fn serve_client(state: AppState, id: Uuid, rights: Rights, socket: WebSocket) {
   let (driver, follower) = follow_driver(&state, id);
-  serve_client_following(&state, id, rights, &driver, &mut socket).await;
+  let (mut sink, mut stream) = socket.split();
+  serve_client_following(&state, id, rights, &driver, &mut sink, &mut stream).await;
   follower.abort();
 }
 
@@ -667,7 +674,8 @@ async fn serve_client_following(
   id: Uuid,
   rights: Rights,
   driver: &watch::Receiver<Option<Uuid>>,
-  socket: &mut WebSocket,
+  sink: &mut Sink,
+  stream: &mut Stream,
 ) {
   let state = state.clone();
   let mut events = state.hub.subscribe();
@@ -676,7 +684,7 @@ async fn serve_client_following(
   loop {
     let wait = match hub(&state, id).await {
       Hub::Ended => {
-        let _ = socket
+        let _ = sink
           .send(Message::Close(Some(CloseFrame {
             code: 1000,
             reason: "the session ended".into(),
@@ -687,7 +695,7 @@ async fn serve_client_following(
       Hub::Here(session) => {
         told_waiting = false;
         if matches!(
-          serve_viewer(socket, &session, &state, rights, driver).await,
+          serve_viewer(sink, stream, &session, &state, rights, driver).await,
           Left::Client
         ) {
           return;
@@ -697,7 +705,10 @@ async fn serve_client_following(
       Hub::There(address) => match upstream(&state, &address, id, Purpose::Socket, rights.viewer).await {
         Ok(upstream) => {
           told_waiting = false;
-          if matches!(proxy(socket, upstream, &state, rights, driver).await, Left::Client) {
+          if matches!(
+            proxy(sink, stream, upstream, &state, rights, driver).await,
+            Left::Client
+          ) {
             return;
           }
           false
@@ -713,7 +724,7 @@ async fn serve_client_following(
           let notice = RecorderUpdate::Notice {
             message: UNREACHABLE.to_owned(),
           };
-          if !send(socket, &notice).await {
+          if !send(sink, &notice).await {
             return;
           }
         }
@@ -728,13 +739,13 @@ async fn serve_client_following(
     }
     if !told_waiting {
       told_waiting = true;
-      if !send(socket, &RecorderUpdate::Waiting).await {
+      if !send(sink, &RecorderUpdate::Waiting).await {
         return;
       }
     }
     tokio::select! {
       () = changed(&mut events, id) => {},
-      message = socket.recv() => {
+      message = stream.next() => {
         // Input with nobody to take it is dropped; a hang-up ends it all.
         if matches!(message, None | Some(Err(_) | Ok(Message::Close(_)))) {
           return;
@@ -771,9 +782,11 @@ fn command(text: &str, rights: Rights, driver: Option<Uuid>) -> Result<RecorderC
 }
 
 /// Relays between a viewer's socket and the session held here: the newest
-/// frame whenever the socket can take one, every update, and its input.
+/// frame whenever the socket can take one, every update, and its input,
+/// read alongside whatever is being sent.
 async fn serve_viewer(
-  socket: &mut WebSocket,
+  sink: &mut Sink,
+  stream: &mut Stream,
   session: &std::sync::Arc<Held>,
   state: &AppState,
   rights: Rights,
@@ -781,57 +794,72 @@ async fn serve_viewer(
 ) -> Left {
   let _counted = session.viewer(rights.viewer);
   let (mut frames, mut updates) = session.watch();
-  if !send(socket, &session.snapshot()).await {
-    return Left::Client;
-  }
-  let mut ping = tokio::time::interval(PING);
-  loop {
-    tokio::select! {
-      () = session.ended.cancelled() => return Left::Runner,
-      () = state.shutdown.cancelled() => return Left::Client,
-      message = socket.recv() => match message {
+  let (notices, mut refused) = tokio::sync::mpsc::channel::<String>(NOTICE_QUEUE);
+  let read = async {
+    loop {
+      match stream.next().await {
         Some(Ok(Message::Text(text))) => match command(&text, rights, current(driver)) {
           Ok(command) => {
             if !session.command(command).await {
               return Left::Runner;
             }
           },
+          // Refusals are only notices: one lost to a full queue costs nothing.
           Err(message) => {
-            if !send(socket, &RecorderUpdate::Notice { message }).await {
-              return Left::Client;
-            }
+            let _ = notices.try_send(message);
           },
         },
         Some(Ok(Message::Close(_)) | Err(_)) | None => return Left::Client,
         Some(Ok(_)) => {},
-      },
-      update = updates.recv() => {
-        let update = match update {
-          Ok(update) => update,
-          Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => session.snapshot(),
-          Err(tokio::sync::broadcast::error::RecvError::Closed) => return Left::Runner,
-        };
-        if !send(socket, &update).await {
-          return Left::Client;
-        }
-      },
-      changed = frames.changed() => {
-        if changed.is_err() {
-          return Left::Runner;
-        }
-        let frame = frames.borrow_and_update().clone();
-        if let Some(frame) = frame
-          && socket.send(Message::Binary(frame)).await.is_err()
-        {
-          return Left::Client;
-        }
-      },
-      _ = ping.tick() => {
-        if socket.send(Message::Ping(Bytes::new())).await.is_err() {
-          return Left::Client;
-        }
-      },
+      }
     }
+  };
+  let write = async {
+    if !send(sink, &session.snapshot()).await {
+      return Left::Client;
+    }
+    let mut ping = tokio::time::interval(PING);
+    loop {
+      tokio::select! {
+        () = session.ended.cancelled() => return Left::Runner,
+        () = state.shutdown.cancelled() => return Left::Client,
+        Some(message) = refused.recv() => {
+          if !send(sink, &RecorderUpdate::Notice { message }).await {
+            return Left::Client;
+          }
+        },
+        update = updates.recv() => {
+          let update = match update {
+            Ok(update) => update,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => session.snapshot(),
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return Left::Runner,
+          };
+          if !send(sink, &update).await {
+            return Left::Client;
+          }
+        },
+        changed = frames.changed() => {
+          if changed.is_err() {
+            return Left::Runner;
+          }
+          let frame = frames.borrow_and_update().clone();
+          if let Some(frame) = frame
+            && sink.send(Message::Binary(frame)).await.is_err()
+          {
+            return Left::Client;
+          }
+        },
+        _ = ping.tick() => {
+          if sink.send(Message::Ping(Bytes::new())).await.is_err() {
+            return Left::Client;
+          }
+        },
+      }
+    }
+  };
+  tokio::select! {
+    left = read => left,
+    left = write => left,
   }
 }
 
@@ -894,21 +922,21 @@ async fn upstream(
 }
 
 /// Relays between a viewer's socket here and the session on another
-/// replica. The input is checked here as well as there, so nothing
-/// malformed or unpermitted crosses between replicas.
+/// replica, each direction on its own. The input is checked here as well as
+/// there, so nothing malformed or unpermitted crosses between replicas.
 async fn proxy(
-  socket: &mut WebSocket,
+  sink: &mut Sink,
+  stream: &mut Stream,
   upstream: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>,
   state: &AppState,
   rights: Rights,
   driver: &watch::Receiver<Option<Uuid>>,
 ) -> Left {
   let (mut up, mut down) = upstream.split();
-  let mut ping = tokio::time::interval(PING);
-  loop {
-    tokio::select! {
-      () = state.shutdown.cancelled() => return Left::Client,
-      message = socket.recv() => match message {
+  let (notices, mut refused) = tokio::sync::mpsc::channel::<String>(NOTICE_QUEUE);
+  let read = async {
+    loop {
+      match stream.next().await {
         Some(Ok(Message::Text(text))) => match command(&text, rights, current(driver)) {
           Ok(_) => {
             if up.send(Upstream::Text(text.as_str().into())).await.is_err() {
@@ -916,9 +944,7 @@ async fn proxy(
             }
           },
           Err(message) => {
-            if !send(socket, &RecorderUpdate::Notice { message }).await {
-              return Left::Client;
-            }
+            let _ = notices.try_send(message);
           },
         },
         Some(Ok(Message::Close(_)) | Err(_)) | None => {
@@ -926,25 +952,33 @@ async fn proxy(
           return Left::Client;
         },
         Some(Ok(_)) => {},
-      },
-      message = down.next() => {
-        let relayed = match message {
+      }
+    }
+  };
+  let write = async {
+    let mut ping = tokio::time::interval(PING);
+    loop {
+      let relayed = tokio::select! {
+        () = state.shutdown.cancelled() => return Left::Client,
+        Some(message) = refused.recv() => {
+          Message::Text(serde_json::to_string(&RecorderUpdate::Notice { message }).unwrap_or_default().into())
+        },
+        message = down.next() => match message {
           Some(Ok(Upstream::Text(text))) => Message::Text(text.as_str().into()),
           Some(Ok(Upstream::Binary(frame))) => Message::Binary(frame),
           Some(Ok(Upstream::Close(_)) | Err(_)) | None => return Left::Runner,
           Some(Ok(_)) => continue,
-        };
-        if socket.send(relayed).await.is_err() {
-          let _ = up.close().await;
-          return Left::Client;
-        }
-      },
-      _ = ping.tick() => {
-        if socket.send(Message::Ping(Bytes::new())).await.is_err() {
-          return Left::Client;
-        }
-      },
+        },
+        _ = ping.tick() => Message::Ping(Bytes::new()),
+      };
+      if sink.send(relayed).await.is_err() {
+        return Left::Client;
+      }
     }
+  };
+  tokio::select! {
+    left = read => left,
+    left = write => left,
   }
 }
 
@@ -974,14 +1008,18 @@ async fn internal_socket(
   Ok(
     upgrade
       .max_message_size(MAX_COMMAND)
-      .on_upgrade(move |mut socket| async move {
-        serve_viewer(&mut socket, &session, &state, rights, &unchecked).await;
-        let _ = socket.send(Message::Close(None)).await;
+      .on_upgrade(move |socket| async move {
+        let (mut sink, mut stream) = socket.split();
+        serve_viewer(&mut sink, &mut stream, &session, &state, rights, &unchecked).await;
+        let _ = sink.send(Message::Close(None)).await;
       }),
   )
 }
 
 // ── the endpoints ──
+
+/// Refusals of a viewer's input waiting to be told.
+const NOTICE_QUEUE: usize = 16;
 
 /// Who connects to a session's endpoint: the holder of a connect URL's
 /// token, or a caller of the API.

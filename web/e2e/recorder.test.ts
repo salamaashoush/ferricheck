@@ -1,5 +1,6 @@
 import { test, expect } from "./support";
-import { open, signUp } from "./support";
+import type { Locator } from "@ferridriver/test";
+import { open, origin, signUp } from "./support";
 
 test("a recording made in the browser becomes a check that passes", async ({ page }) => {
   const org = await signUp(page, "Recorder");
@@ -38,6 +39,10 @@ test("a recording made in the browser becomes a check that passes", async ({ pag
   });
   const steps = page.getByRole("list", { name: "Recorded steps" });
   await expect(steps).toContainText("page.goto");
+  // The view shows the page being recorded, not a blank one.
+  await expect
+    .poll(() => painted(page.getByRole("application", { name: /The page at / })), { timeout: 30000 })
+    .toBe(true);
   await page.getByRole("button", { name: "URL" }).click();
   await expect(steps).toContainText("toHaveURL");
   await page.getByRole("button", { name: "Title" }).click();
@@ -59,3 +64,52 @@ test("a recording made in the browser becomes a check that passes", async ({ pag
   const trial = page.getByRole("region", { name: "Test results" });
   await expect(trial.getByText("Passed")).toBeVisible({ timeout: 90000 });
 });
+
+test("the live view keeps a still page's picture across a tab and back", async ({ page }) => {
+  const org = await signUp(page, "Still");
+  // A page with nothing that repaints: no caret, no animation. Its browser
+  // sends a frame when it paints and not again.
+  const target = new URL("/no-such-page", page.url()).href;
+  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  let id = "";
+  await expect
+    .poll(
+      async () => {
+        const opened = await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions`, {
+          headers: origin(page),
+          data: { locationId: locations[0].id, url: target, recorder: true },
+        });
+        if (opened.status() === 201) id = ((await opened.json()) as { id: string }).id;
+        return opened.status();
+      },
+      { timeout: 90000, intervals: [3000] },
+    )
+    .toBe(201);
+  await open(page, `/${org}/web/sessions/${id}`);
+  const screen = page.getByRole("application", { name: /The page at / });
+  await expect.poll(() => painted(screen), { timeout: 60000 }).toBe(true);
+  const tabs = page.getByRole("navigation", { name: "Session" });
+  await tabs.getByRole("link", { name: "Steps" }).click();
+  await expect(page).toHaveURL(/\/steps$/);
+  await tabs.getByRole("link", { name: "Live" }).click();
+  await expect.poll(() => painted(screen), { timeout: 1000 }).toBe(true);
+  await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions/${id}/end`, { headers: origin(page) });
+});
+
+/** Whether the canvas holds a picture: a blank frame is one flat colour. */
+async function painted(screen: Locator): Promise<boolean> {
+  const varied = await screen.evaluate((canvas: Element): boolean => {
+    const target = canvas as HTMLCanvasElement;
+    if (!target.width || !target.height) return false;
+    const { data } = target.getContext("2d")!.getImageData(0, 0, target.width, target.height);
+    const [r, g, b] = [data[0], data[1], data[2]];
+    let differing = 0;
+    let sampled = 0;
+    for (let i = 0; i < data.length; i += 4 * 97) {
+      sampled++;
+      if (Math.abs(data[i] - r) + Math.abs(data[i + 1] - g) + Math.abs(data[i + 2] - b) > 48) differing++;
+    }
+    return differing > sampled / 50;
+  });
+  return varied === true;
+}
