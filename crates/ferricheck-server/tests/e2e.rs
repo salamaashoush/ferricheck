@@ -3330,6 +3330,51 @@ async fn a_recording_follows_its_tabs(_: PgPoolOptions, connect: PgConnectOption
   .await;
 }
 
+/// A recording opened on a phone records on the phone, as the check made
+/// from it will run.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_recording_on_a_phone_records_on_the_phone(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = serve(Router::new().route("/phone", get(|| async { axum::response::Html(PHONE_PAGE) }))).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = session_runner(plane, token, &shutdown);
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+    let record = |body: Value| app.post(&sessions, &cookie, body);
+    let created = record(
+      json!({ "locationId": location, "url": format!("http://{site}/phone"), "recorder": true,
+                                 "device": "iPhone 15" }),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let id = created.body["id"].as_str().unwrap().to_owned();
+    let mut viewer = Viewer::open(
+      plane,
+      &format!("{sessions}/{id}/socket?view=800x800"),
+      &cookie,
+      common::ORIGIN,
+    )
+    .await;
+    viewer
+      .until("the phone's page, on the phone", |viewer| {
+        viewer.tab("3 true 5 393 659").is_some()
+      })
+      .await;
+    app
+      .post(&format!("{sessions}/{id}/end"), &cookie, json!({ "discard": true }))
+      .await;
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
 const TAB_PAGE: &str = r#"<!doctype html><title>TITLE</title><input id="field" autofocus>"#;
 
 /// An agent opens two tabs and goes back to type in the first: the live
