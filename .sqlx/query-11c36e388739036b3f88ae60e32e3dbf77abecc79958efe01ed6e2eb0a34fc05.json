@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) FILTER (WHERE r.last_seen_at > now() - interval '1 minute') AS \"online!\",\n              count(*) FILTER (WHERE r.last_seen_at > now() - interval '1 minute' AND r.capabilities IS NOT NULL\n                                 AND job_fits(r.capabilities, 'session', 'browser', 'chromium', '{}', '{}',\n                                              'process', true)) AS \"hosting!\",\n              (SELECT l.name FROM locations l WHERE l.id = $1) AS \"name\"\n       FROM runners r WHERE r.location_id = $1 AND r.revoked_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "online!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "hosting!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "11c36e388739036b3f88ae60e32e3dbf77abecc79958efe01ed6e2eb0a34fc05"
+}

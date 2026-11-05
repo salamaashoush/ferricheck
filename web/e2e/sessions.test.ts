@@ -23,7 +23,7 @@ async function openFromDialog(page: Page) {
       .poll(async () => (await opened.isVisible()) || (await refused.isVisible()), { timeout: 30000 })
       .toBe(true);
     if (await opened.isVisible()) return new URL(page.url()).pathname.split("/").at(-1)!;
-    await expect(dialog.getByText("no runner at this location can start a browser session now")).toBeVisible();
+    await expect(dialog.getByText(/every browser at Local is in use/)).toBeVisible();
     expect(Date.now(), "no runner had room for a minute and a half").toBeLessThan(deadline);
     await page.waitForTimeout(3000);
   }

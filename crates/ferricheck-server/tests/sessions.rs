@@ -432,6 +432,9 @@ async fn sessions_are_refused_rather_than_queued(pool: PgPool) {
   let none = app.post(&base, &acme.cookie, input(&acme, "cdp")).await;
   assert_eq!(none.status, StatusCode::TOO_MANY_REQUESTS, "{}", none.body);
   assert_eq!(none.body["error"]["code"], "no_capacity");
+  // It says why, and what would help.
+  let said = none.body["error"]["message"].as_str().unwrap();
+  assert!(said.contains("no runner at") && said.contains("is online"), "{said}");
   assert!(none.headers.contains_key(header::RETRY_AFTER));
   assert!(
     started.elapsed() < std::time::Duration::from_secs(10),
@@ -439,12 +442,31 @@ async fn sessions_are_refused_rather_than_queued(pool: PgPool) {
     started.elapsed()
   );
 
+  // A runner online there that runs no sessions is no help either.
+  let checks_only = app
+    .post(
+      "/runner/v1/heartbeat",
+      &acme.runner,
+      json!({ "protocol": 5, "running": [], "waitMs": 0, "version": "test", "capabilities": {
+        "kinds": ["http"], "browsers": [], "browsersProbed": true,
+        "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process",
+        "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 0, "free": 0 } } } }),
+    )
+    .await;
+  assert_eq!(checks_only.status, StatusCode::OK, "{}", checks_only.body);
+  let elsewhere = app.post(&base, &acme.cookie, input(&acme, "cdp")).await;
+  assert_eq!(elsewhere.status, StatusCode::TOO_MANY_REQUESTS, "{}", elsewhere.body);
+  let said = elsewhere.body["error"]["message"].as_str().unwrap();
+  assert!(said.contains("do not run browser sessions"), "{said}");
+
   // One browser free: the first takes it, the second is refused.
   advertise(&app, &acme.runner, 1).await;
   let first = app.post(&base, &acme.cookie, input(&acme, "cdp")).await;
   assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
   let second = app.post(&base, &acme.cookie, input(&acme, "cdp")).await;
   assert_eq!(second.status, StatusCode::TOO_MANY_REQUESTS, "{}", second.body);
+  let said = second.body["error"]["message"].as_str().unwrap();
+  assert!(said.contains("every browser at") && said.contains("in use"), "{said}");
 
   // The plan's quota, on a plan that allows more browsers than sessions.
   advertise(&app, &acme.runner, 8).await;

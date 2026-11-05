@@ -1097,16 +1097,37 @@ async fn admit(state: &AppState, org: Uuid, location: Uuid, max_sessions: i64) -
   let waited = tokio::time::Instant::now() + ADMISSION_WAIT;
   while room(state, location).await? <= 0 {
     if tokio::time::Instant::now() >= waited {
-      return Err(busy(
-        "no_capacity",
-        "no runner at this location can start a browser session now; try again shortly or pick another location"
-          .to_owned(),
-        10,
-      ));
+      return Err(busy("no_capacity", no_room(state, location).await?, 10));
     }
     tokio::time::sleep(ADMISSION_POLL).await;
   }
   Ok(())
+}
+
+/// Why no runner at the location took a session, and what would help: one
+/// started there, one that runs sessions, or a browser freed.
+async fn no_room(state: &AppState, location: Uuid) -> sqlx::Result<String> {
+  let runners = sqlx::query!(
+    r#"SELECT count(*) FILTER (WHERE r.last_seen_at > now() - interval '1 minute') AS "online!",
+              count(*) FILTER (WHERE r.last_seen_at > now() - interval '1 minute' AND r.capabilities IS NOT NULL
+                                 AND job_fits(r.capabilities, 'session', 'browser', 'chromium', '{}', '{}',
+                                              'process', true)) AS "hosting!",
+              (SELECT l.name FROM locations l WHERE l.id = $1) AS "name"
+       FROM runners r WHERE r.location_id = $1 AND r.revoked_at IS NULL"#,
+    location,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  let name = runners.name.unwrap_or_else(|| "this location".to_owned());
+  Ok(if runners.online == 0 {
+    format!("no runner at {name} is online; start one there from its location page, or pick another location")
+  } else if runners.hosting == 0 {
+    format!(
+      "the runners at {name} do not run browser sessions (they need Chromium and sessions allowed); pick another location"
+    )
+  } else {
+    format!("every browser at {name} is in use; try again shortly, end a session there, or pick another location")
+  })
 }
 
 /// The caller as a timeline and an audit name them: the person, or the key.
