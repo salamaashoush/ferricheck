@@ -3071,7 +3071,9 @@ async fn a_dropdown_s_options_are_offered_in_the_live_view(_: PgPoolOptions, con
 
     viewer.send(json!({ "type": "pick", "index": 3 })).await;
     viewer
-      .until("the option chosen on the page", |viewer| viewer.tab("Size Large").is_some())
+      .until("the option chosen on the page", |viewer| {
+        viewer.tab("Size Large").is_some()
+      })
       .await;
 
     let ended = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
@@ -3150,6 +3152,25 @@ return await first.inputValue('#field');";
     viewer.send(json!({ "type": "select_page", "page": second })).await;
     viewer
       .until("the tab the person chose", |viewer| viewer.showing("Tab B"))
+      .await;
+
+    // A tab whose page a client writes in place (`setContent`) is named
+    // and followed the same way.
+    let written = "const browser = await chromium().connectOverCDP(args[0]);
+const context = browser.contexts()[0];
+const tab = await context.newPage();
+await tab.setContent(\"<title>Tab C</title><input id='field'>\");
+const first = context.pages().find((page) => page.url().endsWith('/a'));
+await first.click('#field');
+await tab.click('#field');
+await tab.keyboard.type('written');
+return await tab.inputValue('#field');";
+    let report = script(written, &[&cdp]).await;
+    assert!(report.contains("written"), "{report}");
+    viewer
+      .until("the tab written in place, once it was used", |viewer| {
+        viewer.showing("Tab C")
+      })
       .await;
 
     let ended = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;

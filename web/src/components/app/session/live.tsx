@@ -64,8 +64,8 @@ function waiting(session: BrowserSession, connection: Connection): string | unde
 
 /** A tab's name in the strip: its title, else its host, else what it is. */
 function tabName(tab: PageList["pages"][number]): string {
-  if (!tab.url || tab.url === "about:blank") return "New tab";
   if (tab.title) return tab.title;
+  if (!tab.url || tab.url === "about:blank") return "New tab";
   try {
     return new URL(tab.url).host || tab.url;
   } catch {

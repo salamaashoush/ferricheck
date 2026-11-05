@@ -201,13 +201,19 @@ const ACTIVITY_SCRIPT: &str = r"(() => {
     title = document.title;
     tell('title:' + title);
   };
+  // A document written over the one there (`document.open`) keeps the
+  // window and this script, but not the head it watched.
+  let watched = null;
   const watchTitle = () => {
     titled();
-    if (document.head) new MutationObserver(titled).observe(document.head, { subtree: true, childList: true, characterData: true });
+    if (!document.head || document.head === watched) return;
+    watched = document.head;
+    new MutationObserver(titled).observe(watched, { subtree: true, childList: true, characterData: true });
   };
   if (window.top !== window) return;
-  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', watchTitle, { once: true });
-  else watchTitle();
+  addEventListener('DOMContentLoaded', watchTitle);
+  addEventListener('load', watchTitle);
+  if (document.readyState !== 'loading') watchTitle();
 })()";
 /// The most of a title the tab list carries.
 const MAX_TITLE: usize = 200;
@@ -581,9 +587,31 @@ async fn read(
     // The pages' own events (their console, their loads) are not the
     // watcher's; a target event lost to a full queue only delays following
     // a page.
-    if method.starts_with("Target.") || method == "Runtime.bindingCalled" {
+    if method.starts_with("Target.") || method == "Runtime.bindingCalled" || method == "Page.documentOpened" {
       let _ = events.try_send(value);
     }
+  }
+}
+
+async fn listen_again(cdp: &Cdp, session: &str, frame: &str) {
+  let listened = async {
+    let world = cdp
+      .call(
+        "Page.createIsolatedWorld",
+        json!({ "frameId": frame, "worldName": ACTIVITY_WORLD }),
+        Some(session),
+      )
+      .await?;
+    cdp
+      .call(
+        "Runtime.evaluate",
+        json!({ "expression": ACTIVITY_SCRIPT, "contextId": world["executionContextId"] }),
+        Some(session),
+      )
+      .await
+  };
+  if let Err(error) = listened.await {
+    tracing::debug!(error = %format!("{error:#}"), "could not listen for input on a rewritten page");
   }
 }
 
@@ -882,6 +910,14 @@ async fn on_event(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, event: &
         }
       } else if tabs.used(&target) {
         follow(cdp, watched, tabs, &target).await;
+      }
+    },
+    // A document written over the one there (`document.open`, a client's
+    // `setContent`) erases the window's listeners and makes no new world
+    // for the script to run in again, so it is run again here.
+    Some("Page.documentOpened") if params["frame"]["parentId"].is_null() => {
+      if let (Some(session), Some(frame)) = (event["sessionId"].as_str(), params["frame"]["id"].as_str()) {
+        listen_again(cdp, session, frame).await;
       }
     },
     Some("Target.targetCreated") if info["type"] == "page" => {
