@@ -2110,15 +2110,15 @@ const ROWS: &[Row] = &[
   (
     Some("suites.run"),
     "POST",
-    "/blobs/missing",
-    "/blobs/missing",
+    "/projects/{project}/blobs/missing",
+    "/projects/{project}/blobs/missing",
     Some(r#"{"digests": []}"#),
   ),
   (
     Some("suites.run"),
     "PUT",
-    "/manifests/{digest}",
-    "/manifests/{digest}",
+    "/projects/{project}/manifests/{digest}",
+    "/projects/{project}/manifests/{digest}",
     Some(r#"{"files": []}"#),
   ),
   (
@@ -2580,7 +2580,7 @@ fn fill(text: &str, fx: &Fixture, opened: &Opened) -> String {
 /// differ only in a body this test cannot send as JSON or in creating the
 /// session or recording the rows then act on.
 const ALSO: [(&str, &str, &str); 9] = [
-  ("POST", "/blobs", "/blobs/missing"),
+  ("POST", "/projects/{project}/blobs", "/projects/{project}/blobs/missing"),
   // Revoking a key and dropping an agent ask for the right making a key
   // does, and each works once, so the key row shows them.
   (
@@ -2913,9 +2913,7 @@ fn covers_every_project_route(mut covered: BTreeSet<(String, String)>) {
     let Some(rest) = path.strip_prefix("/api/v1/orgs/{org}") else {
       continue;
     };
-    let serves_projects =
-      rest.starts_with("/projects/{project}") || rest.starts_with("/blobs") || rest.starts_with("/manifests");
-    if !serves_projects {
+    if !rest.starts_with("/projects/{project}") {
       continue;
     }
     for method in item.as_object().unwrap().keys() {

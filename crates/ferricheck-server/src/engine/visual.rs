@@ -274,9 +274,12 @@ pub async fn record(conn: &mut PgConnection, ctx: &Context, attempts: &[Attempt<
            diff text)
        ), held AS (
          SELECT i.*,
-                (SELECT i.actual WHERE EXISTS (SELECT 1 FROM blobs WHERE org_id = $2 AND digest = i.actual)) AS a,
-                (SELECT i.expected WHERE EXISTS (SELECT 1 FROM blobs WHERE org_id = $2 AND digest = i.expected)) AS e,
-                (SELECT i.diff WHERE EXISTS (SELECT 1 FROM blobs WHERE org_id = $2 AND digest = i.diff)) AS d,
+                (SELECT i.actual WHERE EXISTS (SELECT 1 FROM blob_projects
+                   WHERE org_id = $2 AND project_id = $3 AND digest = i.actual)) AS a,
+                (SELECT i.expected WHERE EXISTS (SELECT 1 FROM blob_projects
+                   WHERE org_id = $2 AND project_id = $3 AND digest = i.expected)) AS e,
+                (SELECT i.diff WHERE EXISTS (SELECT 1 FROM blob_projects
+                   WHERE org_id = $2 AND project_id = $3 AND digest = i.diff)) AS d,
                 coalesce((SELECT t.config_project FROM tests t
                           WHERE t.id = i.test AND $5::uuid IS NOT NULL
                             AND t.config_project IN ('chromium', 'firefox', 'webkit')), $7) AS browser

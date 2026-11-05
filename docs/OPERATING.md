@@ -2068,8 +2068,9 @@ runs by project, branch and status, a run's page follows it live with every
 test's attempts, errors, traces and screenshots, and a test's page shows its
 history, duration and flake rate.
 
-Over HTTP: `POST /blobs/missing`, `POST /blobs` (the pack) and
-`PUT /manifests/{digest}` ship the files, `POST /suite-runs` starts a run
+Over HTTP, under the project: `POST /blobs/missing`, `POST /blobs` (the
+pack) and `PUT /manifests/{digest}` ship the files, each project seeing
+only the files it shipped itself, `POST /suite-runs` starts a run
 (`rerunOf` and `onlyFailed` run an earlier run's tests again), and
 `GET /suite-runs/{id}?waitSeconds=25`, `.../results?after=<seq>`,
 `.../tests?outcome=failed,flaky` and `POST .../cancel` follow it. Suite runs

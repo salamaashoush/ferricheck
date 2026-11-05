@@ -99,7 +99,7 @@ async fn ship(place: &Place, tests: &[(&str, Option<&str>)]) -> (String, String)
   let (status, body) = raw(
     &place.app,
     Method::POST,
-    &format!("/api/v1/orgs/{}/blobs", place.slug),
+    &format!("/api/v1/orgs/{}/projects/web/blobs", place.slug),
     &place.key,
     "application/octet-stream",
     pack(&[&spec, &listed]),
@@ -116,7 +116,7 @@ async fn ship(place: &Place, tests: &[(&str, Option<&str>)]) -> (String, String)
   let (status, body) = raw(
     &place.app,
     Method::PUT,
-    &format!("/api/v1/orgs/{}/manifests/{digest}", place.slug),
+    &format!("/api/v1/orgs/{}/projects/web/manifests/{digest}", place.slug),
     &place.key,
     "application/json",
     manifest.to_bytes(),
@@ -263,7 +263,7 @@ async fn blobs_are_kept_once_and_checked(pool: PgPool) {
       place
         .app
         .post(
-          &format!("/api/v1/orgs/{}/blobs/missing", place.slug),
+          &format!("/api/v1/orgs/{}/projects/web/blobs/missing", place.slug),
           &place.key,
           json!({ "digests": digests }),
         )
@@ -275,7 +275,7 @@ async fn blobs_are_kept_once_and_checked(pool: PgPool) {
   assert_eq!(before.status, StatusCode::OK, "{}", before.body);
   assert_eq!(before.body["missing"].as_array().unwrap().len(), 2);
 
-  let blobs = format!("/api/v1/orgs/{}/blobs", place.slug);
+  let blobs = format!("/api/v1/orgs/{}/projects/web/blobs", place.slug);
   let upload = |body: Vec<u8>| {
     raw(
       &place.app,
@@ -318,7 +318,7 @@ async fn blobs_are_kept_once_and_checked(pool: PgPool) {
   let put = |manifest: Vec<u8>, digest: String| {
     let place = &place;
     async move {
-      let path = format!("/api/v1/orgs/{}/manifests/{digest}", place.slug);
+      let path = format!("/api/v1/orgs/{}/projects/web/manifests/{digest}", place.slug);
       raw(&place.app, Method::PUT, &path, &place.key, "application/json", manifest).await
     }
   };
@@ -362,12 +362,130 @@ async fn blobs_are_kept_once_and_checked(pool: PgPool) {
   let theirs = place
     .app
     .post(
-      &format!("/api/v1/orgs/{other}/blobs/missing"),
+      &format!("/api/v1/orgs/{other}/projects/web/blobs/missing"),
       &other_key,
       json!({ "digests": digests }),
     )
     .await;
   assert_eq!(theirs.body["missing"].as_array().unwrap().len(), 2);
+}
+
+/// One project's files are its own: another project in the organization
+/// cannot learn a digest is there, nor run from its manifest, until it
+/// sends the same bytes itself.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn blobs_and_manifests_belong_to_the_project_that_shipped_them(pool: PgPool) {
+  let place = place(pool).await;
+  let created = place
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/projects", place.slug),
+      &place.cookie,
+      json!({ "name": "Payments", "slug": "payments" }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let (manifest, listed) = ship(&place, &[("one", None)]).await;
+  let spec = b"import { test } from '@ferridriver/test';".to_vec();
+  let listing_bytes = listing(&[("one", None)]);
+  let payments = format!("/api/v1/orgs/{}/projects/payments", place.slug);
+  let missing = |digests: Vec<String>| {
+    let (place, path) = (&place, format!("{payments}/blobs/missing"));
+    async move { place.app.post(&path, &place.key, json!({ "digests": digests })).await }
+  };
+  let digests = vec![sha256_hex(&spec), listed.clone()];
+  let asked = missing(digests.clone()).await;
+  assert_eq!(asked.status, StatusCode::OK, "{}", asked.body);
+  assert_eq!(
+    asked.body["missing"].as_array().unwrap().len(),
+    2,
+    "Web's blobs are not Payments'"
+  );
+
+  let started = place
+    .app
+    .post(
+      &format!("{payments}/suite-runs"),
+      &place.key,
+      run_body(&manifest, &listed, &json!({})),
+    )
+    .await;
+  assert_eq!(started.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", started.body);
+  assert_eq!(started.body["error"]["field"], "manifest");
+  let listing_started = place
+    .app
+    .post(
+      &format!("{payments}/suite-listings"),
+      &place.key,
+      json!({ "manifest": manifest, "location": "office" }),
+    )
+    .await;
+  assert_eq!(
+    listing_started.status,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "{}",
+    listing_started.body
+  );
+  let tree = Manifest::new(vec![ManifestFile {
+    path: "tests/a.spec.ts".into(),
+    digest: sha256_hex(&spec),
+    size: spec.len() as u64,
+    executable: false,
+  }]);
+  let manifest_path = format!("{payments}/manifests/{manifest}");
+  let put = || {
+    raw(
+      &place.app,
+      Method::PUT,
+      &manifest_path,
+      &place.key,
+      "application/json",
+      tree.to_bytes(),
+    )
+  };
+  let (status, body) = put().await;
+  assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "naming Web's blobs: {body}");
+
+  // Knowing a digest is not having its bytes.
+  let mut forged = pack_header(&sha256_hex(&spec), 5).into_bytes();
+  forged.extend_from_slice(b"hello");
+  let blobs_path = format!("{payments}/blobs");
+  let upload = |body: Vec<u8>| {
+    raw(
+      &place.app,
+      Method::POST,
+      &blobs_path,
+      &place.key,
+      "application/octet-stream",
+      body,
+    )
+  };
+  let (status, _) = upload(forged).await;
+  assert_eq!(status, StatusCode::BAD_REQUEST);
+  assert_eq!(
+    missing(digests.clone()).await.body["missing"].as_array().unwrap().len(),
+    2
+  );
+
+  let (status, sent) = upload(pack(&[&spec, &listing_bytes])).await;
+  assert_eq!(status, StatusCode::OK, "{sent}");
+  assert_eq!(
+    (sent["stored"].as_u64(), sent["present"].as_u64()),
+    (Some(0), Some(2)),
+    "stored once, checked for Payments"
+  );
+  assert_eq!(missing(digests).await.body["missing"], json!([]));
+  let (status, body) = put().await;
+  assert_eq!(status, StatusCode::CREATED, "{body}");
+  let started = place
+    .app
+    .post(
+      &format!("{payments}/suite-runs"),
+      &place.key,
+      run_body(&manifest, &listed, &json!({})),
+    )
+    .await;
+  assert_eq!(started.status, StatusCode::CREATED, "{}", started.body);
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -451,7 +569,7 @@ async fn suite_runs_keep_to_scopes_and_projects(pool: PgPool) {
   let (status, _) = raw(
     &place.app,
     Method::POST,
-    &format!("/api/v1/orgs/{}/blobs", place.slug),
+    &format!("/api/v1/orgs/{}/projects/web/blobs", place.slug),
     &reader,
     "application/octet-stream",
     pack(&[b"x"]),

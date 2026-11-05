@@ -1757,9 +1757,8 @@ impl Mcp {
   /// worker list them, and starts the suite run from that listing.
   async fn suite_from_files(&self, parts: &http::request::Parts, p: RunSuiteFiles) -> Result<Value, Failure> {
     let base = self.in_project(parts, &p.project).await?;
-    let org = format!("/api/v1/orgs/{}", self.org(parts).await?);
     let (manifest, blobs) = inline_tree(&p.files)?;
-    let manifest = self.ship(parts, &org, &manifest, &blobs).await?;
+    let manifest = self.ship(parts, &base, &manifest, &blobs).await?;
     let listing = self
       .list_on_worker(
         parts,
@@ -1781,12 +1780,12 @@ impl Mcp {
       .await
   }
 
-  /// Uploads the blobs the organization lacks and the manifest naming the
-  /// tree, answering the manifest's digest.
+  /// Uploads the blobs the project lacks and the manifest naming the tree,
+  /// answering the manifest's digest.
   async fn ship(
     &self,
     parts: &http::request::Parts,
-    org: &str,
+    base: &str,
     manifest: &ferricheck_core::suite::Manifest,
     blobs: &std::collections::BTreeMap<String, &[u8]>,
   ) -> Result<String, Failure> {
@@ -1795,7 +1794,7 @@ impl Mcp {
       .call(
         parts,
         Method::POST,
-        &format!("{org}/blobs/missing"),
+        &format!("{base}/blobs/missing"),
         Some(json!({ "digests": digests })),
       )
       .await?;
@@ -1816,7 +1815,7 @@ impl Mcp {
         .send_body(
           parts,
           Method::POST,
-          &format!("{org}/blobs"),
+          &format!("{base}/blobs"),
           Some((Body::from(pack), "application/octet-stream")),
           None,
         )
@@ -1828,7 +1827,7 @@ impl Mcp {
       .send_body(
         parts,
         Method::PUT,
-        &format!("{org}/manifests/{digest}"),
+        &format!("{base}/manifests/{digest}"),
         Some((Body::from(bytes), "application/json")),
         None,
       )

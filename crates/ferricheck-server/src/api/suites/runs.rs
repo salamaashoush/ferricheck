@@ -610,9 +610,8 @@ pub(crate) async fn location_for(
 }
 
 /// Reads and checks ferridriver's listing from its blob.
-async fn read_listing(state: &AppState, org: Uuid, digest: &str) -> ApiResult<Listing> {
-  let size = sqlx::query_scalar!("SELECT size FROM blobs WHERE org_id = $1 AND digest = $2", org, digest)
-    .fetch_optional(&state.db)
+async fn read_listing(state: &AppState, org: Uuid, project: Uuid, digest: &str) -> ApiResult<Listing> {
+  let size = crate::api::blobs::held_blob(state, org, project, digest)
     .await?
     .ok_or_else(|| ApiError::invalid("listing", "upload the listing as a blob first"))?;
   if u64::try_from(size).unwrap_or(u64::MAX) > MAX_LISTING {
@@ -818,14 +817,7 @@ async fn new_run(
     ferricheck_core::JobKind::Suite,
   )
   .await?;
-  let known = sqlx::query_scalar!(
-    "UPDATE manifests SET used_at = now() WHERE org_id = $1 AND digest = $2 RETURNING digest",
-    access.org_id,
-    settings.manifest,
-  )
-  .fetch_optional(&state.db)
-  .await?;
-  if known.is_none() {
+  if !crate::api::blobs::touch_manifest(state, access.org_id, access.project_id, &settings.manifest).await? {
     return Err(ApiError::invalid("manifest", "upload the manifest first"));
   }
   let source = settings.source.clone().unwrap_or_else(|| match &ci.repository {
@@ -855,7 +847,7 @@ async fn new_run(
     run.settings.only = Some(passed_in(state, previous).await?);
     run.rerun_of = Some(previous);
   }
-  let listing = read_listing(state, access.org_id, &run.settings.listing).await?;
+  let listing = read_listing(state, access.org_id, access.project_id, &run.settings.listing).await?;
   take_tests(&mut run, listing)?;
   Ok(run)
 }

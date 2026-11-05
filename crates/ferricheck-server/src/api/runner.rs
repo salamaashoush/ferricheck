@@ -1478,6 +1478,7 @@ struct Received {
 
 struct LeasedJob {
   org_id: Uuid,
+  project_id: Uuid,
   check_id: Option<Uuid>,
   suite_unit_id: Option<Uuid>,
   suite_run_id: Option<Uuid>,
@@ -1496,7 +1497,7 @@ struct LeasedJob {
 async fn leased_job(state: &AppState, token: &JobToken, job: Uuid) -> ApiResult<LeasedJob> {
   sqlx::query_as!(
     LeasedJob,
-    r#"SELECT j.org_id, j.check_id, j.suite_unit_id,
+    r#"SELECT j.org_id, j.project_id, j.check_id, j.suite_unit_id,
               (SELECT u.suite_run_id FROM suite_units u WHERE u.id = j.suite_unit_id) AS suite_run_id,
               j.location_id, j.runner_id, j.kind, j.trigger, j.attempt, j.delivery, j.draft_id, j.retry_of,
               j.judged_location_id, j.browser_session_id
@@ -1834,7 +1835,7 @@ async fn listing_outcome(
   if leased.kind != JobKind::Listing.as_str() {
     return Err(ApiError::BadRequest("this job lists no suite".to_owned()));
   }
-  crate::api::suite_listings::finish(&state, leased.org_id, job, &outcome).await?;
+  crate::api::suite_listings::finish(&state, leased.org_id, leased.project_id, job, &outcome).await?;
   Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1968,7 +1969,7 @@ async fn job_baselines(
   Ok(Json(ferricheck_core::visual::BaselineSet { baselines }))
 }
 
-/// Which of a job's images the organization lacks.
+/// Which of a job's images its project lacks.
 async fn job_missing_blobs(
   State(state): State<AppState>,
   token: JobToken,
@@ -1977,11 +1978,11 @@ async fn job_missing_blobs(
 ) -> ApiResult<Json<crate::api::blobs::MissingBlobs>> {
   let leased = leased_job(&state, &token, job).await?;
   Ok(Json(crate::api::blobs::MissingBlobs {
-    missing: crate::api::blobs::missing(&state, leased.org_id, request.digests).await?,
+    missing: crate::api::blobs::missing(&state, leased.org_id, leased.project_id, request.digests).await?,
   }))
 }
 
-/// A job's images as a pack, kept by digest in its organization's blobs.
+/// A job's images as a pack, kept by digest in its project's blobs.
 async fn job_upload_blobs(
   State(state): State<AppState>,
   token: JobToken,
@@ -1990,7 +1991,7 @@ async fn job_upload_blobs(
 ) -> ApiResult<Json<crate::api::blobs::UploadedBlobs>> {
   let leased = leased_job(&state, &token, job).await?;
   Ok(Json(
-    crate::api::blobs::receive_pack(&state, leased.org_id, body).await?,
+    crate::api::blobs::receive_pack(&state, leased.org_id, leased.project_id, body).await?,
   ))
 }
 

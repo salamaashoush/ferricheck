@@ -751,17 +751,22 @@ suite's own config, as workers will run it) and refuses a listing with
 errors, such as undefined or ambiguous steps, before shipping anything. It
 then chooses the files the suite needs (`OPERATING.md` says which), hashes
 each with SHA-256, asks
-`POST /blobs/missing` which of those digests the organization lacks, and
-uploads only those, many to a request, as a pack: a header line
+the project's `POST .../blobs/missing` which of those digests the project
+lacks, and uploads only those, many to a request, as a pack: a header line
 `<digest> <size>` before each file's bytes. The control plane checks every
 blob against its digest as it streams into storage under
-`orgs/{org}/blobs/`, keeps it once per organization in `blobs`, and skips
-the bytes of one it has. The listing itself is uploaded as a blob, so a run
-request stays small however many tests it has. `PUT /manifests/{digest}`
-then names the tree: every path, its blob and its executable bit, as
-compact JSON sorted by path whose SHA-256 is the digest, refused unless
-every blob it names is present. Blobs and manifests no client names for 30
-days are swept.
+`orgs/{org}/blobs/`, keeps it once per organization in `blobs` and records
+which projects sent it (`blob_projects`; a job's uploads count for the
+job's project). It skips the bytes of a blob the project has, and checks
+but does not write again the bytes of one only another project sent, so a
+project learns nothing of another's files and knowing a digest is not
+having them. The listing itself is uploaded as a blob, so a run request
+stays small however many tests it has. `PUT .../manifests/{digest}` then
+names the tree: every path, its blob and its executable bit, as compact
+JSON sorted by path whose SHA-256 is the digest, refused unless the
+project holds every blob it names; a suite run or listing names only a
+manifest its project holds (`manifest_projects`). Blobs and manifests no
+client names for 30 days are swept.
 
 **Listing on a worker.** A client with no ferridriver of its own (an agent
 that only speaks MCP, through `run_suite_files`) ships the files the same

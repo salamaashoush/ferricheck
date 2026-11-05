@@ -243,13 +243,17 @@ async fn list(args: &RunArgs, dir: &Path, mode: SuiteMode) -> anyhow::Result<(Ve
   }
 }
 
-/// Uploads the blobs the organization lacks, in packs side by side.
-async fn upload(remote: &Remote, wanted: &BTreeMap<String, Blob>) -> anyhow::Result<(usize, u64)> {
+/// Uploads the blobs the project lacks, in packs side by side.
+async fn upload(remote: &Remote, project: &str, wanted: &BTreeMap<String, Blob>) -> anyhow::Result<(usize, u64)> {
   let digests: Vec<&String> = wanted.keys().collect();
   let mut missing = Vec::new();
   for chunk in digests.chunks(50_000) {
     let answer = remote
-      .send(Method::POST, "blobs/missing", Some(&json!({ "digests": chunk })))
+      .send(
+        Method::POST,
+        &projects::path(project, "blobs/missing"),
+        Some(&json!({ "digests": chunk })),
+      )
       .await?;
     missing.extend(
       answer["missing"]
@@ -286,6 +290,7 @@ async fn upload(remote: &Remote, wanted: &BTreeMap<String, Blob>) -> anyhow::Res
         .filter_map(|d| wanted.get(d).map(|b| (d.clone(), b.clone())))
         .collect();
       let remote = remote.clone();
+      let path = projects::path(project, "blobs");
       running.spawn(async move {
         let mut body = Vec::new();
         for (digest, blob) in blobs {
@@ -294,7 +299,7 @@ async fn upload(remote: &Remote, wanted: &BTreeMap<String, Blob>) -> anyhow::Res
           body.extend_from_slice(&bytes);
         }
         remote
-          .send_bytes(Method::POST, "blobs", &body, "application/octet-stream")
+          .send_bytes(Method::POST, &path, &body, "application/octet-stream")
           .await
           .map(|_| ())
       });
@@ -409,10 +414,11 @@ struct Shipped {
   workdir: String,
 }
 
-/// Uploads the suite's files the organization lacks, its listing among
-/// them, and names the tree with its manifest.
+/// Uploads the suite's files the project lacks, its listing among them,
+/// and names the tree with its manifest.
 async fn ship(
   args: &RunArgs,
+  project: &str,
   dir: &Path,
   config: Option<&Path>,
   listed: &Listing,
@@ -466,14 +472,14 @@ async fn ship(
       source: Source::Bytes(std::sync::Arc::new(listing)),
     },
   );
-  let (uploaded, bytes) = upload(&args.remote, &blobs).await?;
+  let (uploaded, bytes) = upload(&args.remote, project, &blobs).await?;
   let manifest_bytes = tree.manifest.to_bytes();
   let manifest = sha256_hex(&manifest_bytes);
   args
     .remote
     .send_bytes(
       Method::PUT,
-      &format!("manifests/{manifest}"),
+      &projects::path(project, &format!("manifests/{manifest}")),
       &manifest_bytes,
       "application/json",
     )
@@ -563,7 +569,7 @@ pub async fn run(args: RunArgs, out: Output) -> anyhow::Result<Value> {
   }
   let project = args.project.resolve(&args.remote).await?;
   let (mode, listing_bytes, listing) = listed(&args, &dir, out).await?;
-  let shipped = ship(&args, &dir, config.as_deref(), &listing, listing_bytes, out).await?;
+  let shipped = ship(&args, &project, &dir, config.as_deref(), &listing, listing_bytes, out).await?;
   let ephemeral = match args.tunnel.as_deref() {
     Some("") => {
       let scope = crate::ephemeral::scope(&args.ferridriver, &dir, config.as_deref(), &args.tunnel_allow).await?;

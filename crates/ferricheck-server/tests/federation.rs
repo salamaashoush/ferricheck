@@ -543,7 +543,7 @@ async fn ship(place: &Place, token: &str) -> (String, String) {
   send(
     place,
     Method::POST,
-    &format!("/api/v1/orgs/{}/blobs", place.slug),
+    &format!("/api/v1/orgs/{}/projects/web/blobs", place.slug),
     token,
     "application/octet-stream",
     pack,
@@ -559,7 +559,7 @@ async fn ship(place: &Place, token: &str) -> (String, String) {
   send(
     place,
     Method::PUT,
-    &format!("/api/v1/orgs/{}/manifests/{digest}", place.slug),
+    &format!("/api/v1/orgs/{}/projects/web/manifests/{digest}", place.slug),
     token,
     "application/json",
     manifest.to_bytes(),

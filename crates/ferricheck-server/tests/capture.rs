@@ -509,7 +509,7 @@ async fn ship_suite(app: &TestApp, org: &str, key: &str, dir: &std::path::Path) 
   };
   send(
     Method::POST,
-    format!("/api/v1/orgs/{org}/blobs"),
+    format!("/api/v1/orgs/{org}/projects/web/blobs"),
     "application/octet-stream",
     pack,
   )
@@ -518,7 +518,7 @@ async fn ship_suite(app: &TestApp, org: &str, key: &str, dir: &std::path::Path) 
   let digest = manifest.digest();
   send(
     Method::PUT,
-    format!("/api/v1/orgs/{org}/manifests/{digest}"),
+    format!("/api/v1/orgs/{org}/projects/web/manifests/{digest}"),
     "application/json",
     manifest.to_bytes(),
   )

@@ -266,7 +266,6 @@ pub enum Need {
 pub fn for_route(method: &Method, template: &str) -> Option<Need> {
   use Scope::{
     Admin, AlertingRead, AlertingWrite, ChecksRead, IncidentsRead, SecretsWrite, StatusPagesRead, StatusPagesWrite,
-    SuitesRun,
   };
   let rest = template.strip_prefix("/api/v1/orgs/{org}")?;
   let segments: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
@@ -275,8 +274,6 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
   let need = match segments.as_slice() {
     ["projects", "{project}", inner @ ..] => return in_project(inner, read),
     [] if read => Need::Nothing,
-    // Uploading a suite's files is part of running it; nothing reads them back.
-    ["blobs" | "manifests", ..] => Need::Scope(SuitesRun),
     ["overview" | "events" | "resolve"] | ["usage", ..] | ["reports", _] => Need::Scope(ChecksRead),
     ["incidents" | "follow-ups"] if read => Need::Scope(IncidentsRead),
     // Each project section's list across the projects the caller reaches.
@@ -322,6 +319,8 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     ["checks", "{id}", "run"] | ["batches"] | ["jobs", "{id}", "cancel"] if !read => Need::Scope(RunsTrigger),
     ["runs", "{id}", "diagnose"] => Need::Scope(IncidentsWrite),
     ["suite-runs" | "suite-listings", ..] | ["tests", "{id}", ..] => pick(ChecksRead, SuitesRun),
+    // Uploading a suite's files is part of running it; nothing reads them back.
+    ["blobs" | "manifests", ..] => Need::Scope(SuitesRun),
     // Deciding on a screenshot rewrites the baseline others compare against.
     ["visual", ..] => pick(ChecksRead, VisualApprove),
     // Connecting to a session, whatever the method, drives its browser.
@@ -437,7 +436,7 @@ mod tests {
       Some(Need::Scope(Scope::SuitesRun))
     );
     assert_eq!(
-      need(Method::POST, "/api/v1/orgs/{org}/blobs/missing"),
+      need(Method::POST, "/api/v1/orgs/{org}/projects/{project}/blobs/missing"),
       Some(Need::Scope(Scope::SuitesRun))
     );
     assert_eq!(

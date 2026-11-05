@@ -112,7 +112,7 @@ async fn ship(place: &Place) -> (String, String) {
   let (status, body) = raw(
     &place.app,
     Method::POST,
-    &format!("/api/v1/orgs/{}/blobs", place.slug),
+    &format!("/api/v1/orgs/{}/projects/web/blobs", place.slug),
     &place.key,
     "application/octet-stream",
     pack(&[&spec, &listing]),
@@ -129,7 +129,7 @@ async fn ship(place: &Place) -> (String, String) {
   let (status, body) = raw(
     &place.app,
     Method::PUT,
-    &format!("/api/v1/orgs/{}/manifests/{digest}", place.slug),
+    &format!("/api/v1/orgs/{}/projects/web/manifests/{digest}", place.slug),
     &place.key,
     "application/json",
     manifest.to_bytes(),
@@ -695,6 +695,15 @@ async fn a_monitor_adopts_its_first_screenshot_and_its_images_outlive_the_sweep(
       .execute(&app.state.db)
       .await
       .unwrap();
+    sqlx::query(
+      "INSERT INTO blob_projects (org_id, digest, project_id) SELECT $1, $2, project_id FROM checks WHERE id = $3",
+    )
+    .bind(org)
+    .bind(sha256_hex(image))
+    .bind(check_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
     app
       .state
       .storage

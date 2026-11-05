@@ -76,14 +76,7 @@ async fn start(
   Json(body): Json<ListingRequest>,
 ) -> ApiResult<(StatusCode, Json<SuiteListing>)> {
   access.allow(ProjectAction::SuitesRun)?;
-  let known = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM manifests WHERE org_id = $1 AND digest = $2) AS "e!""#,
-    access.org_id,
-    body.manifest,
-  )
-  .fetch_one(&state.db)
-  .await?;
-  if !known {
+  if !crate::api::blobs::touch_manifest(&state, access.org_id, access.project_id, &body.manifest).await? {
     return Err(ApiError::invalid("manifest", "upload the manifest first"));
   }
   let location = crate::api::suites::location_for(
@@ -179,18 +172,19 @@ async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<S
 }
 
 /// Stores a worker's listing and wakes whoever waits on it.
-pub(crate) async fn finish(state: &AppState, org: Uuid, job: Uuid, outcome: &ListingOutcome) -> ApiResult<()> {
-  if let Some(digest) = &outcome.listing {
-    let stored = sqlx::query_scalar!(
-      r#"SELECT EXISTS (SELECT 1 FROM blobs WHERE org_id = $1 AND digest = $2) AS "e!""#,
-      org,
-      digest,
-    )
-    .fetch_one(&state.db)
-    .await?;
-    if !stored {
-      return Err(ApiError::invalid("listing", "upload the listing as a blob first"));
-    }
+pub(crate) async fn finish(
+  state: &AppState,
+  org: Uuid,
+  project: Uuid,
+  job: Uuid,
+  outcome: &ListingOutcome,
+) -> ApiResult<()> {
+  if let Some(digest) = &outcome.listing
+    && crate::api::blobs::held_blob(state, org, project, digest)
+      .await?
+      .is_none()
+  {
+    return Err(ApiError::invalid("listing", "upload the listing as a blob first"));
   }
   let mut tx = state.db.begin().await?;
   let project = sqlx::query_scalar!(
