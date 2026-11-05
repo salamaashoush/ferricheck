@@ -64,7 +64,7 @@ function Signup() {
         title={invitation ? "Join your team" : "Start monitoring in minutes"}
         description={
           invitation
-            ? "Create your account to accept the invitation."
+            ? "Create your account with the address the invitation was sent to."
             : "Free for up to 20 checks. No credit card needed."
         }
       />

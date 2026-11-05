@@ -125,6 +125,15 @@ function Pending({ token, preview, from }: { token: string; preview: Preview; fr
       await navigate({ to: "/$org", params: { org: org.slug } });
     },
   });
+  const signOut = useMutation({
+    mutationFn: () => unwrap(api.POST("/api/v1/auth/logout")),
+    onSuccess: async () => {
+      accept.reset();
+      await queryClient.resetQueries({ queryKey: meQuery.queryKey });
+    },
+  });
+  // The server accepts an invitation only from the account with the address it was sent to.
+  const elsewhere = accept.error instanceof ApiError && accept.error.status === 403;
   return (
     <div className="flex flex-col gap-6">
       <AuthHeader
@@ -136,16 +145,30 @@ function Pending({ token, preview, from }: { token: string; preview: Preview; fr
           <Spinner className="mx-auto" />
         ) : me.isSuccess ? (
           <>
-            {accept.isError && (
-              <InlineAlert tone="bad" title="Couldn't accept the invitation">
-                {errorMessage(accept.error)}
+            {elsewhere ? (
+              <InlineAlert tone="warn" title="This invitation is for another address">
+                {from} sent it to an address other than {me.data.user.email}. Sign out, then sign in or create an
+                account with the address the invitation reached.
               </InlineAlert>
+            ) : (
+              accept.isError && (
+                <InlineAlert tone="bad" title="Couldn't accept the invitation">
+                  {errorMessage(accept.error)}
+                </InlineAlert>
+              )
             )}
             <p className="text-muted-foreground">Signed in as {me.data.user.email}.</p>
-            <Button onClick={() => accept.mutate()} disabled={accept.isPending}>
-              {accept.isPending && <Spinner />}
-              Accept invitation
-            </Button>
+            {elsewhere ? (
+              <Button variant="outline" onClick={() => signOut.mutate()} disabled={signOut.isPending}>
+                {signOut.isPending && <Spinner />}
+                Sign out
+              </Button>
+            ) : (
+              <Button onClick={() => accept.mutate()} disabled={accept.isPending}>
+                {accept.isPending && <Spinner />}
+                Accept invitation
+              </Button>
+            )}
           </>
         ) : (
           <>
