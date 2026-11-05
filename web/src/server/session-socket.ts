@@ -30,7 +30,7 @@ function target(url: URL): { path: string; cdp: boolean } | undefined {
   const segment = (value: string) => encodeURIComponent(value);
   const base = `/api/v1/orgs/${segment(org)}/projects/${segment(project)}`;
   if (kind === "sessions" && endpoint === undefined)
-    return { path: `${base}/sessions/${segment(id)}/socket`, cdp: false };
+    return { path: `${base}/sessions/${segment(id)}/socket${url.search}`, cdp: false };
   if (kind === "sessions" && endpoint === "cdp")
     return { path: `${base}/sessions/${segment(id)}/cdp${url.search}`, cdp: true };
   return undefined;

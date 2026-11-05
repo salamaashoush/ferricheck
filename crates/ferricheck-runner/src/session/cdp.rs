@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use ferricheck_core::Viewport;
-use ferricheck_core::recording::{MouseButton, RecorderCommand};
+use ferricheck_core::recording::{MAX_VIEW, MouseButton, PageList, PageTab, Picker, RecorderCommand};
 use ferricheck_core::session::encode_tagged_frame;
 use futures::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
@@ -34,6 +34,38 @@ struct Cdp {
   next: Arc<AtomicU64>,
   /// The newest frame of the watched page.
   frames: Arc<watch::Sender<Option<Vec<u8>>>>,
+  screen: Arc<Mutex<Screen>>,
+}
+
+/// What the screencast is for: viewers, at the largest size any shows, and
+/// the replay.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Screen {
+  /// The device pixels the largest viewer shows; 0 by 0 when nobody
+  /// watches. Until the control plane says, someone watches at the page's
+  /// own size.
+  view: (u32, u32),
+  replay: bool,
+}
+
+impl Screen {
+  const fn watched(self) -> bool {
+    self.view.0 > 0 && self.view.1 > 0
+  }
+
+  /// `Page.startScreencast`'s parameters, or `None` when nothing needs
+  /// frames. Frames for viewers fit the largest of them; the replay alone
+  /// takes the page at its own size.
+  fn screencast(self) -> Option<Value> {
+    let mut params = json!({ "format": "jpeg", "quality": SCREENCAST_QUALITY, "everyNthFrame": 1 });
+    if self.watched() {
+      params["maxWidth"] = json!(self.view.0);
+      params["maxHeight"] = json!(self.view.1);
+    } else if !self.replay {
+      return None;
+    }
+    Some(params)
+  }
 }
 
 impl Cdp {
@@ -70,6 +102,14 @@ enum Request {
   Dispatch(RecorderCommand, oneshot::Sender<anyhow::Result<()>>),
   /// A frame for the replay when the screencast has sent none of the page.
   LastFrame(oneshot::Sender<()>),
+  /// How large the viewers show the live view, 0 by 0 when nobody does.
+  View(u32, u32),
+  /// Show and drive this tab.
+  Select(String),
+  /// The dropdown at this point of the watched page, if there is one.
+  PickerAt(f64, f64, oneshot::Sender<Option<Picker>>),
+  /// Choose this option of the dropdown last offered.
+  Pick(u32),
 }
 
 /// Where the person's input goes: the watcher, which knows the page.
@@ -84,6 +124,31 @@ impl Input {
       .await
       .map_err(|_| anyhow::anyhow!("the browser is gone"))?;
     answer.await.map_err(|_| anyhow::anyhow!("the browser is gone"))?
+  }
+
+  /// Sizes the screencast to the largest viewer, or stops sending frames
+  /// while nobody watches.
+  pub(crate) async fn view(&self, width: u32, height: u32) {
+    let _ = self.0.send(Request::View(width, height)).await;
+  }
+
+  /// Shows the tab `page` in the live view.
+  pub(crate) async fn select(&self, page: String) {
+    let _ = self.0.send(Request::Select(page)).await;
+  }
+
+  /// The dropdown a press at `x`, `y` would open, focused, for the viewer
+  /// to offer its options: the browser draws its list where no screencast
+  /// sees it.
+  pub(crate) async fn picker_at(&self, x: f64, y: f64) -> Option<Picker> {
+    let (found, answer) = oneshot::channel();
+    self.0.send(Request::PickerAt(x, y, found)).await.ok()?;
+    answer.await.ok().flatten()
+  }
+
+  /// Chooses the option at `index` of the dropdown last offered.
+  pub(crate) async fn pick(&self, index: u32) {
+    let _ = self.0.send(Request::Pick(index)).await;
   }
 
   /// Gives the replay a frame of the watched page when the screencast sent
@@ -104,22 +169,228 @@ struct Watched {
   /// The page's layout viewport when watching began, in CSS pixels: what
   /// input coordinates are in. A frame's own metadata can lag behind it.
   viewport: Option<Viewport>,
-  /// It has shown nothing but a blank page yet.
-  blank: bool,
+  /// The screencast has sent a frame of it.
+  shown: bool,
 }
 
+/// The isolated world the watcher listens for input in, which the page's
+/// own scripts cannot see, and the binding it reports through.
+const ACTIVITY_WORLD: &str = "live-view";
+const ACTIVITY_BINDING: &str = "liveViewActivity";
+/// Reports input that reached the page or any frame in it (a person's, an
+/// agent's, a test's) as `input`, at most every 250 ms, and the top
+/// document's title as `title:<title>` whenever it changes: the browser reports a tab's new URL
+/// to every connection, but not its new title. Input dispatched over
+/// `DevTools` is trusted, as a person's is; a page's own synthetic events
+/// are not.
+const ACTIVITY_SCRIPT: &str = r"(() => {
+  const tell = globalThis.liveViewActivity;
+  let last = -Infinity;
+  const report = (event) => {
+    if (!event.isTrusted) return;
+    const now = performance.now();
+    if (now - last < 250) return;
+    last = now;
+    tell('input');
+  };
+  for (const type of ['pointerdown', 'keydown', 'wheel', 'input'])
+    addEventListener(type, report, { capture: true, passive: true });
+  let title = null;
+  const titled = () => {
+    if (document.title === title) return;
+    title = document.title;
+    tell('title:' + title);
+  };
+  const watchTitle = () => {
+    titled();
+    if (document.head) new MutationObserver(titled).observe(document.head, { subtree: true, childList: true, characterData: true });
+  };
+  if (window.top !== window) return;
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', watchTitle, { once: true });
+  else watchTitle();
+})()";
+/// The most of a title the tab list carries.
+const MAX_TITLE: usize = 200;
+
+/// Finds a dropdown at a point of the page, in a world of the watcher's own
+/// so the page's scripts cannot change what it sees. A list box (`multiple`,
+/// or `size` over 1) is drawn on the page and needs no help.
+const PICK_TARGET: &str = r"(x, y) => {
+  let element = document.elementFromPoint(x, y);
+  if (element instanceof HTMLOptionElement || element instanceof HTMLOptGroupElement) element = element.closest('select');
+  return element instanceof HTMLSelectElement && !element.disabled && !element.multiple && element.size <= 1 ? element : null;
+}";
+/// The dropdown's options and place, focusing it as a press would.
+const PICK_DESCRIBE: &str = r"function () {
+  this.focus();
+  const box = this.getBoundingClientRect();
+  const options = [...this.options].map((option) => ({
+    label: option.label || option.text,
+    selected: option.selected,
+    disabled: option.disabled || (option.parentElement instanceof HTMLOptGroupElement && option.parentElement.disabled),
+  }));
+  return { options, x: box.left, y: box.top, width: box.width, height: box.height };
+}";
+/// Chooses an option as choosing it in the browser's list would.
+const PICK_CHOOSE: &str = r"function (index) {
+  const option = this.options[index];
+  if (!option || option.disabled || this.disabled) return false;
+  this.selectedIndex = index;
+  this.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+  this.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+}";
+const PICK_WORLD: &str = "live-view-pick";
+
+/// One of the browser's tabs, and the watcher's own `DevTools` session on
+/// it, kept for as long as the tab lives: through it the watcher hears of
+/// input reaching the tab, and screencasts it while it is shown.
+struct Tab {
+  target: String,
+  session: Option<String>,
+  url: String,
+  title: String,
+}
+
+/// The browser's tabs: in the order they opened, as viewers list them, and
+/// by the last time each was in use, which the live view follows.
+#[derive(Default)]
+struct Tabs {
+  open: Vec<Tab>,
+  /// Least recently used first.
+  recent: Vec<String>,
+}
+
+impl Tabs {
+  fn add(&mut self, target: &str, info: &Value) {
+    if self.open.iter().any(|tab| tab.target == target) {
+      return;
+    }
+    // The browser names an untitled tab by its URL, which the list shows
+    // anyway; the page itself tells its title.
+    let url = info["url"].as_str().unwrap_or_default();
+    let title = info["title"]
+      .as_str()
+      .filter(|title| !url.contains(title))
+      .unwrap_or_default();
+    self.open.push(Tab {
+      target: target.to_owned(),
+      session: None,
+      url: url.to_owned(),
+      title: title.chars().take(MAX_TITLE).collect(),
+    });
+    self.recent.push(target.to_owned());
+  }
+
+  fn remove(&mut self, target: &str) {
+    self.open.retain(|tab| tab.target != target);
+    self.recent.retain(|recent| recent != target);
+  }
+
+  fn get(&self, target: &str) -> Option<&Tab> {
+    self.open.iter().find(|tab| tab.target == target)
+  }
+
+  fn get_mut(&mut self, target: &str) -> Option<&mut Tab> {
+    self.open.iter_mut().find(|tab| tab.target == target)
+  }
+
+  fn by_session(&self, session: &str) -> Option<&str> {
+    self
+      .open
+      .iter()
+      .find(|tab| tab.session.as_deref() == Some(session))
+      .map(|tab| tab.target.as_str())
+  }
+
+  /// `target` is in use now; whether it is a tab at all.
+  fn used(&mut self, target: &str) -> bool {
+    if self.get(target).is_none() {
+      return false;
+    }
+    self.recent.retain(|recent| recent != target);
+    self.recent.push(target.to_owned());
+    true
+  }
+
+  fn latest(&self) -> Option<String> {
+    self.recent.last().cloned()
+  }
+
+  fn list(&self, watched: Option<&str>) -> PageList {
+    PageList {
+      pages: self
+        .open
+        .iter()
+        .map(|tab| PageTab {
+          id: tab.target.clone(),
+          title: tab.title.clone(),
+          url: tab.url.clone(),
+        })
+        .collect(),
+      watched: watched.map(str::to_owned),
+    }
+  }
+}
+
+/// Attaches the watcher to `target` for as long as it lives, listening for
+/// input there. A tab it cannot attach to is still listed, and watched
+/// once something attaches.
+async fn attach(cdp: &Cdp, target: &str) -> Option<String> {
+  let attached = cdp
+    .call(
+      "Target.attachToTarget",
+      json!({ "targetId": target, "flatten": true }),
+      None,
+    )
+    .await;
+  let session = match attached {
+    Ok(result) => result["sessionId"].as_str()?.to_owned(),
+    Err(error) => {
+      tracing::debug!(error = %format!("{error:#}"), "could not attach to a page");
+      return None;
+    },
+  };
+  // Both domains on: the script reruns on each new document only with the
+  // page's, and a binding reports only with the runtime's.
+  let listened = async {
+    cdp.call("Runtime.enable", json!({}), Some(&session)).await?;
+    cdp.call("Page.enable", json!({}), Some(&session)).await?;
+    cdp
+      .call(
+        "Runtime.addBinding",
+        json!({ "name": ACTIVITY_BINDING, "executionContextName": ACTIVITY_WORLD }),
+        Some(&session),
+      )
+      .await?;
+    cdp
+      .call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        json!({ "source": ACTIVITY_SCRIPT, "worldName": ACTIVITY_WORLD, "runImmediately": true }),
+        Some(&session),
+      )
+      .await
+  };
+  if let Err(error) = listened.await {
+    tracing::debug!(error = %format!("{error:#}"), "could not listen for input on a page");
+  }
+  Some(session)
+}
 /// A page that has loaded nothing yet.
 fn is_blank(url: &str) -> bool {
   url.is_empty() || url == "about:blank"
 }
 
-/// The browser's pages after opening `url` (or a blank page when there is
-/// none to watch) in `viewport`, the one to watch last: the page opened, or
-/// else one that has loaded something. The browser lists its pages in no
-/// promised order, and whoever drives the session (a recorder, a client)
-/// may already have a page of its own beside a blank one.
-/// Also answers whether that page has loaded anything yet.
-async fn open_pages(cdp: &Cdp, url: Option<&str>, viewport: Option<Viewport>) -> anyhow::Result<(Vec<String>, bool)> {
+/// The browser's tabs after opening `url` (or a blank page when there is
+/// none to watch) in `viewport`, and the one to watch first: the page
+/// opened, or else one that has loaded something. The browser lists its
+/// pages in no promised order, and whoever drives the session (a recorder,
+/// a client) may already have a page of its own beside a blank one.
+async fn open_pages(
+  cdp: &Cdp,
+  url: Option<&str>,
+  viewport: Option<Viewport>,
+) -> anyhow::Result<(Tabs, Option<String>)> {
   cdp
     .call("Target.setDiscoverTargets", json!({ "discover": true }), None)
     .await?;
@@ -130,13 +401,13 @@ async fn open_pages(cdp: &Cdp, url: Option<&str>, viewport: Option<Viewport>) ->
     .flatten()
     .filter(|info| info["type"] == "page")
     .partition(|info| is_blank(info["url"].as_str().unwrap_or_default()));
-  let mut loaded_last = !loaded.is_empty();
-  let mut pages: Vec<String> = blank
-    .into_iter()
-    .chain(loaded)
-    .filter_map(|info| info["targetId"].as_str().map(str::to_owned))
-    .collect();
-  if url.is_some() || pages.is_empty() {
+  let mut tabs = Tabs::default();
+  for info in blank.into_iter().chain(loaded) {
+    if let Some(target) = info["targetId"].as_str() {
+      tabs.add(target, info);
+    }
+  }
+  if url.is_some() || tabs.open.is_empty() {
     // Opened blank and then navigated: a page created on its URL starts
     // loading it before the runner's replay has attached to it, and the
     // replay would miss that first load.
@@ -145,12 +416,15 @@ async fn open_pages(cdp: &Cdp, url: Option<&str>, viewport: Option<Viewport>) ->
       .await?;
     if let Some(target) = created["targetId"].as_str() {
       prepare(cdp, target, url, viewport).await?;
-      pages.retain(|page| page != target);
-      pages.push(target.to_owned());
-      loaded_last = url.is_some();
+      tabs.add(target, &json!({ "url": url.unwrap_or("about:blank") }));
+      tabs.used(target);
     }
   }
-  Ok((pages, loaded_last))
+  for tab in &mut tabs.open {
+    tab.session = attach(cdp, &tab.target).await;
+  }
+  let first = tabs.latest();
+  Ok((tabs, first))
 }
 
 /// How the live view watches a browser.
@@ -160,6 +434,8 @@ pub(crate) struct Watching<'a> {
   pub viewport: Option<Viewport>,
   /// Where every frame of the watched page also goes: the replay.
   pub tap: Option<super::evidence::FrameTap>,
+  /// The tabs, for viewers.
+  pub pages: watch::Sender<PageList>,
 }
 
 /// Connects to the browser at `endpoint`, opens the page it is to watch (a
@@ -172,11 +448,16 @@ pub(crate) async fn watch(
   watching: Watching<'_>,
   done: oneshot::Sender<anyhow::Result<()>>,
 ) -> anyhow::Result<Input> {
-  let Watching { url, viewport, tap } = watching;
+  let Watching {
+    url,
+    viewport,
+    tap,
+    pages,
+  } = watching;
   let replay = tap.clone();
   let http = endpoint.replacen("ws://", "http://", 1);
   let socket = ferricheck_core::recording::websocket(local.get(http)).await?;
-  let (mut sink, mut stream) = socket.split();
+  let (mut sink, stream) = socket.split();
   let (writer, mut outgoing) = mpsc::channel::<Message>(64);
   tokio::spawn(async move {
     while let Some(message) = outgoing.recv().await {
@@ -191,49 +472,31 @@ pub(crate) async fn watch(
     pending: Pending::default(),
     next: Arc::new(AtomicU64::new(1)),
     frames: frames.clone(),
+    screen: Arc::new(Mutex::new(Screen {
+      view: (MAX_VIEW, MAX_VIEW),
+      replay: tap.is_some(),
+    })),
   };
   let watched = Arc::new(Mutex::new(Watched::default()));
   let (events_tx, mut events) = mpsc::channel::<Value>(EVENT_QUEUE);
-  let reader = {
-    let (pending, watched) = (cdp.pending.clone(), watched.clone());
-    tokio::spawn(async move {
-      while let Some(Ok(message)) = stream.next().await {
-        let Message::Text(text) = message else {
-          continue;
-        };
-        let Ok(value) = serde_json::from_str::<Value>(&text) else {
-          continue;
-        };
-        if let Some(id) = value["id"].as_u64() {
-          if let Some(answer) = pending.lock().remove(&id) {
-            let result = match value.get("error") {
-              Some(error) => Err(error["message"].as_str().unwrap_or("failed").to_owned()),
-              None => Ok(value["result"].clone()),
-            };
-            let _ = answer.send(result);
-          }
-          continue;
-        }
-        if value["method"] == "Page.screencastFrame" {
-          frame(&value, &watched, &frames, &writer, tap.as_ref());
-          continue;
-        }
-        // A target event lost to a full queue only delays following a page.
-        let _ = events_tx.try_send(value);
-      }
-    })
-  };
-  let (mut pages, loaded) = open_pages(&cdp, url, viewport).await?;
-  if let Some(last) = pages.last().cloned() {
-    follow(&cdp, &watched, &last, !loaded).await;
+  let reader = tokio::spawn(read(stream, cdp.clone(), watched.clone(), writer, tap, events_tx));
+  let (mut tabs, first) = open_pages(&cdp, url, viewport).await?;
+  if let Some(first) = first {
+    follow(&cdp, &watched, &mut tabs, &first).await;
   }
+  report(&pages, &tabs, &watched);
   let (input, mut commands) = mpsc::channel::<Request>(64);
   tokio::spawn(async move {
     let mut reader = reader;
+    // The dropdown last offered: the session it is on and the element.
+    let mut picking: Option<(String, String)> = None;
     let ended = loop {
       tokio::select! {
         event = events.recv() => match event {
-          Some(event) => on_event(&cdp, &watched, &mut pages, &event).await,
+          Some(event) => {
+            on_event(&cdp, &watched, &mut tabs, &event).await;
+            report(&pages, &tabs, &watched);
+          },
           None => break anyhow::anyhow!("the browser closed"),
         },
         command = commands.recv() => match command {
@@ -246,12 +509,30 @@ pub(crate) async fn watch(
             let _ = answer.send(result);
           },
           Some(Request::LastFrame(answer)) => {
+            let shown = watched.lock().shown;
             if let Some(tap) = &replay
-              && cdp.frames.borrow().is_none()
+              && !shown
             {
               capture(&cdp, &watched, tap).await;
             }
             let _ = answer.send(());
+          },
+          Some(Request::View(width, height)) => resize(&cdp, &watched, (width, height)).await,
+          Some(Request::Select(page)) => {
+            if tabs.used(&page) {
+              follow(&cdp, &watched, &mut tabs, &page).await;
+              report(&pages, &tabs, &watched);
+            }
+          },
+          Some(Request::PickerAt(x, y, answer)) => {
+            let found = picker_at(&cdp, &watched, x, y).await;
+            picking = found.as_ref().map(|(object, _)| object.clone());
+            let _ = answer.send(found.map(|(_, picker)| picker));
+          },
+          Some(Request::Pick(index)) => {
+            if let Some((session, object)) = picking.take() {
+              choose(&cdp, &session, &object, index).await;
+            }
           },
           // The session is over; nothing listens for the browser now.
           None => return,
@@ -264,6 +545,109 @@ pub(crate) async fn watch(
   Ok(Input(input))
 }
 
+/// Reads the browser's connection: answers to the watcher's calls, the
+/// watched page's frames, and the events the watcher follows tabs by.
+async fn read(
+  mut stream: futures::stream::SplitStream<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>>,
+  cdp: Cdp,
+  watched: Arc<Mutex<Watched>>,
+  writer: mpsc::Sender<Message>,
+  tap: Option<super::evidence::FrameTap>,
+  events: mpsc::Sender<Value>,
+) {
+  while let Some(Ok(message)) = stream.next().await {
+    let Message::Text(text) = message else {
+      continue;
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+      continue;
+    };
+    if let Some(id) = value["id"].as_u64() {
+      if let Some(answer) = cdp.pending.lock().remove(&id) {
+        let result = match value.get("error") {
+          Some(error) => Err(error["message"].as_str().unwrap_or("failed").to_owned()),
+          None => Ok(value["result"].clone()),
+        };
+        let _ = answer.send(result);
+      }
+      continue;
+    }
+    let method = value["method"].as_str().unwrap_or_default();
+    if method == "Page.screencastFrame" {
+      let screen = *cdp.screen.lock();
+      frame(&value, &watched, &cdp.frames, &writer, tap.as_ref(), screen);
+      continue;
+    }
+    // The pages' own events (their console, their loads) are not the
+    // watcher's; a target event lost to a full queue only delays following
+    // a page.
+    if method.starts_with("Target.") || method == "Runtime.bindingCalled" {
+      let _ = events.try_send(value);
+    }
+  }
+}
+
+/// The dropdown at `x`, `y` on the watched page, and the element itself:
+/// `None` when there is none, or when the page cannot be asked.
+async fn picker_at(cdp: &Cdp, watched: &Mutex<Watched>, x: f64, y: f64) -> Option<((String, String), Picker)> {
+  let (session, target) = {
+    let watched = watched.lock();
+    (watched.session.clone()?, watched.target.clone()?)
+  };
+  // A page's top frame has the page's own id.
+  let world = cdp
+    .call(
+      "Page.createIsolatedWorld",
+      json!({ "frameId": target, "worldName": PICK_WORLD }),
+      Some(&session),
+    )
+    .await
+    .ok()?;
+  let found = cdp
+    .call(
+      "Runtime.evaluate",
+      json!({ "expression": format!("({PICK_TARGET})({x}, {y})"), "contextId": world["executionContextId"] }),
+      Some(&session),
+    )
+    .await
+    .ok()?;
+  let object = found["result"]["objectId"].as_str()?.to_owned();
+  let described = cdp
+    .call(
+      "Runtime.callFunctionOn",
+      json!({ "objectId": object, "functionDeclaration": PICK_DESCRIBE, "returnByValue": true }),
+      Some(&session),
+    )
+    .await
+    .ok()?;
+  let picker: Picker = serde_json::from_value(described["result"]["value"].clone()).ok()?;
+  Some(((session, object), picker))
+}
+
+async fn choose(cdp: &Cdp, session: &str, object: &str, index: u32) {
+  let chosen = cdp
+    .call(
+      "Runtime.callFunctionOn",
+      json!({ "objectId": object, "functionDeclaration": PICK_CHOOSE, "arguments": [{ "value": index }] }),
+      Some(session),
+    )
+    .await;
+  if let Err(error) = chosen {
+    tracing::debug!(error = %format!("{error:#}"), "could not choose an option");
+  }
+}
+
+/// Tells viewers the tabs, when they or the one shown changed.
+fn report(pages: &watch::Sender<PageList>, tabs: &Tabs, watched: &Mutex<Watched>) {
+  let list = tabs.list(watched.lock().target.as_deref());
+  pages.send_if_modified(|current| {
+    let changed = *current != list;
+    if changed {
+      *current = list;
+    }
+    changed
+  });
+}
 /// Gives the session's own page its viewport, on a `DevTools` session kept
 /// for as long as the page lives: an override ends with the session that
 /// set it, and the watching one moves from page to page.
@@ -321,6 +705,7 @@ fn frame(
   frames: &watch::Sender<Option<Vec<u8>>>,
   writer: &mpsc::Sender<Message>,
   tap: Option<&super::evidence::FrameTap>,
+  screen: Screen,
 ) {
   let Some(session) = value["sessionId"].as_str() else {
     return;
@@ -329,8 +714,12 @@ fn frame(
   let ack = json!({ "id": 0, "method": "Page.screencastFrameAck", "params": { "sessionId": params["sessionId"] },
                     "sessionId": session });
   let _ = writer.try_send(Message::Text(ack.to_string().into()));
-  if watched.lock().session.as_deref() != Some(session) {
-    return;
+  {
+    let mut watched = watched.lock();
+    if watched.session.as_deref() != Some(session) {
+      return;
+    }
+    watched.shown = true;
   }
   let Some(data) = params["data"].as_str() else {
     return;
@@ -354,7 +743,10 @@ fn frame(
   if let Some(tap) = tap {
     tap(viewport, &jpeg);
   }
-  frames.send_replace(Some(encode_tagged_frame(viewport, &jpeg)));
+  // Nobody watching: the replay has it, and nothing goes up the uplink.
+  if screen.watched() {
+    frames.send_replace(Some(encode_tagged_frame(viewport, &jpeg)));
+  }
 }
 
 /// Screenshots the watched page into the replay and the live view, as its
@@ -389,12 +781,14 @@ async fn capture(cdp: &Cdp, watched: &Mutex<Watched>, tap: &super::evidence::Fra
   };
   if let (Some(jpeg), Some(viewport)) = (jpeg, viewport) {
     tap(viewport, &jpeg);
-    cdp.frames.send_replace(Some(encode_tagged_frame(viewport, &jpeg)));
+    if cdp.screen.lock().watched() {
+      cdp.frames.send_replace(Some(encode_tagged_frame(viewport, &jpeg)));
+    }
   }
 }
 
-/// Moves the screencast to `target`.
-async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, target: &str, blank: bool) {
+/// Moves the screencast to `target`, on the watcher's own session there.
+async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, target: &str) {
   let previous = {
     let watched = watched.lock();
     if watched.target.as_deref() == Some(target) {
@@ -404,26 +798,19 @@ async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, target: &str, blank: bool) 
   };
   // A viewer joining now waits for the new page rather than seeing the old.
   cdp.frames.send_replace(None);
-  if let Some(session) = previous {
+  let casting = cdp.screen.lock().screencast().is_some();
+  if let Some(session) = previous
+    && casting
+  {
     let _ = cdp.call("Page.stopScreencast", json!({}), Some(&session)).await;
-    let _ = cdp
-      .call("Target.detachFromTarget", json!({ "sessionId": session }), None)
-      .await;
   }
-  let attached = cdp
-    .call(
-      "Target.attachToTarget",
-      json!({ "targetId": target, "flatten": true }),
-      None,
-    )
-    .await;
-  let session = match attached {
-    Ok(result) => result["sessionId"].as_str().map(str::to_owned),
-    Err(error) => {
-      tracing::debug!(error = %format!("{error:#}"), "could not watch a page");
-      None
-    },
-  };
+  let mut session = tabs.get(target).and_then(|tab| tab.session.clone());
+  if session.is_none() {
+    session = attach(cdp, target).await;
+    if let Some(tab) = tabs.get_mut(target) {
+      tab.session.clone_from(&session);
+    }
+  }
   let viewport = match &session {
     Some(session) => layout_viewport(cdp, session).await,
     None => None,
@@ -432,85 +819,131 @@ async fn follow(cdp: &Cdp, watched: &Mutex<Watched>, target: &str, blank: bool) 
     target: session.as_ref().map(|_| target.to_owned()),
     session: session.clone(),
     viewport,
-    blank,
+    shown: false,
   };
   if let Some(session) = session {
-    let started = cdp
-      .call(
-        "Page.startScreencast",
-        json!({ "format": "jpeg", "quality": SCREENCAST_QUALITY, "everyNthFrame": 1 }),
-        Some(&session),
-      )
-      .await;
-    if let Err(error) = started {
-      tracing::debug!(error = %format!("{error:#}"), "could not screencast a page");
-    }
+    start_screencast(cdp, &session).await;
+  }
+}
+async fn start_screencast(cdp: &Cdp, session: &str) {
+  let Some(params) = cdp.screen.lock().screencast() else {
+    return;
+  };
+  if let Err(error) = cdp.call("Page.startScreencast", params, Some(session)).await {
+    tracing::debug!(error = %format!("{error:#}"), "could not screencast a page");
   }
 }
 
-/// Follows the page opened last as pages come and go.
-async fn on_event(cdp: &Cdp, watched: &Mutex<Watched>, pages: &mut Vec<String>, event: &Value) {
-  let info = &event["params"]["targetInfo"];
+/// Restarts the screencast at the viewers' new size. One that starts being
+/// watched restarts too, since the browser sends a frame as a screencast
+/// starts and an unchanged page sends none after.
+async fn resize(cdp: &Cdp, watched: &Mutex<Watched>, view: (u32, u32)) {
+  let (before, after) = {
+    let mut screen = cdp.screen.lock();
+    let before = *screen;
+    screen.view = view;
+    (before, *screen)
+  };
+  let started = after.watched() && !before.watched();
+  if before.screencast() == after.screencast() && !started {
+    return;
+  }
+  if !after.watched() {
+    cdp.frames.send_replace(None);
+  }
+  let Some(session) = watched.lock().session.clone() else {
+    return;
+  };
+  if before.screencast().is_some() {
+    let _ = cdp.call("Page.stopScreencast", json!({}), Some(&session)).await;
+  }
+  start_screencast(cdp, &session).await;
+}
+
+/// Follows the tab in use as tabs come, go and are used: the one opened,
+/// navigated or given input last, by anyone. Headless Chromium tells
+/// nobody when a client brings a tab to the front, so use is what shows.
+async fn on_event(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, event: &Value) {
+  let params = &event["params"];
+  let info = &params["targetInfo"];
   match event["method"].as_str() {
-    Some("Target.targetCreated") if info["type"] == "page" => {
-      // Discovery announces the pages there already were, which are known.
-      if let Some(target) = info["targetId"].as_str()
-        && !pages.iter().any(|page| page == target)
-      {
-        pages.push(target.to_owned());
-        follow(cdp, watched, target, is_blank(info["url"].as_str().unwrap_or_default())).await;
+    Some("Runtime.bindingCalled") if params["name"] == ACTIVITY_BINDING => {
+      let Some(target) = event["sessionId"]
+        .as_str()
+        .and_then(|session| tabs.by_session(session))
+        .map(str::to_owned)
+      else {
+        return;
+      };
+      let payload = params["payload"].as_str().unwrap_or_default();
+      if let Some(title) = payload.strip_prefix("title:") {
+        if let Some(tab) = tabs.get_mut(&target) {
+          tab.title = title.chars().take(MAX_TITLE).collect();
+        }
+      } else if tabs.used(&target) {
+        follow(cdp, watched, tabs, &target).await;
       }
     },
-    // A page that loads something while the one watched has shown nothing
-    // is the page in use: a recorder or a client drives a page of its own.
+    Some("Target.targetCreated") if info["type"] == "page" => {
+      // Discovery announces the pages there already were, which are known.
+      let Some(target) = info["targetId"].as_str() else {
+        return;
+      };
+      if tabs.get(target).is_some() {
+        return;
+      }
+      tabs.add(target, info);
+      let session = attach(cdp, target).await;
+      if let Some(tab) = tabs.get_mut(target) {
+        tab.session = session;
+      }
+      follow(cdp, watched, tabs, target).await;
+    },
     Some("Target.targetInfoChanged") if info["type"] == "page" => {
       let (Some(target), Some(url)) = (info["targetId"].as_str(), info["url"].as_str()) else {
         return;
       };
-      if is_blank(url) {
+      let Some(tab) = tabs.get_mut(target) else {
         return;
-      }
-      let watching_blank = {
-        let mut current = watched.lock();
-        if current.target.as_deref() == Some(target) {
-          current.blank = false;
-          false
-        } else {
-          current.blank
-        }
       };
-      if watching_blank && pages.iter().any(|page| page == target) {
-        pages.retain(|page| page != target);
-        pages.push(target.to_owned());
-        follow(cdp, watched, target, false).await;
+      let navigated = tab.url != url && !is_blank(url);
+      url.clone_into(&mut tab.url);
+      if navigated && tabs.used(target) {
+        follow(cdp, watched, tabs, target).await;
       }
     },
     Some("Target.targetDestroyed") => {
-      let gone = event["params"]["targetId"].as_str().unwrap_or_default();
-      pages.retain(|page| page != gone);
+      let gone = params["targetId"].as_str().unwrap_or_default();
+      tabs.remove(gone);
       // Watching nothing too: the page may have gone while being followed.
       let lost = watched.lock().target.as_deref().is_none_or(|watching| watching == gone);
       if lost {
         *watched.lock() = Watched::default();
-        if let Some(last) = pages.last().cloned() {
-          follow(cdp, watched, &last, true).await;
+        if let Some(latest) = tabs.latest() {
+          follow(cdp, watched, tabs, &latest).await;
         }
       }
     },
     Some("Target.detachedFromTarget") => {
-      let session = event["params"]["sessionId"].as_str();
-      let watching = session.is_some() && watched.lock().session.as_deref() == session;
+      let Some(session) = params["sessionId"].as_str() else {
+        return;
+      };
+      if let Some(target) = tabs.by_session(session).map(str::to_owned)
+        && let Some(tab) = tabs.get_mut(&target)
+      {
+        tab.session = None;
+      }
+      let watching = watched.lock().session.as_deref() == Some(session);
       if watching {
         *watched.lock() = Watched::default();
-        if let Some(last) = pages.last().cloned() {
-          follow(cdp, watched, &last, true).await;
+        if let Some(latest) = tabs.latest() {
+          follow(cdp, watched, tabs, &latest).await;
         }
       }
     },
     _ => {},
   }
 }
-
 const fn button(button: MouseButton) -> &'static str {
   match button {
     MouseButton::Left => "left",
@@ -612,7 +1045,10 @@ async fn dispatch(cdp: &Cdp, session: &str, command: &RecorderCommand) -> anyhow
     | RecorderCommand::Stop
     | RecorderCommand::Cancel
     | RecorderCommand::Extend { .. }
-    | RecorderCommand::SaveState { .. } => {
+    | RecorderCommand::SaveState { .. }
+    | RecorderCommand::View { .. }
+    | RecorderCommand::SelectPage { .. }
+    | RecorderCommand::Pick { .. } => {
       return Ok(());
     },
   };
@@ -634,6 +1070,22 @@ mod tests {
   }
 
   #[test]
+  fn the_screencast_fits_the_largest_viewer_and_stops_when_nothing_needs_it() {
+    let screen = |view, replay| Screen { view, replay }.screencast();
+    let fitted = screen((794, 446), false).unwrap();
+    assert_eq!(
+      (fitted["maxWidth"].as_u64(), fitted["maxHeight"].as_u64()),
+      (Some(794), Some(446))
+    );
+    let replay_only = screen((0, 0), true).unwrap();
+    assert!(
+      replay_only.get("maxWidth").is_none(),
+      "the replay keeps the page at its own size"
+    );
+    assert_eq!(screen((0, 0), false), None, "no viewer and no replay needs no frames");
+  }
+
+  #[test]
   fn frames_of_the_watched_page_are_kept_and_acknowledged() {
     let (frames, mut seen) = watch::channel(None);
     let (writer, mut sent) = mpsc::channel(8);
@@ -641,14 +1093,18 @@ mod tests {
       target: Some("page-1".into()),
       session: Some("session-1".into()),
       viewport: None,
-      blank: false,
+      shown: false,
     });
     let jpeg = base64::engine::general_purpose::STANDARD.encode(b"\xff\xd8jpeg");
     let event = |session: &str| {
       json!({ "method": "Page.screencastFrame", "sessionId": session,
               "params": { "data": jpeg, "sessionId": 7, "metadata": { "deviceWidth": 800.0, "deviceHeight": 600.0 } } })
     };
-    frame(&event("session-2"), &watched, &frames, &writer, None);
+    let watching = Screen {
+      view: (800, 600),
+      replay: false,
+    };
+    frame(&event("session-2"), &watched, &frames, &writer, None, watching);
     assert!(!seen.has_changed().unwrap(), "another page's frame is not shown");
     let ack: Value = match sent.try_recv().unwrap() {
       Message::Text(text) => serde_json::from_str(&text).unwrap(),
@@ -659,7 +1115,19 @@ mod tests {
       ack["params"]["sessionId"], 7,
       "every frame is acknowledged, shown or not"
     );
-    frame(&event("session-1"), &watched, &frames, &writer, None);
+    frame(
+      &event("session-1"),
+      &watched,
+      &frames,
+      &writer,
+      None,
+      Screen {
+        view: (0, 0),
+        replay: true,
+      },
+    );
+    assert!(!seen.has_changed().unwrap(), "nobody watching, so nothing goes up");
+    frame(&event("session-1"), &watched, &frames, &writer, None, watching);
     let tagged = seen.borrow_and_update().clone().unwrap();
     let Some(ferricheck_core::session::Binary::Frame(untagged)) = ferricheck_core::session::decode_binary(&tagged)
     else {

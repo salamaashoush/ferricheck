@@ -80,7 +80,9 @@ export function SessionHeader({
   const mine = session.driver?.userId !== undefined && session.driver.userId === me;
   const someoneElse = session.driver !== null && session.driver !== undefined && !mine;
   const watching = sessionLive && live.connection === "live";
-  const until = session.endsAt ? Date.parse(session.endsAt) : undefined;
+  // The time limit: an idle deadline moves with every use, and the
+  // condition alert warns of it once it is near.
+  const until = session.limitAt ? Date.parse(session.limitAt) : undefined;
   const why = endedWhy(session);
 
   const control =

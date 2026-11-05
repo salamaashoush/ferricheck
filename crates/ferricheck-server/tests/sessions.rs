@@ -600,11 +600,12 @@ async fn next_text(socket: &mut Socket) -> Option<String> {
   }
 }
 
-/// The commands the runner's socket receives, skipping the stream controls.
+/// The commands the runner's socket receives, skipping the control plane's
+/// own messages: stream controls, touches and the size frames are sent at.
 async fn runner_heard(runner: &mut Socket) -> Option<Value> {
   while let Some(text) = next_text(runner).await {
     let value: Value = serde_json::from_str(&text).unwrap();
-    if value.get("stream").is_none() && value["type"] != "touch" {
+    if value.get("stream").is_none() && value["type"] != "touch" && value["type"] != "view" {
       return Some(value);
     }
   }
@@ -747,6 +748,49 @@ async fn one_person_drives_at_a_time(pool: PgPool) {
   assert_eq!(over["data"]["from"], "Salama", "{over}");
   assert_eq!(kinds.first(), Some(&"opened"));
   assert!(kinds.contains(&"started"), "{kinds:?}");
+}
+
+/// Input sent the moment taking control is answered is the new driver's:
+/// the live view hears of the change from the event stream a moment later,
+/// here never, since no event stream runs.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn input_right_after_taking_control_reaches_the_page(pool: PgPool) {
+  use futures::SinkExt as _;
+  let app = TestApp::new(pool.clone());
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  advertise(&app, &acme.runner, 4).await;
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
+  let created = app.post(&base, &acme.cookie, input(&acme, "ferridriver")).await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let id = created.body["id"].as_str().unwrap().to_owned();
+  let address = serve(&app).await;
+  let (job, token, _) = host(&app, &acme.runner).await;
+  let mut runner = socket(format!("http://{address}/runner/v1/sessions/{job}/socket"), |request| {
+    request.bearer_auth(&token)
+  })
+  .await;
+  let live = app.get(&format!("{base}/{id}?waitSeconds=5"), &acme.cookie).await;
+  assert_eq!(live.body["status"], "live", "{}", live.body);
+  let url = format!(
+    "http://{address}/api/v1/orgs/{}/projects/web/sessions/{id}/socket",
+    acme.slug
+  );
+  let cookie = acme.cookie.clone();
+  let mut viewer = socket(url, |request| {
+    request.header("cookie", cookie).header("origin", "http://localhost:3000")
+  })
+  .await;
+  next_text(&mut viewer).await;
+
+  let taken = app.post(&format!("{base}/{id}/control"), &acme.cookie, json!({})).await;
+  assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+  viewer
+    .send(tokio_tungstenite::tungstenite::Message::Text(
+      json!({ "type": "key_down", "key": "a" }).to_string().into(),
+    ))
+    .await
+    .unwrap();
+  assert_eq!(runner_heard(&mut runner).await.unwrap()["key"], "a");
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]

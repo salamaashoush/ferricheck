@@ -170,7 +170,72 @@ pub enum RecorderCommand {
   SaveState {
     request: uuid::Uuid,
   },
+  /// How large the live view is shown, in device pixels: from a viewer, the
+  /// screen it draws frames on (0 by 0 when it shows none); to the runner,
+  /// the largest any viewer shows, 0 by 0 when nobody watches.
+  View {
+    width: u32,
+    height: u32,
+  },
+  /// Show this tab (`PageTab::id`) in the live view, and drive it.
+  SelectPage {
+    page: String,
+  },
+  /// Choose the option at `index` of the select the live view last offered
+  /// (`RecorderUpdate::Picker`).
+  Pick {
+    index: u32,
+  },
 }
+
+/// A dropdown the person pressed on in the live view. The browser draws its
+/// list apart from the page, where no screencast sees it, so the viewer
+/// offers the options instead.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Picker {
+  pub options: Vec<PickerOption>,
+  /// Where the select is on the page, in the frames' CSS pixels.
+  pub x: f64,
+  pub y: f64,
+  pub width: f64,
+  pub height: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PickerOption {
+  pub label: String,
+  pub selected: bool,
+  pub disabled: bool,
+}
+
+/// One of the browser's tabs, as the live view lists them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PageTab {
+  /// The browser's id for the tab.
+  pub id: String,
+  pub title: String,
+  pub url: String,
+}
+
+/// The browser's tabs in the order they opened, and the one the live view
+/// shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PageList {
+  pub pages: Vec<PageTab>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub watched: Option<String>,
+}
+
+/// The largest live view a viewer may report, beyond any screen.
+pub const MAX_VIEW: u32 = 16_384;
 
 const fn first_click() -> u32 {
   1
@@ -205,7 +270,9 @@ impl RecorderCommand {
       },
       Self::KeyDown { key } | Self::KeyUp { key } => !key.is_empty() && key.chars().count() <= MAX_KEY,
       Self::InsertText { text } => !text.is_empty() && text.chars().count() <= MAX_INSERT_TEXT,
-      Self::Mode { .. } | Self::Assert { .. } | Self::Stop => true,
+      Self::Mode { .. } | Self::Assert { .. } | Self::Stop | Self::Pick { .. } => true,
+      Self::View { width, height } => *width <= MAX_VIEW && *height <= MAX_VIEW,
+      Self::SelectPage { page } => !page.is_empty() && page.len() <= MAX_KEY * 4,
       Self::Cancel => return Err("a recording is cancelled through the API, not the socket".to_owned()),
       Self::Extend { .. } | Self::SaveState { .. } => {
         return Err(format!("{} is asked for through the API, not the socket", self.name()));
@@ -233,6 +300,9 @@ impl RecorderCommand {
       Self::Cancel => "cancel",
       Self::Extend { .. } => "extend",
       Self::SaveState { .. } => "save_state",
+      Self::View { .. } => "view",
+      Self::SelectPage { .. } => "select_page",
+      Self::Pick { .. } => "pick",
     }
   }
 }
@@ -284,6 +354,11 @@ pub enum RunnerEvent {
   Notice {
     message: String,
   },
+  /// The tabs, whenever they or the one shown change, and first on every
+  /// connection.
+  Pages(PageList),
+  /// The person pressed on a dropdown, whose options the viewer offers.
+  Picker(Picker),
   /// When the session ends by itself unless something happens: idle in
   /// `idle_ms` (none while a client keeps it busy), at its limit in
   /// `limit_ms`. Sent when it starts and whenever either moves.
@@ -319,6 +394,10 @@ pub enum RecorderUpdate {
   Notice {
     message: String,
   },
+  /// The browser's tabs and the one shown, first and whenever they change.
+  Pages(PageList),
+  /// The person in control pressed on a dropdown: offer its options.
+  Picker(Picker),
 }
 
 /// The server answered a WebSocket handshake with something else.

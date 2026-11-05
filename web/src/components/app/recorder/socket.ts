@@ -4,12 +4,20 @@ import type { Command } from "#/components/app/recorder/input";
 
 export type RecordedStep = Schemas["RecordedStep"];
 export type RecorderMode = Schemas["RecorderMode"];
+export type PageList = Schemas["PageList"];
+/** A dropdown the person pressed on, numbered so the same one offered twice opens twice. */
+export type Offered = Schemas["Picker"] & { offer: number };
 type Update = Schemas["RecorderUpdate"];
 
 /** `waiting`: connected, but no runner is relaying the browser yet. */
 export type Connection = "connecting" | "waiting" | "live" | "reconnecting";
 
 const MAX_RETRY_MS = 5_000;
+
+/** Device pixels the live view is drawn at; 0 by 0 while nothing draws it. */
+export type View = { width: number; height: number };
+
+const sameView = (a: View, b: View) => a.width === b.width && a.height === b.height;
 
 /**
  * A session's live socket (a recording's included): frames go to `onFrame`
@@ -36,7 +44,14 @@ export function useRecorderSocket({
   const [steps, setSteps] = useState<RecordedStep[]>([]);
   const [mode, setMode] = useState<RecorderMode>("recording");
   const [notice, setNotice] = useState<string>();
+  const [pages, setPages] = useState<PageList>({ pages: [] });
+  const [picker, setPicker] = useState<Offered>();
+  const offers = useRef(0);
   const socket = useRef<WebSocket | null>(null);
+  // What this viewer draws frames at, so the runner sends them no larger;
+  // the screen sets it, and a socket opened later starts with it.
+  const view = useRef<View>({ width: 0, height: 0 });
+  const sentView = useRef<View>({ width: 0, height: 0 });
   const handlers = useRef({ onFrame, onEnded });
   useEffect(() => {
     handlers.current = { onFrame, onEnded };
@@ -67,16 +82,32 @@ export function useRecorderSocket({
         case "notice":
           setNotice(update.message);
           break;
+        case "pages":
+          setPages({ pages: update.pages, watched: update.watched });
+          break;
+        case "picker":
+          offers.current += 1;
+          setPicker({ ...update, offer: offers.current });
+          break;
       }
     };
     const connect = () => {
       const scheme = window.location.protocol === "https:" ? "wss" : "ws";
       // This app's own path for the API's /api/v1/orgs/{org}/projects/{project}/sessions/{id}/socket.
-      const next = new WebSocket(`${scheme}://${window.location.host}/sockets/sessions/${org}/${project}/${id}`);
+      const asked = view.current;
+      const next = new WebSocket(
+        `${scheme}://${window.location.host}/sockets/sessions/${org}/${project}/${id}?view=${asked.width}x${asked.height}`,
+      );
       next.binaryType = "arraybuffer";
       socket.current = next;
+      sentView.current = asked;
       next.addEventListener("open", () => {
         attempt = 0;
+        // The screen may have changed size while the socket connected.
+        if (!sameView(view.current, sentView.current)) {
+          sentView.current = view.current;
+          next.send(JSON.stringify({ type: "view", ...view.current }));
+        }
       });
       next.addEventListener("message", (event: MessageEvent<string | ArrayBuffer>) => {
         if (typeof event.data === "string") {
@@ -114,5 +145,15 @@ export function useRecorderSocket({
     if (open?.readyState === WebSocket.OPEN) open.send(JSON.stringify(command));
   }, []);
 
-  return { connection, steps, mode, notice, send };
+  const setView = useCallback((size: View) => {
+    view.current = size;
+    const open = socket.current;
+    if (open?.readyState !== WebSocket.OPEN || sameView(size, sentView.current)) return;
+    sentView.current = size;
+    open.send(JSON.stringify({ type: "view", ...size }));
+  }, []);
+
+  const closePicker = useCallback(() => setPicker(undefined), []);
+
+  return { connection, steps, mode, notice, pages, picker, closePicker, send, setView };
 }

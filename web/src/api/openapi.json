@@ -11256,7 +11256,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "A session's live view: binary messages are screencast frames (an 8-byte\nheader holding the viewport's width and height as big-endian `u32`s,\nthen a JPEG), text messages are `RecorderUpdate`s. The person holding\ncontrol (`POST .../control`) drives the page by sending\n`RecorderCommand`s as text; anyone else in the project watches.",
+        "summary": "A session's live view: binary messages are screencast frames (an 8-byte\nheader holding the viewport's width and height as big-endian `u32`s,\nthen a JPEG), text messages are `RecorderUpdate`s. The person holding\ncontrol (`POST .../control`) drives the page by sending\n`RecorderCommand`s as text; anyone else in the project watches. Every\nviewer says how large it shows the frames, as `view` here and as a\n`view` message whenever that changes, and frames are sent at the largest\nsize any viewer shows; a viewer that never says is sent them at the\npage's own size.",
         "operationId": "sessions_socket",
         "parameters": [
           {
@@ -11282,6 +11282,15 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "description": "The device pixels the viewer shows frames at, `<width>x<height>`;\n`0x0` for a viewer that shows none yet.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -20613,6 +20622,14 @@
             ],
             "format": "date-time",
             "description": "While it is live, when it ends by itself: the earlier of its time\nlimit and its idle deadline."
+          },
+          "limitAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "While it is live, when its time limit ends it, however busy it is."
           },
           "idleAt": {
             "type": [
@@ -30072,6 +30089,27 @@
           }
         }
       },
+      "PageList": {
+        "type": "object",
+        "description": "The browser's tabs in the order they opened, and the one the live view\nshows.",
+        "required": [
+          "pages"
+        ],
+        "properties": {
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageTab"
+            }
+          },
+          "watched": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "PageQualityAudit": {
         "type": "object",
         "description": "One of Lighthouse's SEO or best-practices audits.",
@@ -30187,6 +30225,27 @@
             "items": {
               "$ref": "#/components/schemas/PageQualityAudit"
             }
+          }
+        }
+      },
+      "PageTab": {
+        "type": "object",
+        "description": "One of the browser's tabs, as the live view lists them.",
+        "required": [
+          "id",
+          "title",
+          "url"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The browser's id for the tab."
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
           }
         }
       },
@@ -31988,6 +32047,61 @@
           }
         }
       },
+      "Picker": {
+        "type": "object",
+        "description": "A dropdown the person pressed on in the live view. The browser draws its\nlist apart from the page, where no screencast sees it, so the viewer\noffers the options instead.",
+        "required": [
+          "options",
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "properties": {
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PickerOption"
+            }
+          },
+          "x": {
+            "type": "number",
+            "format": "double",
+            "description": "Where the select is on the page, in the frames' CSS pixels."
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
+          },
+          "width": {
+            "type": "number",
+            "format": "double"
+          },
+          "height": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "PickerOption": {
+        "type": "object",
+        "required": [
+          "label",
+          "selected",
+          "disabled"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "selected": {
+            "type": "boolean"
+          },
+          "disabled": {
+            "type": "boolean"
+          }
+        }
+      },
       "Ping": {
         "type": "object",
         "description": "Who sent a heartbeat ping.",
@@ -33786,6 +33900,73 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "How large the live view is shown, in device pixels: from a viewer, the\nscreen it draws frames on (0 by 0 when it shows none); to the runner,\nthe largest any viewer shows, 0 by 0 when nobody watches.",
+            "required": [
+              "width",
+              "height",
+              "type"
+            ],
+            "properties": {
+              "width": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "height": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "view"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Show this tab (`PageTab::id`) in the live view, and drive it.",
+            "required": [
+              "page",
+              "type"
+            ],
+            "properties": {
+              "page": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "select_page"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Choose the option at `index` of the select the live view last offered\n(`RecorderUpdate::Picker`).",
+            "required": [
+              "index",
+              "type"
+            ],
+            "properties": {
+              "index": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "pick"
+                ]
+              }
+            }
           }
         ],
         "description": "One message from the person recording, relayed to the runner. Mouse\ncoordinates are CSS pixels in the viewport of the frames."
@@ -33900,6 +34081,52 @@
                 ]
               }
             }
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PageList",
+                "description": "The browser's tabs and the one shown, first and whenever they change."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "pages"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "The browser's tabs and the one shown, first and whenever they change."
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Picker",
+                "description": "The person in control pressed on a dropdown: offer its options."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "picker"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "The person in control pressed on a dropdown: offer its options."
           }
         ],
         "description": "What the person recording receives, beside frames."

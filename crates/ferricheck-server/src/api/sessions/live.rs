@@ -9,7 +9,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{FromRequestParts, Path, Query, RawPathParams, Request, State};
+use axum::extract::{FromRequestParts, RawPathParams, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
@@ -34,6 +34,7 @@ use crate::auth::{Actor, AgentAudience, Minter, ProjectAccess};
 use crate::crypto::{Crypto, hash_token};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
+use crate::extract::{Path, Query};
 use crate::notify::channels::WebhookEvent;
 use crate::relay::{RELAY_TOKEN_HEADER, Session as Held};
 use crate::state::AppState;
@@ -133,7 +134,7 @@ async fn serve_runner(
     Some(false) => {},
   }
   let (sink, mut stream) = socket.split();
-  let writer = tokio::spawn(write_runner(sink, outbox, session.ended.clone()));
+  let writer = tokio::spawn(write_runner(sink, outbox, session.view(), session.ended.clone()));
   loop {
     tokio::select! {
       message = stream.next() => match message {
@@ -398,11 +399,18 @@ async fn let_go(state: &AppState, org: Uuid, id: Uuid) -> anyhow::Result<()> {
 async fn write_runner(
   mut sink: futures::stream::SplitSink<WebSocket, Message>,
   mut outbox: crate::relay::Outbox,
+  mut view: watch::Receiver<(u32, u32)>,
   ended: tokio_util::sync::CancellationToken,
 ) {
   let mut ping = tokio::time::interval(PING);
+  // A runner that just connected learns at once whether anyone watches.
+  view.mark_changed();
   loop {
     let message = tokio::select! {
+      Ok(()) = view.changed() => {
+        let (width, height) = *view.borrow_and_update();
+        Message::Text(serde_json::to_string(&RecorderCommand::View { width, height }).unwrap_or_default().into())
+      },
       command = outbox.commands.recv() => match command {
         Some(command) => Message::Text(serde_json::to_string(&command).unwrap_or_default().into()),
         None => break,
@@ -592,19 +600,59 @@ fn follow_driver(state: &AppState, id: Uuid) -> (watch::Receiver<Option<Uuid>>, 
 /// header holding the viewport's width and height as big-endian `u32`s,
 /// then a JPEG), text messages are `RecorderUpdate`s. The person holding
 /// control (`POST .../control`) drives the page by sending
-/// `RecorderCommand`s as text; anyone else in the project watches.
+/// `RecorderCommand`s as text; anyone else in the project watches. Every
+/// viewer says how large it shows the frames, as `view` here and as a
+/// `view` message whenever that changes, and frames are sent at the largest
+/// size any viewer shows; a viewer that never says is sent them at the
+/// page's own size.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/socket", tag = "sessions",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ViewQuery),
   responses((status = 101, description = "Switches to a WebSocket")))]
 async fn socket(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
+  Query(view): Query<ViewQuery>,
   headers: HeaderMap,
   upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
   let (_, _, id) = path;
-  live_view(state, access, id, &headers, upgrade).await
+  live_view(state, access, id, view.size()?, &headers, upgrade).await
+}
+
+#[derive(serde::Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+struct ViewQuery {
+  /// The device pixels the viewer shows frames at, `<width>x<height>`;
+  /// `0x0` for a viewer that shows none yet.
+  view: Option<String>,
+}
+
+impl ViewQuery {
+  fn size(&self) -> ApiResult<(u32, u32)> {
+    let Some(view) = &self.view else {
+      return Ok(crate::relay::FULL_VIEW);
+    };
+    parse_view(view).ok_or_else(|| ApiError::invalid("view", "view is <width>x<height> in device pixels"))
+  }
+}
+
+fn parse_view(view: &str) -> Option<(u32, u32)> {
+  let (width, height) = view.split_once('x')?;
+  let size = (width.parse().ok()?, height.parse().ok()?);
+  (size.0 <= ferricheck_core::recording::MAX_VIEW && size.1 <= ferricheck_core::recording::MAX_VIEW).then_some(size)
+}
+
+fn current_view(view: &parking_lot::Mutex<(u32, u32)>) -> (u32, u32) {
+  *view.lock()
+}
+
+/// A viewer's own size, which is not input: whoever watches says it.
+fn view_message(text: &str) -> Option<(u32, u32)> {
+  match serde_json::from_str::<RecorderCommand>(text) {
+    Ok(command @ RecorderCommand::View { width, height }) if command.validate().is_ok() => Some((width, height)),
+    _ => None,
+  }
 }
 
 /// The live view's socket.
@@ -612,6 +660,7 @@ async fn live_view(
   state: AppState,
   access: ProjectAccess,
   id: Uuid,
+  view: (u32, u32),
   headers: &HeaderMap,
   upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
@@ -627,7 +676,7 @@ async fn live_view(
   Ok(
     upgrade
       .max_message_size(MAX_COMMAND)
-      .on_upgrade(move |socket| serve_client(state, id, rights, socket)),
+      .on_upgrade(move |socket| serve_client(state, id, rights, view, socket)),
   )
 }
 
@@ -662,10 +711,11 @@ async fn send(sink: &mut Sink, update: &RecorderUpdate) -> bool {
   sink.send(Message::Text(text.into())).await.is_ok()
 }
 
-async fn serve_client(state: AppState, id: Uuid, rights: Rights, socket: WebSocket) {
+async fn serve_client(state: AppState, id: Uuid, rights: Rights, view: (u32, u32), socket: WebSocket) {
   let (driver, follower) = follow_driver(&state, id);
   let (mut sink, mut stream) = socket.split();
-  serve_client_following(&state, id, rights, &driver, &mut sink, &mut stream).await;
+  let view = parking_lot::Mutex::new(view);
+  serve_client_following(&state, id, rights, &driver, &view, &mut sink, &mut stream).await;
   follower.abort();
 }
 
@@ -674,6 +724,7 @@ async fn serve_client_following(
   id: Uuid,
   rights: Rights,
   driver: &watch::Receiver<Option<Uuid>>,
+  view: &parking_lot::Mutex<(u32, u32)>,
   sink: &mut Sink,
   stream: &mut Stream,
 ) {
@@ -695,18 +746,27 @@ async fn serve_client_following(
       Hub::Here(session) => {
         told_waiting = false;
         if matches!(
-          serve_viewer(sink, stream, &session, &state, rights, driver).await,
+          serve_viewer(sink, stream, &session, &state, rights, driver, view).await,
           Left::Client
         ) {
           return;
         }
         false
       },
-      Hub::There(address) => match upstream(&state, &address, id, Purpose::Socket, rights.viewer).await {
+      Hub::There(address) => match upstream(
+        &state,
+        &address,
+        id,
+        Purpose::Socket,
+        rights.viewer,
+        Some(current_view(view)),
+      )
+      .await
+      {
         Ok(upstream) => {
           told_waiting = false;
           if matches!(
-            proxy(sink, stream, upstream, &state, rights, driver).await,
+            proxy(sink, stream, upstream, (&state, id), rights, driver, view).await,
             Left::Client
           ) {
             return;
@@ -745,15 +805,44 @@ async fn serve_client_following(
     }
     tokio::select! {
       () = changed(&mut events, id) => {},
-      message = stream.next() => {
-        // Input with nobody to take it is dropped; a hang-up ends it all.
-        if matches!(message, None | Some(Err(_) | Ok(Message::Close(_)))) {
-          return;
-        }
+      message = stream.next() => match message {
+        // Input with nobody to take it is dropped, though the viewer's size
+        // is kept for when the session is here; a hang-up ends it all.
+        Some(Ok(Message::Text(text))) => {
+          if let Some(size) = view_message(&text) {
+            *view.lock() = size;
+          }
+        },
+        None | Some(Err(_) | Ok(Message::Close(_))) => return,
+        Some(Ok(_)) => {},
       },
       () = tokio::time::sleep(Duration::from_secs(5)) => {},
       () = state.shutdown.cancelled() => return,
     }
+  }
+}
+
+/// `command`, checked against the row when the follower says another holds
+/// control or nobody does: it hears of a change a moment after the API
+/// answered for it, and a click made in that moment is the new driver's.
+async fn checked(
+  state: &AppState,
+  id: Uuid,
+  text: &str,
+  rights: Rights,
+  driver: &watch::Receiver<Option<Uuid>>,
+) -> Result<RecorderCommand, String> {
+  match command(text, rights, current(driver)) {
+    Err(_) if rights.drive && !rights.relayed => {
+      let now = sqlx::query_scalar!("SELECT driver_id FROM browser_sessions WHERE id = $1", id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten()
+        .flatten();
+      command(text, rights, now)
+    },
+    checked => checked,
   }
 }
 
@@ -791,14 +880,19 @@ async fn serve_viewer(
   state: &AppState,
   rights: Rights,
   driver: &watch::Receiver<Option<Uuid>>,
+  view: &parking_lot::Mutex<(u32, u32)>,
 ) -> Left {
-  let _counted = session.viewer(rights.viewer);
+  let counted = session.viewer(rights.viewer, *view.lock());
   let (mut frames, mut updates) = session.watch();
   let (notices, mut refused) = tokio::sync::mpsc::channel::<String>(NOTICE_QUEUE);
   let read = async {
     loop {
       match stream.next().await {
-        Some(Ok(Message::Text(text))) => match command(&text, rights, current(driver)) {
+        Some(Ok(Message::Text(text))) if let Some((width, height)) = view_message(&text) => {
+          *view.lock() = (width, height);
+          counted.view(width, height);
+        },
+        Some(Ok(Message::Text(text))) => match checked(state, session.id, &text, rights, driver).await {
           Ok(command) => {
             if !session.command(command).await {
               return Left::Runner;
@@ -815,8 +909,10 @@ async fn serve_viewer(
     }
   };
   let write = async {
-    if !send(sink, &session.snapshot()).await {
-      return Left::Client;
+    for update in session.snapshot() {
+      if !send(sink, &update).await {
+        return Left::Client;
+      }
     }
     let mut ping = tokio::time::interval(PING);
     loop {
@@ -829,13 +925,15 @@ async fn serve_viewer(
           }
         },
         update = updates.recv() => {
-          let update = match update {
-            Ok(update) => update,
+          let updates = match update {
+            Ok(update) => vec![update],
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => session.snapshot(),
             Err(tokio::sync::broadcast::error::RecvError::Closed) => return Left::Runner,
           };
-          if !send(sink, &update).await {
-            return Left::Client;
+          for update in &updates {
+            if !send(sink, update).await {
+              return Left::Client;
+            }
           }
         },
         changed = frames.changed() => {
@@ -908,10 +1006,14 @@ async fn upstream(
   id: Uuid,
   purpose: Purpose,
   viewer: Option<Uuid>,
+  view: Option<(u32, u32)>,
 ) -> anyhow::Result<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>> {
   let mut url = address.join(&format!("internal/v1/sessions/{id}/{}", purpose.as_str()))?;
   if let Some(viewer) = viewer {
     url.query_pairs_mut().append_pair("viewer", &viewer.to_string());
+  }
+  if let Some((width, height)) = view {
+    url.query_pairs_mut().append_pair("view", &format!("{width}x{height}"));
   }
   let request = state
     .relay
@@ -928,16 +1030,23 @@ async fn proxy(
   sink: &mut Sink,
   stream: &mut Stream,
   upstream: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>,
-  state: &AppState,
+  (state, id): (&AppState, Uuid),
   rights: Rights,
   driver: &watch::Receiver<Option<Uuid>>,
+  view: &parking_lot::Mutex<(u32, u32)>,
 ) -> Left {
   let (mut up, mut down) = upstream.split();
   let (notices, mut refused) = tokio::sync::mpsc::channel::<String>(NOTICE_QUEUE);
   let read = async {
     loop {
       match stream.next().await {
-        Some(Ok(Message::Text(text))) => match command(&text, rights, current(driver)) {
+        Some(Ok(Message::Text(text))) if let Some(size) = view_message(&text) => {
+          *view.lock() = size;
+          if up.send(Upstream::Text(text.as_str().into())).await.is_err() {
+            return Left::Runner;
+          }
+        },
+        Some(Ok(Message::Text(text))) => match checked(state, id, &text, rights, driver).await {
           Ok(_) => {
             if up.send(Upstream::Text(text.as_str().into())).await.is_err() {
               return Left::Runner;
@@ -985,6 +1094,7 @@ async fn proxy(
 #[derive(serde::Deserialize)]
 struct Relayed {
   viewer: Option<Uuid>,
+  view: Option<String>,
 }
 
 /// The live view another replica opens to relay a viewer of a session held
@@ -1005,12 +1115,19 @@ async fn internal_socket(
     relayed: true,
   };
   let (_, unchecked) = watch::channel::<Option<Uuid>>(None);
+  let view = parking_lot::Mutex::new(
+    relayed_for
+      .view
+      .as_deref()
+      .and_then(parse_view)
+      .unwrap_or(crate::relay::FULL_VIEW),
+  );
   Ok(
     upgrade
       .max_message_size(MAX_COMMAND)
       .on_upgrade(move |socket| async move {
         let (mut sink, mut stream) = socket.split();
-        serve_viewer(&mut sink, &mut stream, &session, &state, rights, &unchecked).await;
+        serve_viewer(&mut sink, &mut stream, &session, &state, rights, &unchecked, &view).await;
         let _ = sink.send(Message::Close(None)).await;
       }),
   )
@@ -1206,7 +1323,7 @@ async fn close_socket(mut socket: WebSocket, code: u16, reason: &str) {
 async fn serve_cdp(state: AppState, id: Uuid, socket: WebSocket) {
   match find(&state, id, READY_WAIT).await {
     Found::Here(session) => cdp_local(socket, &session).await,
-    Found::There(address) => match upstream(&state, &address, id, Purpose::Cdp, None).await {
+    Found::There(address) => match upstream(&state, &address, id, Purpose::Cdp, None, None).await {
       Ok(upstream) => pipe(socket, upstream).await,
       Err(error) => {
         tracing::warn!(session = %id, %address, error = %format!("{error:#}"), "could not reach the replica relaying a session");

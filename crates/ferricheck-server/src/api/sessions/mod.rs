@@ -25,8 +25,7 @@ mod runner;
 
 use std::collections::BTreeMap;
 
-use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::{ProjectRole, ScriptStyle, SessionKind, Viewport};
@@ -44,6 +43,7 @@ use crate::auth::{Actor, OrgAccess, ProjectAccess, Within};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{publish, wake_location};
+use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
 pub use live::{EndpointCaller, endpoints, sockets, streams};
@@ -290,6 +290,8 @@ pub struct BrowserSession {
   /// While it is live, when it ends by itself: the earlier of its time
   /// limit and its idle deadline.
   pub ends_at: Option<DateTime<Utc>>,
+  /// While it is live, when its time limit ends it, however busy it is.
+  pub limit_at: Option<DateTime<Utc>>,
   /// While it is live, when it ends idle unless something happens; none
   /// while a client keeps it busy.
   pub idle_at: Option<DateTime<Utc>>,
@@ -442,6 +444,7 @@ impl Row {
         .started_at
         .map(|started| (self.ended_at.unwrap_or(now) - started).num_seconds().max(0)),
       ends_at,
+      limit_at,
       idle_at,
       labels: serde_json::from_value(self.labels).unwrap_or_default(),
       record: self.record,
@@ -634,7 +637,7 @@ fn starter(access: &OrgAccess, started_by: Option<&str>) -> ApiResult<Option<Uui
 async fn list(
   State(state): State<AppState>,
   access: ProjectAccess,
-  axum_extra::extract::Query(query): axum_extra::extract::Query<SessionQuery>,
+  crate::extract::Query(query): crate::extract::Query<SessionQuery>,
 ) -> ApiResult<Json<SessionPage>> {
   let (rows, page) = sessions(&state, &access, &Within::project(&access), &query).await?;
   let items = rows.into_iter().map(|row| row.into_session(&access)).collect();
@@ -649,8 +652,8 @@ async fn list(
 async fn list_org(
   State(state): State<AppState>,
   access: OrgAccess,
-  axum_extra::extract::Query(query): axum_extra::extract::Query<SessionQuery>,
-  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+  crate::extract::Query(query): crate::extract::Query<SessionQuery>,
+  crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
 ) -> ApiResult<Json<SessionPage>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   let (rows, page) = sessions(&state, &access, &within, &query).await?;

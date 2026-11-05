@@ -27,7 +27,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use ferricheck_core::SessionKind;
 use ferricheck_core::mux::{Chunk, Control, Outgoing, Streams};
-use ferricheck_core::recording::{RecordedStep, RecorderCommand, RecorderMode, RunnerEvent};
+use ferricheck_core::recording::{MouseButton, PageList, RecordedStep, RecorderCommand, RecorderMode, RunnerEvent};
 use ferricheck_core::session::{
   Binary, MAX_STREAMS, SavedState, SessionEnd, SessionOutcome, SessionTask, decode_binary,
 };
@@ -160,6 +160,7 @@ async fn live(
   state: StateReader,
 ) -> anyhow::Result<Live> {
   let (frames_tx, frames) = watch::channel(None);
+  let (pages_tx, pages) = watch::channel(PageList::default());
   let (watched_tx, watched) = oneshot::channel();
   let history = Shared::default();
   let (updates_tx, updates) = mpsc::unbounded_channel::<(u64, RunnerEvent)>();
@@ -174,6 +175,7 @@ async fn live(
       url,
       viewport: task.viewport,
       tap: recorder.map(evidence::Recorder::tap),
+      pages: pages_tx,
     },
     watched_tx,
   )
@@ -199,7 +201,7 @@ async fn live(
   };
   let mut live = Live::new(
     task,
-    frames,
+    (frames, pages),
     history,
     (notices, updates),
     Driver { input, session },
@@ -422,6 +424,8 @@ enum Ending {
 struct Live {
   /// The newest screencast frame, tagged for the control plane's socket.
   frames: watch::Receiver<Option<Vec<u8>>>,
+  /// The browser's tabs and the one the live view shows.
+  pages: watch::Receiver<PageList>,
   history: Shared,
   notices: mpsc::UnboundedSender<(u64, RunnerEvent)>,
   /// Held by the uploader of the connection in use, if there is one.
@@ -446,6 +450,9 @@ struct Live {
   state: Option<StateReader>,
   /// The deadlines last reported: idle (none while busy) and the limit.
   reported: Option<(Option<Instant>, Instant)>,
+  /// A press opened a dropdown's options instead, so its release is not
+  /// the page's either.
+  released: bool,
 }
 
 type Updates = (
@@ -456,7 +463,7 @@ type Updates = (
 impl Live {
   fn new(
     task: &SessionTask,
-    frames: watch::Receiver<Option<Vec<u8>>>,
+    (frames, pages): (watch::Receiver<Option<Vec<u8>>>, watch::Receiver<PageList>),
     history: Shared,
     (notices, updates): Updates,
     driver: Driver,
@@ -467,6 +474,7 @@ impl Live {
     let idle_for = Duration::from_secs(u64::from(task.idle_seconds));
     Self {
       frames,
+      pages,
       history,
       notices,
       updates: Some(updates),
@@ -483,6 +491,7 @@ impl Live {
       mark: None,
       state: None,
       reported: None,
+      released: false,
     }
   }
 
@@ -598,7 +607,7 @@ impl Live {
     let mut bridges = JoinSet::new();
     let uploader = tokio::spawn(upload(
       sink,
-      self.frames.clone(),
+      (self.frames.clone(), self.pages.clone()),
       queue,
       self.history.clone(),
       outgoing,
@@ -644,26 +653,8 @@ impl Live {
           let Ok(command) = serde_json::from_str::<RecorderCommand>(&text) else {
             continue;
           };
-          match command {
-            RecorderCommand::Stop => break Some(Ending::End(SessionEnd::Stopped)),
-            RecorderCommand::Cancel => break Some(Ending::End(SessionEnd::Cancelled)),
-            RecorderCommand::Extend { max_seconds } => {
-              self.limit = self.started + Duration::from_secs(u64::from(max_seconds));
-              self.report_deadlines(true);
-            },
-            RecorderCommand::SaveState { request } => {
-              if let Some(state) = &self.state {
-                state.read(request);
-              }
-            },
-            command => {
-              if let Some(mark) = &self.mark {
-                mark();
-              }
-              if let Err(error) = self.driver.dispatch(&command).await {
-                self.notice(format!("{error:#}"));
-              }
-            },
+          if let Some(ending) = self.command(command).await {
+            break Some(ending);
           }
         },
         Some(Ok(Message::Close(_)) | Err(_)) | None => break None,
@@ -679,6 +670,54 @@ impl Live {
       Err(error) => return Some(Ending::Failed(anyhow::anyhow!("the uploader failed: {error}"))),
     }
     ending
+  }
+
+  /// Carries out one command from the control plane; the session's end
+  /// when it asks for it.
+  async fn command(&mut self, command: RecorderCommand) -> Option<Ending> {
+    match command {
+      RecorderCommand::Stop => return Some(Ending::End(SessionEnd::Stopped)),
+      RecorderCommand::Cancel => return Some(Ending::End(SessionEnd::Cancelled)),
+      RecorderCommand::Extend { max_seconds } => {
+        self.limit = self.started + Duration::from_secs(u64::from(max_seconds));
+        self.report_deadlines(true);
+      },
+      RecorderCommand::SaveState { request } => {
+        if let Some(state) = &self.state {
+          state.read(request);
+        }
+      },
+      RecorderCommand::View { width, height } => self.driver.input.view(width, height).await,
+      RecorderCommand::SelectPage { page } => self.driver.input.select(page).await,
+      RecorderCommand::Pick { index } => {
+        if let Some(mark) = &self.mark {
+          mark();
+        }
+        self.driver.input.pick(index).await;
+      },
+      RecorderCommand::MouseDown {
+        x,
+        y,
+        button: MouseButton::Left,
+        ..
+      } if let Some(picker) = self.driver.input.picker_at(x, y).await => {
+        // The browser would open its own list, which no screencast
+        // shows; the viewer offers the options and the press and its
+        // release go nowhere.
+        self.released = true;
+        self.event(RunnerEvent::Picker(picker));
+      },
+      RecorderCommand::MouseUp { .. } if self.released => self.released = false,
+      command => {
+        if let Some(mark) = &self.mark {
+          mark();
+        }
+        if let Err(error) = self.driver.dispatch(&command).await {
+          self.notice(format!("{error:#}"));
+        }
+      },
+    }
+    None
   }
 
   /// Tells whoever watches that a command failed. Delivered on the current
@@ -739,7 +778,7 @@ impl Live {
 /// one. Hands the update queue back when the connection ends, for the next.
 async fn upload(
   mut sink: futures::stream::SplitSink<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>, Message>,
-  mut frames: watch::Receiver<Option<Vec<u8>>>,
+  (mut frames, mut pages): (watch::Receiver<Option<Vec<u8>>>, watch::Receiver<PageList>),
   mut updates: mpsc::UnboundedReceiver<(u64, RunnerEvent)>,
   history: Shared,
   mut outgoing: mpsc::Receiver<Outgoing>,
@@ -760,6 +799,7 @@ async fn upload(
     return updates;
   }
   frames.mark_changed();
+  pages.mark_changed();
   let mut ping = tokio::time::interval(Duration::from_secs(20));
   loop {
     let message = tokio::select! {
@@ -774,6 +814,13 @@ async fn upload(
         Some(Outgoing::Control(control)) => Message::Text(serde_json::to_string(&control).unwrap_or_default().into()),
         Some(Outgoing::Data(data)) => Message::Binary(Bytes::from(data)),
         None => break,
+      },
+      changed = pages.changed() => {
+        if changed.is_err() {
+          break;
+        }
+        let list = pages.borrow_and_update().clone();
+        text(&RunnerEvent::Pages(list))
       },
       changed = frames.changed() => {
         if changed.is_err() {

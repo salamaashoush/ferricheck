@@ -7,8 +7,9 @@ import { Panel } from "#/components/app/page";
 import { Screen } from "#/components/app/recorder/screen";
 import type { ScreenHandle } from "#/components/app/recorder/screen";
 import { useRecorderSocket } from "#/components/app/recorder/socket";
-import type { Connection } from "#/components/app/recorder/socket";
+import type { Connection, PageList } from "#/components/app/recorder/socket";
 import { FramePlayer } from "#/components/app/run/browser";
+import { Tabs, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import type { Mark, Segment } from "#/components/app/run/browser";
 import { isOpen } from "#/lib/browser-sessions";
 import type { BrowserSession } from "#/lib/browser-sessions";
@@ -61,6 +62,42 @@ function waiting(session: BrowserSession, connection: Connection): string | unde
   return undefined;
 }
 
+/** A tab's name in the strip: its title, else its host, else what it is. */
+function tabName(tab: PageList["pages"][number]): string {
+  if (!tab.url || tab.url === "about:blank") return "New tab";
+  if (tab.title) return tab.title;
+  try {
+    return new URL(tab.url).host || tab.url;
+  } catch {
+    return tab.url;
+  }
+}
+
+/**
+ * The browser's tabs, the one shown selected. Only the person in control
+ * switches, since every viewer sees the same tab.
+ */
+function PageTabs({ pages, driving, onSelect }: { pages: PageList; driving: boolean; onSelect: (id: string) => void }) {
+  if (pages.pages.length < 2) return null;
+  return (
+    <Tabs value={pages.watched ?? ""} onValueChange={onSelect}>
+      <TabsList aria-label="The browser's tabs" className="max-w-full justify-start overflow-x-auto">
+        {pages.pages.map((tab) => (
+          <TabsTrigger
+            key={tab.id}
+            value={tab.id}
+            disabled={!driving}
+            title={tab.url}
+            className="max-w-56 flex-none justify-start"
+          >
+            <span className="truncate">{tabName(tab)}</span>
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </Tabs>
+  );
+}
+
 /**
  * The session's page as its runner sees it now. Input reaches it only from
  * the person holding control; everyone else watches.
@@ -70,11 +107,16 @@ export function SessionScreen({ session, me }: { session: BrowserSession; me: st
   const pause = waiting(session, live.connection);
   const driving = !pause && session.driver?.userId !== undefined && session.driver.userId === me;
   const page = session.recorder && session.url ? `The page at ${session.url}` : "The session's page";
+  const select = (page: string) => live.send({ type: "select_page", page });
   return (
     <div className="flex flex-col gap-2">
+      <PageTabs pages={live.pages} driving={driving} onSelect={select} />
       <Screen
         ref={live.screen}
         send={live.send}
+        onView={live.setView}
+        picker={live.picker}
+        onPickerClose={live.closePicker}
         enabled={driving}
         label={driving ? `${page}; you are in control` : page}
         placeholder={pause ?? "Waiting for the first frame…"}
@@ -82,7 +124,7 @@ export function SessionScreen({ session, me }: { session: BrowserSession; me: st
       <p className="type-meta text-faint">
         {driving
           ? "You are in control: clicks, keys and scrolling reach the page."
-          : "Watching. The page follows the tab opened last, a client's included."}
+          : "Watching. The view follows the tab in use: the one opened, loaded or given input last, by anyone."}
         {live.notice && <span className="ml-2 text-warn-foreground">{live.notice}</span>}
       </p>
     </div>

@@ -15,7 +15,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use ferricheck_core::SessionKind;
 use ferricheck_core::mux::{Control, HttpRequestHead, Outgoing, StreamReceiver, StreamSender, Streams};
-use ferricheck_core::recording::{RecordedStep, RecorderCommand, RecorderMode, RecorderUpdate, RunnerEvent};
+use ferricheck_core::recording::{PageList, RecordedStep, RecorderCommand, RecorderMode, RecorderUpdate, RunnerEvent};
 use ferricheck_core::session::MAX_STREAMS;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
@@ -32,6 +32,13 @@ const UPDATE_QUEUE: usize = 256;
 /// Stream messages waiting for the runner's socket, across every stream;
 /// each stream's own window keeps any one from filling it.
 const STREAM_QUEUE: usize = 256;
+
+/// The size a viewer that never said how large it shows the live view is
+/// sent frames at: the page's own, which no screen exceeds.
+pub const FULL_VIEW: (u32, u32) = (
+  ferricheck_core::recording::MAX_VIEW,
+  ferricheck_core::recording::MAX_VIEW,
+);
 
 /// The header a replica's request to another replica carries its token in.
 pub const RELAY_TOKEN_HEADER: &str = "x-ferricheck-relay";
@@ -116,6 +123,7 @@ impl Relay {
       updates: broadcast::channel(UPDATE_QUEUE).0,
       state: Mutex::default(),
       viewers: Mutex::default(),
+      view: watch::channel((0, 0)).0,
       next_viewer: std::sync::atomic::AtomicU64::new(0),
       clients_changed: tokio::sync::Notify::new(),
       ended: CancellationToken::new(),
@@ -152,10 +160,13 @@ impl Relay {
   }
 }
 
+/// What the runner told, kept for viewers who join later.
 #[derive(Default)]
-struct Steps {
+struct Told {
   steps: Vec<RecordedStep>,
   mode: RecorderMode,
+  /// The browser's tabs, once the runner said.
+  pages: Option<PageList>,
 }
 
 /// One session's relay while its runner is connected here.
@@ -168,15 +179,25 @@ pub struct Session {
   /// The newest frame message, as viewers are sent it.
   frames: watch::Sender<Option<Bytes>>,
   updates: broadcast::Sender<RecorderUpdate>,
-  state: Mutex<Steps>,
+  state: Mutex<Told>,
   /// The live views open here, each by the person watching when there is
   /// one, for the session's count of who is connected.
-  viewers: Mutex<Vec<(u64, Option<Uuid>)>>,
+  viewers: Mutex<Vec<Watcher>>,
+  /// The largest size any viewer shows the live view at, in device pixels,
+  /// for the runner to send frames at; 0 by 0 while nobody watches.
+  view: watch::Sender<(u32, u32)>,
   next_viewer: std::sync::atomic::AtomicU64,
   /// Woken when a viewer comes or goes.
   pub clients_changed: tokio::sync::Notify,
   /// Cancelled when the runner's connection ends.
   pub ended: CancellationToken,
+}
+
+struct Watcher {
+  id: u64,
+  person: Option<Uuid>,
+  /// The device pixels it shows frames at; 0 by 0 when it shows none.
+  view: (u32, u32),
 }
 
 /// A live view counted among a session's viewers until it is dropped.
@@ -185,9 +206,24 @@ pub struct Viewer {
   id: u64,
 }
 
+impl Viewer {
+  /// The live view now shows frames at `width` by `height` device pixels,
+  /// or none at 0 by 0.
+  pub fn view(&self, width: u32, height: u32) {
+    let mut viewers = self.session.viewers.lock();
+    if let Some(watcher) = viewers.iter_mut().find(|watcher| watcher.id == self.id) {
+      watcher.view = (width, height);
+    }
+    self.session.resize(&viewers);
+  }
+}
+
 impl Drop for Viewer {
   fn drop(&mut self) {
-    self.session.viewers.lock().retain(|(id, _)| *id != self.id);
+    let mut viewers = self.session.viewers.lock();
+    viewers.retain(|watcher| watcher.id != self.id);
+    self.session.resize(&viewers);
+    drop(viewers);
     self.session.clients_changed.notify_one();
   }
 }
@@ -196,9 +232,17 @@ impl Session {
   /// Counts a live view, by `person` when one is watching, until the
   /// returned guard is dropped.
   #[must_use]
-  pub fn viewer(self: &Arc<Self>, person: Option<Uuid>) -> Viewer {
+  pub fn viewer(self: &Arc<Self>, person: Option<Uuid>, (width, height): (u32, u32)) -> Viewer {
     let id = self.next_viewer.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    self.viewers.lock().push((id, person));
+    {
+      let mut viewers = self.viewers.lock();
+      viewers.push(Watcher {
+        id,
+        person,
+        view: (width, height),
+      });
+      self.resize(&viewers);
+    }
     self.clients_changed.notify_one();
     Viewer {
       session: self.clone(),
@@ -209,7 +253,32 @@ impl Session {
   /// The people watching, one entry per live view.
   #[must_use]
   pub fn watching(&self) -> Vec<Option<Uuid>> {
-    self.viewers.lock().iter().map(|(_, person)| *person).collect()
+    self.viewers.lock().iter().map(|watcher| watcher.person).collect()
+  }
+
+  /// The size the runner is to send frames at, as it changes.
+  #[must_use]
+  pub fn view(&self) -> watch::Receiver<(u32, u32)> {
+    self.view.subscribe()
+  }
+
+  /// Takes the largest of the viewers' sizes as the runner's. With nobody
+  /// watching, the newest frame goes too: the runner sends none while
+  /// unwatched, so it would be stale for whoever watches next.
+  fn resize(&self, viewers: &[Watcher]) {
+    let largest = viewers.iter().fold((0, 0), |(width, height), watcher| {
+      (width.max(watcher.view.0), height.max(watcher.view.1))
+    });
+    let watched = largest.0 > 0 && largest.1 > 0;
+    let view = if watched { largest } else { (0, 0) };
+    self.view.send_if_modified(|current| {
+      let changed = *current != view;
+      *current = view;
+      changed
+    });
+    if !watched {
+      self.frames.send_replace(None);
+    }
   }
 
   pub fn frame(&self, message: Bytes) {
@@ -241,6 +310,11 @@ impl Session {
           RecorderUpdate::Mode { mode }
         },
         RunnerEvent::Notice { message } => RecorderUpdate::Notice { message },
+        RunnerEvent::Pages(pages) => {
+          state.pages = Some(pages.clone());
+          RecorderUpdate::Pages(pages)
+        },
+        RunnerEvent::Picker(picker) => RecorderUpdate::Picker(picker),
         // Deadlines go to the session's row, not to its viewers.
         RunnerEvent::Deadlines { .. } => return,
       }
@@ -249,14 +323,17 @@ impl Session {
     let _ = self.updates.send(update);
   }
 
-  /// Every step so far, for a viewer that is new or fell behind.
+  /// Every step so far and the tabs, for a viewer that is new or fell
+  /// behind.
   #[must_use]
-  pub fn snapshot(&self) -> RecorderUpdate {
+  pub fn snapshot(&self) -> Vec<RecorderUpdate> {
     let state = self.state.lock();
-    RecorderUpdate::Steps {
+    let mut updates = vec![RecorderUpdate::Steps {
       steps: state.steps.clone(),
       mode: state.mode,
-    }
+    }];
+    updates.extend(state.pages.clone().map(RecorderUpdate::Pages));
+    updates
   }
 
   /// A new viewer: the frame stream, starting with the newest frame, and
@@ -363,7 +440,7 @@ mod tests {
         ..
       }
     ));
-    let RecorderUpdate::Steps { steps, mode } = session.snapshot() else {
+    let Some(RecorderUpdate::Steps { steps, mode }) = session.snapshot().into_iter().next() else {
       panic!("a snapshot is the step list");
     };
     let codes: Vec<&str> = steps.iter().map(|s| s.code.as_str()).collect();

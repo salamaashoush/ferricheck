@@ -3615,7 +3615,11 @@ export interface paths {
          *     header holding the viewport's width and height as big-endian `u32`s,
          *     then a JPEG), text messages are `RecorderUpdate`s. The person holding
          *     control (`POST .../control`) drives the page by sending
-         *     `RecorderCommand`s as text; anyone else in the project watches.
+         *     `RecorderCommand`s as text; anyone else in the project watches. Every
+         *     viewer says how large it shows the frames, as `view` here and as a
+         *     `view` message whenever that changes, and frames are sent at the largest
+         *     size any viewer shows; a viewer that never says is sent them at the
+         *     page's own size.
          */
         get: operations["sessions_socket"];
         put?: never;
@@ -6456,6 +6460,11 @@ export interface components {
              *     limit and its idle deadline.
              */
             endsAt?: string | null;
+            /**
+             * Format: date-time
+             * @description While it is live, when its time limit ends it, however busy it is.
+             */
+            limitAt?: string | null;
             /**
              * Format: date-time
              * @description While it is live, when it ends idle unless something happens; none
@@ -9820,6 +9829,14 @@ export interface components {
             slug?: string | null;
             description?: string;
         };
+        /**
+         * @description The browser's tabs in the order they opened, and the one the live view
+         *     shows.
+         */
+        PageList: {
+            pages: components["schemas"]["PageTab"][];
+            watched?: string | null;
+        };
         /** @description One of Lighthouse's SEO or best-practices audits. */
         PageQualityAudit: {
             /** @description Lighthouse's own id, such as `meta-description`. */
@@ -9866,6 +9883,13 @@ export interface components {
             /** Format: int32 */
             bestPractices?: number | null;
             audits: components["schemas"]["PageQualityAudit"][];
+        };
+        /** @description One of the browser's tabs, as the live view lists them. */
+        PageTab: {
+            /** @description The browser's id for the tab. */
+            id: string;
+            title: string;
+            url: string;
         };
         /** @description The settings to change; each one left out stays as it is. */
         PageUpdate: {
@@ -10457,6 +10481,30 @@ export interface components {
             answeredBy?: string | null;
             /** @description The session's page in the web app, for the person. */
             liveUrl: string;
+        };
+        /**
+         * @description A dropdown the person pressed on in the live view. The browser draws its
+         *     list apart from the page, where no screencast sees it, so the viewer
+         *     offers the options instead.
+         */
+        Picker: {
+            options: components["schemas"]["PickerOption"][];
+            /**
+             * Format: double
+             * @description Where the select is on the page, in the frames' CSS pixels.
+             */
+            x: number;
+            /** Format: double */
+            y: number;
+            /** Format: double */
+            width: number;
+            /** Format: double */
+            height: number;
+        };
+        PickerOption: {
+            label: string;
+            selected: boolean;
+            disabled: boolean;
         };
         /** @description Who sent a heartbeat ping. */
         Ping: {
@@ -11121,6 +11169,22 @@ export interface components {
             request: string;
             /** @enum {string} */
             type: "save_state";
+        } | {
+            /** Format: int32 */
+            width: number;
+            /** Format: int32 */
+            height: number;
+            /** @enum {string} */
+            type: "view";
+        } | {
+            page: string;
+            /** @enum {string} */
+            type: "select_page";
+        } | {
+            /** Format: int32 */
+            index: number;
+            /** @enum {string} */
+            type: "pick";
         };
         /**
          * @description What the next click on the recorded page means.
@@ -11149,7 +11213,13 @@ export interface components {
             message: string;
             /** @enum {string} */
             type: "notice";
-        };
+        } | (components["schemas"]["PageList"] & {
+            /** @enum {string} */
+            type: "pages";
+        }) | (components["schemas"]["Picker"] & {
+            /** @enum {string} */
+            type: "picker";
+        });
         /** @description What a recording wrote, once it ended. */
         RecordingOutput: {
             spec?: string | null;
@@ -21117,7 +21187,13 @@ export interface operations {
     };
     sessions_socket: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The device pixels the viewer shows frames at, `<width>x<height>`;
+                 *     `0x0` for a viewer that shows none yet.
+                 */
+                view?: string;
+            };
             header?: never;
             path: {
                 org: string;

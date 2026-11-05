@@ -2374,8 +2374,33 @@ struct Viewer {
   mode: String,
   frames: usize,
   viewport: Option<(u32, u32)>,
+  /// The pixels of the newest frame's JPEG.
+  jpeg: Option<(u32, u32)>,
+  /// The browser's tabs and the one shown, as last told.
+  pages: Value,
+  /// The dropdown last offered.
+  picker: Value,
   notices: Vec<String>,
   waited: bool,
+}
+
+/// A JPEG's width and height, from its start-of-frame segment.
+fn jpeg_size(jpeg: &[u8]) -> Option<(u32, u32)> {
+  let mut at = 2;
+  while at + 9 < jpeg.len() {
+    if jpeg[at] != 0xff {
+      return None;
+    }
+    let marker = jpeg[at + 1];
+    let length = usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]));
+    if matches!(marker, 0xc0..=0xc3) {
+      let height = u16::from_be_bytes([jpeg[at + 5], jpeg[at + 6]]);
+      let width = u16::from_be_bytes([jpeg[at + 7], jpeg[at + 8]]);
+      return Some((u32::from(width), u32::from(height)));
+    }
+    at += 2 + length;
+  }
+  None
 }
 
 impl Viewer {
@@ -2402,9 +2427,42 @@ impl Viewer {
       mode: String::new(),
       frames: 0,
       viewport: None,
+      jpeg: None,
+      pages: Value::Null,
+      picker: Value::Null,
       notices: Vec::new(),
       waited: false,
     }
+  }
+
+  /// The id of the tab titled `title`.
+  fn tab(&self, title: &str) -> Option<String> {
+    self.pages["pages"]
+      .as_array()?
+      .iter()
+      .find(|page| page["title"] == title)
+      .and_then(|page| page["id"].as_str())
+      .map(str::to_owned)
+  }
+
+  /// Whether the live view shows the tab titled `title`.
+  fn showing(&self, title: &str) -> bool {
+    self.tab(title).is_some_and(|tab| self.pages["watched"] == tab.as_str())
+  }
+
+  /// Frames that arrive within `window`, the socket read meanwhile.
+  async fn frames_within(&mut self, window: Duration) -> usize {
+    use futures::StreamExt as _;
+    let before = self.frames;
+    let deadline = tokio::time::Instant::now() + window;
+    while let Ok(Some(Ok(message))) = tokio::time::timeout_at(deadline, self.socket.next()).await {
+      if let tokio_tungstenite::tungstenite::Message::Binary(frame) = message {
+        let (_, jpeg) = ferricheck_core::recording::decode_frame(&frame).unwrap();
+        self.jpeg = jpeg_size(jpeg);
+        self.frames += 1;
+      }
+    }
+    self.frames - before
   }
 
   async fn send(&mut self, command: Value) {
@@ -2442,10 +2500,11 @@ impl Viewer {
         .await
         .unwrap_or_else(|_| {
           panic!(
-            "timed out waiting for {what}; steps {:?}, {} frames, notices {:?}",
+            "timed out waiting for {what}; steps {:?}, {} frames, notices {:?}, pages {}",
             self.codes(),
             self.frames,
-            self.notices
+            self.notices,
+            self.pages
           )
         });
       match message {
@@ -2454,6 +2513,7 @@ impl Viewer {
           assert_eq!(&jpeg[..2], b"\xff\xd8", "a frame is a JPEG");
           self.frames += 1;
           self.viewport = Some((viewport.width, viewport.height));
+          self.jpeg = jpeg_size(jpeg);
         },
         Some(Ok(Message::Text(text))) => {
           let update: Value = serde_json::from_str(&text).unwrap();
@@ -2470,6 +2530,8 @@ impl Viewer {
               self.steps.push(update["step"].clone());
             },
             "mode" => self.mode = update["mode"].as_str().unwrap().to_owned(),
+            "pages" => self.pages = update,
+            "picker" => self.picker = update,
             "notice" => self.notices.push(update["message"].as_str().unwrap().to_owned()),
             other => panic!("unexpected update {other}: {update}"),
           }
@@ -2695,6 +2757,27 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
       finished["recording"]["actions"].as_array().unwrap().len() >= 4,
       "{finished}"
     );
+    // The recorder's page was open before the replay started, and its
+    // requests are logged once each.
+    let network = eventually("the replay's network", || async {
+      let replayed = app
+        .get(
+          &format!("/api/v1/orgs/{org}/projects/web/sessions/{id}/network"),
+          &cookie,
+        )
+        .await;
+      (replayed.status == StatusCode::OK).then_some(replayed.body)
+    })
+    .await;
+    let start = format!("http://{site}/");
+    let loads: Vec<&Value> = network["entries"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .filter(|entry| entry["url"] == start.as_str())
+      .collect();
+    assert_eq!(loads.len(), 1, "{network}");
+    assert_eq!(loads[0]["status"], 200, "{network}");
 
     // The spec passes as a browser check.
     let trial = app
@@ -2829,6 +2912,248 @@ async fn a_viewer_s_input_reaches_the_page_while_its_frames_back_up(_: PgPoolOpt
       .await;
     assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
 
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+/// Frames are sent at the largest size any viewer shows, wherever the
+/// viewer connected, follow a viewer that resizes, and stop while nobody
+/// watches; the page's coordinates stay the viewport's throughout.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn live_view_frames_fit_the_largest_viewer(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let (first_listener, first) = listen().await;
+    let (second_listener, second) = listen().await;
+    let replica = |address: SocketAddr| {
+      TestApp::with(pool.clone(), move |config| {
+        config.internal_url = Some(format!("http://{address}").parse().unwrap());
+      })
+    };
+    let app = replica(first);
+    let other = replica(second);
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    ferricheck_server::engine::spawn_hub(&other.state);
+    serve_on(first_listener, app.router.clone());
+    serve_on(second_listener, other.router.clone());
+    let site = serve(Router::new().route("/", get(|| async { axum::response::Html(ANIMATED_PAGE) }))).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = session_runner(first, token, &shutdown);
+    let created = app
+      .post(
+        &format!("/api/v1/orgs/{org}/projects/web/sessions"),
+        &cookie,
+        json!({ "locationId": location, "url": format!("http://{site}/"),
+                "viewport": { "width": 800, "height": 600 } }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let id = created.body["id"].as_str().unwrap().to_owned();
+    let socket = |view: &str| format!("/api/v1/orgs/{org}/projects/web/sessions/{id}/socket?view={view}");
+
+    // Through the replica that does not hold the session.
+    let mut small = Viewer::open(second, &socket("400x300"), &cookie, common::ORIGIN).await;
+    small
+      .until("a frame no larger than the viewer shows", |viewer| {
+        viewer.jpeg.is_some_and(|(width, height)| width <= 400 && height <= 300)
+      })
+      .await;
+    assert_eq!(small.viewport, Some((800, 600)), "input stays in the page's pixels");
+    let hidden = Viewer::open(first, &socket("0x0"), &cookie, common::ORIGIN).await;
+
+    small.send(json!({ "type": "view", "width": 640, "height": 480 })).await;
+    small
+      .until("frames at the viewer's new size", |viewer| {
+        viewer
+          .jpeg
+          .is_some_and(|(width, height)| width > 400 && width <= 640 && height <= 480)
+      })
+      .await;
+
+    // Only a viewer that shows no frames is left: the page keeps painting,
+    // and none of it goes up.
+    drop(small);
+    let mut hidden = hidden;
+    hidden.frames_within(Duration::from_secs(2)).await;
+    assert_eq!(
+      hidden.frames_within(Duration::from_secs(3)).await,
+      0,
+      "frames went up while nobody watched"
+    );
+
+    hidden
+      .send(json!({ "type": "view", "width": 1600, "height": 1200 }))
+      .await;
+    hidden
+      .until("a frame at the page's own size once someone watches", |viewer| {
+        viewer.jpeg == Some((800, 600))
+      })
+      .await;
+
+    let ended = app
+      .post(
+        &format!("/api/v1/orgs/{org}/projects/web/sessions/{id}/end"),
+        &cookie,
+        json!({}),
+      )
+      .await;
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+const DROPDOWN_PAGE: &str = r#"<!doctype html><title>Size Small</title>
+<select id="size" style="position: absolute; left: 20px; top: 20px; width: 200px; height: 30px"
+        onchange="document.title = 'Size ' + this.value">
+  <option>Small</option><option>Medium</option><option disabled>Huge</option><option>Large</option>
+</select>"#;
+
+/// A press on a dropdown offers its options to the person in control, since
+/// the browser draws its list where no screencast sees it, and the option
+/// they choose is chosen on the page as choosing it there would.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_dropdown_s_options_are_offered_in_the_live_view(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = serve(Router::new().route("/", get(|| async { axum::response::Html(DROPDOWN_PAGE) }))).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = session_runner(plane, token, &shutdown);
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+    let created = app
+      .post(
+        &sessions,
+        &cookie,
+        json!({ "locationId": location, "url": format!("http://{site}/"),
+                "viewport": { "width": 800, "height": 600 } }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let id = created.body["id"].as_str().unwrap().to_owned();
+    let mut viewer = Viewer::open(
+      plane,
+      &format!("{sessions}/{id}/socket?view=800x600"),
+      &cookie,
+      common::ORIGIN,
+    )
+    .await;
+    viewer
+      .until("the page", |viewer| viewer.tab("Size Small").is_some())
+      .await;
+    let taken = app.post(&format!("{sessions}/{id}/control"), &cookie, json!({})).await;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+
+    viewer.click(60.0, 35.0).await;
+    viewer
+      .until("the dropdown's options", |viewer| viewer.picker["options"].is_array())
+      .await;
+    let labels: Vec<&str> = viewer.picker["options"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|option| option["label"].as_str().unwrap())
+      .collect();
+    assert_eq!(labels, ["Small", "Medium", "Huge", "Large"]);
+    assert_eq!(viewer.picker["options"][0]["selected"], true);
+    assert_eq!(viewer.picker["options"][2]["disabled"], true);
+    assert_eq!(viewer.picker["x"], 20.0, "{}", viewer.picker);
+    assert_eq!(viewer.picker["width"], 200.0, "{}", viewer.picker);
+
+    viewer.send(json!({ "type": "pick", "index": 3 })).await;
+    viewer
+      .until("the option chosen on the page", |viewer| viewer.tab("Size Large").is_some())
+      .await;
+
+    let ended = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+const TAB_PAGE: &str = r#"<!doctype html><title>TITLE</title><input id="field" autofocus>"#;
+
+/// An agent opens two tabs and goes back to type in the first: the live
+/// view shows the tab it uses, though it opened the other last, and lists
+/// both by title. The person in control can show either.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_live_view_follows_the_tab_in_use(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = serve(
+      Router::new()
+        .route(
+          "/a",
+          get(|| async { axum::response::Html(TAB_PAGE.replace("TITLE", "Tab A")) }),
+        )
+        .route(
+          "/b",
+          get(|| async { axum::response::Html(TAB_PAGE.replace("TITLE", "Tab B")) }),
+        ),
+    )
+    .await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = session_runner(plane, token, &shutdown);
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+    let (id, cdp) = live_cdp(
+      &app,
+      plane,
+      &org,
+      &cookie,
+      json!({ "locationId": location, "kind": "cdp" }),
+    )
+    .await;
+    let mut viewer = Viewer::open(
+      plane,
+      &format!("{sessions}/{id}/socket?view=800x600"),
+      &cookie,
+      common::ORIGIN,
+    )
+    .await;
+
+    let drive = "const browser = await chromium().connectOverCDP(args[0]);
+const context = browser.contexts()[0];
+const first = await context.newPage();
+await first.goto(args[1] + 'a');
+const second = await context.newPage();
+await second.goto(args[1] + 'b');
+await first.click('#field');
+await first.keyboard.type('used');
+return await first.inputValue('#field');";
+    let report = script(drive, &[&cdp, &format!("http://{site}/")]).await;
+    assert!(report.contains("used"), "{report}");
+    viewer
+      .until("the tab the agent typed in, though another opened last", |viewer| {
+        viewer.tab("Tab B").is_some() && viewer.showing("Tab A")
+      })
+      .await;
+
+    let taken = app.post(&format!("{sessions}/{id}/control"), &cookie, json!({})).await;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    let second = viewer.tab("Tab B").unwrap();
+    viewer.send(json!({ "type": "select_page", "page": second })).await;
+    viewer
+      .until("the tab the person chose", |viewer| viewer.showing("Tab B"))
+      .await;
+
+    let ended = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
     shutdown.cancel();
     runner.await.unwrap().unwrap();
   })
@@ -6288,6 +6613,17 @@ return page.url();";
     for url in [format!("http://{site}/"), format!("http://{site}/cart")] {
       assert!(navigated.contains(&url.as_str()), "{url} not among {navigated:?}");
     }
+    let cart = replay.body["pages"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .rfind(|page| page["url"] == format!("http://{site}/cart"))
+      .unwrap();
+    assert_eq!(
+      cart["title"], "Acme cart",
+      "a page is named by its title: {}",
+      replay.body
+    );
     let frames = replay.body["frames"].as_array().unwrap();
     let (status, headers, jpeg) = app
       .raw(

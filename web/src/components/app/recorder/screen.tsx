@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import type { Ref } from "react";
 import { cn } from "cn";
 import {
@@ -11,6 +11,24 @@ import {
   wheelPixels,
 } from "#/components/app/recorder/input";
 import type { Command, Viewport } from "#/components/app/recorder/input";
+import type { Offered, View } from "#/components/app/recorder/socket";
+import { Check } from "lucide-react";
+import { Command as OptionList, CommandEmpty, CommandInput, CommandItem, CommandList } from "#/components/ui/command";
+import { Popover, PopoverAnchor, PopoverContent } from "#/components/ui/popover";
+
+/** Past this many options a dropdown's list can be searched. */
+const SEARCHABLE = 8;
+
+/** How long a resize settles before the runner is told the new size. */
+const VIEW_SETTLE_MS = 250;
+
+const deviceSize = (element: Element): View => {
+  const box = element.getBoundingClientRect();
+  return {
+    width: Math.round(box.width * window.devicePixelRatio),
+    height: Math.round(box.height * window.devicePixelRatio),
+  };
+};
 
 export type ScreenHandle = { frame: (message: ArrayBuffer) => void };
 
@@ -23,17 +41,26 @@ export type ScreenHandle = { frame: (message: ArrayBuffer) => void };
 export function Screen({
   ref,
   send,
+  onView,
+  picker,
+  onPickerClose,
   enabled,
   label,
   placeholder,
 }: {
   ref: Ref<ScreenHandle>;
   send: (command: Command) => void;
+  /** The device pixels the frames are drawn at, and 0 by 0 once they no longer are. */
+  onView: (view: View) => void;
+  /** A dropdown the person pressed on, whose list the page cannot show here. */
+  picker?: Offered;
+  onPickerClose: () => void;
   enabled: boolean;
   label: string;
   placeholder: string;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState<Viewport>();
   const current = useRef<Viewport | undefined>(undefined);
   const decoding = useRef(false);
@@ -73,6 +100,24 @@ export function Screen({
       },
     };
   }, []);
+
+  // Measured before the socket opens, so its first frames are this size.
+  useLayoutEffect(() => {
+    const element = frame.current;
+    if (!element) return;
+    onView(deviceSize(element));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const observer = new ResizeObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => onView(deviceSize(element)), VIEW_SETTLE_MS);
+    });
+    observer.observe(element);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+      onView({ width: 0, height: 0 });
+    };
+  }, [onView]);
 
   useEffect(() => {
     const target = canvas.current;
@@ -150,6 +195,7 @@ export function Screen({
   const ratio = viewport ? viewport.width / viewport.height : 16 / 10;
   return (
     <div
+      ref={frame}
       className="relative mx-auto w-full overflow-hidden rounded-lg border bg-sunken"
       style={{ aspectRatio: ratio, maxWidth: `calc(70vh * ${ratio})` }}
     >
@@ -170,6 +216,73 @@ export function Screen({
           {placeholder}
         </p>
       )}
+      {viewport && enabled && picker && (
+        <Picker
+          key={picker.offer}
+          picker={picker}
+          viewport={viewport}
+          onPick={(index) => send({ type: "pick", index })}
+          onClose={() => {
+            onPickerClose();
+            canvas.current?.focus();
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/**
+ * A dropdown's options, over the select on the frame, as the browser's own
+ * list would open there.
+ */
+function Picker({
+  picker,
+  viewport,
+  onPick,
+  onClose,
+}: {
+  picker: Offered;
+  viewport: Viewport;
+  onPick: (index: number) => void;
+  onClose: () => void;
+}) {
+  const percent = (value: number, of: number) => `${(value / of) * 100}%`;
+  const chosen = picker.options.findIndex((option) => option.selected);
+  return (
+    <Popover open onOpenChange={(open) => !open && onClose()}>
+      <PopoverAnchor
+        className="pointer-events-none absolute"
+        style={{
+          left: percent(picker.x, viewport.width),
+          top: percent(picker.y, viewport.height),
+          width: percent(picker.width, viewport.width),
+          height: percent(picker.height, viewport.height),
+        }}
+      />
+      <PopoverContent align="start" className="w-auto min-w-48 p-0">
+        <OptionList label="Options" defaultValue={chosen >= 0 ? String(chosen) : undefined}>
+          {picker.options.length > SEARCHABLE && <CommandInput placeholder="Find an option…" />}
+          <CommandList>
+            <CommandEmpty>No option matches.</CommandEmpty>
+            {picker.options.map((option, index) => (
+              <CommandItem
+                key={index}
+                value={String(index)}
+                keywords={[option.label]}
+                disabled={option.disabled}
+                onSelect={() => {
+                  onPick(index);
+                  onClose();
+                }}
+              >
+                <Check className={cn("size-4", !option.selected && "invisible")} />
+                {option.label || "\u00a0"}
+              </CommandItem>
+            ))}
+          </CommandList>
+        </OptionList>
+      </PopoverContent>
+    </Popover>
   );
 }
