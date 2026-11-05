@@ -349,7 +349,12 @@ impl KeyCache {
 
   /// The issuer's keys: cached unless stale or `refresh`, which a fetch
   /// within the last [`MIN_REFETCH`] satisfies.
-  async fn keys(&self, http: &reqwest::Client, issuer: &str, refresh: bool) -> Result<CoreJsonWebKeySet, Refusal> {
+  async fn keys(
+    &self,
+    http: &crate::egress::Egress,
+    issuer: &str,
+    refresh: bool,
+  ) -> Result<CoreJsonWebKeySet, Refusal> {
     if let Some((set, fetched)) = self.cached(issuer) {
       let fresh = fetched.elapsed() < KEYS_TTL;
       if fresh && (!refresh || fetched.elapsed() < MIN_REFETCH) {
@@ -369,7 +374,7 @@ impl KeyCache {
 
   /// Reads the issuer's discovery document and keys, so a policy naming an
   /// issuer that publishes neither is refused when it is saved.
-  pub async fn check_issuer(&self, http: &reqwest::Client, issuer: &str) -> Result<(), Refusal> {
+  pub async fn check_issuer(&self, http: &crate::egress::Egress, issuer: &str) -> Result<(), Refusal> {
     self.keys(http, issuer, true).await.map(|_| ())
   }
 }
@@ -377,7 +382,7 @@ impl KeyCache {
 /// The discovery document, which must name the issuer exactly, then the key
 /// set it points at. Both through the egress client: a custom issuer is a
 /// URL a customer typed.
-async fn fetch_keys(http: &reqwest::Client, issuer: &str) -> Result<CoreJsonWebKeySet, Refusal> {
+async fn fetch_keys(http: &crate::egress::Egress, issuer: &str) -> Result<CoreJsonWebKeySet, Refusal> {
   let url = format!("{issuer}/.well-known/openid-configuration");
   let request = http::Request::builder()
     .method(http::Method::GET)
@@ -411,7 +416,7 @@ async fn fetch_keys(http: &reqwest::Client, issuer: &str) -> Result<CoreJsonWebK
 /// once, so a rotation is followed.
 pub async fn verify(
   cache: &KeyCache,
-  http: &reqwest::Client,
+  http: &crate::egress::Egress,
   token: &str,
   issuer: &str,
   audience: &str,
@@ -478,9 +483,37 @@ fn check(
 
 #[cfg(test)]
 mod tests {
+  use std::future::ready;
+
+  use axum::Json;
+  use axum::routing::get;
   use serde_json::json;
 
   use super::*;
+
+  /// An issuer at `ci.example.com`, served locally, whose discovery
+  /// document points at `jwks_uri(issuer, port)`.
+  async fn issuer(jwks_uri: fn(&str, u16) -> String) -> (String, crate::egress::Egress) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let issuer = format!("http://ci.example.com:{}", address.port());
+    let document = json!({ "issuer": issuer, "jwks_uri": jwks_uri(&issuer, address.port()) });
+    let app = axum::Router::new()
+      .route("/.well-known/openid-configuration", get(move || ready(Json(document))))
+      .route("/jwks", get(|| ready(Json(json!({ "keys": [] })))));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (issuer, crate::egress::Egress::resolving("ci.example.com", address))
+  }
+
+  #[tokio::test]
+  async fn a_discovery_document_cannot_point_at_a_private_key_set() {
+    let (named, egress) = issuer(|issuer, _| format!("{issuer}/jwks")).await;
+    fetch_keys(&egress, &named).await.unwrap();
+
+    let (literal, egress) = issuer(|_, port| format!("http://127.0.0.1:{port}/jwks")).await;
+    let error = fetch_keys(&egress, &literal).await.unwrap_err();
+    assert!(error.to_string().contains("127.0.0.1 is a private address"), "{error}");
+  }
 
   #[test]
   fn globs_match_whole_values() {

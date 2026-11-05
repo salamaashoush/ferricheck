@@ -164,7 +164,7 @@ pub struct Rejected(pub String);
 /// Posts one export request. A 4xx other than 408 and 429 is final, as the
 /// OTLP specification says; anything else is retried from the outbox.
 pub async fn send(
-  http: &reqwest::Client,
+  http: &crate::egress::Egress,
   endpoint: &str,
   headers: &BTreeMap<String, String>,
   body: &Value,

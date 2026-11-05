@@ -21,7 +21,7 @@ use crate::notify::channels::{ChannelConfig, Message};
 #[derive(Clone, Copy)]
 pub struct Outbound<'a> {
   /// Refuses private addresses unless the server allows them.
-  pub http: &'a reqwest::Client,
+  pub http: &'a crate::egress::Egress,
   pub mailer: &'a Mailer,
   /// Replaces the fixed hosts of `PagerDuty`, JSM and incident.io with
   /// `{base}/{vendor}`, for tests against a stand-in.
@@ -103,7 +103,7 @@ const EXCERPT: usize = 500;
 
 /// Sends the request and reads what came back. Redirects count as
 /// failures: the client never follows them.
-pub(crate) async fn send(request: reqwest::RequestBuilder) -> Result<Receipt, Failure> {
+pub(crate) async fn send(request: crate::egress::RequestBuilder) -> Result<Receipt, Failure> {
   let started = Instant::now();
   let response = request
     .send()

@@ -451,15 +451,15 @@ async fn store(db: &PgPool, id: &str, checked: &Checked, lifetime: Duration) -> 
 /// long it may be kept. Redirects are not followed (the egress client
 /// refuses them), and a document larger than 5 KiB or slower than five
 /// seconds is refused.
-pub async fn fetch(http: &reqwest::Client, id: &str, url: &Url) -> Result<(Checked, Duration), String> {
-  let unreachable = |_| "the application's metadata document could not be fetched".to_owned();
+pub async fn fetch(http: &crate::egress::Egress, id: &str, url: &Url) -> Result<(Checked, Duration), String> {
+  let unreachable = || "the application's metadata document could not be fetched".to_owned();
   let mut response = http
     .get(url.clone())
     .header(ACCEPT, "application/json")
     .timeout(FETCH_TIMEOUT)
     .send()
     .await
-    .map_err(unreachable)?;
+    .map_err(|_| unreachable())?;
   if response.status() != reqwest::StatusCode::OK {
     return Err(format!(
       "the application's metadata document answered {}",
@@ -475,7 +475,7 @@ pub async fn fetch(http: &reqwest::Client, id: &str, url: &Url) -> Result<(Check
   }
   let lifetime = cache_lifetime(response.headers());
   let mut body = Vec::new();
-  while let Some(chunk) = response.chunk().await.map_err(unreachable)? {
+  while let Some(chunk) = response.chunk().await.map_err(|_| unreachable())? {
     body.extend_from_slice(&chunk);
     if body.len() > MAX_DOCUMENT_BYTES {
       return Err(too_large());
@@ -671,7 +671,7 @@ mod tests {
         get(|| std::future::ready((axum::http::StatusCode::FOUND, [("location", "/client.json")]))),
       );
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let http = crate::egress::client(true).unwrap();
+    let http = crate::egress::Egress::new(true).unwrap();
     let (checked, lifetime) = fetch(&http, &id, &Url::parse(&id).unwrap()).await.unwrap();
     assert_eq!(checked.name, "Example agent");
     assert_eq!(lifetime, Duration::from_secs(120));

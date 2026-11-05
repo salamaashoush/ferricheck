@@ -29,7 +29,7 @@ pub struct Inner {
   pub mailer: Mailer,
   pub http: reqwest::Client,
   /// For customer-supplied URLs: refuses private addresses.
-  pub egress: reqwest::Client,
+  pub egress: crate::egress::Egress,
   pub ai: Option<Ai>,
   pub status_cache: crate::api::status::StatusCache,
   /// Sessions whose runner is connected to this replica.
@@ -60,7 +60,7 @@ impl AppState {
       .user_agent(concat!("ferricheck/", env!("CARGO_PKG_VERSION")))
       .timeout(std::time::Duration::from_secs(30))
       .build()?;
-    let egress = crate::egress::client(config.allow_private_egress)?;
+    let egress = crate::egress::Egress::new(config.allow_private_egress)?;
     let ai = config
       .anthropic_api_key
       .clone()

@@ -27,13 +27,16 @@ pub enum HttpError {
   #[error(transparent)]
   Request(#[from] reqwest::Error),
   #[error(transparent)]
+  Egress(#[from] crate::egress::Error),
+  #[error(transparent)]
   Http(#[from] http::Error),
   #[error("the response is larger than {MAX_RESPONSE_BYTES} bytes")]
   TooLarge,
 }
 
-/// The `openidconnect` HTTP client interface over a `reqwest` client.
-pub struct Http<'a>(pub &'a reqwest::Client);
+/// The `openidconnect` HTTP client interface over the egress client, so
+/// every endpoint a discovery document names is checked as the issuer is.
+pub struct Http<'a>(pub &'a crate::egress::Egress);
 
 impl<'c> AsyncHttpClient<'c> for Http<'_> {
   type Error = HttpError;
@@ -128,7 +131,7 @@ impl Provider {
   /// Fetches the discovery document and key set. The issuer the document
   /// names must be the one configured, or discovery fails.
   pub async fn discover(
-    http: &reqwest::Client,
+    http: &crate::egress::Egress,
     issuer: &str,
     client_id: String,
     client_secret: String,
@@ -200,7 +203,7 @@ impl Provider {
   /// sent, and the access token hash when the token carries one.
   pub async fn finish(
     &self,
-    http: &reqwest::Client,
+    http: &crate::egress::Egress,
     code: &str,
     verifier: &str,
     nonce: &str,
@@ -274,4 +277,53 @@ pub(crate) fn error_chain(error: &dyn std::error::Error) -> String {
     source = cause.source();
   }
   text
+}
+
+#[cfg(test)]
+mod tests {
+  use std::future::ready;
+
+  use axum::Json;
+  use axum::routing::get;
+  use serde_json::json;
+
+  use super::*;
+
+  #[tokio::test]
+  async fn endpoints_a_discovery_document_names_are_checked() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let issuer = format!("http://idp.example.com:{}", address.port());
+    let document = json!({
+      "issuer": issuer,
+      "authorization_endpoint": format!("{issuer}/authorize"),
+      "token_endpoint": "http://169.254.169.254/latest/meta-data/iam/security-credentials/",
+      "jwks_uri": format!("{issuer}/jwks"),
+      "response_types_supported": ["code"],
+      "subject_types_supported": ["public"],
+      "id_token_signing_alg_values_supported": ["RS256"],
+    });
+    let app = axum::Router::new()
+      .route("/.well-known/openid-configuration", get(move || ready(Json(document))))
+      .route("/jwks", get(|| ready(Json(json!({ "keys": [] })))));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let egress = crate::egress::Egress::resolving("idp.example.com", address);
+    let provider = Provider::discover(
+      &egress,
+      &issuer,
+      "client".to_owned(),
+      "secret".to_owned(),
+      "https://ferricheck.example.com/callback".to_owned(),
+    )
+    .await
+    .unwrap();
+    let error = provider
+      .finish(&egress, "code", "verifier", "nonce", "groups")
+      .await
+      .unwrap_err();
+    assert!(
+      error.to_string().contains("169.254.169.254 is a private address"),
+      "{error}"
+    );
+  }
 }

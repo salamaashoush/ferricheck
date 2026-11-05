@@ -1070,9 +1070,20 @@ them after the run's job is deleted.
   proxy, but a page or script can still go around it (a socket the proxy
   settings do not cover, a browser of its own), so such a runner must sit
   in a network with no route to anything private.
-- Webhooks are delivered through a client that refuses private addresses,
+- Everything the control plane fetches from an address a customer chose
+  (webhooks and channels, OTLP collectors, web push, status subscribers,
+  secret stores, OAuth client metadata, identity providers and CI issuers,
+  and every endpoint their discovery documents name) goes through one
+  client that refuses private, loopback, link-local, NAT64 and 6to4 forms
+  of them, written as a name or as an address, and follows no redirect,
   unless `FERRICHECK_ALLOW_PRIVATE_EGRESS` is set for a self-hosted install
-  that alerts internal services.
+  that alerts internal services. That client ignores `HTTPS_PROXY`,
+  `HTTP_PROXY` and `ALL_PROXY`: a proxy resolves names itself, so the check
+  would not see where a request went. The control plane's own calls (the
+  Messages API, Stripe, sign-in with GitHub or Google) still use them. A
+  network that lets the control plane out only through a proxy therefore
+  cannot deliver to customers' addresses; there is no setting that routes
+  that client through one.
 - `/metrics` lists every pool and the platform's state, so it is never
   served unguarded. With `FERRICHECK_METRICS_TOKEN` the API's address
   answers it to a scraper sending `Authorization: Bearer <token>` and
