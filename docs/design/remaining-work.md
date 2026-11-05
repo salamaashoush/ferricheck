@@ -127,6 +127,24 @@ under `docs/design/`:
     context, whose `input` verb takes the tab a viewer shows; `mcp.browser`
     takes a device and its context options, applied to taken-over pages
     too. A recording therefore follows its tabs and is made on its device.
+- Sessions, second pass (2026-11-05), each with a regression test and a
+  negative control:
+  - A session whose runner dies keeps its replay up to the last
+    checkpoint: frames go up in numbered zip segments as they fill and
+    the log every 30 seconds, and `runner_lost` attaches what is up. A
+    CLI test kills a real runner mid-session and reads the replay.
+  - A dropdown inside a frame is offered where the page shows it, chosen
+    in the frame, and recorded as `contentFrame()` and `selectOption`.
+  - A phone session's frames carry device pixels (1179 by 1977 for an
+    iPhone rather than 393 by 659) at the same frame rate: its browser
+    draws at the device's scale, the only way Chromium screencasts device
+    pixels under emulation.
+  - Secrets typed while recording stay out of the steps, the spec, the
+    viewers and the replay, sealed per session; Treat as secret while
+    recording and after; Use as check saves, maps or types each. The
+    ferricheck half is tested against the interface; its end-to-end tests
+    (`a_password_typed_while_recording_stays_out_of_everything` and the
+    web recorder spec) need ferridriver's `"secrets": "env"` recorder.
 - Fixed along the way: a runner that said goodbye being marked online again
   by a late call; due browser jobs settling as unrunnable while a restarted
   runner was still detecting browsers; a short session's replay losing its
@@ -152,13 +170,6 @@ under `docs/design/`:
   `e2e-17*@example.com` users and organizations were written to it by an old
   e2e fallback on 2026-10-22. Deleting them means writing to that database.
 - **Old local scratch containers** from earlier work, no longer used.
-- **Secrets typed while recording.** A password typed into a recording
-  lands as a literal `fill('...')` in the steps every viewer sees, in the
-  spec kept 30 days and in the check made from it. Proposed: the runner
-  rewrites a fill into a password field, or of a value equal to one of the
-  project's secrets, to `fill(process.env.NAME)` before anyone sees it,
-  `NAME` from the field's label, and Use as check lists it as a read to
-  define. The naming rule is the decision.
 
 ## Next, in order
 
@@ -254,15 +265,16 @@ From the production foundations work, checked only partly on a laptop:
   re-streamed to the steps list.
 - Replays kept before 2026-11-05 name a redirect's hops with one id, so
   their network tab warns about duplicate keys until they expire.
-- A session whose runner dies keeps no replay: it goes up when the session
-  ends. Design: the runner uploads `evidence.json.gz` every 30 seconds and
-  frames in numbered zip segments as they fill; on `runner_lost` the
-  control plane attaches the newest checkpoint and the replay API reads
-  the segments in order.
-- The screencast draws an emulated device at its CSS size, so a phone's
-  frames are soft on a HiDPI screen.
-- A dropdown inside an iframe is not offered in the viewer: the hit test
-  reads the top document. Design: resolve the frame under the point with
-  `DOM.getNodeForLocation` and run the same script in that frame's world.
+- ferridriver's `browser serve` never loads a cross-site frame when the
+  browser runs with site isolation (`--site-per-process`): the frame stays
+  at `about:blank` and lists no target, where the same browser launched
+  directly loads it out of process. Served browsers are the headless
+  shell, which keeps frames in process, so sessions are unaffected today;
+  the live view's out-of-process path for a frame's dropdown was checked
+  against Chromium directly and waits on this to be tested end to end.
+- `secret_stores.credential` is counted by `org_key_uses` but missing from
+  `SEALED` in `engine/encryption.rs`, so rotating an organization's data
+  key never moves its stores' credentials and the retired key is never
+  deleted.
 - No web e2e plays a video on the run page: the free plan refuses a check that
   keeps video, so the player is covered in a form trial and a suite attempt.
