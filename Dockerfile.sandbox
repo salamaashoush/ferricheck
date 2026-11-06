@@ -13,7 +13,7 @@
 
 # Pinned to the commit the runner image and the trace crates use.
 FROM rust:1-bookworm AS ferridriver
-ARG FERRIDRIVER_REV=cf7cb1f953a8cac8867274ee47c393d542faa52f
+ARG FERRIDRIVER_REV=5e80d0948c3a325e4e6e8713dfb03ccee162089e
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo install --locked --profile release-fast --root /tools \
       --git https://github.com/salamaashoush/ferridriver --rev "$FERRIDRIVER_REV" ferridriver-cli \

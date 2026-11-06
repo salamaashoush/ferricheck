@@ -41,16 +41,16 @@ async-stream = "0.3"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros", "ws"] }
 axum-extra = { version = "0.12", features = ["cookie", "query", "typed-header"] }
-base64 = "0.22"
+base64 = "0.23"
 bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
 croner = "4"
 # Pinned to the commit the runner image builds ferridriver from, so the
 # trace format and its analysis come from the same source.
-ferridriver-perf = { git = "https://github.com/salamaashoush/ferridriver", rev = "cf7cb1f953a8cac8867274ee47c393d542faa52f" }
-ferridriver-trace = { git = "https://github.com/salamaashoush/ferridriver", rev = "cf7cb1f953a8cac8867274ee47c393d542faa52f" }
-ferridriver-types = { git = "https://github.com/salamaashoush/ferridriver", rev = "cf7cb1f953a8cac8867274ee47c393d542faa52f" }
-ferridriver-viewer = { git = "https://github.com/salamaashoush/ferridriver", rev = "cf7cb1f953a8cac8867274ee47c393d542faa52f", default-features = false }
+ferridriver-perf = { git = "https://github.com/salamaashoush/ferridriver", rev = "5e80d0948c3a325e4e6e8713dfb03ccee162089e" }
+ferridriver-trace = { git = "https://github.com/salamaashoush/ferridriver", rev = "5e80d0948c3a325e4e6e8713dfb03ccee162089e" }
+ferridriver-types = { git = "https://github.com/salamaashoush/ferridriver", rev = "5e80d0948c3a325e4e6e8713dfb03ccee162089e" }
+ferridriver-viewer = { git = "https://github.com/salamaashoush/ferridriver", rev = "5e80d0948c3a325e4e6e8713dfb03ccee162089e", default-features = false }
 flate2 = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 futures = "0.3"
@@ -60,13 +60,13 @@ http = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio", "client-proxy"] }
-jsonschema = { version = "0.55", default-features = false }
+jsonschema = { version = "0.60", default-features = false }
 hmac = "0.13"
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1-rustls", "rustls-native-certs", "ring", "pool"] }
 metrics = "0.24"
 metrics-exporter-prometheus = { version = "0.18", default-features = false }
 mimalloc = "0.1"
-parking_lot = "0.12"
+parking_lot = "0.13"
 rustc-hash = "2"
 object_store = { version = "0.14", features = ["aws"] }
 # The HTTP client is ours (the egress-checked one), so its own reqwest stays out.
@@ -76,7 +76,7 @@ p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa"
 rand = "0.10"
 regex = "1"
 rsa = "0.9"
-rmcp = { version = "3.2", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
+rmcp = { version = "3.9", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
 schemars = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls", "stream", "gzip", "brotli", "zstd", "http2"] }
@@ -93,7 +93,7 @@ tokio = { version = "1", features = ["full"] }
 toml = "1"
 hickory-resolver = "0.26"
 tokio-stream = { version = "0.1", features = ["sync"] }
-tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 tokio-util = { version = "0.7", features = ["io", "codec"] }
 tower = { version = "0.5", features = ["util", "limit", "timeout"] }
