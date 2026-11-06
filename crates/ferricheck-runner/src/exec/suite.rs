@@ -83,9 +83,35 @@ impl Cache {
     self.root.join("trees").join(digest)
   }
 
-  /// Written once a tree is whole, and touched each time a unit uses it.
+  /// Written once a tree is whole, listing its files, and touched each
+  /// time a unit uses it.
   fn tree_marker(&self, digest: &str) -> PathBuf {
     self.root.join("trees").join(format!("{digest}.ok"))
+  }
+
+  /// The tree of `digest` when it is built and every file it lists is still
+  /// there at its size. The work directory defaults to the system's
+  /// temporary one, which the system clears behind the runner's back, so a
+  /// marker alone does not prove the tree.
+  async fn cached(&self, digest: &str) -> Option<PathBuf> {
+    let (dir, marker) = (self.tree_dir(digest), self.tree_marker(digest));
+    let listed = tokio::fs::read(&marker).await.ok()?;
+    let Ok(files) = serde_json::from_slice::<Vec<(String, u64)>>(&listed) else {
+      let _ = tokio::fs::remove_file(&marker).await;
+      return None;
+    };
+    for (path, size) in &files {
+      if !tokio::fs::metadata(dir.join(path))
+        .await
+        .is_ok_and(|meta| meta.len() == *size)
+      {
+        tracing::warn!(digest, path, "a cached suite tree lost a file; building it again");
+        let _ = tokio::fs::remove_file(&marker).await;
+        return None;
+      }
+    }
+    tokio::fs::write(&marker, &listed).await.ok()?;
+    Some(dir)
   }
 
   /// Removes trees nobody used for a day and blobs no tree links to that
@@ -104,8 +130,7 @@ impl Cache {
     let marker = self.tree_marker(digest);
     let lock = self.building.lock().entry(digest.to_owned()).or_default().clone();
     let _held = lock.lock().await;
-    if tokio::fs::metadata(&marker).await.is_ok() {
-      tokio::fs::write(&marker, digest).await?;
+    if let Some(dir) = self.cached(digest).await {
       return Ok(dir);
     }
     let bytes = plane.manifest(job).await.context("fetching the manifest")?;
@@ -135,7 +160,7 @@ impl Cache {
       .context("materializing the tree")??;
     let _ = tokio::fs::remove_dir_all(&dir).await;
     tokio::fs::rename(&partial, &dir).await?;
-    tokio::fs::write(&marker, digest).await?;
+    tokio::fs::write(&marker, listing(&manifest.files)).await?;
     Ok(dir)
   }
 
@@ -226,6 +251,12 @@ async fn read_only(path: &Path) -> std::io::Result<()> {
   let mut permissions = tokio::fs::metadata(path).await?.permissions();
   permissions.set_readonly(true);
   tokio::fs::set_permissions(path, permissions).await
+}
+
+/// What a tree's marker holds: each file's path and size.
+fn listing(files: &[ManifestFile]) -> Vec<u8> {
+  let listed: Vec<(&str, u64)> = files.iter().map(|file| (file.path.as_str(), file.size)).collect();
+  serde_json::to_vec(&listed).unwrap_or_default()
 }
 
 /// Puts the tree together under `target`: a hard link to each cached blob,
@@ -892,6 +923,34 @@ mod tests {
     assert!(pixels("image/png") && pixels("video/webm"));
     assert!(!pixels("image/svg+xml") && !pixels("text/plain") && !pixels("application/json"));
     std::fs::remove_dir_all(dir).unwrap();
+  }
+
+  #[tokio::test]
+  async fn a_cached_tree_that_lost_a_file_is_built_again() {
+    let work = std::env::temp_dir().join(format!("ferricheck-cache-{}", Uuid::now_v7()));
+    let cache = Cache::new(&work);
+    let digest = "a".repeat(64);
+    let blob = work.join("blob");
+    std::fs::create_dir_all(cache.root.join("trees")).unwrap();
+    std::fs::write(&blob, b"export {};").unwrap();
+    let files = [ManifestFile {
+      path: "tests/cart.spec.ts".into(),
+      digest: "0".repeat(64),
+      size: 10,
+      executable: false,
+    }];
+    materialize(&cache.tree_dir(&digest), &files, &[blob]).unwrap();
+    std::fs::write(cache.tree_marker(&digest), listing(&files)).unwrap();
+    assert_eq!(cache.cached(&digest).await, Some(cache.tree_dir(&digest)));
+
+    std::fs::remove_file(cache.tree_dir(&digest).join("tests/cart.spec.ts")).unwrap();
+    assert_eq!(cache.cached(&digest).await, None);
+    assert!(!cache.tree_marker(&digest).exists());
+
+    // A marker from before markers listed their files proves nothing.
+    std::fs::write(cache.tree_marker(&digest), &digest).unwrap();
+    assert_eq!(cache.cached(&digest).await, None);
+    std::fs::remove_dir_all(work).unwrap();
   }
 
   #[test]
