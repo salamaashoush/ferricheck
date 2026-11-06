@@ -47,10 +47,10 @@ clap = { version = "4", features = ["derive", "env"] }
 croner = "4"
 # Pinned to the commit the runner image builds ferridriver from, so the
 # trace format and its analysis come from the same source.
-ferridriver-perf = { git = "https://github.com/salamaashoush/ferridriver", rev = "adb6aace328b4bb9d4b75eb5f9330a5949f60658" }
-ferridriver-trace = { git = "https://github.com/salamaashoush/ferridriver", rev = "adb6aace328b4bb9d4b75eb5f9330a5949f60658" }
-ferridriver-types = { git = "https://github.com/salamaashoush/ferridriver", rev = "adb6aace328b4bb9d4b75eb5f9330a5949f60658" }
-ferridriver-viewer = { git = "https://github.com/salamaashoush/ferridriver", rev = "adb6aace328b4bb9d4b75eb5f9330a5949f60658", default-features = false }
+ferridriver-perf = { git = "https://github.com/salamaashoush/ferridriver", rev = "f3e3eab55d282e2e66c7afa1970749fe58679ab2" }
+ferridriver-trace = { git = "https://github.com/salamaashoush/ferridriver", rev = "f3e3eab55d282e2e66c7afa1970749fe58679ab2" }
+ferridriver-types = { git = "https://github.com/salamaashoush/ferridriver", rev = "f3e3eab55d282e2e66c7afa1970749fe58679ab2" }
+ferridriver-viewer = { git = "https://github.com/salamaashoush/ferridriver", rev = "f3e3eab55d282e2e66c7afa1970749fe58679ab2", default-features = false }
 flate2 = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 futures = "0.3"
