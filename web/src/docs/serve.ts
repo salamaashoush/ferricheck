@@ -1,0 +1,68 @@
+import { pages, summaries } from "virtual:docs";
+import { DEFAULT_VALUES } from "#/docs/values";
+import { fill, markdownPath } from "#/docs/shared";
+
+/** Docs change only with a build, so a reader's browser and any cache keep a page five minutes. */
+export const CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=86400";
+
+/** The values a page's Markdown is served with: this server's origin, the example organization and project. */
+function valuesFor(request: Request) {
+  return { ...DEFAULT_VALUES, origin: new URL(request.url).origin };
+}
+
+/** Whether `request` asks for Markdown: a `.md` path, or `Accept: text/markdown`. */
+export function wantsMarkdown(request: Request): { path: string } | undefined {
+  const { pathname } = new URL(request.url);
+  if (pathname === markdownPath("/docs")) return { path: "/docs" };
+  if (pathname.endsWith(".md")) return { path: pathname.slice(0, -3) };
+  const accept = request.headers.get("accept") ?? "";
+  return /(^|,)\s*text\/markdown/.test(accept) ? { path: pathname.replace(/\/$/, "") } : undefined;
+}
+
+function markdownResponse(body: string): Response {
+  return new Response(body, {
+    headers: {
+      "content-type": "text/markdown; charset=utf-8",
+      "cache-control": CACHE_CONTROL,
+      vary: "accept",
+    },
+  });
+}
+
+/** A docs page as Markdown, or undefined when no page has that path. */
+export async function markdownOf(path: string, request: Request): Promise<Response | undefined> {
+  const load = pages[path];
+  if (!load) return undefined;
+  const { default: page } = await load();
+  return markdownResponse(fill(page.markdown, valuesFor(request)));
+}
+
+/** `llms.txt`: every page with its summary, linking to its Markdown. */
+export function llmsIndex(request: Request): Response {
+  const { origin } = new URL(request.url);
+  const groups = new Map<string, typeof summaries>();
+  for (const summary of summaries.filter((entry) => entry.path !== "/docs"))
+    groups.set(summary.group, [...(groups.get(summary.group) ?? []), summary]);
+  const body = [
+    "# ferricheck",
+    "",
+    "> Synthetic monitoring: browser and API checks on a schedule from public or private locations, incidents, alerts and status pages, driven from the web app, the CLI, the REST API or an MCP server.",
+    "",
+    `Every page is also Markdown at its path with \`.md\` appended. The MCP server is at ${origin}/mcp.`,
+    "",
+    ...[...groups].flatMap(([group, entries]) => [
+      `## ${group}`,
+      "",
+      ...entries.map((entry) => `- [${entry.title}](${origin}${markdownPath(entry.path)}): ${entry.summary}`),
+      "",
+    ]),
+  ].join("\n");
+  return markdownResponse(body);
+}
+
+/** `llms-full.txt`: every page's Markdown, in sidebar order. */
+export async function llmsFull(request: Request): Promise<Response> {
+  const values = valuesFor(request);
+  const bodies = await Promise.all(summaries.map(async (summary) => (await pages[summary.path]!()).default.markdown));
+  return markdownResponse(bodies.map((body) => fill(body, values)).join("\n---\n\n"));
+}

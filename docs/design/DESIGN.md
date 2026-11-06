@@ -1136,6 +1136,37 @@ none does, so their inputs and help text line up.
 - **A permission gap** says who can do it ("Only owners and admins manage
   single sign-on"), never an empty page.
 
+### Docs page
+
+The public documentation at `/docs` (`docs/design/onboarding.md`): no
+organization and no sign-in, the same shell as the app with the docs'
+own content.
+
+- `DocsShell`: the 240px sidebar on `sunken`, its 56px header holding the
+  logo, "ferricheck" and "Docs" in `muted-foreground`; then Search docs
+  (⌘K, Ctrl K or `/`) where the app has Find; then every group of
+  `docs/nav.ts` under a `type-label` `faint` label with its pages, the
+  current one `accent` and `aria-current`. Below `md` it is a sheet. The
+  top bar has the trail (Docs, group, page), then a ghost Theme icon
+  button (kept in the browser, since a reader has no account) and "Open
+  ferricheck" as the `sm` primary.
+- `DocsArticle` renders into `Page`, so the content box is the app's. The
+  article and, from `xl`, a 200px "On this page" `SectionIndex` at the
+  box's end edge, 48px apart. PageHeader with the page's title, its summary
+  as the description and Copy page (outline) with an overflow holding View
+  as Markdown. Previous and Next close the article as two bordered links.
+- Prose (paragraphs, lists, headings, quotes) keeps 72ch; code blocks,
+  tables and callouts fill the article column. `##` is `type-heading` 40px
+  above, `###` `type-subheading` 32px above; inline code is mono
+  `type-meta` on `muted`. A table is the DataTable's look without its
+  behaviour: a bordered frame, a 36px `sunken` header, rows with a line.
+- A callout is an InlineAlert's frame (3px start rule, `info` for a note,
+  `warn` for a caution) holding prose; tabs are the registry's `line`
+  tabs, switched in place.
+- Search is a dialog at 540px, 20vh from the top: the input, then one
+  group of results, each a page or a page's section ("Concepts / Roles")
+  with its group in `faint` at the end.
+
 ### Public status page
 
 : no app chrome; 720px column; the page's logo

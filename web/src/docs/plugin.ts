@@ -1,0 +1,282 @@
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
+import Markdoc from "@markdoc/markdoc";
+import type { Node, RenderableTreeNode, ValidateError } from "@markdoc/markdoc";
+import MiniSearch from "minisearch";
+import type { Plugin } from "vite";
+import { config } from "./markdoc";
+import { docsEntries } from "./nav";
+import type { DocsEntry } from "./nav";
+import { SEARCH_OPTIONS, isTag, sentinel, textOf } from "./shared";
+import type { DocsPage, DocsSummary, Heading, SearchDocument } from "./shared";
+
+const INDEX = "virtual:docs";
+const PAGE = "virtual:docs/page/";
+const SEARCH = "virtual:docs/search";
+
+/** A page compiled from its file, with where each problem in it is. */
+type Compiled = DocsPage & { file: string; links: { href: string; line?: number }[]; sections: SearchDocument[] };
+
+class DocsError extends Error {}
+
+/** What the docs serve beside their pages, which a page may link to. */
+const FILES = ["/docs/llms.txt", "/docs/llms-full.txt"];
+
+/** The docs' home, written like any page but at `/docs` and in no group. */
+const LANDING: DocsEntry = { path: "/docs", title: "Docs", group: "", groupTitle: "Docs", file: "index.md" };
+
+function frontMatter(raw: string | undefined, file: string): Record<string, string> {
+  const fields: Record<string, string> = {};
+  for (const line of (raw ?? "").split("\n")) {
+    if (!line.trim()) continue;
+    const match = /^([a-z]+):\s*(.+)$/.exec(line);
+    if (!match) throw new DocsError(`${file}: front matter line "${line}" is not "key: value"`);
+    fields[match[1]!] = match[2]!.trim();
+  }
+  return fields;
+}
+
+/** Each heading made unique on its page, as `Heading` tags carry them. */
+function headingsOf(tree: RenderableTreeNode): Heading[] {
+  const seen = new Map<string, number>();
+  const headings: Heading[] = [];
+  const visit = (node: RenderableTreeNode) => {
+    if (!isTag(node)) return;
+    if (node.name === "Heading") {
+      const base = String(node.attributes.id);
+      const count = seen.get(base) ?? 0;
+      seen.set(base, count + 1);
+      const id = count === 0 ? base : `${base}-${count + 1}`;
+      node.attributes.id = id;
+      headings.push({ id, label: node.children.map(textOf).join(""), level: Number(node.attributes.level) });
+    }
+    node.children.forEach(visit);
+  };
+  visit(tree);
+  return headings;
+}
+
+/** The page's text split at its `##` headings, one search document each. */
+function sectionsOf(tree: RenderableTreeNode, entry: DocsEntry, summary: string): SearchDocument[] {
+  const sections: SearchDocument[] = [
+    { id: entry.path, path: entry.path, title: entry.title, heading: "", group: entry.groupTitle, text: summary },
+  ];
+  const visit = (node: RenderableTreeNode) => {
+    if (typeof node === "string") {
+      sections[sections.length - 1]!.text += ` ${node}`;
+      return;
+    }
+    if (!isTag(node)) return;
+    if (node.name === "Heading" && Number(node.attributes.level) === 2) {
+      const heading = node.children.map(textOf).join("");
+      const id = `${entry.path}#${String(node.attributes.id)}`;
+      sections.push({ id, path: id, title: entry.title, heading, group: entry.groupTitle, text: "" });
+      return;
+    }
+    if (node.name === "Var") {
+      sections[sections.length - 1]!.text += ` ${sentinel(String(node.attributes.primary))}`;
+      return;
+    }
+    node.children.forEach(visit);
+  };
+  visit(tree);
+  return sections.map((section) => ({ ...section, text: section.text.replace(/\s+/g, " ").trim() }));
+}
+
+/**
+ * The page as plain Markdown, for agents and Copy page: tags become what
+ * Markdown has (a callout a quote, each tab a bold label over its content),
+ * and a reader's value the sentinel the server fills from the request.
+ */
+function markdownOf(ast: Node, entry: DocsEntry, summary: string): string {
+  const { Ast } = Markdoc;
+  const VAR = /\{%\s*var\s+"([a-z]+)"\s*\/%\}/g;
+  const rewrite = (node: Node): Node[] => {
+    if (node.type === "fence") {
+      node.attributes.content = String(node.attributes.content).replace(VAR, (_, name: string) => sentinel(name));
+      node.children = [];
+      return [node];
+    }
+    node.children = node.children.flatMap(rewrite);
+    if (node.type !== "tag") return [node];
+    switch (node.tag) {
+      case "var":
+        return [new Ast.Node("text", { content: sentinel(String(node.attributes.primary)) })];
+      case "callout":
+        return [new Ast.Node("blockquote", {}, node.children)];
+      case "tabs":
+        return node.children;
+      case "tab": {
+        const label = new Ast.Node("paragraph", {}, [
+          new Ast.Node("inline", {}, [
+            new Ast.Node("strong", {}, [new Ast.Node("text", { content: String(node.attributes.label) })]),
+          ]),
+        ]);
+        return [label, ...node.children];
+      }
+      default:
+        return node.children;
+    }
+  };
+  const body = new Ast.Node("document", {}, ast.children.flatMap(rewrite));
+  return `# ${entry.title}\n\n${summary}\n\n${Markdoc.format(body).trim()}\n`;
+}
+
+function linksOf(ast: Node): { href: string; line?: number }[] {
+  const links: { href: string; line?: number }[] = [];
+  for (const node of ast.walk()) {
+    if (node.type === "link") links.push({ href: String(node.attributes.href), line: node.lines[0] });
+  }
+  return links;
+}
+
+function describe(file: string, error: ValidateError): string {
+  const line = error.lines[0] === undefined ? "" : `:${error.lines[0] + 1}`;
+  return `${file}${line}: ${error.error.message}`;
+}
+
+function compile(root: string, entry: DocsEntry): Compiled {
+  const file = path.join("src/docs/content", entry.file!);
+  const source = readFileSync(path.join(root, entry.file!), "utf8");
+  const ast = Markdoc.parse(source);
+  const fields = frontMatter(ast.attributes.frontmatter as string | undefined, file);
+  if (!fields.summary) throw new DocsError(`${file}: front matter needs a summary`);
+  const problems = Markdoc.validate(ast, config).filter((error) => error.error.level !== "debug");
+  if (problems.length > 0) throw new DocsError(problems.map((error) => describe(file, error)).join("\n"));
+  const tree = Markdoc.transform(ast, config);
+  const headings = headingsOf(tree);
+  return {
+    file,
+    path: entry.path,
+    title: entry.title,
+    group: entry.groupTitle,
+    summary: fields.summary,
+    headings,
+    tree,
+    markdown: markdownOf(ast, entry, fields.summary),
+    links: linksOf(ast),
+    sections: sectionsOf(tree, entry, fields.summary),
+  };
+}
+
+/** Every `.md` under `dir`, relative to it. */
+function contentFiles(dir: string, prefix = ""): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory()
+      ? contentFiles(path.join(dir, entry.name), `${prefix}${entry.name}/`)
+      : entry.name.endsWith(".md")
+        ? [`${prefix}${entry.name}`]
+        : [],
+  );
+}
+
+/** Every page compiled and every link between them checked, or the build fails naming each problem. */
+export function buildDocs(root: string): Compiled[] {
+  const entries: DocsEntry[] = [LANDING, ...docsEntries()];
+  const declared = new Set(entries.flatMap((entry) => (entry.file ? [entry.file] : [])));
+  const problems: string[] = [];
+  for (const file of contentFiles(root)) {
+    if (!declared.has(file)) problems.push(`src/docs/content/${file}: no entry in src/docs/nav.ts`);
+  }
+  const pages: Compiled[] = [];
+  for (const entry of entries) {
+    if (!entry.file) continue;
+    if (!existsSync(path.join(root, entry.file))) {
+      problems.push(`src/docs/nav.ts: ${entry.path} names src/docs/content/${entry.file}, which does not exist`);
+      continue;
+    }
+    try {
+      pages.push(compile(root, entry));
+    } catch (error) {
+      if (!(error instanceof DocsError)) throw error;
+      problems.push(error.message);
+    }
+  }
+  const anchors = new Map<string, Set<string>>(
+    pages.map((page) => [page.path, new Set(page.headings.map((h) => h.id))]),
+  );
+  for (const entry of entries) if (!anchors.has(entry.path)) anchors.set(entry.path, new Set());
+  for (const file of FILES) anchors.set(file, new Set());
+  for (const page of pages) {
+    for (const link of page.links) {
+      const at = link.line === undefined ? page.file : `${page.file}:${link.line + 1}`;
+      if (/^(https?:|mailto:)/.test(link.href)) continue;
+      const [target, anchor] = link.href.startsWith("#") ? [page.path, link.href.slice(1)] : link.href.split("#");
+      if (!target!.startsWith("/docs")) {
+        problems.push(`${at}: link ${link.href} is neither a docs page nor an absolute URL`);
+      } else if (!anchors.has(target!)) {
+        problems.push(`${at}: link ${link.href} names no page`);
+      } else if (anchor && !anchors.get(target!)!.has(anchor)) {
+        problems.push(`${at}: link ${link.href} names no heading on ${target}`);
+      }
+    }
+  }
+  if (problems.length > 0) throw new DocsError(`The docs have ${problems.length} problem(s):\n${problems.join("\n")}`);
+  return pages;
+}
+
+/**
+ * Compiles `src/docs/content` into one module per page, an index of them
+ * and a search index, and fails the build (or shows the error overlay in
+ * development) on any problem in any page.
+ */
+export function docs(): Plugin {
+  let root = "";
+  let built: Compiled[] | undefined;
+  const pages = () => (built ??= buildDocs(root));
+  return {
+    name: "ferricheck-docs",
+    configResolved(resolved) {
+      root = path.join(resolved.root, "src/docs/content");
+    },
+    buildStart() {
+      built = undefined;
+      try {
+        pages();
+      } catch (error) {
+        if (error instanceof DocsError) this.error(error.message);
+        throw error;
+      }
+    },
+    resolveId(id) {
+      return id === INDEX || id === SEARCH || id.startsWith(PAGE) ? `\0${id}` : undefined;
+    },
+    load(id) {
+      if (!id.startsWith("\0virtual:docs")) return undefined;
+      const all = pages();
+      const name = id.slice(1);
+      if (name === INDEX) {
+        const summaries: DocsSummary[] = all.map(({ path, title, group, summary }) => ({
+          path,
+          title,
+          group,
+          summary,
+        }));
+        const loaders = all
+          .map((page) => `  ${JSON.stringify(page.path)}: () => import(${JSON.stringify(`${PAGE}${page.path}`)}),`)
+          .join("\n");
+        return `export const summaries = ${JSON.stringify(summaries)};\nexport const pages = {\n${loaders}\n};\n`;
+      }
+      if (name === SEARCH) {
+        const search = new MiniSearch<SearchDocument>(SEARCH_OPTIONS);
+        search.addAll(all.flatMap((page) => page.sections));
+        return `export default ${JSON.stringify(JSON.stringify(search))};\n`;
+      }
+      const page = all.find((candidate) => `${PAGE}${candidate.path}` === name);
+      if (!page) return undefined;
+      const { path: pagePath, title, group, summary, headings, tree, markdown } = page;
+      const module: DocsPage = { path: pagePath, title, group, summary, headings, tree, markdown };
+      return `export default ${JSON.stringify(module)};\n`;
+    },
+    hotUpdate({ file }) {
+      if (!file.startsWith(root)) return undefined;
+      built = undefined;
+      const graph = this.environment.moduleGraph;
+      for (const module of graph.idToModuleMap.values()) {
+        if (module.id?.startsWith("\0virtual:docs")) graph.invalidateModule(module);
+      }
+      this.environment.hot.send({ type: "full-reload" });
+      return [];
+    },
+  };
+}

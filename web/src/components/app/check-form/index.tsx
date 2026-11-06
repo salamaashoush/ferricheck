@@ -26,7 +26,7 @@ import { AccessibilityFields } from "#/components/app/check-form/accessibility-f
 import { Errors, HeaderRows, INTERVALS } from "#/components/app/check-form/shared";
 import { TestPanel } from "#/components/app/check-form/test-panel";
 import type { TestStatus } from "#/components/app/check-form/test-panel";
-import { SectionIndex } from "#/components/app/check-form/section-index";
+import { SectionIndex } from "#/components/app/section-index";
 import { canTunnel, formField, inputFrom, labelsOf } from "#/components/app/check-form/values";
 import type { CheckValues } from "#/components/app/check-form/values";
 import {

@@ -2,11 +2,20 @@ import { javascript, javascriptLanguage, typescriptLanguage } from "@codemirror/
 import { html, htmlLanguage } from "@codemirror/lang-html";
 import { json, jsonLanguage } from "@codemirror/lang-json";
 import { xml, xmlLanguage } from "@codemirror/lang-xml";
-import type { LanguageSupport } from "@codemirror/language";
+import { LanguageSupport, StreamLanguage } from "@codemirror/language";
+import { shell } from "@codemirror/legacy-modes/mode/shell";
+import { toml } from "@codemirror/legacy-modes/mode/toml";
+import { yaml } from "@codemirror/legacy-modes/mode/yaml";
 import { tagHighlighter, tags as t } from "@lezer/highlight";
 import type { Parser } from "@lezer/common";
 
-export type CodeLanguage = "typescript" | "javascript" | "json" | "html" | "xml" | "text";
+export type CodeLanguage = "typescript" | "javascript" | "json" | "html" | "xml" | "toml" | "shell" | "yaml" | "text";
+
+const tomlLanguage = StreamLanguage.define(toml);
+const shellLanguage = StreamLanguage.define(shell);
+// The YAML mode names a key an atom and its colon meta, which would draw keys
+// as numbers and colons as comments.
+const yamlLanguage = StreamLanguage.define({ ...yaml, tokenTable: { atom: t.propertyName, meta: t.punctuation } });
 
 export const codeHighlighter = tagHighlighter([
   { tag: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword, t.definitionKeyword], class: "tok-keyword" },
@@ -36,6 +45,12 @@ export function languageSupport(language: CodeLanguage): LanguageSupport | [] {
       return html();
     case "xml":
       return xml();
+    case "toml":
+      return new LanguageSupport(tomlLanguage);
+    case "shell":
+      return new LanguageSupport(shellLanguage);
+    case "yaml":
+      return new LanguageSupport(yamlLanguage);
     case "text":
       return [];
   }
@@ -53,6 +68,12 @@ export function parserFor(language: CodeLanguage): Parser | undefined {
       return htmlLanguage.parser;
     case "xml":
       return xmlLanguage.parser;
+    case "toml":
+      return tomlLanguage.parser;
+    case "shell":
+      return shellLanguage.parser;
+    case "yaml":
+      return yamlLanguage.parser;
     case "text":
       return undefined;
   }

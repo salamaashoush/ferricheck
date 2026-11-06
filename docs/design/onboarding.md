@@ -533,12 +533,17 @@ organization:
 - **Highlighting**: the existing Lezer highlighter (`code/highlight.tsx`),
   server-rendered, with TOML, shell and YAML added from
   `@codemirror/legacy-modes`; no second highlighter.
-- **SSR and caching**: every docs route is prerendered at build (TanStack
-  Start's prerender), served as static HTML with `Cache-Control: public,
-  max-age=300, stale-while-revalidate=86400` and a build-id ETag; the
-  reader's values arrive after hydration, so one HTML serves everyone. The
-  build's cost is measured before and after (today: the client and server
-  bundles build in 2.2 s and 1.4 s).
+- **SSR and caching**: every docs page is rendered on the server per
+  request from its compiled module, which is in memory once loaded, and
+  answered with `Cache-Control: public, max-age=300,
+  stale-while-revalidate=86400` and `Vary: Accept`; the reader's values
+  arrive after hydration, so one HTML serves everyone. Prerendering at
+  build was the plan and is dropped: the web server refuses to start
+  without `FERRICHECK_API_URL` (`require-api-target.ts`), which a build
+  that crawls itself would have to fake, and rendering a page from an
+  in-memory tree costs less than the request's network hop: Concepts
+  (60 KB of HTML) answers its first byte in 2.3 ms at the median of ten
+  requests on the scratch stack.
 
 Rejected:
 

@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as AuthRouteImport } from './routes/_auth'
 import { Route as DesignRouteImport } from './routes/[_]design'
+import { Route as DocsRouteImport } from './routes/docs'
 import { Route as AppOrgRouteImport } from './routes/_app/$org'
 import { Route as AppAccountRouteRouteImport } from './routes/_app/account/route'
 import { Route as AppAuthorizeRouteImport } from './routes/_app/authorize'
@@ -26,6 +27,10 @@ import { Route as AuthVerifyEmailRouteImport } from './routes/_auth/verify-email
 import { Route as DesignIndexRouteImport } from './routes/[_]design/index'
 import { Route as DesignDefinitionRouteImport } from './routes/[_]design/definition'
 import { Route as DesignLocationsRouteImport } from './routes/[_]design/locations'
+import { Route as DocsIndexRouteImport } from './routes/docs/index'
+import { Route as DocsSplatRouteImport } from './routes/docs/$'
+import { Route as DocsLlmsFullDottxtRouteImport } from './routes/docs/llms-full[.]txt'
+import { Route as DocsLlmsDottxtRouteImport } from './routes/docs/llms[.]txt'
 import { Route as AppOrgIndexRouteImport } from './routes/_app/$org/index'
 import { Route as AppOrgProjectRouteRouteImport } from './routes/_app/$org/$project/route'
 import { Route as AppOrgAdminRouteImport } from './routes/_app/$org/admin'
@@ -267,6 +272,11 @@ const DesignRoute = DesignRouteImport.update({
   path: '/_design',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DocsRoute = DocsRouteImport.update({
+  id: '/docs',
+  path: '/docs',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppOrgRoute = AppOrgRouteImport.update({
   id: '/$org',
   path: '/$org',
@@ -331,6 +341,26 @@ const DesignLocationsRoute = DesignLocationsRouteImport.update({
   id: '/locations',
   path: '/locations',
   getParentRoute: () => DesignRoute,
+} as any)
+const DocsIndexRoute = DocsIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => DocsRoute,
+} as any)
+const DocsSplatRoute = DocsSplatRouteImport.update({
+  id: '/$',
+  path: '/$',
+  getParentRoute: () => DocsRoute,
+} as any)
+const DocsLlmsFullDottxtRoute = DocsLlmsFullDottxtRouteImport.update({
+  id: '/llms-full.txt',
+  path: '/llms-full.txt',
+  getParentRoute: () => DocsRoute,
+} as any)
+const DocsLlmsDottxtRoute = DocsLlmsDottxtRouteImport.update({
+  id: '/llms.txt',
+  path: '/llms.txt',
+  getParentRoute: () => DocsRoute,
 } as any)
 const AppOrgIndexRoute = AppOrgIndexRouteImport.update({
   id: '/',
@@ -1591,6 +1621,7 @@ const AppOrgProjectSuitesSuiteIdRunsRunIdDetailUnitsRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/_design': typeof DesignRouteWithChildren
+  '/docs': typeof DocsRouteWithChildren
   '/account': typeof AppAccountRouteRouteWithChildren
   '/$org': typeof AppOrgRouteWithChildren
   '/authorize': typeof AppAuthorizeRoute
@@ -1603,7 +1634,11 @@ export interface FileRoutesByFullPath {
   '/verify-email': typeof AuthVerifyEmailRoute
   '/_design/definition': typeof DesignDefinitionRoute
   '/_design/locations': typeof DesignLocationsRoute
+  '/docs/$': typeof DocsSplatRoute
+  '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
+  '/docs/llms.txt': typeof DocsLlmsDottxtRoute
   '/_design/': typeof DesignIndexRoute
+  '/docs/': typeof DocsIndexRoute
   '/$org/$project': typeof AppOrgProjectRouteRouteWithChildren
   '/$org/alerts': typeof AppOrgAlertsRouteRouteWithChildren
   '/$org/checks': typeof AppOrgChecksRouteRouteWithChildren
@@ -1824,7 +1859,11 @@ export interface FileRoutesByTo {
   '/verify-email': typeof AuthVerifyEmailRoute
   '/_design/definition': typeof DesignDefinitionRoute
   '/_design/locations': typeof DesignLocationsRoute
+  '/docs/$': typeof DocsSplatRoute
+  '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
+  '/docs/llms.txt': typeof DocsLlmsDottxtRoute
   '/_design': typeof DesignIndexRoute
+  '/docs': typeof DocsIndexRoute
   '/$org/alerts': typeof AppOrgAlertsTabsIndexRoute
   '/$org/incidents': typeof AppOrgIncidentsListIndexRoute
   '/$org/variables': typeof AppOrgVariablesTabsIndexRoute
@@ -2000,6 +2039,7 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteWithChildren
   '/_auth': typeof AuthRouteWithChildren
   '/_design': typeof DesignRouteWithChildren
+  '/docs': typeof DocsRouteWithChildren
   '/_app/account': typeof AppAccountRouteRouteWithChildren
   '/_app/$org': typeof AppOrgRouteWithChildren
   '/_app/authorize': typeof AppAuthorizeRoute
@@ -2012,7 +2052,11 @@ export interface FileRoutesById {
   '/_auth/verify-email': typeof AuthVerifyEmailRoute
   '/_design/definition': typeof DesignDefinitionRoute
   '/_design/locations': typeof DesignLocationsRoute
+  '/docs/$': typeof DocsSplatRoute
+  '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
+  '/docs/llms.txt': typeof DocsLlmsDottxtRoute
   '/_design/': typeof DesignIndexRoute
+  '/docs/': typeof DocsIndexRoute
   '/_app/$org/$project': typeof AppOrgProjectRouteRouteWithChildren
   '/_app/$org/alerts': typeof AppOrgAlertsRouteRouteWithChildren
   '/_app/$org/checks': typeof AppOrgChecksRouteRouteWithChildren
@@ -2241,6 +2285,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/_design'
+    | '/docs'
     | '/account'
     | '/$org'
     | '/authorize'
@@ -2253,7 +2298,11 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/_design/definition'
     | '/_design/locations'
+    | '/docs/$'
+    | '/docs/llms-full.txt'
+    | '/docs/llms.txt'
     | '/_design/'
+    | '/docs/'
     | '/$org/$project'
     | '/$org/alerts'
     | '/$org/checks'
@@ -2474,7 +2523,11 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/_design/definition'
     | '/_design/locations'
+    | '/docs/$'
+    | '/docs/llms-full.txt'
+    | '/docs/llms.txt'
     | '/_design'
+    | '/docs'
     | '/$org/alerts'
     | '/$org/incidents'
     | '/$org/variables'
@@ -2649,6 +2702,7 @@ export interface FileRouteTypes {
     | '/_app'
     | '/_auth'
     | '/_design'
+    | '/docs'
     | '/_app/account'
     | '/_app/$org'
     | '/_app/authorize'
@@ -2661,7 +2715,11 @@ export interface FileRouteTypes {
     | '/_auth/verify-email'
     | '/_design/definition'
     | '/_design/locations'
+    | '/docs/$'
+    | '/docs/llms-full.txt'
+    | '/docs/llms.txt'
     | '/_design/'
+    | '/docs/'
     | '/_app/$org/$project'
     | '/_app/$org/alerts'
     | '/_app/$org/checks'
@@ -2891,6 +2949,7 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   AuthRoute: typeof AuthRouteWithChildren
   DesignRoute: typeof DesignRouteWithChildren
+  DocsRoute: typeof DocsRouteWithChildren
   StatusSlugHistoryRoute: typeof StatusSlugHistoryRoute
   StatusSlugSubscriptionRoute: typeof StatusSlugSubscriptionRoute
   StatusSlugIndexRoute: typeof StatusSlugIndexRoute
@@ -2925,6 +2984,13 @@ declare module '@tanstack/react-router' {
       path: '/_design'
       fullPath: '/_design'
       preLoaderRoute: typeof DesignRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/docs': {
+      id: '/docs'
+      path: '/docs'
+      fullPath: '/docs'
+      preLoaderRoute: typeof DocsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app/$org': {
@@ -3017,6 +3083,34 @@ declare module '@tanstack/react-router' {
       fullPath: '/_design/locations'
       preLoaderRoute: typeof DesignLocationsRouteImport
       parentRoute: typeof DesignRoute
+    }
+    '/docs/': {
+      id: '/docs/'
+      path: '/'
+      fullPath: '/docs/'
+      preLoaderRoute: typeof DocsIndexRouteImport
+      parentRoute: typeof DocsRoute
+    }
+    '/docs/$': {
+      id: '/docs/$'
+      path: '/$'
+      fullPath: '/docs/$'
+      preLoaderRoute: typeof DocsSplatRouteImport
+      parentRoute: typeof DocsRoute
+    }
+    '/docs/llms-full.txt': {
+      id: '/docs/llms-full.txt'
+      path: '/llms-full.txt'
+      fullPath: '/docs/llms-full.txt'
+      preLoaderRoute: typeof DocsLlmsFullDottxtRouteImport
+      parentRoute: typeof DocsRoute
+    }
+    '/docs/llms.txt': {
+      id: '/docs/llms.txt'
+      path: '/llms.txt'
+      fullPath: '/docs/llms.txt'
+      preLoaderRoute: typeof DocsLlmsDottxtRouteImport
+      parentRoute: typeof DocsRoute
     }
     '/_app/$org/': {
       id: '/_app/$org/'
@@ -5787,11 +5881,28 @@ const DesignRouteChildren: DesignRouteChildren = {
 const DesignRouteWithChildren =
   DesignRoute._addFileChildren(DesignRouteChildren)
 
+interface DocsRouteChildren {
+  DocsSplatRoute: typeof DocsSplatRoute
+  DocsLlmsFullDottxtRoute: typeof DocsLlmsFullDottxtRoute
+  DocsLlmsDottxtRoute: typeof DocsLlmsDottxtRoute
+  DocsIndexRoute: typeof DocsIndexRoute
+}
+
+const DocsRouteChildren: DocsRouteChildren = {
+  DocsSplatRoute: DocsSplatRoute,
+  DocsLlmsFullDottxtRoute: DocsLlmsFullDottxtRoute,
+  DocsLlmsDottxtRoute: DocsLlmsDottxtRoute,
+  DocsIndexRoute: DocsIndexRoute,
+}
+
+const DocsRouteWithChildren = DocsRoute._addFileChildren(DocsRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AppRoute: AppRouteWithChildren,
   AuthRoute: AuthRouteWithChildren,
   DesignRoute: DesignRouteWithChildren,
+  DocsRoute: DocsRouteWithChildren,
   StatusSlugHistoryRoute: StatusSlugHistoryRoute,
   StatusSlugSubscriptionRoute: StatusSlugSubscriptionRoute,
   StatusSlugIndexRoute: StatusSlugIndexRoute,

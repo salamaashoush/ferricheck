@@ -4,6 +4,7 @@ import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { nitro } from "nitro/vite";
+import { docs } from "./src/docs/plugin";
 
 // Where the development server's socket proxy below connects. HTTP goes
 // through `src/server/api-proxy.ts` in development and in a build alike,
@@ -81,6 +82,7 @@ export default defineConfig(({ command }) => ({
       ],
     }),
     tailwindcss(),
+    docs(),
     tanstackStart(),
     viteReact(),
   ],
