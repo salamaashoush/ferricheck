@@ -269,5 +269,20 @@ From the production foundations work, checked only partly on a laptop:
   Every test runner shares that default directory, so a sweep racing a
   build is one candidate; giving each test runner its own work directory
   would rule it out.
+- ferridriver's WebKit follows the system's appearance: on a Mac in dark
+  mode a page with no colour scheme of its own draws on a dark canvas,
+  where a new context should default to light. `screenshot-assertion-options`
+  `timeout bounds the assertion` fails against its light baseline, on
+  builds back to 6ea884be. Design: emulate `light` for a context that sets
+  no colour scheme, on every backend.
+- ferridriver's napi `browser.test.ts` expects `fill(..., { force: true })`
+  to write into a readonly input; it fails on adb6aace and later on CDP and
+  WebKit. Force skips the editable check, then the text goes in as
+  insertion, which a readonly field refuses. Which behaviour is wanted is
+  the owner's call before the test or the fill changes.
+- ferridriver's napi `webdriver-connect.test.ts` and the integration spec
+  `Classic scripting discovers reordered windows` expect `discoverPages()`
+  to find a window the classic session did not open, and find one; both
+  fail on adb6aace too.
 - No web e2e plays a video on the run page: the free plan refuses a check that
   keeps video, so the player is covered in a form trial and a suite attempt.
