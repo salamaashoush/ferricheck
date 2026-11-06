@@ -97,10 +97,13 @@ test("a live session's running time hydrates without a mismatch", async ({ page,
     // A mismatch makes React throw the server's page away and render it
     // again, which takes whatever the person had done to it with it.
     // Every one: a streamed page can hold a placeholder beside the page.
+    // The response is only committed, so wait for the page it streams.
+    await expect(slow.locator("[data-page]").first()).toBeAttached();
     await slow
       .locator("[data-page]")
       .evaluateAll((elements: Element[]) => elements.forEach((element) => element.setAttribute("data-kept", "true")));
-    // The server rendered the time so far; the client renders it seconds later.
+    await expect(slow.locator("[data-page][data-kept]").first()).toBeAttached();
+    // The server rendered the session's time; the client renders it seconds later.
     await slow.waitForTimeout(2500);
     await release();
     await slow.waitForTimeout(1000);
