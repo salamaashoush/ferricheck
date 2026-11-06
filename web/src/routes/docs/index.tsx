@@ -28,7 +28,7 @@ function EveryPage() {
       <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-x-8 gap-y-6">
         {(DOCS as readonly DocsGroup[]).map((group) => (
           <div key={group.slug}>
-            <p className="mb-2 type-label text-faint">{group.title}</p>
+            <p className="mb-2 max-w-[72ch] type-label text-faint">{group.title}</p>
             <ul className="flex flex-col gap-1.5">
               {group.pages.map((page) => {
                 const path = page.href ?? `/docs/${group.slug}/${page.slug}`;

@@ -5,17 +5,25 @@ import type { Node, RenderableTreeNode, ValidateError } from "@markdoc/markdoc";
 import MiniSearch from "minisearch";
 import type { Plugin } from "vite";
 import { config } from "./markdoc";
+import { buildReferences } from "./references";
+import type { References } from "./references";
 import { docsEntries } from "./nav";
 import type { DocsEntry } from "./nav";
-import { SEARCH_OPTIONS, isTag, sentinel, textOf } from "./shared";
+import { CONNECTION_ENV, SEARCH_OPTIONS, isTag, sentinel, textOf } from "./shared";
 import type { DocsPage, DocsSummary, Heading, SearchDocument } from "./shared";
 
 const INDEX = "virtual:docs";
 const PAGE = "virtual:docs/page/";
 const SEARCH = "virtual:docs/search";
+const GENERATED = "virtual:docs/generated/";
 
 /** A page compiled from its file, with where each problem in it is. */
-type Compiled = DocsPage & { file: string; links: { href: string; line?: number }[]; sections: SearchDocument[] };
+type Compiled = DocsPage & {
+  file: string;
+  links: { href: string; line?: number }[];
+  code: { text: string; line?: number }[];
+  sections: SearchDocument[];
+};
 
 class DocsError extends Error {}
 
@@ -122,6 +130,70 @@ function markdownOf(ast: Node, entry: DocsEntry, summary: string): string {
   return `# ${entry.title}\n\n${summary}\n\n${Markdoc.format(body).trim()}\n`;
 }
 
+/** Every inline code span and every line of a shell fence, where the page names commands and tools. */
+function codeOf(ast: Node): { text: string; line?: number }[] {
+  const code: { text: string; line?: number }[] = [];
+  for (const node of ast.walk()) {
+    if (node.type === "code") code.push({ text: String(node.attributes.content), line: node.lines[0] });
+    if (node.type === "fence" && ["shell", "sh", "bash"].includes(String(node.attributes.language))) {
+      String(node.attributes.content)
+        .split("\n")
+        .forEach((text, i) =>
+          code.push({ text, line: node.lines[0] === undefined ? undefined : node.lines[0] + 1 + i }),
+        );
+    }
+  }
+  return code;
+}
+
+/**
+ * What a page says of the CLI and the MCP server, checked against what they
+ * are, as `skills.rs` checks its own prose: a `ferricheck` command line names
+ * a command and its flags, and a name shaped like a tool's a tool or a tool
+ * argument.
+ */
+function checkCode(page: Compiled, references: References): string[] {
+  const problems: string[] = [];
+  const at = (line?: number) => (line === undefined ? page.file : `${page.file}:${line + 1}`);
+  const global = new Set(references.cli.global.flatMap((arg) => (arg.long ? [`--${arg.long}`] : [])));
+  // A snake_case name starting as a tool does (list_, create_, wait_) is
+  // read as one; an error code such as insufficient_scope is not.
+  const verbs = new Set([...references.tools].map((tool) => tool.split("_")[0]!));
+  for (const { text, line } of page.code) {
+    const command = text.trim().replace(/^\$\s+/, "");
+    if (command.startsWith("ferricheck ")) {
+      const words = command.split(/\s+/).slice(1);
+      let commands = references.cli.commands;
+      let found: (typeof commands)[number] | undefined;
+      for (const word of words) {
+        const next = commands.find((candidate) => candidate.path.at(-1) === word);
+        if (!next) break;
+        found = next;
+        commands = next.subcommands;
+      }
+      if (!found) {
+        problems.push(`${at(line)}: \`${command}\` names no command`);
+        continue;
+      }
+      const flags = new Set(found.args.flatMap((arg) => (arg.long ? [`--${arg.long}`] : [])));
+      for (const word of words.filter((w) => w.startsWith("--"))) {
+        const flag = word.split("=")[0]!;
+        if (!flags.has(flag) && !global.has(flag)) {
+          problems.push(`${at(line)}: \`ferricheck ${found.path.join(" ")}\` has no ${flag}`);
+        }
+      }
+    } else if (
+      /^[a-z]+(_[a-z0-9]+)+$/.test(text) &&
+      verbs.has(text.split("_")[0]!) &&
+      !references.tools.has(text) &&
+      !references.toolArguments.has(text)
+    ) {
+      problems.push(`${at(line)}: \`${text}\` is neither an MCP tool nor a tool's argument`);
+    }
+  }
+  return problems;
+}
+
 function linksOf(ast: Node): { href: string; line?: number }[] {
   const links: { href: string; line?: number }[] = [];
   for (const node of ast.walk()) {
@@ -155,6 +227,7 @@ function compile(root: string, entry: DocsEntry): Compiled {
     tree,
     markdown: markdownOf(ast, entry, fields.summary),
     links: linksOf(ast),
+    code: codeOf(ast),
     sections: sectionsOf(tree, entry, fields.summary),
   };
 }
@@ -171,7 +244,8 @@ function contentFiles(dir: string, prefix = ""): string[] {
 }
 
 /** Every page compiled and every link between them checked, or the build fails naming each problem. */
-export function buildDocs(root: string): Compiled[] {
+export function buildDocs(root: string, web: string): { pages: Compiled[]; references: References } {
+  const references = buildReferences(web);
   const entries: DocsEntry[] = [LANDING, ...docsEntries()];
   const declared = new Set(entries.flatMap((entry) => (entry.file ? [entry.file] : [])));
   const problems: string[] = [];
@@ -196,8 +270,15 @@ export function buildDocs(root: string): Compiled[] {
     pages.map((page) => [page.path, new Set(page.headings.map((h) => h.id))]),
   );
   for (const entry of entries) if (!anchors.has(entry.path)) anchors.set(entry.path, new Set());
+  for (const page of references.pages) {
+    const known = anchors.get(page.path) ?? new Set<string>();
+    for (const anchor of page.anchors) known.add(anchor);
+    anchors.set(page.path, known);
+  }
+  for (const group of new Set(references.api.map((op) => op.tag))) anchors.get("/docs/api")?.add(group);
   for (const file of FILES) anchors.set(file, new Set());
   for (const page of pages) {
+    problems.push(...checkCode(page, references));
     for (const link of page.links) {
       const at = link.line === undefined ? page.file : `${page.file}:${link.line + 1}`;
       if (/^(https?:|mailto:)/.test(link.href)) continue;
@@ -212,7 +293,16 @@ export function buildDocs(root: string): Compiled[] {
     }
   }
   if (problems.length > 0) throw new DocsError(`The docs have ${problems.length} problem(s):\n${problems.join("\n")}`);
-  return pages;
+  // A reference's written introduction and its generated part are one page
+  // to a reader of its Markdown: the introduction, then the reference.
+  for (const generated of references.pages) {
+    const intro = pages.find((page) => page.path === generated.path);
+    if (!intro) continue;
+    generated.title = intro.title;
+    generated.summary = intro.summary;
+    generated.markdown = `${intro.markdown.trimEnd()}\n\n${generated.markdown.replace(/^# .*\n+/, "")}`;
+  }
+  return { pages, references };
 }
 
 /**
@@ -222,31 +312,34 @@ export function buildDocs(root: string): Compiled[] {
  */
 export function docs(): Plugin {
   let root = "";
-  let built: Compiled[] | undefined;
-  const pages = () => (built ??= buildDocs(root));
+  let web = "";
+  let built: { pages: Compiled[]; references: References } | undefined;
+  const docs = () => (built ??= buildDocs(root, web));
   return {
     name: "ferricheck-docs",
     configResolved(resolved) {
-      root = path.join(resolved.root, "src/docs/content");
+      web = resolved.root;
+      root = path.join(web, "src/docs/content");
     },
     buildStart() {
       built = undefined;
       try {
-        pages();
+        docs();
       } catch (error) {
         if (error instanceof DocsError) this.error(error.message);
         throw error;
       }
     },
     resolveId(id) {
-      return id === INDEX || id === SEARCH || id.startsWith(PAGE) ? `\0${id}` : undefined;
+      return id === INDEX || id === SEARCH || id.startsWith(PAGE) || id.startsWith(GENERATED) ? `\0${id}` : undefined;
     },
     load(id) {
       if (!id.startsWith("\0virtual:docs")) return undefined;
-      const all = pages();
+      const { pages: all, references } = docs();
       const name = id.slice(1);
       if (name === INDEX) {
-        const summaries: DocsSummary[] = all.map(({ path, title, group, summary }) => ({
+        const written = all.filter((page) => !references.pages.some((generated) => generated.path === page.path));
+        const summaries: DocsSummary[] = [...written, ...references.pages].map(({ path, title, group, summary }) => ({
           path,
           title,
           group,
@@ -255,12 +348,36 @@ export function docs(): Plugin {
         const loaders = all
           .map((page) => `  ${JSON.stringify(page.path)}: () => import(${JSON.stringify(`${PAGE}${page.path}`)}),`)
           .join("\n");
-        return `export const summaries = ${JSON.stringify(summaries)};\nexport const pages = {\n${loaders}\n};\n`;
+        const generated = references.pages
+          .map(
+            (page) => `  ${JSON.stringify(page.path)}: () => import(${JSON.stringify(`${GENERATED}${page.module}`)}),`,
+          )
+          .join("\n");
+        return [
+          `export const summaries = ${JSON.stringify(summaries)};`,
+          `export const pages = {\n${loaders}\n};`,
+          `export const generated = {\n${generated}\n};`,
+          `export const cli = ${JSON.stringify({
+            global: references.cli.global,
+            connection: (references.cli.commands.find((c) => c.path[0] === "deploy")?.args ?? []).filter(
+              (arg) => arg.env && CONNECTION_ENV.includes(arg.env),
+            ),
+            commands: references.cliIndex,
+          })};`,
+          `export const api = ${JSON.stringify(references.api)};`,
+          "",
+        ].join("\n");
       }
       if (name === SEARCH) {
         const search = new MiniSearch<SearchDocument>(SEARCH_OPTIONS);
-        search.addAll(all.flatMap((page) => page.sections));
+        search.addAll([...all.flatMap((page) => page.sections), ...references.pages.flatMap((page) => page.sections)]);
         return `export default ${JSON.stringify(JSON.stringify(search))};\n`;
+      }
+      if (name.startsWith(GENERATED)) {
+        const page = references.pages.find((candidate) => `${GENERATED}${candidate.module}` === name);
+        if (!page) return undefined;
+        const { path: pagePath, title, group, summary, markdown, data } = page;
+        return `export default ${JSON.stringify({ path: pagePath, title, group, summary, markdown, data })};\n`;
       }
       const page = all.find((candidate) => `${PAGE}${candidate.path}` === name);
       if (!page) return undefined;
@@ -269,7 +386,8 @@ export function docs(): Plugin {
       return `export default ${JSON.stringify(module)};\n`;
     },
     hotUpdate({ file }) {
-      if (!file.startsWith(root)) return undefined;
+      const generated = [path.join(web, "src/docs/reference"), path.join(web, "src/api/openapi.json")];
+      if (!file.startsWith(root) && !generated.some((input) => file.startsWith(input))) return undefined;
       built = undefined;
       const graph = this.environment.moduleGraph;
       for (const module of graph.idToModuleMap.values()) {

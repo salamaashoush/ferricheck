@@ -58,3 +58,88 @@ export function textOf(node: RenderableTreeNode): string {
 export function markdownPath(path: string): string {
   return path === "/docs" ? "/docs/index.md" : `${path}.md`;
 }
+
+/** A JSON Schema, as the API document and the deploy file's schema write them. */
+export type Schema = { [key: string]: unknown; type?: string | string[]; description?: string; $ref?: string };
+
+export type CliArg = {
+  name: string;
+  long: string | null;
+  short: string | null;
+  value: string | null;
+  help: string | null;
+  values: { name: string; help: string | null }[];
+  default: string | null;
+  env: string | null;
+  required: boolean;
+  repeated: boolean;
+  positional: boolean;
+};
+
+export type CliSummary = { path: string[]; about: string | null; operating: boolean };
+
+export type CliCommand = CliSummary & {
+  longAbout: string | null;
+  usage: string;
+  args: CliArg[];
+  examples: string[];
+  subcommands: CliCommand[];
+};
+
+/** A CLI command's page: its own options, and whether it also takes the connection options. */
+export type CliPage = CliCommand & { parent?: CliSummary; connection: boolean };
+
+export type ApiParameter = {
+  name: string;
+  in: "path" | "query" | "header";
+  required?: boolean;
+  description?: string;
+  schema?: Schema;
+};
+
+export type ApiSummary = {
+  id: string;
+  tag: string;
+  tagTitle: string;
+  slug: string;
+  method: string;
+  path: string;
+  title: string;
+};
+
+export type ApiOperation = ApiSummary & {
+  description: string;
+  scope: string | null;
+  public: boolean;
+  parameters: ApiParameter[];
+  body: { contentType: string; required: boolean; schema: Schema } | null;
+  responses: { status: string; description: string; contentType: string | null; schema: Schema | null }[];
+  /** Every schema the operation names, by name, so its page needs nothing else. */
+  defs: Record<string, Schema>;
+};
+
+export type McpTool = {
+  name: string;
+  description: string;
+  readOnly: boolean;
+  destructive: boolean;
+  idempotent: boolean;
+  scope: string | null;
+  tag: string;
+  tagTitle: string;
+  /** The API operation's docs page. */
+  operation: string | null;
+  arguments: { name: string; required: boolean; type: string; description: string }[];
+};
+
+/** A page generated from the CLI, the API document or the MCP tools: its data is the route's to render. */
+export type GeneratedPage = Pick<DocsPage, "path" | "title" | "group" | "summary" | "markdown"> & { data: unknown };
+
+/** The options most commands share for reaching the control plane, listed once on the CLI's page. */
+export const CONNECTION_ENV = [
+  "FERRICHECK_URL",
+  "FERRICHECK_API_KEY",
+  "FERRICHECK_ORG",
+  "FERRICHECK_OIDC_AUDIENCE",
+  "FERRICHECK_TRUST_POLICY",
+];

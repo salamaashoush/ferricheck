@@ -403,7 +403,8 @@ sections move into guides, and keeps only what operators read.
   do: usage, options (each a row: flag, value, default, env), examples,
   related commands; the global options on `/docs/cli`. Stripe's single
   long CLI page is what not to copy.
-- `/docs/api/<tag>/<operation>` (`/docs/api/checks/create-a-check`), a page
+- `/docs/api/<tag>/<operation>` (`/docs/api/checks/create-a-check`, the
+  slug made from the operation's title), a page
   per operation as Vercel, Checkly, Sentry and Better Stack do: method
   and path, the scope it needs (Sentry shows scopes), parameters, the body
   with nested properties behind "Show 12 properties", responses per status,
@@ -587,6 +588,18 @@ when stale, never edited by hand.
   fails on an operation without a title, or a public one without a scope.
 - **`ferricheck.toml`**: from the `DeployRequest` schema in the same
   document.
+- **Built so far** (phase 3): every operation's doc comment opens with a
+  title; `api/document.rs` adds the scope from `scopes::for_route` and marks
+  web-only routes, and its tests fail on an operation without a title or
+  a published one without a scope (346 of 401 operations are published).
+  `reference.rs` feeds `skills` too, which now counts `keys` among the
+  commands that run ferricheck rather than drive it. The deploy file's
+  schema is derived in `deploy.rs` beside the code that reads the file,
+  with a test that its `$defs` hold every schema it names. The web build
+  checks every `ferricheck ...` command line and flag and every tool-shaped
+  name in the prose against the references. Building the web app went from
+  2.2 s and 1.4 s (client, server) to 3.3 s and 2.7 s; the search index is
+  a 280 KB chunk loaded when search first opens.
 - **Freshness**: CI's "The API document and its types are current" step
   also runs `just reference` and diffs `web/src/docs/reference`; the web
   build validates prose against all three. `just generate` runs `openapi`,

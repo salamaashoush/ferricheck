@@ -1,4 +1,4 @@
-import { pages, summaries } from "virtual:docs";
+import { generated, pages, summaries } from "virtual:docs";
 import { DEFAULT_VALUES } from "#/docs/values";
 import { fill, markdownPath } from "#/docs/shared";
 
@@ -31,7 +31,7 @@ function markdownResponse(body: string): Response {
 
 /** A docs page as Markdown, or undefined when no page has that path. */
 export async function markdownOf(path: string, request: Request): Promise<Response | undefined> {
-  const load = pages[path];
+  const load = generated[path] ?? pages[path];
   if (!load) return undefined;
   const { default: page } = await load();
   return markdownResponse(fill(page.markdown, valuesFor(request)));
@@ -63,6 +63,8 @@ export function llmsIndex(request: Request): Response {
 /** `llms-full.txt`: every page's Markdown, in sidebar order. */
 export async function llmsFull(request: Request): Promise<Response> {
   const values = valuesFor(request);
-  const bodies = await Promise.all(summaries.map(async (summary) => (await pages[summary.path]!()).default.markdown));
+  const bodies = await Promise.all(
+    summaries.map(async (summary) => (await (generated[summary.path] ?? pages[summary.path])!()).default.markdown),
+  );
   return markdownResponse(bodies.map((body) => fill(body, values)).join("\n---\n\n"));
 }

@@ -1,4 +1,4 @@
-import { Link, useLocation } from "@tanstack/react-router";
+import { Link, useLocation, useMatches } from "@tanstack/react-router";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useEffect } from "react";
 import type { CSSProperties, ReactNode } from "react";
@@ -45,7 +45,8 @@ export function docsTrail(pathname: string): Crumb[] {
     for (const page of group.pages) {
       const path = page.href ?? `/docs/${group.slug}/${page.slug}`;
       if (pathname === path || pathname.startsWith(`${path}/`)) {
-        crumbs.push({ id: group.slug, label: group.title, to: `/docs/${group.slug}/${group.pages[0]!.slug}` });
+        const first = group.pages[0]!;
+        crumbs.push({ id: group.slug, label: group.title, to: first.href ?? `/docs/${group.slug}/${first.slug}` });
         crumbs.push({ id: path, label: page.title, to: path });
         return crumbs;
       }
@@ -140,15 +141,29 @@ function DocsSidebar() {
   );
 }
 
+/** The crumbs a generated page adds below its reference's own: a command's parents, an operation's area. */
+function useExtraCrumbs(): Crumb[] {
+  return useMatches({
+    select: (matches) => {
+      for (const match of [...matches].reverse()) {
+        const crumbs = (match.loaderData as { crumbs?: Crumb[] } | undefined)?.crumbs;
+        if (crumbs) return crumbs;
+      }
+      return [];
+    },
+  });
+}
+
 function DocsTopBar() {
   const pathname = useLocation({ select: (location) => location.pathname });
+  const extra = useExtraCrumbs();
   return (
     <header
       role="banner"
       className="sticky top-0 z-(--z-header) flex h-14 shrink-0 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur md:gap-3 md:px-4"
     >
       <SidebarTrigger className="-ml-1 shrink-0" />
-      <Trail crumbs={docsTrail(pathname)} />
+      <Trail crumbs={[...docsTrail(pathname), ...extra]} />
       <div className="flex shrink-0 items-center gap-2">
         <ThemeMenu />
         <Button size="sm" asChild>

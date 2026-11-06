@@ -237,10 +237,10 @@ function UserMenu({ me, org }: { me: Schemas["Me"]; org: string }) {
           </DropdownMenuItem>
         )}
         <DropdownMenuItem asChild>
-          <a href="/api/docs" target="_blank" rel="noreferrer">
+          <Link to="/docs">
             <BookOpen />
-            API reference
-          </a>
+            Documentation
+          </Link>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => void signOut()}>

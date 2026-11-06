@@ -1166,6 +1166,20 @@ own content.
 - Search is a dialog at 540px, 20vh from the top: the input, then one
   group of results, each a page or a page's section ("Concepts / Roles")
   with its group in `faint` at the end.
+- **Reference pages** (a CLI command, an API operation) are two panes from
+  `2xl`: the article at 44rem (the prose measure and its lists), then a
+  sticky second pane filling the box to its end edge with the usage and
+  examples, or the request and an example response, as CodeBlocks; below
+  `2xl` the pane follows the article. They have no "On this page" index.
+  The trail goes below the reference: Docs / Reference / API / Checks /
+  Create a check. An operation's meta row is its method and path in mono.
+- Generated fields (options, parameters, schema properties, tool
+  arguments) are one bordered list, a row each: the name in mono 500, its
+  type and facts (`-f`, Required, Default, Env) in `faint` mono, then its
+  help in `type-prose` `muted-foreground` at 72ch. What nests (an object's
+  properties, a `oneOf`'s shapes, a tool's arguments) opens in place with a
+  Disclosure ("Show 12 properties"). Code spans in generated help render
+  as inline code.
 
 ### Public status page
 

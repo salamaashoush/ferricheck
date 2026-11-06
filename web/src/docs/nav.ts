@@ -18,6 +18,16 @@ export const DOCS = [
       { slug: "concepts", title: "Concepts" },
     ],
   },
+  {
+    slug: "reference",
+    title: "Reference",
+    pages: [
+      { slug: "cli", title: "CLI", href: "/docs/cli" },
+      { slug: "api", title: "API", href: "/docs/api" },
+      { slug: "mcp", title: "MCP tools", href: "/docs/mcp" },
+      { slug: "ferricheck-toml", title: "ferricheck.toml", href: "/docs/reference/ferricheck-toml" },
+    ],
+  },
 ] as const satisfies readonly DocsGroup[];
 
 export type DocsGroup = {

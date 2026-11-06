@@ -5,6 +5,8 @@ import { expect, open, ready, signUp, test } from "./support";
 /** Every page the sidebar declares, and the docs' home. */
 const PATHS = ["/docs", ...docsEntries().map((entry) => entry.path)];
 const TITLES = new Map<string, string>([["/docs", "Docs"], ...docsEntries().map((e) => [e.path, e.title] as const)]);
+/** Generated pages in their two-pane layout, measured with the written ones. */
+const TWO_PANE = ["/docs/cli/deploy", "/docs/api/checks/create-a-check"];
 
 test("every docs page answers signed out, rendered on the server and cacheable", async ({ page }) => {
   for (const path of PATHS) {
@@ -39,7 +41,11 @@ test("no docs page links to a page or heading that does not exist", async ({ pag
       expect((await page.request.get(target!)).status(), `${from} links ${href}`).toBe(200);
       continue;
     }
-    expect(anchors.has(target!), `${from} links ${href}`).toBe(true);
+    if (!anchors.has(target!)) {
+      // A generated page (a command, an operation) is not crawled; it answers.
+      expect((await page.request.get(target!)).status(), `${from} links ${href}`).toBe(200);
+      continue;
+    }
     if (anchor) expect(anchors.get(target!), `${from} links ${href}`).toContain(anchor);
   }
 });
@@ -132,7 +138,7 @@ for (const width of [1280, 2560]) {
     }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: scheme });
-      for (const path of PATHS) {
+      for (const path of [...PATHS, ...TWO_PANE]) {
         await open(page, path);
         const box = (await page.evaluate(() => {
           const main = document.getElementById("main")!.getBoundingClientRect();
@@ -140,7 +146,11 @@ for (const width of [1280, 2560]) {
           const rect = box.getBoundingClientRect();
           const style = getComputedStyle(box);
           const h1 = document.querySelector("h1")!.getBoundingClientRect();
-          const index = document.querySelector('nav[aria-label="On this page"]')?.getBoundingClientRect();
+          // The index, or a reference's second pane, ends at the box's end edge.
+          const index = (
+            document.querySelector('nav[aria-label="On this page"]') ??
+            document.querySelector('aside[aria-label="Examples"]')
+          )?.getBoundingClientRect();
           const measure = document.createElement("span");
           measure.style.cssText = "position:absolute;visibility:hidden;width:72ch";
           measure.className = "type-prose";
@@ -148,7 +158,9 @@ for (const width of [1280, 2560]) {
           const ch72 = measure.getBoundingClientRect().width;
           measure.remove();
           const widest = Math.max(
-            ...[...document.querySelectorAll("article p, article li")].map((el) => el.getBoundingClientRect().width),
+            ...[...document.querySelectorAll("article p, article ul.type-prose > li, article ol.type-prose > li")].map(
+              (el) => el.getBoundingClientRect().width,
+            ),
           );
           return {
             start: Math.round(rect.left + parseFloat(style.paddingLeft) - main.left),
@@ -177,4 +189,91 @@ test("on a phone the docs sheet opens from the top bar and closes after a choice
   await expect(sheet).toBeHidden();
   await ready(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
+});
+
+type Command = { path: string[]; args: { name: string; env: string | null }[]; subcommands: Command[] };
+
+test("/api/docs, once a blank page under the web app's CSP, opens the docs' API reference", async ({ page }) => {
+  const response = await page.goto("/api/docs");
+  expect(response!.status()).toBe(200);
+  await expect(page).toHaveURL(/\/docs\/api$/);
+  await expect(page.getByRole("heading", { level: 1, name: "API" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Create a check" })).toBeVisible();
+});
+
+test("the CLI reference lists every command and every option the CLI defines", async ({ page }) => {
+  const reference = (await import("../src/docs/reference/cli.json")).default as unknown as { commands: Command[] };
+  await open(page, "/docs/cli");
+  for (const command of reference.commands) {
+    await expect(page.getByRole("link", { name: `ferricheck ${command.path.join(" ")}`, exact: true })).toBeVisible();
+  }
+  const deploy = reference.commands.find((command) => command.path[0] === "deploy")!;
+  await open(page, "/docs/cli/deploy");
+  await expect(page.getByRole("heading", { level: 1, name: "ferricheck deploy" })).toBeVisible();
+  const options = page.locator("#options + ul");
+  for (const arg of deploy.args.filter(
+    (a) => !a.env?.match(/FERRICHECK_(URL|API_KEY|ORG|OIDC_AUDIENCE|TRUST_POLICY)$/),
+  )) {
+    await expect(options.getByText(arg.name, { exact: false }).first()).toBeVisible();
+  }
+  await expect(page.getByRole("complementary", { name: "Examples" })).toContainText("ferricheck deploy --dry-run");
+  const create = await open(page, "/docs/cli/projects/create");
+  expect(create!.status()).toBe(200);
+  const trail = page.getByRole("navigation", { name: "Breadcrumb" });
+  await expect(trail.locator('[aria-current="page"]')).toHaveText("ferricheck projects create");
+  await expect(trail.getByRole("link", { name: "ferricheck projects" })).toBeVisible();
+});
+
+test("the API reference lists every published operation with the scope it needs", async ({ page }) => {
+  const doc = (await import("../src/api/openapi.json")).default as unknown as {
+    paths: Record<string, Record<string, { tags?: string[]; summary: string; "x-ferricheck-internal"?: boolean }>>;
+  };
+  const checks = Object.values(doc.paths)
+    .flatMap((item) => Object.values(item))
+    .filter((op) => op.tags?.[0] === "checks" && !op["x-ferricheck-internal"]);
+  await open(page, "/docs/api");
+  const section = page.locator("section").filter({ has: page.locator("#checks") });
+  for (const op of checks) await expect(section.getByRole("link", { name: op.summary, exact: true })).toBeVisible();
+
+  await section.getByRole("link", { name: "Create a check", exact: true }).click();
+  await expect(page).toHaveURL(/\/docs\/api\/checks\/create-a-check$/);
+  await expect(page.getByText("checks:write", { exact: true })).toBeVisible();
+  const origin = new URL(page.url()).origin;
+  await expect(page.getByRole("complementary", { name: "Examples" })).toContainText(
+    `curl -X POST "${origin}/api/v1/orgs/acme/projects/storefront/checks"`,
+  );
+});
+
+test("the MCP reference lists every tool, and ferricheck.toml every key of the file", async ({ page }) => {
+  const tools = (await import("../src/docs/reference/mcp.json")).default as unknown as { name: string }[];
+  await open(page, "/docs/mcp");
+  for (const tool of tools) await expect(page.locator(`[id="${tool.name}"]`)).toBeVisible();
+  const file = (await import("../src/docs/reference/ferricheck-toml.json")).default as unknown as {
+    properties: Record<string, unknown>;
+  };
+  await open(page, "/docs/reference/ferricheck-toml");
+  for (const key of Object.keys(file.properties)) await expect(page.locator(`[id="key-${key}"]`)).toBeVisible();
+  await expect(page.locator('[id="key-checks"]')).toHaveCount(0);
+});
+
+test("search finds commands, operations and tools", async ({ page }) => {
+  await open(page, "/docs");
+  await page.keyboard.press("ControlOrMeta+k");
+  const search = page.getByRole("dialog", { name: "Search the docs" });
+  const input = search.getByRole("combobox", { name: "Search docs" });
+  await input.fill("ferricheck deploy");
+  await expect(search.getByRole("option", { name: /^ferricheck deploy/ }).first()).toBeVisible();
+  await input.fill("create a check");
+  await expect(search.getByRole("option", { name: /Create a check/ }).first()).toBeVisible();
+  await input.fill("acknowledge_incident");
+  await expect(search.getByRole("option", { name: /acknowledge_incident/ }).first()).toBeVisible();
+});
+
+test("the account menu opens the documentation", async ({ page }) => {
+  const org = await signUp(page, "Docs menu");
+  await open(page, `/${org}/web`);
+  await page.getByRole("button", { name: /account menu/ }).click();
+  await page.getByRole("menuitem", { name: "Documentation" }).click();
+  await expect(page).toHaveURL(/\/docs$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Docs" })).toBeVisible();
 });

@@ -88,7 +88,7 @@ function Callout({ tone, title, children }: { tone: "note" | "warn"; title?: str
         className={cn("mt-0.5 size-4 shrink-0", tone === "warn" ? "text-warn-foreground" : "text-info-foreground")}
       />
       <div className="min-w-0 [&>p:first-child]:mt-0 [&>p:last-child]:mb-0">
-        {title && <p className="mb-1 font-medium">{title}</p>}
+        {title && <p className="mb-1 max-w-[72ch] font-medium">{title}</p>}
         {children}
       </div>
     </aside>

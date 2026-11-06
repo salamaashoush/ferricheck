@@ -309,9 +309,9 @@ function ApiKeys() {
           <>
             For CI, scripts and coding agents: send{" "}
             <code className="font-mono type-meta">Authorization: Bearer fck_…</code>. See the{" "}
-            <a href="/api/docs" target="_blank" rel="noreferrer" className="text-link hover:underline">
+            <Link to="/docs/api" className="text-link hover:underline">
               API reference
-            </a>
+            </Link>
             .
           </>
         }

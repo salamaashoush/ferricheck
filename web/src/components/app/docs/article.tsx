@@ -100,6 +100,8 @@ export function DocsArticle({
   summary,
   headings,
   markdown,
+  meta,
+  aside,
   children,
 }: {
   path: string;
@@ -107,8 +109,36 @@ export function DocsArticle({
   summary: string;
   headings: Heading[];
   markdown?: string;
+  /** Facts under the title: an operation's method and path. */
+  meta?: ReactNode[];
+  /**
+   * A reference's second pane: usage and examples, or a request and its
+   * response. From `2xl` it sits beside the article, sticky, filling the
+   * rest of the box; below, it follows the article. A page with one has no
+   * "On this page" index.
+   */
+  aside?: ReactNode;
   children: ReactNode;
 }) {
+  if (aside) {
+    return (
+      <Page>
+        <PageHeader
+          title={title}
+          meta={meta}
+          description={summary}
+          actions={markdown ? <CopyPage path={path} markdown={markdown} /> : undefined}
+        />
+        <div className="grid gap-x-12 gap-y-10 2xl:grid-cols-[44rem_minmax(0,1fr)]">
+          <article className="min-w-0">{children}</article>
+          <aside aria-label="Examples" className="min-w-0 2xl:sticky 2xl:top-22 2xl:self-start">
+            {aside}
+          </aside>
+        </div>
+        <Neighbours path={path} />
+      </Page>
+    );
+  }
   const sections = headings.filter((heading) => heading.level <= 3);
   return (
     <Page>
@@ -116,6 +146,7 @@ export function DocsArticle({
         <article className="min-w-0">
           <PageHeader
             title={title}
+            meta={meta}
             description={summary}
             actions={markdown ? <CopyPage path={path} markdown={markdown} /> : undefined}
           />
