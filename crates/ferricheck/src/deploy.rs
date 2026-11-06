@@ -217,6 +217,86 @@ pub fn read(file: &Path) -> anyhow::Result<Declaration> {
   })
 }
 
+/// The file's own fields a deploy request has no use for: they are the
+/// command's flags.
+const REQUEST_ONLY: [&str; 3] = ["dryRun", "prune", "confirmation"];
+
+/// `ferricheck.toml` as a JSON Schema, from the deploy request's schema in
+/// `doc` and the translation `read` makes: a `project` at its top,
+/// `[[check]]` for the request's `checks`, `[[alerts.route]]` for its
+/// `routes`, and the command's flags left out. The schemas it names are in
+/// `$defs`, so the docs render it with nothing else.
+pub fn file_schema(doc: &Value) -> anyhow::Result<Value> {
+  let schemas = &doc["components"]["schemas"];
+  let mut file = schemas["DeployRequest"].clone();
+  let properties = file["properties"]
+    .as_object_mut()
+    .context("the deploy request has no properties")?;
+  for key in REQUEST_ONLY {
+    properties.remove(key);
+  }
+  let checks = properties
+    .remove("checks")
+    .context("the deploy request has no checks")?;
+  let mut entries = vec![(
+    "project".to_owned(),
+    serde_json::json!({
+      "type": "string",
+      "description": "The project the file deploys into, by slug. A `--project` naming another is refused.",
+    }),
+  )];
+  entries.extend(std::mem::take(properties));
+  entries.push((
+    "check".to_owned(),
+    serde_json::json!({
+      "type": "array",
+      "items": checks["items"].clone(),
+      "description": "One `[[check]]` table per check. A browser check's `config.scriptFile` names a file beside this one, read into `config.script` when deploying.",
+    }),
+  ));
+  *properties = entries.into_iter().collect();
+  file["required"] = serde_json::json!(["project"]);
+  file["description"] = Value::String(
+    "What `ferricheck deploy` and `ferricheck test` read: a project's checks, values, alert routes and \
+     maintenance windows, in TOML."
+      .to_owned(),
+  );
+  let mut defs = serde_json::Map::new();
+  collect(&file, schemas, &mut defs);
+  if let Some(alerts) = defs.get_mut("DeployAlerts")
+    && let Some(properties) = alerts["properties"].as_object_mut()
+    && let Some(routes) = properties.remove("routes")
+  {
+    properties.insert("route".to_owned(), routes);
+  }
+  let text = serde_json::to_string(&file)?.replace("#/components/schemas/", "#/$defs/");
+  let mut file: Value = serde_json::from_str(&text)?;
+  let defs = serde_json::to_string(&defs)?.replace("#/components/schemas/", "#/$defs/");
+  file["$defs"] = serde_json::from_str(&defs)?;
+  Ok(file)
+}
+
+/// Every schema `value` names, and every one those name, into `defs`.
+fn collect(value: &Value, schemas: &Value, defs: &mut serde_json::Map<String, Value>) {
+  match value {
+    Value::Object(map) => {
+      if let Some(Value::String(reference)) = map.get("$ref")
+        && let Some(name) = reference.strip_prefix("#/components/schemas/")
+        && !defs.contains_key(name)
+      {
+        let schema = schemas[name].clone();
+        defs.insert(name.to_owned(), schema.clone());
+        collect(&schema, schemas, defs);
+      }
+      for child in map.values() {
+        collect(child, schemas, defs);
+      }
+    },
+    Value::Array(items) => items.iter().for_each(|item| collect(item, schemas, defs)),
+    _ => {},
+  }
+}
+
 /// The file as JSON, its dates and times written as the API reads them.
 fn json_of(value: &toml::Value) -> Value {
   match value {
@@ -499,6 +579,33 @@ fn toml_value(value: &Value) -> Option<toml::Value> {
 
 #[cfg(test)]
 mod tests {
+
+  /// The docs' `ferricheck.toml` reference is this schema: the file's own
+  /// keys, none of the command's flags, and every schema it names inside.
+  #[test]
+  fn the_file_schema_is_the_file_read_writes() {
+    let doc = serde_json::to_value(ferricheck_server::api::openapi()).unwrap();
+    let file = super::file_schema(&doc).unwrap();
+    let keys: Vec<&str> = file["properties"]
+      .as_object()
+      .unwrap()
+      .keys()
+      .map(String::as_str)
+      .collect();
+    assert!(keys.contains(&"project"));
+    assert_eq!(file["required"], serde_json::json!(["project"]));
+    assert!(keys.contains(&"check") && !keys.contains(&"checks"), "{keys:?}");
+    for flag in super::REQUEST_ONLY {
+      assert!(!keys.contains(&flag), "{flag} is the command's");
+    }
+    assert!(file["$defs"]["DeployAlerts"]["properties"].get("route").is_some());
+    let text = file.to_string();
+    assert!(!text.contains("#/components/"), "every reference points into $defs");
+    for reference in text.split("\"$ref\":\"#/$defs/").skip(1) {
+      let name = reference.split('"').next().unwrap();
+      assert!(file["$defs"].get(name).is_some(), "{name} is named but not defined");
+    }
+  }
   use super::*;
 
   #[test]

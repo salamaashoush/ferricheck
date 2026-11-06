@@ -17,6 +17,7 @@ mod login;
 mod oidc;
 mod output;
 mod projects;
+mod reference;
 mod remote;
 mod run;
 mod runners;
@@ -274,6 +275,9 @@ enum Command {
   ferricheck skills > FERRICHECK.md
   ferricheck skills mcp")]
   Skills(skills::SkillsArgs),
+  /// Print the commands or the MCP tools as JSON, for the docs' references.
+  #[command(hide = true)]
+  Reference(reference::ReferenceArgs),
 }
 
 #[tokio::main]
@@ -416,6 +420,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
       Ok(serde_json::to_value(document)?)
     },
     Command::Skills(args) => Ok(skills::run(&args, &Cli::command(), out)),
+    Command::Reference(args) => reference::run(&args, &Cli::command()),
   }
 }
 

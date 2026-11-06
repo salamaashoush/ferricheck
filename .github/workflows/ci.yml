@@ -130,13 +130,17 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
         working-directory: web
-      # Both are generated from the server's types; the web app's types are
-      # only as true as the committed copies.
-      - name: The API document and its types are current
+      # Generated from the server's types, the CLI's definitions and the MCP
+      # tools; the web app's types and its docs' references are only as true
+      # as the committed copies.
+      - name: The API document, its types and the docs' references are current
         run: |
           cargo run -q --locked -p ferricheck -- openapi > web/src/api/openapi.json
+          cargo run -q --locked -p ferricheck -- reference cli > web/src/docs/reference/cli.json
+          cargo run -q --locked -p ferricheck -- reference mcp > web/src/docs/reference/mcp.json
+          cargo run -q --locked -p ferricheck -- reference file > web/src/docs/reference/ferricheck-toml.json
           (cd web && bun run api)
-          git diff --exit-code -- web/src/api
+          git diff --exit-code -- web/src/api web/src/docs/reference
       - name: Web end-to-end
         env:
           # The stack starts its control plane only on a database named here.

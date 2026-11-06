@@ -1,0 +1,1646 @@
+{
+  "$defs": {
+    "AccessibilityConfig": {
+      "description": "Loads a page in Chromium and audits it with axe-core.",
+      "properties": {
+        "capture": {
+          "$ref": "#/$defs/CapturePolicy",
+          "description": "Only `trace` applies: whether the page's Playwright trace is kept. A\nfailure whose trace is not kept keeps a screenshot."
+        },
+        "device": {
+          "description": "A name from Playwright's device registry (`GET /api/v1/editor/devices`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ignoreRules": {
+          "description": "Rule ids whose violations are reported as ignored and never judged.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "maxViolations": {
+          "$ref": "#/$defs/ImpactLimits",
+          "description": "Defaults to no critical and no serious violations."
+        },
+        "pageQuality": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/PageQualityMinimums",
+              "description": "Runs Lighthouse's SEO and best-practices audits too; absent leaves\nthem out."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tags": {
+          "description": "The axe-core rule tags to run, such as `wcag2aa` or `best-practice`.\nDefaults to WCAG 2.1 A and AA; empty runs every rule axe-core has.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "url": {
+          "type": "string"
+        },
+        "viewport": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Viewport",
+              "description": "Overrides the device's viewport."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "ApiStep": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/HttpConfig"
+        },
+        {
+          "properties": {
+            "extract": {
+              "items": {
+                "$ref": "#/$defs/Extract"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Assertion": {
+      "properties": {
+        "comparison": {
+          "$ref": "#/$defs/Comparison"
+        },
+        "property": {
+          "description": "Header name for `header`, `JSONPath` for `json_body`; unused otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "comparison"
+      ],
+      "type": "object"
+    },
+    "BrowserConfig": {
+      "properties": {
+        "browser": {
+          "$ref": "#/$defs/BrowserName"
+        },
+        "browsers": {
+          "description": "Runs the script on each of these browsers in one run, every test a\nresult per browser; the run fails when any of them does. Empty runs on\n`browser` alone. Saved with `browser` as the first of them.",
+          "items": {
+            "$ref": "#/$defs/BrowserName"
+          },
+          "type": "array"
+        },
+        "capture": {
+          "$ref": "#/$defs/CapturePolicy"
+        },
+        "context": {
+          "$ref": "#/$defs/BrowserContext"
+        },
+        "metricBudgets": {
+          "description": "Bounds on what the script records with `check.metric`: a run whose\ntests passed fails when a value is outside its budget, or a budgeted\nname was not recorded.",
+          "items": {
+            "$ref": "#/$defs/MetricBudget"
+          },
+          "type": "array"
+        },
+        "script": {
+          "description": "A plain script whose top level is the check, or a ferridriver test\nfile, as `style` says.",
+          "type": "string"
+        },
+        "style": {
+          "$ref": "#/$defs/ScriptStyle",
+          "description": "How `script` is written. Absent is a test file, which every check\nsaved before plain scripts is."
+        },
+        "tls": {
+          "$ref": "#/$defs/TlsOptions",
+          "description": "A private CA the browser trusts and a client certificate it presents."
+        },
+        "traceHosts": {
+          "description": "Hosts whose requests carry the run's `traceparent`; `*.example.com`\ncovers subdomains. Third-party hosts never receive it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "visual": {
+          "$ref": "#/$defs/VisualOptions",
+          "description": "Defaults for the script's `toHaveScreenshot` calls and what a visual\nchange does to the run."
+        }
+      },
+      "required": [
+        "script"
+      ],
+      "type": "object"
+    },
+    "BrowserContext": {
+      "description": "The browser context a browser check's page opens in: Playwright's `use`\noptions. Text fields may reference secrets as `{{NAME}}`.",
+      "properties": {
+        "baseUrl": {
+          "description": "Where `page.goto('/path')` resolves, so one script can watch staging\nand production.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "colorScheme": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ColorScheme"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpuSlowdown": {
+          "description": "How many times slower the page's CPU runs, from 2 to 20. Chromium only.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "device": {
+          "description": "A name from Playwright's device registry (`GET /api/v1/editor/devices`):\nviewport, user agent, touch and scale factor together.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "extraHeaders": {
+          "description": "Sent with every request the page makes.",
+          "items": {
+            "$ref": "#/$defs/Header"
+          },
+          "type": "array"
+        },
+        "geolocation": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Geolocation",
+              "description": "Also grants the page the geolocation permission."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "har": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/HarReplay"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "httpCredentials": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Credentials",
+              "description": "HTTP authentication the browser answers with."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ignoreHttpsErrors": {
+          "type": "boolean"
+        },
+        "locale": {
+          "description": "A BCP 47 tag such as `en-GB`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "network": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Network",
+              "description": "Chromium only."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "offline": {
+          "description": "The page has no network: `navigator.onLine` is false and every\nrequest fails, so a check can watch an offline mode.",
+          "type": "boolean"
+        },
+        "permissions": {
+          "description": "Granted to every page without a prompt.",
+          "items": {
+            "$ref": "#/$defs/Permission"
+          },
+          "type": "array"
+        },
+        "proxy": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Proxy",
+              "description": "Only where the runner sends browser traffic out itself: a sandbox, a\ntunnel or an egress proxy carries it instead."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reducedMotion": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ReducedMotion",
+              "description": "`prefers-reduced-motion` as the page sees it. Not on Firefox."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "storageState": {
+          "description": "The name of one of the project's storage states: the page starts with\nits cookies and local storage, signed in without a sign-in step.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timezone": {
+          "description": "An IANA zone such as `Europe/Berlin`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "userAgent": {
+          "description": "Replaces the browser's user agent, and the device's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "viewport": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Viewport",
+              "description": "Overrides the device's viewport."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "BrowserName": {
+      "enum": [
+        "chromium",
+        "firefox",
+        "webkit"
+      ],
+      "type": "string"
+    },
+    "Budget": {
+      "properties": {
+        "max": {
+          "description": "The largest acceptable value, in the metric's unit.",
+          "format": "double",
+          "type": "number"
+        },
+        "metric": {
+          "$ref": "#/$defs/Metric"
+        }
+      },
+      "required": [
+        "metric",
+        "max"
+      ],
+      "type": "object"
+    },
+    "CaptureMode": {
+      "description": "When to keep an artifact, as a check's owner chooses it.",
+      "enum": [
+        "always",
+        "on_failure",
+        "on_retry",
+        "never"
+      ],
+      "type": "string"
+    },
+    "CapturePolicy": {
+      "properties": {
+        "har": {
+          "$ref": "#/$defs/CaptureMode",
+          "description": "Every request and response of the run as a HAR archive, which a\nproject can keep to replay. Browser checks only."
+        },
+        "screenshot": {
+          "$ref": "#/$defs/CaptureMode",
+          "description": "A screenshot of each test's page as it ended. Browser checks only."
+        },
+        "trace": {
+          "$ref": "#/$defs/CaptureMode"
+        },
+        "video": {
+          "$ref": "#/$defs/CaptureMode"
+        }
+      },
+      "type": "object"
+    },
+    "CheckConfig": {
+      "oneOf": [
+        {
+          "properties": {
+            "config": {
+              "$ref": "#/$defs/HttpConfig"
+            },
+            "kind": {
+              "enum": [
+                "http"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "config": {
+              "$ref": "#/$defs/TcpConfig"
+            },
+            "kind": {
+              "enum": [
+                "tcp"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "config": {
+              "$ref": "#/$defs/BrowserConfig"
+            },
+            "kind": {
+              "enum": [
+                "browser"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "config": {
+              "$ref": "#/$defs/PerformanceConfig"
+            },
+            "kind": {
+              "enum": [
+                "performance"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "config": {
+              "$ref": "#/$defs/HeartbeatConfig"
+            },
+            "kind": {
+              "enum": [
+                "heartbeat"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "config": {
+              "$ref": "#/$defs/DnsConfig"
+            },
+            "kind": {
+              "enum": [
+                "dns"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "config": {
+              "$ref": "#/$defs/SslConfig"
+            },
+            "kind": {
+              "enum": [
+                "ssl"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "config": {
+              "$ref": "#/$defs/MultistepConfig"
+            },
+            "kind": {
+              "enum": [
+                "multistep"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "config": {
+              "$ref": "#/$defs/AccessibilityConfig"
+            },
+            "kind": {
+              "enum": [
+                "accessibility"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ColorScheme": {
+      "enum": [
+        "light",
+        "dark"
+      ],
+      "type": "string"
+    },
+    "Comparison": {
+      "enum": [
+        "equals",
+        "not_equals",
+        "contains",
+        "not_contains",
+        "less_than",
+        "greater_than",
+        "matches",
+        "is_empty",
+        "not_empty"
+      ],
+      "type": "string"
+    },
+    "Credentials": {
+      "properties": {
+        "password": {
+          "description": "Usually `{{SECRET_NAME}}`.",
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "username",
+        "password"
+      ],
+      "type": "object"
+    },
+    "DeployAlerts": {
+      "description": "The project's alerting in a deploy file: `[[alerts.route]]`.",
+      "properties": {
+        "route": {
+          "items": {
+            "$ref": "#/$defs/DeployRoute"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "DeployCheck": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/CheckConfig"
+        },
+        {
+          "$ref": "#/$defs/RunPolicy"
+        },
+        {
+          "properties": {
+            "degradedMs": {
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "failureThreshold": {
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "intervalSeconds": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "key": {
+              "description": "Stable identity across deploys: `^[a-z0-9][a-z0-9_-]*$`.",
+              "type": "string"
+            },
+            "locations": {
+              "description": "Location slugs, so a declaration reads the same in every organization.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "recoveryThreshold": {
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "retries": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "runnerLabels": {
+              "description": "Labels a runner must carry, every one of them, to run the check.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            },
+            "tags": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "timeoutMs": {
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "tunnel": {
+              "description": "The name of one of the project's tunnels for the check's connections\nto leave through.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "variables": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "The check's own variable values, over the environment's and project's.",
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "key",
+            "name",
+            "intervalSeconds"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DeployRoute": {
+      "description": "A route of the project, sending to a channel or an escalation policy by\nname so a file reads the same in every organization.",
+      "properties": {
+        "channel": {
+          "description": "One of the organization's channels, by name; or `policy`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "events": {
+          "description": "Defaults to `opened` and `resolved`.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "Stable identity across deploys: `^[a-z0-9][a-z0-9_-]*$`.",
+          "type": "string"
+        },
+        "policy": {
+          "description": "One of the organization's escalation policies, by name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severities": {
+          "description": "Only incidents of these severities; every one when omitted.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "subject": {
+          "description": "`infrastructure` for the project's tunnels; incidents when omitted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tags": {
+          "description": "Only the project's checks carrying any of these; every check without.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "DeployWindow": {
+      "description": "A maintenance window of the project: `[[maintenance]]`.",
+      "properties": {
+        "endsAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "key": {
+          "description": "Stable identity across deploys: `^[a-z0-9][a-z0-9_-]*$`.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "recurrence": {
+          "$ref": "#/$defs/Recurrence"
+        },
+        "startsAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "tags": {
+          "description": "Only the project's checks carrying any of these; every check without.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timezone": {
+          "description": "IANA name; UTC when omitted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "startsAt",
+        "endsAt"
+      ],
+      "type": "object"
+    },
+    "Device": {
+      "description": "What a page-load audit emulates.",
+      "enum": [
+        "desktop",
+        "mobile"
+      ],
+      "type": "string"
+    },
+    "DnsConfig": {
+      "description": "Resolves a name and judges the answers.",
+      "properties": {
+        "assertions": {
+          "description": "Defaults to at least one record.",
+          "items": {
+            "$ref": "#/$defs/Assertion"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nameserver": {
+          "description": "An IP address, optionally with a port, to ask instead of the runner's\nown resolver: `1.1.1.1`, `[2606:4700::1111]:53`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recordType": {
+          "$ref": "#/$defs/RecordType"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "EnvironmentOverlay": {
+      "description": "An environment's values in a declaration, over the project's.",
+      "properties": {
+        "secrets": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SecretReference"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "variables": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "Extract": {
+      "description": "Takes a value from a step's response for later steps to use as\n`{{name}}`.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "property": {
+          "description": "The `JSONPath` or header name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/Source",
+          "description": "`json_body`, `header`, `status_code` or `body`."
+        }
+      },
+      "required": [
+        "name",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Geolocation": {
+      "properties": {
+        "accuracy": {
+          "description": "Metres.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "latitude": {
+          "format": "double",
+          "type": "number"
+        },
+        "longitude": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "latitude",
+        "longitude"
+      ],
+      "type": "object"
+    },
+    "HarNotFound": {
+      "description": "What a replayed archive does with a request it holds no response for.",
+      "enum": [
+        "abort",
+        "fallback"
+      ],
+      "type": "string"
+    },
+    "HarReplay": {
+      "description": "Requests answered from a HAR archive kept with the project instead of\nthe network: a third party that is down, slow or rate limited stays out\nof the run.",
+      "properties": {
+        "archive": {
+          "description": "The name of one of the project's HAR archives.",
+          "type": "string"
+        },
+        "notFound": {
+          "$ref": "#/$defs/HarNotFound"
+        },
+        "url": {
+          "description": "Only requests whose URL matches this glob are replayed, such as\n`**/api/**`; every request when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "archive"
+      ],
+      "type": "object"
+    },
+    "Header": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
+    "HeartbeatConfig": {
+      "properties": {
+        "graceSeconds": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "periodSeconds": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "periodSeconds"
+      ],
+      "type": "object"
+    },
+    "HttpConfig": {
+      "properties": {
+        "assertions": {
+          "items": {
+            "$ref": "#/$defs/Assertion"
+          },
+          "type": "array"
+        },
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "followRedirects": {
+          "type": "boolean"
+        },
+        "headers": {
+          "items": {
+            "$ref": "#/$defs/Header"
+          },
+          "type": "array"
+        },
+        "method": {
+          "type": "string"
+        },
+        "tls": {
+          "$ref": "#/$defs/TlsOptions",
+          "description": "A private CA to trust and a client certificate to present. In a\nmultistep check, a step's own options win over the check's."
+        },
+        "url": {
+          "description": "May reference secrets as `{{NAME}}`, as may headers and body.",
+          "type": "string"
+        },
+        "verifyTls": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "ImpactLimits": {
+      "description": "The most violated rules a run may have at each impact; an impact left\nout has no limit.",
+      "properties": {
+        "critical": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "minor": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "moderate": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "serious": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Metric": {
+      "description": "A page-load measurement a budget can cap.",
+      "enum": [
+        "lcp",
+        "fcp",
+        "cls",
+        "ttfb",
+        "load",
+        "requests",
+        "transfer_bytes"
+      ],
+      "type": "string"
+    },
+    "MetricBudget": {
+      "description": "The values a `check.metric` name may take.",
+      "properties": {
+        "max": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "min": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "MultistepConfig": {
+      "description": "HTTP requests in order, each able to use values earlier ones returned:\nsign in, then call the API with the token.",
+      "properties": {
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/ApiStep"
+          },
+          "type": "array"
+        },
+        "tls": {
+          "$ref": "#/$defs/TlsOptions",
+          "description": "Applies to every step that sets none of its own."
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "type": "object"
+    },
+    "Network": {
+      "description": "The network a browser check's page is throttled to: a preset, or added\nlatency and bandwidth caps.",
+      "properties": {
+        "downloadKbps": {
+          "description": "Kilobits per second.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "latencyMs": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "preset": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/NetworkPreset"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uploadKbps": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "NetworkPreset": {
+      "description": "The throttling presets Chrome's developer tools offer, with their\nnumbers, so a slow run here is one a developer can reproduce there.",
+      "enum": [
+        "slow-3g",
+        "slow-4g",
+        "fast-4g"
+      ],
+      "type": "string"
+    },
+    "PageQualityMinimums": {
+      "description": "The lowest page-quality scores a run may have, each a percentage of the\ncategory's audits that passed. One left out is reported, not judged.",
+      "properties": {
+        "bestPractices": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "seo": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PerformanceConfig": {
+      "description": "Loads a page in Chromium under a performance trace and judges Core Web\nVitals against budgets.",
+      "properties": {
+        "budgets": {
+          "description": "Defaults to Google's \"good\" thresholds: LCP 2.5 s, CLS 0.1.",
+          "items": {
+            "$ref": "#/$defs/Budget"
+          },
+          "type": "array"
+        },
+        "capture": {
+          "$ref": "#/$defs/CapturePolicy",
+          "description": "Only `trace` applies: whether the `DevTools` performance trace is kept."
+        },
+        "device": {
+          "$ref": "#/$defs/Device"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "Permission": {
+      "description": "A permission granted to every page of the context, under Playwright's\nnames.",
+      "enum": [
+        "geolocation",
+        "notifications",
+        "camera",
+        "microphone",
+        "clipboard-read",
+        "clipboard-write",
+        "midi",
+        "midi-sysex",
+        "background-sync",
+        "ambient-light-sensor",
+        "accelerometer",
+        "gyroscope",
+        "magnetometer",
+        "payment-handler",
+        "storage-access",
+        "local-fonts",
+        "local-network-access",
+        "screen-wake-lock"
+      ],
+      "type": "string"
+    },
+    "Proxy": {
+      "description": "A proxy the browser's traffic goes through. Fields may reference\nsecrets as `{{NAME}}`.",
+      "properties": {
+        "bypass": {
+          "description": "Hosts reached directly: `localhost, .internal.example.com`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "password": {
+          "description": "Usually `{{SECRET_NAME}}`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "server": {
+          "description": "`http://proxy.example.com:3128`; `https://`, `socks4://` and\n`socks5://` too.",
+          "type": "string"
+        },
+        "username": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "server"
+      ],
+      "type": "object"
+    },
+    "RecordType": {
+      "enum": [
+        "A",
+        "AAAA",
+        "CNAME",
+        "MX",
+        "TXT",
+        "NS",
+        "CAA",
+        "SOA",
+        "SRV"
+      ],
+      "type": "string"
+    },
+    "Recurrence": {
+      "enum": [
+        "none",
+        "daily",
+        "weekly"
+      ],
+      "type": "string"
+    },
+    "ReducedMotion": {
+      "description": "`prefers-reduced-motion` as the page sees it.",
+      "enum": [
+        "reduce",
+        "no-preference"
+      ],
+      "type": "string"
+    },
+    "RetryBackoff": {
+      "description": "How the wait before each retry grows.",
+      "enum": [
+        "fixed",
+        "linear",
+        "exponential"
+      ],
+      "type": "string"
+    },
+    "RunPolicy": {
+      "properties": {
+        "locationQuorum": {
+          "description": "Locations that must be failing before an incident opens; capped at the\ncheck's location count.",
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "retryBackoff": {
+          "$ref": "#/$defs/RetryBackoff"
+        },
+        "retryDelaySeconds": {
+          "description": "How long a failed attempt waits before its retry.",
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "retryElsewhere": {
+          "description": "Retry a failed attempt from another of the check's locations that has\na runner online, so trouble on one location's own network does not\ncount as the check failing. The retry is judged for the location\nwhose attempt failed; with no other location online it runs where the\nattempt did.",
+          "type": "boolean"
+        },
+        "runStrategy": {
+          "$ref": "#/$defs/RunStrategy"
+        }
+      },
+      "type": "object"
+    },
+    "RunStrategy": {
+      "description": "Whether every location runs each interval, or one location in turn.",
+      "enum": [
+        "parallel",
+        "round_robin"
+      ],
+      "type": "string"
+    },
+    "ScriptStyle": {
+      "description": "How a browser check's script is written.",
+      "enum": [
+        "test",
+        "script"
+      ],
+      "type": "string"
+    },
+    "SecretReference": {
+      "additionalProperties": false,
+      "description": "A secret a declaration names: where in which of the organization's\nstores its value is. A file never carries a secret's value.",
+      "properties": {
+        "reference": {
+          "description": "Where in it, such as `web/stripe#api_key`.",
+          "type": "string"
+        },
+        "store": {
+          "description": "The store, by name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "store",
+        "reference"
+      ],
+      "type": "object"
+    },
+    "Severity": {
+      "description": "How bad an incident is: a check's setting, carried by the incidents it\nopens and changeable on each.",
+      "enum": [
+        "critical",
+        "major",
+        "minor"
+      ],
+      "type": "string"
+    },
+    "Source": {
+      "enum": [
+        "status_code",
+        "response_time",
+        "header",
+        "body",
+        "json_body",
+        "cert_expiry_days",
+        "records",
+        "record_count",
+        "cert_issuer",
+        "cert_subject",
+        "cert_names",
+        "tls_protocol",
+        "response",
+        "response_bytes",
+        "connect_time"
+      ],
+      "type": "string"
+    },
+    "SslConfig": {
+      "description": "Opens a TLS connection and judges the certificate the server presents.\nA certificate that does not verify for the host fails the check.",
+      "properties": {
+        "assertions": {
+          "description": "Defaults to two weeks' warning before expiry.",
+          "items": {
+            "$ref": "#/$defs/Assertion"
+          },
+          "type": "array"
+        },
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "serverName": {
+          "description": "The name to verify, when it differs from the host (SNI).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tls": {
+          "$ref": "#/$defs/TlsOptions",
+          "description": "A private CA the certificate is verified against, and a client\ncertificate for servers that ask for one."
+        }
+      },
+      "required": [
+        "host"
+      ],
+      "type": "object"
+    },
+    "TcpConfig": {
+      "description": "Opens a TCP connection, optionally writes a payload, and judges what the\nserver sends back and how long it all took. Opening the connection is\nthe check; assertions add to it.",
+      "properties": {
+        "assertions": {
+          "description": "An assertion on the response makes the runner read what the server\nsends, until it closes the connection or goes quiet.",
+          "items": {
+            "$ref": "#/$defs/Assertion"
+          },
+          "type": "array"
+        },
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "send": {
+          "description": "Written once connected: `PING\\r\\n`. `{{NAME}}` fills in a secret, and\n`\\r`, `\\n`, `\\t`, `\\0`, `\\\\` and `\\xHH` stand for those bytes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "host",
+        "port"
+      ],
+      "type": "object"
+    },
+    "TlsOptions": {
+      "description": "Each field is PEM text or, usually, a secret reference such as\n`{{CORP_CA}}`, so the material reaches a runner only inside the job that\nuses it. The private key must be a secret reference.",
+      "properties": {
+        "caBundle": {
+          "description": "Certificates trusted in addition to the public roots.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "clientCert": {
+          "description": "The certificate chain presented when the server asks for a client\ncertificate, leaf first.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "clientKey": {
+          "description": "The client certificate's private key, as `{{SECRET_NAME}}`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Viewport": {
+      "properties": {
+        "height": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "width": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ],
+      "type": "object"
+    },
+    "VisualOptions": {
+      "description": "A browser check's defaults for every screenshot its script takes. A\ncall's own options still win over the thresholds; masks add to the\ncall's.",
+      "properties": {
+        "mask": {
+          "description": "Selectors painted over before each screenshot: clocks, ads, avatars.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "maxDiffPixelRatio": {
+          "description": "The share of pixels that may differ, 0 to 1.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "maxDiffPixels": {
+          "description": "How many pixels may differ.",
+          "format": "int64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "policy": {
+          "$ref": "#/$defs/VisualPolicy"
+        },
+        "threshold": {
+          "description": "How different one pixel's colour may be before it counts, 0 to 1\n(pixelmatch's YIQ distance). Anti-aliased pixels never count.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "VisualPolicy": {
+      "description": "What a browser check does when a screenshot differs from its baseline.",
+      "enum": [
+        "alert",
+        "record"
+      ],
+      "type": "string"
+    }
+  },
+  "description": "What `ferricheck deploy` and `ferricheck test` read: a project's checks, values, alert routes and maintenance windows, in TOML.",
+  "properties": {
+    "alerts": {
+      "$ref": "#/$defs/DeployAlerts",
+      "description": "The project's alert routes. Each one listed is created or updated by\nkey; with `prune`, the project's keyed routes not listed are removed."
+    },
+    "check": {
+      "description": "One `[[check]]` table per check. A browser check's `config.scriptFile` names a file beside this one, read into `config.script` when deploying.",
+      "items": {
+        "$ref": "#/$defs/DeployCheck"
+      },
+      "type": "array"
+    },
+    "environment": {
+      "description": "The environment the declared checks run in, by name. The deploy\ncreates, updates and prunes only the project's checks in it.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "environments": {
+      "additionalProperties": {
+        "$ref": "#/$defs/EnvironmentOverlay"
+      },
+      "description": "Environments by name, each with its variables and secrets over the\nproject's. Missing ones are created; none is deleted.",
+      "propertyNames": {
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "maintenance": {
+      "description": "The project's maintenance windows, by key as `alerts` are.",
+      "items": {
+        "$ref": "#/$defs/DeployWindow"
+      },
+      "type": "array"
+    },
+    "project": {
+      "description": "The project the file deploys into, by slug. A `--project` naming another is refused.",
+      "type": "string"
+    },
+    "secrets": {
+      "additionalProperties": {
+        "$ref": "#/$defs/SecretReference"
+      },
+      "description": "The project's secrets read from a store. Each one listed is set;\nothers are left as they are.",
+      "propertyNames": {
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "variables": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "The project's variables. Each one listed is set; others are left as\nthey are.",
+      "propertyNames": {
+        "type": "string"
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "project"
+  ],
+  "type": "object"
+}

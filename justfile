@@ -33,6 +33,21 @@ openapi:
   cargo run -q -p ferricheck -- openapi > web/src/api/openapi.json.tmp
   mv web/src/api/openapi.json.tmp web/src/api/openapi.json
 
+# The CLI's commands and the MCP tools as JSON, which the docs render
+# their references from. CI fails when the committed copies are stale.
+reference:
+  mkdir -p web/src/docs/reference
+  cargo run -q -p ferricheck -- reference cli > web/src/docs/reference/cli.json.tmp
+  cargo run -q -p ferricheck -- reference mcp > web/src/docs/reference/mcp.json.tmp
+  cargo run -q -p ferricheck -- reference file > web/src/docs/reference/ferricheck-toml.json.tmp
+  mv web/src/docs/reference/cli.json.tmp web/src/docs/reference/cli.json
+  mv web/src/docs/reference/mcp.json.tmp web/src/docs/reference/mcp.json
+  mv web/src/docs/reference/ferricheck-toml.json.tmp web/src/docs/reference/ferricheck-toml.json
+
+# Everything generated from the Rust sources that the web app reads.
+generate: openapi reference
+  cd web && bun run api
+
 # The job image sandboxed runners start a container of per job, which the
 # sandbox tests take as FERRICHECK_SANDBOX_IMAGE. Further arguments go to
 # the build: `--build-context ferridriver=<dir>` uses a ferridriver built

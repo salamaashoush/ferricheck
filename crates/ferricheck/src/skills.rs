@@ -11,6 +11,7 @@ use rmcp::model::Tool;
 use serde_json::{Value, json};
 
 use crate::output::Output;
+use crate::reference::{Arg, Cli, CommandDoc, ToolDoc, cli_reference, mcp_reference};
 
 #[derive(Debug, clap::Args)]
 pub struct SkillsArgs {
@@ -30,10 +31,6 @@ pub enum Topic {
   /// Step-by-step recipes for common jobs.
   Workflows,
 }
-
-/// Commands that run ferricheck itself rather than drive it; listed without
-/// their many server and runner options.
-const OPERATING: [&str; 3] = ["serve", "runner", "migrate"];
 
 const OVERVIEW: &str = "\
 # ferricheck for agents
@@ -203,10 +200,11 @@ pub fn run(args: &SkillsArgs, cli: &Command, out: Output) -> Value {
   if out.human() {
     crate::output::print(&markdown);
   }
+  let reference = cli_reference(cli);
   json!({
     "markdown": markdown,
-    "commands": agent_commands(cli).map(command_json).collect::<Vec<_>>(),
-    "tools": tools.iter().map(tool_json).collect::<Vec<_>>(),
+    "commands": reference.commands.iter().filter(|command| !command.operating).collect::<Vec<_>>(),
+    "tools": mcp_reference(&tools),
   })
 }
 
@@ -219,10 +217,10 @@ pub fn render(topic: Option<Topic>, cli: &Command, tools: &[Tool]) -> String {
     out.push('\n');
   }
   if wanted(Topic::Commands) {
-    commands(&mut out, cli);
+    commands(&mut out, &cli_reference(cli));
   }
   if wanted(Topic::Mcp) {
-    mcp(&mut out, tools);
+    mcp(&mut out, &mcp_reference(tools));
   }
   if wanted(Topic::Workflows) {
     out.push_str(WORKFLOWS);
@@ -230,48 +228,38 @@ pub fn render(topic: Option<Topic>, cli: &Command, tools: &[Tool]) -> String {
   out
 }
 
-fn agent_commands(cli: &Command) -> impl Iterator<Item = &Command> {
-  cli
-    .get_subcommands()
-    .filter(|command| !OPERATING.contains(&command.get_name()) && command.get_name() != "help")
-}
-
-fn commands(out: &mut String, cli: &Command) {
+fn commands(out: &mut String, reference: &Cli) {
   out.push_str("## Commands\n\n");
-  let global: Vec<String> = cli
-    .get_arguments()
-    .filter(|arg| arg.is_global_set() && !arg.is_hide_set())
-    .map(option_line)
-    .collect();
+  let global: Vec<String> = reference.global.iter().map(option_line).collect();
   if !global.is_empty() {
     let _ = writeln!(out, "Every command takes:\n\n{}\n", global.join("\n"));
   }
-  for command in agent_commands(cli) {
-    let _ = writeln!(out, "### `ferricheck {}`\n", command.get_name());
-    if let Some(about) = command.get_long_about().or_else(|| command.get_about()) {
+  for command in reference.commands.iter().filter(|command| !command.operating) {
+    let _ = writeln!(out, "### `ferricheck {}`\n", command.path.join(" "));
+    if let Some(about) = command.long_about.as_ref().or(command.about.as_ref()) {
       let _ = writeln!(out, "{about}\n");
     }
-    let nested: Vec<&Command> = subcommands(command).collect();
-    if nested.is_empty() {
+    if command.subcommands.is_empty() {
       command_body(out, command);
       continue;
     }
-    for sub in nested {
-      let _ = writeln!(out, "#### `ferricheck {} {}`\n", command.get_name(), sub.get_name());
-      if let Some(about) = sub.get_long_about().or_else(|| sub.get_about()) {
+    for sub in &command.subcommands {
+      let _ = writeln!(out, "#### `ferricheck {}`\n", sub.path.join(" "));
+      if let Some(about) = sub.long_about.as_ref().or(sub.about.as_ref()) {
         let _ = writeln!(out, "{about}\n");
       }
       command_body(out, sub);
     }
   }
-  let operating: Vec<String> = cli
-    .get_subcommands()
-    .filter(|command| OPERATING.contains(&command.get_name()))
+  let operating: Vec<String> = reference
+    .commands
+    .iter()
+    .filter(|command| command.operating)
     .map(|command| {
       format!(
         "- `ferricheck {}`: {}",
-        command.get_name(),
-        command.get_about().map(ToString::to_string).unwrap_or_default()
+        command.path.join(" "),
+        command.about.as_deref().unwrap_or_default()
       )
     })
     .collect();
@@ -282,76 +270,46 @@ fn commands(out: &mut String, cli: &Command) {
   );
 }
 
-/// A command's own subcommands (`session open`), clap's `help` aside.
-fn subcommands(command: &Command) -> impl Iterator<Item = &Command> {
-  command.get_subcommands().filter(|sub| sub.get_name() != "help")
-}
-
 /// A command's options and examples.
-fn command_body(out: &mut String, command: &Command) {
-  let options: Vec<String> = command
-    .get_arguments()
-    .filter(|arg| !arg.is_hide_set() && !arg.is_global_set() && !matches!(arg.get_id().as_str(), "help"))
-    .map(option_line)
-    .collect();
+fn command_body(out: &mut String, command: &CommandDoc) {
+  let options: Vec<String> = command.args.iter().map(option_line).collect();
   if !options.is_empty() {
     let _ = writeln!(out, "{}\n", options.join("\n"));
   }
-  if let Some(examples) = command.get_after_help() {
-    let _ = writeln!(out, "```\n{}\n```\n", examples.to_string().trim());
+  if !command.examples.is_empty() {
+    let _ = writeln!(out, "```\n{}\n```\n", command.examples.join("\n"));
   }
 }
 
 /// `` - `--file <FILE>` (`-f`): The declaration. Default `ferricheck.toml`. ``
-fn option_line(arg: &clap::Arg) -> String {
-  let id = arg.get_id().as_str();
-  let mut name = match arg.get_long() {
-    Some(long) => format!("--{long}"),
-    None => format!("<{}>", id.to_uppercase()),
-  };
-  if arg.get_long().is_some() && arg.get_action().takes_values() {
-    let value = arg
-      .get_value_names()
-      .and_then(|names| names.first())
-      .map_or_else(|| id.to_uppercase(), ToString::to_string);
+fn option_line(arg: &Arg) -> String {
+  let mut name = arg.name.clone();
+  if arg.long.is_some()
+    && let Some(value) = &arg.value
+  {
     let _ = write!(name, " <{value}>");
   }
   let mut line = format!("- `{name}`");
-  if let Some(short) = arg.get_short() {
+  if let Some(short) = arg.short {
     let _ = write!(line, " (`-{short}`)");
   }
-  let help = arg.get_long_help().or_else(|| arg.get_help()).map(ToString::to_string);
-  if let Some(help) = help {
-    // clap drops a doc comment's closing full stop.
-    let help = help.replace('\n', " ");
-    let stop = if help.ends_with('.') { "" } else { "." };
-    let _ = write!(line, ": {help}{stop}");
+  if let Some(help) = &arg.help {
+    let _ = write!(line, ": {help}");
   }
-  let values: Vec<String> = arg
-    .get_possible_values()
-    .iter()
-    .filter(|value| !value.is_hide_set())
-    .map(|value| format!("`{}`", value.get_name()))
-    .collect();
-  if !values.is_empty() && arg.get_action().takes_values() {
+  if !arg.values.is_empty() {
+    let values: Vec<String> = arg.values.iter().map(|value| format!("`{}`", value.name)).collect();
     let _ = write!(line, " One of {}.", values.join(", "));
   }
-  let defaults: Vec<String> = arg
-    .get_default_values()
-    .iter()
-    .map(|value| value.to_string_lossy().into_owned())
-    .filter(|value| !value.is_empty() && value != "false")
-    .collect();
-  if !defaults.is_empty() {
-    let _ = write!(line, " Default `{}`.", defaults.join(" "));
+  if let Some(default) = &arg.default {
+    let _ = write!(line, " Default `{default}`.");
   }
-  if let Some(env) = arg.get_env() {
-    let _ = write!(line, " Env `{}`.", env.to_string_lossy());
+  if let Some(env) = &arg.env {
+    let _ = write!(line, " Env `{env}`.");
   }
   line
 }
 
-fn mcp(out: &mut String, tools: &[Tool]) {
+fn mcp(out: &mut String, tools: &[ToolDoc]) {
   out.push_str(
     "## MCP tools\n\nConnect with `claude mcp add --transport http ferricheck https://<host>/mcp` and approve it \
      in the browser, or add `--header \"Authorization: Bearer fck_...\"` with an API key. Each tool returns \
@@ -392,61 +350,26 @@ fn mcp(out: &mut String, tools: &[Tool]) {
   }
 }
 
-fn traits(tool: &Tool) -> Vec<&'static str> {
-  let hints = tool.annotations.as_ref();
-  let flag = |get: fn(&rmcp::model::ToolAnnotations) -> Option<bool>| hints.and_then(get);
-  if flag(|a| a.read_only_hint) == Some(true) {
+fn traits(tool: &ToolDoc) -> Vec<&'static str> {
+  if tool.read_only {
     return vec!["reads only"];
   }
   let mut traits = vec!["changes things"];
-  if flag(|a| a.destructive_hint) != Some(false) {
+  if tool.destructive {
     traits.push("destructive");
   }
-  if flag(|a| a.idempotent_hint) == Some(true) {
+  if tool.idempotent {
     traits.push("safe to repeat");
   }
   traits
-}
-
-fn command_json(command: &Command) -> Value {
-  let options: Vec<Value> = command
-    .get_arguments()
-    .filter(|arg| !arg.is_hide_set() && arg.get_id() != "help")
-    .map(|arg| {
-      json!({
-        "name": arg.get_long().map_or_else(|| arg.get_id().to_string(), |long| format!("--{long}")),
-        "help": arg.get_help().map(ToString::to_string),
-        "env": arg.get_env().map(|env| env.to_string_lossy().into_owned()),
-      })
-    })
-    .collect();
-  let mut described = json!({
-    "name": command.get_name(),
-    "about": command.get_about().map(ToString::to_string),
-    "options": options,
-    "examples": command.get_after_help().map(ToString::to_string),
-  });
-  let nested: Vec<Value> = subcommands(command).map(command_json).collect();
-  if !nested.is_empty() {
-    described["subcommands"] = Value::Array(nested);
-  }
-  described
-}
-
-fn tool_json(tool: &Tool) -> Value {
-  json!({
-    "name": tool.name,
-    "description": tool.description,
-    "annotations": tool.annotations,
-    "inputSchema": tool.input_schema,
-  })
 }
 
 #[cfg(test)]
 mod tests {
   use clap::CommandFactory;
 
-  use super::{OPERATING, OVERVIEW, Topic, WORKFLOWS, render};
+  use super::{OVERVIEW, Topic, WORKFLOWS, render};
+  use crate::reference::OPERATING;
 
   fn cli() -> clap::Command {
     crate::Cli::command()
@@ -499,7 +422,8 @@ mod tests {
     let cli = cli();
     let tools = ferricheck_server::mcp::tools();
     let all = render(None, &cli, &tools);
-    for command in cli.get_subcommands() {
+    // A hidden command (`reference`) is the build's, not an agent's.
+    for command in cli.get_subcommands().filter(|command| !command.is_hide_set()) {
       assert!(
         all.contains(&format!("`ferricheck {}`", command.get_name())),
         "{} is missing",

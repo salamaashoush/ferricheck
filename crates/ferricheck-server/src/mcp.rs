@@ -1639,6 +1639,16 @@ tokio::task_local! {
   static WARNINGS: std::cell::RefCell<Vec<String>>;
 }
 
+/// The API route a tool calls, which decides the scope it needs and where
+/// the docs link it to.
+#[must_use]
+pub fn tool_route(name: &str) -> Option<(&'static Method, &'static str)> {
+  TOOL_ROUTES
+    .iter()
+    .find(|(tool, _, _)| *tool == name)
+    .map(|(_, method, path)| (method, *path))
+}
+
 /// Whether a key holding `scopes` may call the tool.
 fn tool_allowed(name: &str, scopes: Scopes) -> bool {
   TOOL_ROUTES
