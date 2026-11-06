@@ -1191,8 +1191,9 @@ Decide by the size of the input and what it changes:
    - add an environment, rename one; add a private location, rename a
      runner, create a location key (revealed in the same modal), add a
      warm-floor window;
-Channels"), the locations, the status pages, the alert channels and the
-on-call schedules, and Connect an agent…. Last come the settings the
+   - upload a browser file or replace its content, give a variable a new
+     value or kind (a new version);
+   - add or edit an alert channel or a route;
    - create a project, a tunnel, a status page (which then opens its editor);
    - open an incident, start an AI draft or a recording (which then open
      their own pages).
@@ -1200,8 +1201,8 @@ on-call schedules, and Connect an agent…. Last come the settings the
    fields, sections, or repeating rows such as conditions), needs a preview
    or a test run, or is worth linking to:
    - a check (new and edit), a status page's editor, a maintenance window,
-Channels"), the locations, the status pages, the alert channels and the
-on-call schedules, and Connect an agent…. Last come the settings the
+     an escalation policy, an on-call schedule's rotations, the identity
+     provider, a CI trust policy, a secret store;
    - adding a runner to a location. It is an exception to "a few fields":
      the form is one key name, but the page around it is instructions, a
      key shown once, install commands per platform, and a connection state
