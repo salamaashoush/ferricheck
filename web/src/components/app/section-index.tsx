@@ -29,7 +29,7 @@ export function SectionIndex({
       // At the foot of the page the last sections cannot scroll up to the
       // top bar; the reader has reached the last one.
       const bottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
-      if (bottom && window.scrollY > 0) last = ids.split(" ").at(-1);
+      if (bottom && window.scrollY > 0) last = ids.split(" ").at(-1) ?? last;
       setCurrent(last);
     };
     onScroll();
