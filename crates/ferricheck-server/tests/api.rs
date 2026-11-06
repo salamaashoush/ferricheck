@@ -3383,3 +3383,43 @@ async fn agents_drive_sessions_and_ask_for_a_person_over_mcp(pool: PgPool) {
       .ends_with(&format!("/sessions/{id}"))
   );
 }
+
+/// An organization lives at `/{slug}`, so a slug naming one of the web
+/// app's own pages would put its home under that page.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn organizations_cannot_take_a_page_of_the_web_app(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+
+  let derived = app.post("/api/v1/orgs", &cookie, json!({ "name": "Docs" })).await;
+  assert_eq!(derived.status, StatusCode::CREATED, "{}", derived.body);
+  assert_eq!(derived.body["slug"], "docs-2", "a name reading as a page steps aside");
+
+  for slug in ["device", "login", "docs"] {
+    let named = app
+      .post("/api/v1/orgs", &cookie, json!({ "name": "Other", "slug": slug }))
+      .await;
+    assert_eq!(named.status, StatusCode::UNPROCESSABLE_ENTITY, "{slug}: {}", named.body);
+    assert_eq!(named.body["error"]["field"], "slug", "{}", named.body);
+  }
+
+  let renamed = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{org}"),
+      Some(&cookie),
+      Some(json!({ "slug": "account" })),
+    )
+    .await;
+  assert_eq!(renamed.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", renamed.body);
+  assert_eq!(renamed.body["error"]["field"], "slug", "{}", renamed.body);
+
+  let written = sqlx::query("UPDATE organizations SET slug = 'onboarding' WHERE slug = $1")
+    .bind(&org)
+    .execute(&app.state.db)
+    .await;
+  assert!(
+    written.is_err(),
+    "the schema refuses a reserved slug written past the API"
+  );
+}

@@ -41,6 +41,44 @@ pub struct OrgSummary {
   pub role: String,
 }
 
+/// The web app's own top-level pages and the paths its server answers
+/// itself. An organization lives at `/{slug}`, so one of these as a slug
+/// would put its home under another page; `organizations_slug_reserved`
+/// in the schema holds the same list, and a test reads the route tree and
+/// the server's proxied paths so a new page cannot reopen the gap.
+pub const RESERVED_ORG_SLUGS: &[&str] = &[
+  "account",
+  "api",
+  "assets",
+  "authorize",
+  "device",
+  "docs",
+  "forgot-password",
+  "install",
+  "invite",
+  "login",
+  "mcp",
+  "onboarding",
+  "ping",
+  "reset-password",
+  "respond",
+  "signup",
+  "sockets",
+  "status",
+  "trace",
+  "verify-email",
+];
+
+fn refuse_reserved(slug: &str) -> ApiResult<()> {
+  if RESERVED_ORG_SLUGS.contains(&slug) {
+    return Err(ApiError::invalid(
+      "slug",
+      format!("{slug} is a page of ferricheck and cannot name an organization"),
+    ));
+  }
+  Ok(())
+}
+
 /// Creates an organization owned by `owner`, inside `tx`. It has no
 /// project until its owner names the first one.
 pub async fn create_org(
@@ -56,15 +94,19 @@ pub async fn create_org(
       "pick a slug of at least 3 letters or digits".to_owned(),
     ));
   }
+  if slug.is_some() {
+    refuse_reserved(&base)?;
+  }
   // An explicit slug must be free; a derived one gets a suffix until it is.
   let mut candidate = base.clone();
   for attempt in 1..=20 {
-    let taken = sqlx::query_scalar!(
-      r#"SELECT EXISTS (SELECT 1 FROM organizations WHERE slug = $1) AS "e!""#,
-      candidate
-    )
-    .fetch_one(&mut **tx)
-    .await?;
+    let taken = RESERVED_ORG_SLUGS.contains(&candidate.as_str())
+      || sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM organizations WHERE slug = $1) AS "e!""#,
+        candidate
+      )
+      .fetch_one(&mut **tx)
+      .await?;
     if !taken {
       break;
     }
@@ -201,6 +243,9 @@ async fn update_org(
     return Err(ApiError::Unprocessable(
       "pick a slug of at least 3 letters or digits".to_owned(),
     ));
+  }
+  if let Some(slug) = &slug {
+    refuse_reserved(slug)?;
   }
   // Whoever turns the policy on must already meet it, or they lock
   // themselves out with it.
@@ -791,4 +836,78 @@ async fn revoke_invitation(
   }
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+  use std::path::Path;
+
+  use super::RESERVED_ORG_SLUGS;
+
+  fn web(file: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web").join(file);
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+  }
+
+  /// A segment an organization slug could be: three or more of the
+  /// characters `slugify` keeps.
+  fn could_be_slug(segment: &str) -> bool {
+    segment.len() >= 3
+      && segment
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+  }
+
+  /// Every top-level page of the web app, every path its server proxies to
+  /// the control plane and every file it serves at the root is reserved,
+  /// so adding one without reserving it fails here.
+  #[test]
+  fn every_top_level_path_of_the_web_app_is_reserved() {
+    let routes = web("src/routeTree.gen.ts");
+    let pages = routes
+      .split("fullPath: '/")
+      .skip(1)
+      .filter_map(|rest| rest.split(['\'', '/']).next());
+    let config = web("vite.config.ts");
+    let proxied = config
+      .split('"')
+      .filter_map(|part| part.strip_prefix('/'))
+      .filter_map(|path| path.split('/').next());
+    let public = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/public"))
+      .unwrap()
+      .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+      .collect::<Vec<_>>();
+    let mut checked = 0;
+    for segment in pages
+      .chain(proxied)
+      .chain(public.iter().map(String::as_str))
+      .chain(["assets"])
+    {
+      if could_be_slug(segment) {
+        checked += 1;
+        assert!(
+          RESERVED_ORG_SLUGS.contains(&segment),
+          "/{segment} is not a reserved organization slug"
+        );
+      }
+    }
+    assert!(
+      checked >= 15,
+      "the route tree and config were read ({checked} segments)"
+    );
+  }
+
+  #[test]
+  fn the_schema_holds_the_same_list() {
+    let migration = std::fs::read_to_string(
+      Path::new(env!("CARGO_MANIFEST_DIR")).join("../../migrations/0111_organizations_slug_reserved.sql"),
+    )
+    .unwrap();
+    for slug in RESERVED_ORG_SLUGS {
+      assert!(
+        migration.contains(&format!("'{slug}'")),
+        "{slug} is missing from the constraint"
+      );
+    }
+  }
 }
