@@ -252,24 +252,22 @@ From the production foundations work, checked only partly on a laptop:
   once on macOS CI and never in 180 runs under load locally.
 - ferridriver's WebKit `proxy-loopback.test.ts` (three cases) fails in the
   full four-project run on main and passes alone.
-- ferridriver's session host, connected to a served browser, adopts every
-  page target into its default context, other clients' contexts' pages
-  included, and reuses any blank tab as its own. Design: adopt only the
-  default context's targets on connect.
-- ferridriver's recorder: Firefox inserts typed text key by key where
-  Playwright inserts it from a page script; frames two deep keep the full
-  frame path where Playwright uses an any-frame selector; click modifiers,
-  middle button, position and triple clicks are not recorded; a popup
-  announced after another action is set only in the final spec, not
-  re-streamed to the steps list.
 - Replays kept before 2026-11-05 name a redirect's hops with one id, so
   their network tab warns about duplicate keys until they expire.
-- ferridriver's `browser serve` never loads a cross-site frame when the
-  browser runs with site isolation (`--site-per-process`): the frame stays
-  at `about:blank` and lists no target, where the same browser launched
-  directly loads it out of process. Served browsers are the headless
-  shell, which keeps frames in process, so sessions are unaffected today;
-  the live view's out-of-process path for a frame's dropdown was checked
-  against Chromium directly and waits on this to be tested end to end.
+- The live view's path for a dropdown in an out-of-process frame is
+  checked against Chromium directly, not end to end: served browsers are
+  the headless shell, which keeps frames in process, and a session has no
+  way to start its browser with `--site-per-process`. Design: a runner
+  option for served browsers' extra arguments, then an e2e test like
+  `a_dropdown_s_options_are_offered_in_the_live_view` with a cross-site
+  frame.
+- Something emptied 33 cached suite trees under the runner's default work
+  directory (`$TMPDIR/ferricheck-runner/suites/trees`) in one second during
+  a full local test run, leaving their folders and markers, along with
+  hundreds of other folders in the same temporary directory. The runner
+  now rebuilds a tree that lost a file; what deleted them is not known.
+  Every test runner shares that default directory, so a sweep racing a
+  build is one candidate; giving each test runner its own work directory
+  would rule it out.
 - No web e2e plays a video on the run page: the free plan refuses a check that
   keeps video, so the player is covered in a form trial and a suite attempt.
