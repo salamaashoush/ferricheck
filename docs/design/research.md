@@ -648,6 +648,129 @@ UnderlineNav from links.
   already register with the shell's LeaveGuard; the status page's
   components list mounts its own.
 
+## 14. First run and documentation sites (2026-11-06)
+
+Read for `onboarding.md`: each product's own docs, changelogs and, for
+Sentry, its open source (getsentry/sentry). Live UI was driven with
+ferridriver; `llms.txt` was fetched with curl. Where nothing official
+exists the finding says so.
+
+### First run
+
+- **Checkly** leads with the terminal: `npx checkly init`, `login` (in the
+  browser), `test`, `deploy`
+  (https://www.checklyhq.com/docs/cli, https://www.checklyhq.com/docs/quickstart.md).
+  `init` offers an agent path that installs skills and copies a starter
+  prompt for the project, or writes demo checks that run as written
+  (https://www.checklyhq.com/changelog/whats-new-in-april-2026/). The web
+  flow is Create a check, a template, Run check, Create
+  (https://www.checklyhq.com/docs/quickstarts/browser-check.md). No
+  checklist is documented.
+- **Better Stack**: "URL to monitor" is the only required field; alerting
+  defaults to the primary responder
+  (https://betterstack.com/docs/uptime/monitoring-start.md). Nothing
+  official on checklists or empty states.
+- **Sentry**: the wizard is welcome, connect a repository, create a
+  project, install the SDK, each with Skip setup
+  (`static/app/views/onboarding/onboarding.tsx`,
+  `onboardingSkipButton.tsx`). The checklist is a nav entry with a progress
+  ring and eleven tasks, two of them not skippable
+  (`views/navigation/primary/onboarding.tsx`,
+  `components/onboardingWizard/taskConfig.tsx`). Progress is derived on the
+  server and polled every second while open
+  (`onboardingWizard/useOnboardingTasks.tsx`); it hides itself when every
+  task is done, with no dismiss. The empty Issues page is a stepped
+  install guide with the project's DSN filled in
+  (`components/updatedEmptyState.tsx`). "Waiting for this project's first
+  error" polls every 5 s and flips to "Take me to my error"
+  (`utils/useEventWaiter.tsx`, `onboarding/components/firstEventFooter.tsx`).
+  A forum report of the page stuck waiting
+  (https://forum.sentry.io/t/unable-to-get-past-setup-sentry-step/12452)
+  is why every wait needs a way out. Its agent setup copies a prompt with
+  the real organization slug and shows the agent's run as it progresses
+  (`onboarding/components/welcomeAgentSetup.tsx`).
+- **Vercel** starts at a project from Git or a template
+  (https://vercel.com/docs/accounts); its getting-started page now opens
+  with a copyable agent prompt (https://vercel.com/docs/getting-started-with-vercel).
+  Since 2024 an invitation leads to a sign-up made for the team, with the
+  address already known and no personal team or trial to create
+  (https://vercel.com/changelog/improved-team-onboarding-experience).
+- **Linear**: invitations by email, a resettable link, or approved email
+  domains (https://linear.app/docs/invite-members). Its checklist is
+  known only from third-party walkthroughs
+  (https://supademo.com/user-flow-examples/linear,
+  https://speakerdeck.com/fmerian/linear-user-onboarding-magic-feeling-in-7-steps),
+  the second calling a step "could be cut".
+- **Stripe** lands in a sandbox with test keys on the home page
+  (https://docs.stripe.com/get-started/account/set-up); docs samples carry
+  the signed-in reader's test key (https://docs.stripe.com/keys);
+  `stripe sandbox create` gives an agent working keys with no account
+  (https://docs.stripe.com/sandboxes).
+- **Datadog** runs an API test before saving and writes assertions from
+  the response (https://docs.datadoghq.com/getting_started/synthetics/api_test/).
+
+What we take: progress derived on the server (Sentry), pushed rather than
+polled; the empty project as the waiting screen, with real values and a
+way out; three ways in (browser, code, agent) with a prompt carrying the
+project's real slugs (Sentry, Checkly, Vercel); `init` writing something
+that runs as written (Checkly); invitees joining with their address known
+(Vercel). What we leave: a nav entry with a ring (our sidebar keeps its
+shape), stored ticks, tours, and keys in pages.
+
+### Documentation sites
+
+- **Vercel**: `/docs/<section>/<page>`, about 40 sidebar groups, CLI and
+  REST API as sections. The home has tabbed quickstarts and an agent
+  prompt; each page has Copy page and View as AI agent; ⌘K search is
+  backed by Upstash. A page per CLI command (usage, then a heading per
+  flag) with global options on one page, and a page per API operation
+  with no try-it. Always latest; deep links go through `vercel.com/d?to=`
+  (https://vercel.com/docs,
+  https://vercel.com/docs/cli/deploy,
+  https://vercel.com/docs/rest-api/projects/find-a-project-by-id-or-name,
+  https://vercel.com/docs/project-configuration/project-settings). Its MCP
+  page has a section per client with one-click Cursor and VS Code links
+  (https://vercel.com/docs/agent-resources/vercel-mcp).
+- **Stripe**: flat URLs, breadcrumbs, an agent quickstart first, and
+  "Copy for LLM" and "View as Markdown" per page; `/` opens a custom
+  search modal. The API reference scrolls a resource page in three
+  columns with a URL per method; the CLI is one long page with a URL per
+  command. It has an API version selector, and samples show the reader's
+  test key when signed in (https://docs.stripe.com/, https://docs.stripe.com/api/customers/create,
+  https://docs.stripe.com/cli/listen, https://docs.stripe.com/mcp).
+  Its docs run on Markdoc, which Stripe built and published.
+- **Checkly** (Mintlify): tabs for Docs, Constructs, CLI Reference, API
+  Reference, Guides; a page per CLI command (usage, options, examples,
+  related); a page per API operation generated from the spec with a try-it
+  panel and responses per status; ⌘K search and ⌘I assistant; no reader
+  values (https://www.checklyhq.com/docs/cli/checkly-test,
+  https://www.checklyhq.com/docs/api-reference/checks/list-all-checks,
+  https://www.checklyhq.com/docs/ai/mcp-server).
+- **Better Stack**: an API section per product, a page per operation with
+  named curl examples, Algolia DocSearch, no "On this page", no
+  `llms.txt` (https://betterstack.com/docs/,
+  https://betterstack.com/docs/uptime/api/list-all-existing-monitors/).
+- **Sentry**: a page per API operation with a Scopes section; samples
+  whose organization, project and DSN are dropdowns once signed in;
+  `orgredirect` links into the product; Algolia search
+  (https://docs.sentry.io/api/events/list-a-projects-issues/,
+  https://docs.sentry.io/platforms/javascript/guides/nextjs/,
+  https://docs.sentry.io/api/).
+- **Linear**: product docs at `/docs/<slug>` in 11 groups, developer docs
+  apart; the home addresses agents first; a command-menu search; no
+  generated API reference (https://linear.app/docs,
+  https://linear.app/developers/graphql, https://linear.app/docs/mcp).
+- **`llms.txt`** answers 200 at Vercel, Stripe, Linear, Checkly and
+  Sentry and 404 at Better Stack; Checkly's `llms-full.txt` is 3.3 MB.
+
+What we take: a page per CLI command and per API operation, the scope on
+each operation (Sentry), Markdown twins and `llms.txt`, an agent-first
+landing, deep links that fill in the organization and project (Vercel,
+Sentry), the reader's organization and project in samples (Sentry) but
+never their keys, Markdoc (Stripe). What we leave: hosted search (it
+cannot serve a self-hosted install), try-it panels, a sidebar of forty
+groups, and one long CLI page.
+
 ## Screenshots
 
 Third-party screenshots are not committed. The captures listed below were taken
