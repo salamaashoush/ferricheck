@@ -342,6 +342,8 @@ async fn build(state: &AppState, access: &OrgAccess, query: &SlaQuery) -> ApiRes
   ))
 }
 
+/// Get an SLA report.
+///
 /// Uptime per check and per tag over a month or a range, with the error
 /// budget left against a target.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/reports/sla", tag = "reports",
@@ -354,6 +356,8 @@ async fn sla(
   Ok(Json(build(&state, &access, &query).await?.0))
 }
 
+/// Export an SLA report as CSV.
+///
 /// The same report as CSV: one row per check, then one per tag, then the
 /// overall figures.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/reports/sla.csv", tag = "reports",

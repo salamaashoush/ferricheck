@@ -83,6 +83,8 @@ fn statuses(filter: &RunFilter) -> Option<Vec<String>> {
   })
 }
 
+/// List runs.
+///
 /// The project's recent runs, newest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs", tag = "runs", params(("org" = String, Path), ("project" = String, Path), Cursor, RunFilter),
   responses((status = 200, body = Page<RunSummary>)))]
@@ -95,6 +97,8 @@ async fn list_runs(
   Ok(Json(runs(&state, &Within::project(&access), &cursor, &filter).await?))
 }
 
+/// List runs across projects.
+///
 /// The recent runs of every project the caller reaches, or of those
 /// `project` names, newest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/runs", tag = "runs", params(("org" = String, Path), Cursor, RunFilter, ProjectFacet),
@@ -139,6 +143,7 @@ async fn runs(state: &AppState, within: &Within, cursor: &Cursor, filter: &RunFi
   Ok(Page::from_overfetch(rows, limit, |row| row.id))
 }
 
+/// List a check's runs.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/runs", tag = "runs",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), Cursor, RunFilter), responses((status = 200, body = Page<RunSummary>)))]
 async fn check_runs(
@@ -240,6 +245,7 @@ pub struct RunTrace {
   pub url: Option<String>,
 }
 
+/// Get a run.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}", tag = "runs",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Run)))]
 async fn get_run(
@@ -325,6 +331,8 @@ async fn fetch_run(state: &AppState, org: Uuid, project: Option<Uuid>, id: Uuid)
   })
 }
 
+/// Get a run's tunnel traffic.
+///
 /// What the run sent through its tunnel, per target and outcome.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}/traffic", tag = "runs",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
@@ -356,6 +364,8 @@ async fn run_traffic(
   Ok(Json(crate::api::tunnels::traffic(&state, None, &query).await?))
 }
 
+/// List a run's tests.
+///
 /// A browser check run's tests, each with its attempts across the run's
 /// retry chain and the files kept for each. Empty for other kinds and for
 /// runs recorded before tests were.
@@ -419,6 +429,8 @@ fn byte_range(headers: &HeaderMap, size: u64) -> Option<std::ops::Range<u64>> {
   (range.start < range.end).then_some(range)
 }
 
+/// Get a run's artifact.
+///
 /// Streams an artifact (trace, video, screenshot, network log) recorded with
 /// a run. Answers byte ranges, so a video seeks.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}/artifacts/{name}", tag = "runs",
@@ -471,6 +483,8 @@ pub(crate) async fn serve_artifact(state: &AppState, artifact: Artifact, headers
     .map_err(|e| ApiError::Internal(e.into()))
 }
 
+/// Get a file in a run's trace.
+///
 /// One file inside a run's trace: a film-strip frame or a response body.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}/artifacts/{name}/entries/{entry}", tag = "runs",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("name" = String, Path), ("entry" = String, Path)),
@@ -510,6 +524,8 @@ pub(crate) async fn serve_entry(state: &AppState, artifact: &Artifact, entry: &s
     .map_err(|e| ApiError::Internal(e.into()))
 }
 
+/// Get a run's network log.
+///
 /// The run's requests, console and film strip, kept beside the run.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}/network", tag = "runs",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = NetworkLog)))]
@@ -628,6 +644,7 @@ fn value_changes(
     .collect()
 }
 
+/// Get a run's context.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}/context", tag = "runs",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = RunContext)))]
 async fn run_context(
@@ -832,6 +849,8 @@ async fn attempts(state: &AppState, place: Place, retry_of: Option<Uuid>) -> Api
   Ok(chain)
 }
 
+/// Diagnose a failed run.
+///
 /// Asks the model what went wrong with a failed run. Cached on the run.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}/diagnose", tag = "runs",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Diagnosis)))]

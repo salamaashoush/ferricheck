@@ -227,6 +227,7 @@ pub(crate) async fn components(state: &AppState, access: &OrgAccess, page: Uuid)
     .collect::<ApiResult<_>>()
 }
 
+/// List a page's components.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages/{id}/components", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<StatusComponent>)))]
 async fn list_components(
@@ -305,6 +306,8 @@ fn validated(input: &StatusComponentInput) -> ApiResult<(String, String, String)
   Ok((name, description, group))
 }
 
+/// Add a component.
+///
 /// Adds a component at the end of the page.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/status-pages/{id}/components", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path)), request_body = StatusComponentInput,
@@ -380,6 +383,7 @@ async fn owned(tx: &mut Transaction<'_, Postgres>, access: &OrgAccess, page: Uui
   Ok(())
 }
 
+/// Replace a component.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/status-pages/{id}/components/{component}", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path), ("component" = Uuid, Path)), request_body = StatusComponentInput,
   responses((status = 200, body = Vec<StatusComponent>)))]
@@ -434,6 +438,7 @@ async fn update_component(
   Ok(Json(components(&state, &access, page).await?))
 }
 
+/// Delete a component.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/status-pages/{id}/components/{component}", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path), ("component" = Uuid, Path)),
   responses((status = 200, body = Vec<StatusComponent>)))]
@@ -462,6 +467,8 @@ async fn delete_component(
   Ok(Json(components(&state, &access, page).await?))
 }
 
+/// Order a page's components.
+///
 /// Puts the page's components in the order given. Components the caller
 /// does not see keep their place after the component they followed.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/status-pages/{id}/components/order", tag = "status-pages",

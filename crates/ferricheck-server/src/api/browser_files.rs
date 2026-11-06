@@ -124,12 +124,15 @@ async fn rows(state: &AppState, project: Uuid, id: Option<Uuid>) -> ApiResult<Ve
   rows.into_iter().map(BrowserFile::try_from).collect()
 }
 
+/// List browser files.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/browser-files", tag = "browser-files",
   params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Vec<BrowserFile>)))]
 async fn list(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Vec<BrowserFile>>> {
   rows(&state, access.project_id, None).await.map(Json)
 }
 
+/// List browser files across projects.
+///
 /// The files of every project the caller reaches, or of those `project`
 /// names, newest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/browser-files", tag = "browser-files",
@@ -196,6 +199,7 @@ fn summarize(kind: BrowserFileKind, content: &str) -> ApiResult<BrowserFileSumma
     .map_err(|message| ApiError::invalid("content", message))
 }
 
+/// Upload a browser file.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/browser-files", tag = "browser-files",
   params(("org" = String, Path), ("project" = String, Path)), request_body = BrowserFileInput, responses((status = 201, body = BrowserFile)))]
 async fn create(
@@ -338,6 +342,8 @@ pub struct BrowserFileContent {
   pub content: String,
 }
 
+/// Replace a browser file.
+///
 /// Replaces a file's content: a storage state signed in again, an archive
 /// recorded afresh. Checks naming it read the new one from their next run.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/browser-files/{id}", tag = "browser-files",
@@ -385,6 +391,8 @@ async fn update(
   Ok(Json(one(&state, &access, id).await?))
 }
 
+/// Delete a browser file.
+///
 /// Refused while a check names the file, as an environment a check targets
 /// is: the check's next run would otherwise start without it.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/browser-files/{id}", tag = "browser-files",

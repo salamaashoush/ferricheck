@@ -11,6 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List every organization */
         get: operations["organizations_organizations"];
         put?: never;
         post?: never;
@@ -28,6 +29,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** Set an organization's plan */
         put: operations["organizations_set_plan"];
         post?: never;
         delete?: never;
@@ -45,7 +47,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Always answers 204, so it cannot be used to learn which emails have accounts. */
+        /**
+         * Request a password reset
+         * @description Always answers 204, so it cannot be used to learn which emails have accounts.
+         */
         post: operations["auth_forgot_password"];
         delete?: never;
         options?: never;
@@ -63,8 +68,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Signs in, or, for an account with a second factor, leaves a challenge
-         *     to answer and starts no session yet.
+         * Sign in
+         * @description Signs in, or, for an account with a second factor, leaves a challenge to answer and starts no session yet.
          */
         post: operations["auth_login"];
         delete?: never;
@@ -82,6 +87,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Sign out */
         post: operations["auth_logout"];
         delete?: never;
         options?: never;
@@ -99,8 +105,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Answers the challenge a sign-in left: a code from the authenticator or a
-         *     recovery code. Starts the session.
+         * Answer a two-factor challenge
+         * @description Answers the challenge a sign-in left: a code from the authenticator or a recovery code. Starts the session.
          */
         post: operations["auth_verify"];
         delete?: never;
@@ -116,6 +122,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Finish a provider sign-in */
         get: operations["auth_callback"];
         put?: never;
         post?: never;
@@ -132,6 +139,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Start a provider sign-in */
         get: operations["auth_start"];
         put?: never;
         post?: never;
@@ -151,10 +159,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Exchanges a CI provider's OIDC id token for a short-lived token in the
-         *     project whose trust policy admits it: the issuer pinned, the audience
-         *     required, the signature checked against the issuer's published keys,
-         *     and every condition of the policy met by the token's claims.
+         * Exchange a CI id token
+         * @description Exchanges a CI provider's OIDC id token for a short-lived token in the project whose trust policy admits it: the issuer pinned, the audience required, the signature checked against the issuer's published keys, and every condition of the policy met by the token's claims.
          */
         post: operations["auth_exchange"];
         delete?: never;
@@ -170,6 +176,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List sign-in providers */
         get: operations["auth_providers"];
         put?: never;
         post?: never;
@@ -189,9 +196,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sets the password, verifies the email (the link reached it), signs out
-         *     every session and disconnects every agent the account authorized, since
-         *     a reset may follow a stolen password.
+         * Reset a password
+         * @description Sets the password, verifies the email (the link reached it), signs out every session and disconnects every agent the account authorized, since a reset may follow a stolen password.
          */
         post: operations["auth_reset_password"];
         delete?: never;
@@ -209,6 +215,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Sign up */
         post: operations["auth_signup"];
         delete?: never;
         options?: never;
@@ -223,7 +230,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Where the provider sends the browser back. */
+        /**
+         * Finish a single sign-on
+         * @description Where the provider sends the browser back.
+         */
         get: operations["auth_sso_callback"];
         put?: never;
         post?: never;
@@ -242,7 +252,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Finds the identity provider for an address by its domain. */
+        /**
+         * Find an address's identity provider
+         * @description Finds the identity provider for an address by its domain.
+         */
         post: operations["auth_sso_discover"];
         delete?: never;
         options?: never;
@@ -257,7 +270,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Sends the browser to the organization's provider. */
+        /**
+         * Start a single sign-on
+         * @description Sends the browser to the organization's provider.
+         */
         get: operations["auth_sso_start"];
         put?: never;
         post?: never;
@@ -276,6 +292,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Verify an email address */
         post: operations["auth_verify_email"];
         delete?: never;
         options?: never;
@@ -292,7 +309,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stripe's events. Unauthenticated; the signature is the authentication. */
+        /**
+         * Receive a billing event
+         * @description Stripe's events. Unauthenticated; the signature is the authentication.
+         */
         post: operations["organizations_webhook"];
         delete?: never;
         options?: never;
@@ -307,7 +327,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Playwright's device registry, as `context.device` accepts it. */
+        /**
+         * List emulated devices
+         * @description Playwright's device registry, as `context.device` accepts it.
+         */
         get: operations["editor_devices"];
         put?: never;
         post?: never;
@@ -325,8 +348,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Declarations for `@ferridriver/test`, which scripts import, and for the
-         *     globals a check's script sees.
+         * Get the script editor's types
+         * @description Declarations for `@ferridriver/test`, which scripts import, and for the globals a check's script sees.
          */
         get: operations["editor_types"];
         put?: never;
@@ -347,10 +370,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Receives what `PagerDuty`, Jira Service Management or incident.io sends
-         *     back for the alerts a channel opened there. Answers 401 to a request it
-         *     cannot verify, and 200 to the rest, so the tool does not retry an event
-         *     it has no use for.
+         * Receive an incident tool's event
+         * @description Receives what `PagerDuty`, Jira Service Management or incident.io sends back for the alerts a channel opened there. Answers 401 to a request it cannot verify, and 200 to the rest, so the tool does not retry an event it has no use for.
          */
         post: operations["alerting_receive"];
         delete?: never;
@@ -369,9 +390,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * For a signed-in user joining another organization. Only the account
-         *     with the address the invitation was sent to may accept it, so a link
-         *     forwarded or leaked lets nobody else in.
+         * Accept an invitation
+         * @description For a signed-in user joining another organization. Only the account with the address the invitation was sent to may accept it, so a link forwarded or leaked lets nobody else in.
          */
         post: operations["organizations_accept_invitation"];
         delete?: never;
@@ -388,11 +408,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Looks an invitation up by the token its link carries, without signing
-         *     in. A token that names no invitation (mistyped, revoked, or of a
-         *     deleted organization) is a 404 that says nothing more. The token rides
-         *     in the query, which the request log leaves out, and lookups count
-         *     against the caller's address like sign-in attempts.
+         * Look up an invitation
+         * @description Looks an invitation up by the token its link carries, without signing in. A token that names no invitation (mistyped, revoked, or of a deleted organization) is a 404 that says nothing more. The token rides in the query, which the request log leaves out, and lookups count against the caller's address like sign-in attempts.
          */
         get: operations["organizations_look_up_invitation"];
         put?: never;
@@ -410,12 +427,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get your account */
         get: operations["auth_me"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
+        /** Update your account */
         patch: operations["auth_update_me"];
         trace?: never;
     };
@@ -426,7 +445,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The person's own agents, in every organization they belong to. */
+        /**
+         * List your connected agents
+         * @description The person's own agents, in every organization they belong to.
+         */
         get: operations["agents_list_mine"];
         put?: never;
         post?: never;
@@ -447,8 +469,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Disconnects one of the person's own agents, in whichever organization
-         *     it acts.
+         * Disconnect one of your agents
+         * @description Disconnects one of the person's own agents, in whichever organization it acts.
          */
         delete: operations["agents_revoke_mine"];
         options?: never;
@@ -466,8 +488,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Makes the caller a new calendar feed URL of their shifts, replacing any
-         *     before it.
+         * Make a calendar feed of your shifts
+         * @description Makes the caller a new calendar feed URL of their shifts, replacing any before it.
          */
         post: operations["auth_calendar_token"];
         delete?: never;
@@ -483,6 +505,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get your two-factor status */
         get: operations["auth_status"];
         put?: never;
         post?: never;
@@ -501,7 +524,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** A fresh set of recovery codes; the old ones stop working. */
+        /**
+         * Make new recovery codes
+         * @description A fresh set of recovery codes; the old ones stop working.
+         */
         post: operations["auth_regenerate"];
         delete?: never;
         options?: never;
@@ -519,13 +545,13 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Starts enrolling an authenticator. Nothing changes for sign-in until a
-         *     code from it is confirmed.
+         * Start enrolling an authenticator
+         * @description Starts enrolling an authenticator. Nothing changes for sign-in until a code from it is confirmed.
          */
         post: operations["auth_setup"];
         /**
-         * Turns two-factor authentication off, given a current code or a recovery
-         *     code. Refused while an organization you belong to requires it.
+         * Turn off two-factor authentication
+         * @description Turns two-factor authentication off, given a current code or a recovery code. Refused while an organization you belong to requires it.
          */
         delete: operations["auth_disable"];
         options?: never;
@@ -543,8 +569,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Turns two-factor authentication on with the first code from the
-         *     authenticator just enrolled, and signs out every other session.
+         * Turn on two-factor authentication
+         * @description Turns two-factor authentication on with the first code from the authenticator just enrolled, and signs out every other session.
          */
         post: operations["auth_confirm"];
         delete?: never;
@@ -560,6 +586,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get how you are paged */
         get: operations["auth_get_paging"];
         put?: never;
         post?: never;
@@ -578,7 +605,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Turns push on for a browser, or renews it when it subscribed before. */
+        /**
+         * Turn on push in a browser
+         * @description Turns push on for a browser, or renews it when it subscribed before.
+         */
         post: operations["auth_add_browser"];
         delete?: never;
         options?: never;
@@ -596,7 +626,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Turns push off for a browser. */
+        /**
+         * Turn off push in a browser
+         * @description Turns push off for a browser.
+         */
         delete: operations["auth_remove_browser"];
         options?: never;
         head?: never;
@@ -611,7 +644,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Replaces the caller's rules for both urgencies. */
+        /**
+         * Replace your paging rules
+         * @description Replaces the caller's rules for both urgencies.
+         */
         put: operations["auth_set_rules"];
         post?: never;
         delete?: never;
@@ -629,7 +665,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Pushes a test page to every browser the caller turned push on in. */
+        /**
+         * Send yourself a test page
+         * @description Pushes a test page to every browser the caller turned push on in.
+         */
         post: operations["auth_test_push"];
         delete?: never;
         options?: never;
@@ -647,10 +686,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Signs out every other session and disconnects every agent the account
-         *     authorized, as a reset does. An account with no password gets its first
-         *     through the emailed reset link (`/auth/forgot-password`), never from a
-         *     session alone, which may be borrowed.
+         * Change your password
+         * @description Signs out every other session and disconnects every agent the account authorized, as a reset does. An account with no password gets its first through the emailed reset link (`/auth/forgot-password`), never from a session alone, which may be borrowed.
          */
         post: operations["auth_change_password"];
         delete?: never;
@@ -668,6 +705,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Resend the verification email */
         post: operations["auth_resend_verification"];
         delete?: never;
         options?: never;
@@ -682,6 +720,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List your sessions */
         get: operations["auth_list_sessions"];
         put?: never;
         post?: never;
@@ -701,6 +740,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** Sign out a session */
         delete: operations["auth_revoke_session"];
         options?: never;
         head?: never;
@@ -714,7 +754,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The caller's own shifts over the next 30 days, in every organization. */
+        /**
+         * List your shifts
+         * @description The caller's own shifts over the next 30 days, in every organization.
+         */
         get: operations["auth_my_shifts"];
         put?: never;
         post?: never;
@@ -733,7 +776,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The device authorization a user code names, for the consent screen. */
+        /**
+         * Look up a device code
+         * @description The device authorization a user code names, for the consent screen.
+         */
         post: operations["agents_look_up_device"];
         delete?: never;
         options?: never;
@@ -748,6 +794,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get an authorization request */
         get: operations["agents_request"];
         put?: never;
         post?: never;
@@ -767,8 +814,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Grants the client what the person picked, in one organization, and
-         *     sends the browser back to it with a single-use code.
+         * Approve an authorization request
+         * @description Grants the client what the person picked, in one organization, and sends the browser back to it with a single-use code.
          */
         post: operations["agents_approve"];
         delete?: never;
@@ -786,6 +833,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Deny an authorization request */
         post: operations["agents_deny"];
         delete?: never;
         options?: never;
@@ -800,8 +848,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List your organizations */
         get: operations["organizations_list_orgs"];
         put?: never;
+        /** Create an organization */
         post: operations["organizations_create"];
         delete?: never;
         options?: never;
@@ -816,20 +866,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get an organization */
         get: operations["organizations_get_org"];
         put?: never;
         post?: never;
         /**
-         * Deletes the organization and everything in it, artifacts included. It
-         *     disappears at once: members lose access, keys and runner tokens stop
-         *     working, nothing more runs, public status pages go dark and the slug is
-         *     free. The maintenance loop then removes its artifacts from storage and
-         *     its rows, once the audit stream has carried this request out (or after
-         *     an hour, if that stream is failing).
+         * Delete an organization
+         * @description Deletes the organization and everything in it, artifacts included. It disappears at once: members lose access, keys and runner tokens stop working, nothing more runs, public status pages go dark and the slug is free. The maintenance loop then removes its artifacts from storage and its rows, once the audit stream has carried this request out (or after an hour, if that stream is failing).
          */
         delete: operations["organizations_delete_org"];
         options?: never;
         head?: never;
+        /** Update an organization */
         patch: operations["organizations_update_org"];
         trace?: never;
     };
@@ -840,11 +888,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The organization's agent policy, with the clients its list may name. */
+        /**
+         * Get the agent policy
+         * @description The organization's agent policy, with the clients its list may name.
+         */
         get: operations["agents_get_policy"];
         /**
-         * Replaces the organization's agent policy. It applies to every grant at
-         *     once, at its next use.
+         * Replace the agent policy
+         * @description Replaces the organization's agent policy. It applies to every grant at once, at its next use.
          */
         put: operations["agents_put_policy"];
         post?: never;
@@ -862,9 +913,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Every agent connected to the organization, whoever authorized it: the
-         *     admin's view. A person's own agents, in every organization, are at
-         *     `/me/agents`.
+         * List the organization's connected agents
+         * @description Every agent connected to the organization, whoever authorized it: the admin's view. A person's own agents, in every organization, are at `/me/agents`.
          */
         get: operations["agents_list"];
         put?: never;
@@ -886,8 +936,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Disconnects any member's agent at once: its tokens stop working on the
-         *     next request.
+         * Disconnect an agent
+         * @description Disconnects any member's agent at once: its tokens stop working on the next request.
          */
         delete: operations["agents_revoke"];
         options?: never;
@@ -903,11 +953,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The organization's own routes, covering every project, then the routes
-         *     of every project the caller reaches, or of those `project` names.
+         * List alert routes
+         * @description The organization's own routes, covering every project, then the routes of every project the caller reaches, or of those `project` names.
          */
         get: operations["alerting_list_routes"];
         put?: never;
+        /** Create an alert route */
         post: operations["alerting_create_route"];
         delete?: never;
         options?: never;
@@ -922,9 +973,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get an alert route */
         get: operations["alerting_get_route"];
+        /** Replace an alert route */
         put: operations["alerting_update_route"];
         post?: never;
+        /** Delete an alert route */
         delete: operations["alerting_delete_route"];
         options?: never;
         head?: never;
@@ -938,8 +992,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List API keys */
         get: operations["api_keys_list"];
         put?: never;
+        /** Create an API key */
         post: operations["api_keys_create"];
         delete?: never;
         options?: never;
@@ -957,6 +1013,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** Revoke an API key */
         delete: operations["api_keys_revoke"];
         options?: never;
         head?: never;
@@ -970,6 +1027,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List audit log entries */
         get: operations["audit_list"];
         put?: never;
         post?: never;
@@ -987,8 +1045,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The log as JSON Lines, oldest first, one entry per line in the shape the
-         *     audit stream delivers. Takes the same filters as the list.
+         * Export the audit log
+         * @description The log as JSON Lines, oldest first, one entry per line in the shape the audit stream delivers. Takes the same filters as the list.
          */
         get: operations["audit_export"];
         put?: never;
@@ -1008,7 +1066,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Starts a Stripe Checkout for the Team plan. */
+        /**
+         * Start a checkout
+         * @description Starts a Stripe Checkout for the Team plan.
+         */
         post: operations["organizations_checkout"];
         delete?: never;
         options?: never;
@@ -1025,7 +1086,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Opens the Stripe Customer Portal to change or cancel the subscription. */
+        /**
+         * Open the billing portal
+         * @description Opens the Stripe Customer Portal to change or cancel the subscription.
+         */
         post: operations["organizations_portal"];
         delete?: never;
         options?: never;
@@ -1041,8 +1105,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The files of every project the caller reaches, or of those `project`
-         *     names, newest first.
+         * List browser files across projects
+         * @description The files of every project the caller reaches, or of those `project` names, newest first.
          */
         get: operations["browser_files_list_org"];
         put?: never;
@@ -1060,8 +1124,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List alert channels */
         get: operations["alerting_list"];
         put?: never;
+        /** Create an alert channel */
         post: operations["alerting_create"];
         delete?: never;
         options?: never;
@@ -1076,18 +1142,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get an alert channel */
         get: operations["alerting_get_channel"];
         put?: never;
         post?: never;
         /**
-         * Refused while a route, an escalation step, a suite or an open incident
-         *     it was paged for uses the channel, naming them. Otherwise
-         *     the channel is deleted softly: out of every list and sending nothing,
-         *     its deliveries kept, restorable for 30 days.
+         * Delete an alert channel
+         * @description Refused while a route, an escalation step, a suite or an open incident it was paged for uses the channel, naming them. Otherwise the channel is deleted softly: out of every list and sending nothing, its deliveries kept, restorable for 30 days.
          */
         delete: operations["alerting_delete"];
         options?: never;
         head?: never;
+        /** Update an alert channel */
         patch: operations["alerting_update"];
         trace?: never;
     };
@@ -1101,8 +1167,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Brings back a channel deleted in the last 30 days, switched off until
-         *     someone turns it on.
+         * Restore an alert channel
+         * @description Brings back a channel deleted in the last 30 days, switched off until someone turns it on.
          */
         post: operations["alerting_restore"];
         delete?: never;
@@ -1121,9 +1187,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Replaces a webhook's signing secret with a new Standard Webhooks one.
-         *     Until the overlap ends, every request carries a signature with each, so
-         *     receivers can switch over without dropping a delivery.
+         * Rotate a webhook's signing secret
+         * @description Replaces a webhook's signing secret with a new Standard Webhooks one. Until the overlap ends, every request carries a signature with each, so receivers can switch over without dropping a delivery.
          */
         post: operations["alerting_rotate_secret"];
         delete?: never;
@@ -1142,8 +1207,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sends a sample alert now and reports what the channel answered. The
-         *     attempt is kept in the delivery log like any other.
+         * Send a test alert
+         * @description Sends a sample alert now and reports what the channel answered. The attempt is kept in the delivery log like any other.
          */
         post: operations["alerting_test"];
         delete?: never;
@@ -1160,8 +1225,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The checks of every project the caller reaches, or of those `project`
-         *     names, by name.
+         * List checks across projects
+         * @description The checks of every project the caller reaches, or of those `project` names, by name.
          */
         get: operations["checks_list_org"];
         put?: never;
@@ -1179,12 +1244,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get the data controls */
         get: operations["organizations_get_controls"];
         /**
-         * Replaces the organization's data controls. A shorter artifact retention
-         *     also brings forward the expiry of artifacts already kept, counted from
-         *     the run that kept them; shorter run and audit retention apply at the
-         *     next hourly maintenance.
+         * Replace the data controls
+         * @description Replaces the organization's data controls. A shorter artifact retention also brings forward the expiry of artifacts already kept, counted from the run that kept them; shorter run and audit retention apply at the next hourly maintenance.
          */
         put: operations["organizations_set_controls"];
         post?: never;
@@ -1202,10 +1266,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Everything the organization holds, as JSON Lines: one record per line,
-         *     each with a `type` and the columns it is stored with. Credentials stay
-         *     out: channel configurations, secret values, key and runner token hashes,
-         *     heartbeat tokens. Artifacts are listed on their runs, not included.
+         * Export the organization's data
+         * @description Everything the organization holds, as JSON Lines: one record per line, each with a `type` and the columns it is stored with. Credentials stay out: channel configurations, secret values, key and runner token hashes, heartbeat tokens. Artifacts are listed on their runs, not included.
          */
         get: operations["organizations_export"];
         put?: never;
@@ -1223,7 +1285,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The deleted projects the caller may restore: those it was an admin of. */
+        /**
+         * List deleted projects
+         * @description The deleted projects the caller may restore: those it was an admin of.
+         */
         get: operations["projects_list_deleted"];
         put?: never;
         post?: never;
@@ -1243,9 +1308,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Restores a deleted project as it was, archived or not, with its checks
-         *     resumed. The slugs it had come back where no project took them since;
-         *     its own slug taken, it needs another.
+         * Restore a deleted project
+         * @description Restores a deleted project as it was, archived or not, with its checks resumed. The slugs it had come back where no project took them since; its own slug taken, it needs another.
          */
         post: operations["projects_restore"];
         delete?: never;
@@ -1262,9 +1326,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Every delivery the caller may read across the organization, newest
-         *     first: those of the projects it reaches and, for anyone but a guest,
-         *     those about no project.
+         * List deliveries
+         * @description Every delivery the caller may read across the organization, newest first: those of the projects it reaches and, for anyone but a guest, those about no project.
          */
         get: operations["alerting_list_deliveries"];
         put?: never;
@@ -1282,6 +1345,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a delivery */
         get: operations["alerting_get_delivery"];
         put?: never;
         post?: never;
@@ -1301,8 +1365,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sends a delivery again, as a new entry in the log under the same
-         *     `webhook-id`, so a receiver that deduplicates sees one message.
+         * Send a delivery again
+         * @description Sends a delivery again, as a new entry in the log under the same `webhook-id`, so a receiver that deduplicates sees one message.
          */
         post: operations["alerting_replay_delivery"];
         delete?: never;
@@ -1318,11 +1382,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List verified domains */
         get: operations["sso_list_domains"];
         put?: never;
         /**
-         * Claims a domain; it counts once the TXT record it names is published and
-         *     verified.
+         * Claim a domain
+         * @description Claims a domain; it counts once the TXT record it names is published and verified.
          */
         post: operations["sso_add_domain"];
         delete?: never;
@@ -1341,6 +1406,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** Remove a domain */
         delete: operations["sso_remove_domain"];
         options?: never;
         head?: never;
@@ -1356,7 +1422,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Looks the TXT record up and, when it is there, marks the domain proven. */
+        /**
+         * Verify a domain
+         * @description Looks the TXT record up and, when it is there, marks the domain proven.
+         */
         post: operations["sso_verify_domain"];
         delete?: never;
         options?: never;
@@ -1372,8 +1441,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The drafts of every project the caller reaches, or of those `project`
-         *     names, newest first.
+         * List AI drafts across projects
+         * @description The drafts of every project the caller reaches, or of those `project` names, newest first.
          */
         get: operations["drafts_list_org"];
         put?: never;
@@ -1392,8 +1461,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The organization's data key, which seals its secret variables, browser
-         *     files, channel settings and other credentials.
+         * Get the organization's data key
+         * @description The organization's data key, which seals its secret variables, browser files, channel settings and other credentials.
          */
         get: operations["organizations_encryption"];
         put?: never;
@@ -1414,9 +1483,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Starts a new data key: everything sealed from now on uses it, and what
-         *     the old one sealed moves to it in the background. Refused while an
-         *     earlier rotation is still moving values.
+         * Rotate the organization's data key
+         * @description Starts a new data key: everything sealed from now on uses it, and what the old one sealed moves to it in the background. Refused while an earlier rotation is still moving values.
          */
         post: operations["organizations_rotate"];
         delete?: never;
@@ -1433,8 +1501,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The environments of every project the caller reaches, or of those
-         *     `project` names, newest first.
+         * List environments across projects
+         * @description The environments of every project the caller reaches, or of those `project` names, newest first.
          */
         get: operations["environments_list_org"];
         put?: never;
@@ -1452,8 +1520,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List escalation policies */
         get: operations["alerting_list_policies"];
         put?: never;
+        /** Create an escalation policy */
         post: operations["alerting_create_policy"];
         delete?: never;
         options?: never;
@@ -1468,16 +1538,17 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get an escalation policy */
         get: operations["alerting_get_policy"];
         /**
-         * Replaces the policy. Open incidents keep paging by the policy as it was
-         *     when they opened.
+         * Replace an escalation policy
+         * @description Replaces the policy. Open incidents keep paging by the policy as it was when they opened.
          */
         put: operations["alerting_update_policy"];
         post?: never;
         /**
-         * Refused while a route sends to the policy. Open incidents it is paging
-         *     carry on by their copy of it.
+         * Delete an escalation policy
+         * @description Refused while a route sends to the policy. Open incidents it is paging carry on by their copy of it.
          */
         delete: operations["alerting_delete_policy"];
         options?: never;
@@ -1493,8 +1564,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Follow-ups of every project the caller reaches: open ones first, the
-         *     soonest due first.
+         * List follow-ups across projects
+         * @description Follow-ups of every project the caller reaches: open ones first, the soonest due first.
          */
         get: operations["incidents_org_follow_ups"];
         put?: never;
@@ -1512,11 +1583,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List group roles */
         get: operations["sso_list_group_roles"];
         put?: never;
         /**
-         * Maps an identity-provider group to a role. Members' access follows at
-         *     their next sign-in or provisioning update.
+         * Map a group to a role
+         * @description Maps an identity-provider group to a role. Members' access follows at their next sign-in or provisioning update.
          */
         post: operations["sso_add_group_role"];
         delete?: never;
@@ -1535,6 +1607,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** Remove a group role */
         delete: operations["sso_remove_group_role"];
         options?: never;
         head?: never;
@@ -1549,8 +1622,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The incidents of every project the caller reaches, for whoever is on
-         *     call across them.
+         * List incidents across projects
+         * @description The incidents of every project the caller reaches, for whoever is on call across them.
          */
         get: operations["incidents_inbox"];
         put?: never;
@@ -1568,8 +1641,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List invitations */
         get: operations["organizations_list_invitations"];
         put?: never;
+        /** Invite a member */
         post: operations["organizations_invite"];
         delete?: never;
         options?: never;
@@ -1587,6 +1662,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** Revoke an invitation */
         delete: operations["organizations_revoke_invitation"];
         options?: never;
         head?: never;
@@ -1603,8 +1679,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * The caller leaves the organization, losing every project in it. Its
-         *     last owner cannot until someone else is made owner.
+         * Leave an organization
+         * @description The caller leaves the organization, losing every project in it. Its last owner cannot until someone else is made owner.
          */
         post: operations["organizations_leave_org"];
         delete?: never;
@@ -1620,8 +1696,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List locations */
         get: operations["locations_list"];
         put?: never;
+        /** Create a private location */
         post: operations["locations_create"];
         delete?: never;
         options?: never;
@@ -1636,18 +1714,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a location */
         get: operations["locations_get"];
         put?: never;
         post?: never;
         /**
-         * Deletes the location softly: it leaves every check, picker and list,
-         *     its runners' tokens stop working and the work queued there is called
-         *     off, while reports, suite runs and sessions keep naming it. Refused
-         *     with `409` while a check runs only here, naming those checks.
+         * Delete a location
+         * @description Deletes the location softly: it leaves every check, picker and list, its runners' tokens stop working and the work queued there is called off, while reports, suite runs and sessions keep naming it. Refused with `409` while a check runs only here, naming those checks.
          */
         delete: operations["locations_delete"];
         options?: never;
         head?: never;
+        /** Update a location */
         patch: operations["locations_update"];
         trace?: never;
     };
@@ -1659,8 +1737,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * This organization's checks that run at the location, the ones with no
-         *     other location first.
+         * List a location's checks
+         * @description This organization's checks that run at the location, the ones with no other location first.
          */
         get: operations["locations_location_checks"];
         put?: never;
@@ -1678,15 +1756,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Which projects the location runs the work of. */
+        /**
+         * Get a location's projects
+         * @description Which projects the location runs the work of.
+         */
         get: operations["locations_get_grant"];
         /**
-         * Sets which projects a private location runs the work of. Narrowing it is
-         *     refused with `409` while checks of a project it would no longer run use
-         *     it, naming those projects and how many checks each has here; otherwise
-         *     the work of those projects queued or running here is called off. A
-         *     deleted project's grant is kept for its restore, and a shared location
-         *     always runs every project's work.
+         * Set a location's projects
+         * @description Sets which projects a private location runs the work of. Narrowing it is refused with `409` while checks of a project it would no longer run use it, naming those projects and how many checks each has here; otherwise the work of those projects queued or running here is called off. A deleted project's grant is kept for its restore, and a shared location always runs every project's work.
          */
         put: operations["locations_set_grant"];
         post?: never;
@@ -1703,6 +1780,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a location's install commands */
         get: operations["locations_install"];
         put?: never;
         post?: never;
@@ -1719,8 +1797,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List a location's keys */
         get: operations["locations_list_keys"];
         put?: never;
+        /** Create a location key */
         post: operations["locations_create_key"];
         delete?: never;
         options?: never;
@@ -1739,8 +1819,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Revokes the key: no runner can register with it again. With
-         *     `disconnect`, the runners that joined with it are removed too.
+         * Revoke a location key
+         * @description Revokes the key: no runner can register with it again. With `disconnect`, the runners that joined with it are removed too.
          */
         delete: operations["locations_revoke_key"];
         options?: never;
@@ -1756,8 +1836,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * What is waiting at a location for a runner, by requirement. At a public
-         *     location, only this organization's work.
+         * Get a location's queue
+         * @description What is waiting at a location for a runner, by requirement. At a public location, only this organization's work.
          */
         get: operations["locations_queue"];
         put?: never;
@@ -1775,14 +1855,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List a location's runners */
         get: operations["locations_list_runners"];
         put?: never;
         /**
-         * Deprecated: runners join with a location key (`POST
-         *     /locations/{id}/keys`) and register themselves, one runner per process.
-         *     A runner added here has a token of its own that every process started
-         *     with it shares.
+         * Add a runner by hand
          * @deprecated
+         * @description Deprecated: runners join with a location key (`POST /locations/{id}/keys`) and register themselves, one runner per process. A runner added here has a token of its own that every process started with it shares.
          */
         post: operations["locations_create_runner"];
         delete?: never;
@@ -1799,9 +1878,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * One pool's signal. A private pool's is its organization's to read; a
-         *     public pool serves every organization, so only the platform's staff
-         *     read its signal here (its operators can also scrape `/metrics`).
+         * Get a pool's scaling signal
+         * @description One pool's signal. A private pool's is its organization's to read; a public pool serves every organization, so only the platform's staff read its signal here (its operators can also scrape `/metrics`).
          */
         get: operations["locations_signal"];
         put?: never;
@@ -1820,12 +1898,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The organization's own windows, covering every project, then the
-         *     windows of every project the caller reaches, or of those `project`
-         *     names.
+         * List maintenance windows
+         * @description The organization's own windows, covering every project, then the windows of every project the caller reaches, or of those `project` names.
          */
         get: operations["maintenance_list"];
         put?: never;
+        /** Schedule a maintenance window */
         post: operations["maintenance_create"];
         delete?: never;
         options?: never;
@@ -1840,9 +1918,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a maintenance window */
         get: operations["maintenance_get_window"];
+        /** Replace a maintenance window */
         put: operations["maintenance_update"];
         post?: never;
+        /** Delete a maintenance window */
         delete: operations["maintenance_delete"];
         options?: never;
         head?: never;
@@ -1856,6 +1937,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List members */
         get: operations["organizations_list_members"];
         put?: never;
         post?: never;
@@ -1875,14 +1957,16 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Removing someone else needs admin; leaving is [`leave_org`]. */
+        /**
+         * Remove a member
+         * @description Removing someone else needs admin; leaving is [`leave_org`].
+         */
         delete: operations["organizations_remove_member"];
         options?: never;
         head?: never;
         /**
-         * Owners manage owners; admins manage everyone else. An organization
-         *     always keeps at least one owner. A member's project memberships stay
-         *     whatever their role becomes.
+         * Change a member's role
+         * @description Owners manage owners; admins manage everyone else. An organization always keeps at least one owner. A member's project memberships stay whatever their role becomes.
          */
         patch: operations["organizations_update_member"];
         trace?: never;
@@ -1894,7 +1978,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get the trace export settings */
         get: operations["organizations_get_settings"];
+        /** Replace the trace export settings */
         put: operations["organizations_put_settings"];
         post?: never;
         delete?: never;
@@ -1910,7 +1996,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Who is on call now in each of the organization's schedules. */
+        /**
+         * Get who is on call
+         * @description Who is on call now in each of the organization's schedules.
+         */
         get: operations["alerting_on_call_now"];
         put?: never;
         post?: never;
@@ -1928,8 +2017,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Checks, runs and incidents across the projects the caller reaches, or
-         *     in one of them.
+         * Get the overview
+         * @description Checks, runs and incidents across the projects the caller reaches, or in one of them.
          */
         get: operations["checks_overview"];
         put?: never;
@@ -1947,10 +2036,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The projects the caller reaches, each with the caller's role and rights. */
+        /**
+         * List projects
+         * @description The projects the caller reaches, each with the caller's role and rights.
+         */
         get: operations["projects_list"];
         put?: never;
-        /** Creates a project. A person who creates one becomes its admin. */
+        /**
+         * Create a project
+         * @description Creates a project. A person who creates one becomes its admin.
+         */
         post: operations["projects_create"];
         delete?: never;
         options?: never;
@@ -1965,17 +2060,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a project */
         get: operations["projects_get_project"];
         put?: never;
         post?: never;
         /**
-         * Deletes the project, restorably for 30 days: it leaves every list and
-         *     URL now, nothing in it runs, and its slugs are free for others. The
-         *     maintenance loop purges it, stored artifacts included, after that.
+         * Delete a project
+         * @description Deletes the project, restorably for 30 days: it leaves every list and URL now, nothing in it runs, and its slugs are free for others. The maintenance loop purges it, stored artifacts included, after that.
          */
         delete: operations["projects_delete"];
         options?: never;
         head?: never;
+        /** Update a project */
         patch: operations["projects_update"];
         trace?: never;
     };
@@ -1986,10 +2082,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The project's routes, then the organization's, which cover it too. */
+        /**
+         * List a project's alert routes
+         * @description The project's routes, then the organization's, which cover it too.
+         */
         get: operations["alerting_list_project_routes"];
         put?: never;
-        /** A route of the project, covering its checks or its tunnels. */
+        /**
+         * Create a project's alert route
+         * @description A route of the project, covering its checks or its tunnels.
+         */
         post: operations["alerting_create_project_route"];
         delete?: never;
         options?: never;
@@ -2004,11 +2106,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One of the project's routes. */
+        /**
+         * Get a project's alert route
+         * @description One of the project's routes.
+         */
         get: operations["alerting_get_project_route"];
-        /** Replaces where one of the project's routes sends and what it covers. */
+        /**
+         * Replace a project's alert route
+         * @description Replaces where one of the project's routes sends and what it covers.
+         */
         put: operations["alerting_update_project_route"];
         post?: never;
+        /** Delete a project's alert route */
         delete: operations["alerting_delete_project_route"];
         options?: never;
         head?: never;
@@ -2025,8 +2134,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Makes an API key for this project alone: a guest of the organization
-         *     holding `role` here. Its token is shown once.
+         * Create a project API key
+         * @description Makes an API key for this project alone: a guest of the organization holding `role` here. Its token is shown once.
          */
         post: operations["projects_create_key"];
         delete?: never;
@@ -2045,9 +2154,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Archives the project: every enabled check pauses until it is brought
-         *     back, nothing more runs, its tunnels and CI trust policies are refused,
-         *     and every page reads only. Its data and retention are unchanged.
+         * Archive a project
+         * @description Archives the project: every enabled check pauses until it is brought back, nothing more runs, its tunnels and CI trust policies are refused, and every page reads only. Its data and retention are unchanged.
          */
         post: operations["projects_archive"];
         delete?: never;
@@ -2063,7 +2171,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The organization's log, the entries about this project only. */
+        /**
+         * List a project's audit log entries
+         * @description The organization's log, the entries about this project only.
+         */
         get: operations["audit_list_project"];
         put?: never;
         post?: never;
@@ -2080,7 +2191,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The project's entries as JSON Lines, as the organization's export writes them. */
+        /**
+         * Export a project's audit log
+         * @description The project's entries as JSON Lines, as the organization's export writes them.
+         */
         get: operations["audit_export_project"];
         put?: never;
         post?: never;
@@ -2100,8 +2214,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Queues one run per selected check and location; poll the batch for the
-         *     outcome.
+         * Run checks in a batch
+         * @description Queues one run per selected check and location; poll the batch for the outcome.
          */
         post: operations["runs_create_batch"];
         delete?: never;
@@ -2118,8 +2232,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The batch's verdict so far. With `waitSeconds` the answer waits until
-         *     every run has settled.
+         * Get a batch
+         * @description The batch's verdict so far. With `waitSeconds` the answer waits until every run has settled.
          */
         get: operations["runs_get_batch"];
         put?: never;
@@ -2140,10 +2254,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Uploads blobs as a pack: for each, a line `"<digest> <size>\n"` and then
-         *     exactly that many bytes. Each blob is checked against its digest before
-         *     it is kept, and one the project has is skipped. A pack carries at most
-         *     64 MiB, a blob at most 32 MiB.
+         * Upload blobs
+         * @description Uploads blobs as a pack: for each, a line `"<digest> <size>\n"` and then exactly that many bytes. Each blob is checked against its digest before it is kept, and one the project has is skipped. A pack carries at most 64 MiB, a blob at most 32 MiB.
          */
         post: operations["suites_upload_blobs"];
         delete?: never;
@@ -2162,8 +2274,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Which of these blobs the project lacks. Those it has count as used, so
-         *     retention keeps them.
+         * Find missing blobs
+         * @description Which of these blobs the project lacks. Those it has count as used, so retention keeps them.
          */
         post: operations["suites_missing_blobs"];
         delete?: never;
@@ -2179,8 +2291,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List browser files */
         get: operations["browser_files_list"];
         put?: never;
+        /** Upload a browser file */
         post: operations["browser_files_create"];
         delete?: never;
         options?: never;
@@ -2197,14 +2311,14 @@ export interface paths {
         };
         get?: never;
         /**
-         * Replaces a file's content: a storage state signed in again, an archive
-         *     recorded afresh. Checks naming it read the new one from their next run.
+         * Replace a browser file
+         * @description Replaces a file's content: a storage state signed in again, an archive recorded afresh. Checks naming it read the new one from their next run.
          */
         put: operations["browser_files_update"];
         post?: never;
         /**
-         * Refused while a check names the file, as an environment a check targets
-         *     is: the check's next run would otherwise start without it.
+         * Delete a browser file
+         * @description Refused while a check names the file, as an environment a check targets is: the check's next run would otherwise start without it.
          */
         delete: operations["browser_files_delete"];
         options?: never;
@@ -2219,8 +2333,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List checks */
         get: operations["checks_list"];
         put?: never;
+        /** Create a check */
         post: operations["checks_create"];
         delete?: never;
         options?: never;
@@ -2238,9 +2354,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * One action over many checks, in one transaction: all of them or none.
-         *     With an API key, `delete` and a `pause` of more than ten checks first
-         *     answer 428 with the checks they would change and a confirmation token.
+         * Act on many checks
+         * @description One action over many checks, in one transaction: all of them or none. With an API key, `delete` and a `pause` of more than ten checks first answer 428 with the checks they would change and a confirmation token.
          */
         post: operations["checks_bulk"];
         delete?: never;
@@ -2259,11 +2374,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Moves checks to another project, all of them or none: one refused (a
-         *     browser file, tunnel or location the target lacks, or a check deploy
-         *     manages) keeps the whole set where it is. The caller needs to be a
-         *     member of both projects. A dry run answers the same plan and writes
-         *     nothing.
+         * Move checks to another project
+         * @description Moves checks to another project, all of them or none: one refused (a browser file, tunnel or location the target lacks, or a check deploy manages) keeps the whole set where it is. The caller needs to be a member of both projects. A dry run answers the same plan and writes nothing.
          */
         post: operations["checks_move_checks"];
         delete?: never;
@@ -2281,7 +2393,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Runs a definition once without saving it; poll the job for its result. */
+        /**
+         * Test a check without saving it
+         * @description Runs a definition once without saving it; poll the job for its result.
+         */
         post: operations["checks_test_config"];
         delete?: never;
         options?: never;
@@ -2296,13 +2411,19 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a check */
         get: operations["checks_get_check"];
+        /** Replace a check */
         put: operations["checks_update"];
         post?: never;
+        /** Delete a check */
         delete: operations["checks_delete"];
         options?: never;
         head?: never;
-        /** Changes some of a check's fields, validated as a full update would be. */
+        /**
+         * Change some of a check
+         * @description Changes some of a check's fields, validated as a full update would be.
+         */
         patch: operations["checks_patch"];
         trace?: never;
     };
@@ -2314,8 +2435,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Who hears when a check fails: the routes covering it now, and whom each
-         *     reaches first.
+         * Get who hears about a check
+         * @description Who hears when a check fails: the routes covering it now, and whom each reaches first.
          */
         get: operations["alerting_check_alerting"];
         put?: never;
@@ -2335,7 +2456,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** A paused copy of the check, to change without touching the original. */
+        /**
+         * Duplicate a check
+         * @description A paused copy of the check, to change without touching the original.
+         */
         post: operations["checks_duplicate"];
         delete?: never;
         options?: never;
@@ -2351,8 +2475,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * What a browser check's script recorded with `check.metric`, every
-         *     location together, from the hourly rollup.
+         * Get a check's script metrics
+         * @description What a browser check's script recorded with `check.metric`, every location together, from the hourly rollup.
          */
         get: operations["checks_check_metrics"];
         put?: never;
@@ -2372,7 +2496,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Silences notifications; the check keeps running and recording. */
+        /**
+         * Mute a check
+         * @description Silences notifications; the check keeps running and recording.
+         */
         post: operations["checks_mute"];
         delete?: never;
         options?: never;
@@ -2389,6 +2516,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Run a check now */
         post: operations["checks_run_now"];
         delete?: never;
         options?: never;
@@ -2403,6 +2531,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List a check's runs */
         get: operations["runs_check_runs"];
         put?: never;
         post?: never;
@@ -2419,6 +2548,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a check's statistics */
         get: operations["checks_check_stats"];
         put?: never;
         post?: never;
@@ -2436,8 +2566,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The tests of a browser check's script, each with its flake rate and
-         *     duration over the check's latest 50 runs.
+         * List a browser check's tests
+         * @description The tests of a browser check's script, each with its flake rate and duration over the check's latest 50 runs.
          */
         get: operations["checks_check_tests"];
         put?: never;
@@ -2456,8 +2586,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * What the check's next run would read for each name its definition
-         *     reads, where each comes from, and which differ from its last run.
+         * Get what a check reads
+         * @description What the check's next run would read for each name its definition reads, where each comes from, and which differ from its last run.
          */
         get: operations["variables_check_values"];
         put?: never;
@@ -2475,7 +2605,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The check's saved definitions, newest first. */
+        /**
+         * List a check's versions
+         * @description The check's saved definitions, newest first.
+         */
         get: operations["checks_versions"];
         put?: never;
         post?: never;
@@ -2492,7 +2625,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Web Vitals from each performance run in the window, oldest first. */
+        /**
+         * Get a check's Web Vitals
+         * @description Web Vitals from each performance run in the window, oldest first.
+         */
         get: operations["checks_vitals"];
         put?: never;
         post?: never;
@@ -2509,7 +2645,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The deliveries of the project's incidents and tunnels, newest first. */
+        /**
+         * List a project's deliveries
+         * @description The deliveries of the project's incidents and tunnels, newest first.
+         */
         get: operations["alerting_list_project_deliveries"];
         put?: never;
         post?: never;
@@ -2529,9 +2668,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Syncs the project to the declaration. With an API key, a deploy that
-         *     would delete checks first answers 428 with the plan and a confirmation
-         *     token, and changes nothing.
+         * Deploy a declaration
+         * @description Syncs the project to the declaration. With an API key, a deploy that would delete checks first answers 428 with the plan and a confirmation token, and changes nothing.
          */
         post: operations["checks_deploy"];
         delete?: never;
@@ -2547,9 +2685,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The project's drafts, newest first. */
+        /**
+         * List AI drafts
+         * @description The project's drafts, newest first.
+         */
         get: operations["drafts_list"];
         put?: never;
+        /** Start an AI draft */
         post: operations["drafts_create"];
         delete?: never;
         options?: never;
@@ -2564,6 +2706,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get an AI draft */
         get: operations["drafts_get_draft"];
         put?: never;
         post?: never;
@@ -2583,8 +2726,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Starts a failed draft again from its page, with a fresh set of attempts,
-         *     at the location and in the browser it first ran in.
+         * Retry an AI draft
+         * @description Starts a failed draft again from its page, with a fresh set of attempts, at the location and in the browser it first ran in.
          */
         post: operations["drafts_retry"];
         delete?: never;
@@ -2600,8 +2743,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List environments */
         get: operations["environments_list"];
         put?: never;
+        /** Create an environment */
         post: operations["environments_create"];
         delete?: never;
         options?: never;
@@ -2620,16 +2765,15 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Deletes the environment with its variables. One that checks still run
-         *     in, or that a CI trust policy releases, is refused: they would quietly
-         *     lose its values.
+         * Delete an environment
+         * @description Deletes the environment with its variables. One that checks still run in, or that a CI trust policy releases, is refused: they would quietly lose its values.
          */
         delete: operations["environments_delete"];
         options?: never;
         head?: never;
         /**
-         * Renames the environment. A declaration that deploys to it by its old
-         *     name creates a new one, so rename it there too.
+         * Rename an environment
+         * @description Renames the environment. A declaration that deploys to it by its old name creates a new one, so rename it there too.
          */
         patch: operations["environments_update"];
         trace?: never;
@@ -2644,12 +2788,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * A project's checks in one environment exactly as `deploy` takes them,
-         *     with the project's variables and every environment's, alert routes and
-         *     maintenance windows, so what was built in the web app can move into a
-         *     repository. Exporting hands those checks
-         *     to code: a check without a key gets one derived from its name, and from
-         *     then on a deploy that leaves it out deletes it.
+         * Export a declaration
+         * @description A project's checks in one environment exactly as `deploy` takes them, with the project's variables and every environment's, alert routes and maintenance windows, so what was built in the web app can move into a repository. Exporting hands those checks to code: a check without a key gets one derived from its name, and from then on a deploy that leaves it out deletes it.
          */
         post: operations["checks_export"];
         delete?: never;
@@ -2665,6 +2805,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List a project's follow-ups */
         get: operations["incidents_project_follow_ups"];
         put?: never;
         post?: never;
@@ -2681,6 +2822,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get what deleting a project takes */
         get: operations["projects_impact"];
         put?: never;
         post?: never;
@@ -2697,12 +2839,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The project's incidents, newest first. */
+        /**
+         * List incidents
+         * @description The project's incidents, newest first.
+         */
         get: operations["incidents_list"];
         put?: never;
         /**
-         * Opens an incident by hand, for a problem no check caught or one a check
-         *     is about to. It alerts like any other and stays open until resolved.
+         * Open an incident
+         * @description Opens an incident by hand, for a problem no check caught or one a check is about to. It alerts like any other and stays open until resolved.
          */
         post: operations["incidents_create"];
         delete?: never;
@@ -2718,6 +2863,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get an incident */
         get: operations["incidents_get_incident"];
         put?: never;
         post?: never;
@@ -2725,8 +2871,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Changes the title, severity, assignee or parent; each change lands on the
-         *     timeline.
+         * Update an incident
+         * @description Changes the title, severity, assignee or parent; each change lands on the timeline.
          */
         patch: operations["incidents_update"];
         trace?: never;
@@ -2741,8 +2887,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Tells everyone (and `PagerDuty`) that someone is on it, and stops the
-         *     escalation and reminders.
+         * Acknowledge an incident
+         * @description Tells everyone (and `PagerDuty`) that someone is on it, and stops the escalation and reminders.
          */
         post: operations["incidents_acknowledge"];
         delete?: never;
@@ -2760,6 +2906,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Comment on an incident */
         post: operations["incidents_comment"];
         delete?: never;
         options?: never;
@@ -2775,7 +2922,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Marks a timeline event as key, or not: the postmortem lists key events. */
+        /**
+         * Mark a timeline event as key
+         * @description Marks a timeline event as key, or not: the postmortem lists key events.
+         */
         put: operations["incidents_mark_key"];
         post?: never;
         delete?: never;
@@ -2791,8 +2941,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List an incident's follow-ups */
         get: operations["incidents_list_incident_follow_ups"];
         put?: never;
+        /** Add a follow-up */
         post: operations["incidents_add_follow_up"];
         delete?: never;
         options?: never;
@@ -2810,9 +2962,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** Delete a follow-up */
         delete: operations["incidents_delete_follow_up"];
         options?: never;
         head?: never;
+        /** Update a follow-up */
         patch: operations["incidents_change_follow_up"];
         trace?: never;
     };
@@ -2823,6 +2977,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get whom an incident paged */
         get: operations["alerting_paging"];
         put?: never;
         post?: never;
@@ -2839,10 +2994,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a postmortem */
         get: operations["incidents_get_postmortem"];
         /**
-         * Saves the postmortem. A completed one is read-only until it is reopened
-         *     as a draft or in review.
+         * Save a postmortem
+         * @description Saves the postmortem. A completed one is read-only until it is reopened as a draft or in review.
          */
         put: operations["incidents_save_postmortem"];
         post?: never;
@@ -2862,8 +3018,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Publishes the public postmortem on every published status report of the
-         *     incident: readers see it under the report.
+         * Publish a postmortem
+         * @description Publishes the public postmortem on every published status report of the incident: readers see it under the report.
          */
         post: operations["incidents_publish_postmortem"];
         delete?: never;
@@ -2882,8 +3038,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Closes the incident by hand. If the check is still failing, its next
-         *     failure opens a new one.
+         * Resolve an incident
+         * @description Closes the incident by hand. If the check is still failing, its next failure opens a new one.
          */
         post: operations["incidents_resolve"];
         delete?: never;
@@ -2900,8 +3056,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A job's state. With `waitSeconds` the answer waits until the job is done
-         *     or cancelled, so a client waiting on a test need not poll.
+         * Get a job
+         * @description A job's state. With `waitSeconds` the answer waits until the job is done or cancelled, so a client waiting on a test need not poll.
          */
         get: operations["jobs_get_job"];
         put?: never;
@@ -2919,7 +3075,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** An artifact a test recorded. Answers byte ranges, so a video seeks. */
+        /**
+         * Get a job's artifact
+         * @description An artifact a test recorded. Answers byte ranges, so a video seeks.
+         */
         get: operations["jobs_artifact"];
         put?: never;
         post?: never;
@@ -2936,7 +3095,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One file inside a test's trace: a film-strip frame or a response body. */
+        /**
+         * Get a file in a job's trace
+         * @description One file inside a test's trace: a film-strip frame or a response body.
+         */
         get: operations["jobs_artifact_entry"];
         put?: never;
         post?: never;
@@ -2956,8 +3118,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Withdraws a test no runner has picked up yet. One already running
-         *     finishes; its result is still recorded.
+         * Cancel a job
+         * @description Withdraws a test no runner has picked up yet. One already running finishes; its result is still recorded.
          */
         post: operations["jobs_cancel"];
         delete?: never;
@@ -2973,7 +3135,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A test's requests, console and film strip. */
+        /**
+         * Get a job's network log
+         * @description A test's requests, console and film strip.
+         */
         get: operations["jobs_network"];
         put?: never;
         post?: never;
@@ -2991,9 +3156,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The locations a project may use: the shared ones and the
-         *     organization's that run every project's work or were granted to this
-         *     one. Its check form, suites, sessions and drafts pick from these.
+         * List a project's locations
+         * @description The locations a project may use: the shared ones and the organization's that run every project's work or were granted to this one. Its check form, suites, sessions and drafts pick from these.
          */
         get: operations["locations_project_locations"];
         put?: never;
@@ -3011,10 +3175,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The project's windows, then the organization's, which cover it too. */
+        /**
+         * List a project's maintenance windows
+         * @description The project's windows, then the organization's, which cover it too.
+         */
         get: operations["maintenance_list_project"];
         put?: never;
-        /** A window of the project, covering the project's checks it names. */
+        /**
+         * Schedule a project's maintenance window
+         * @description A window of the project, covering the project's checks it names.
+         */
         post: operations["maintenance_create_project"];
         delete?: never;
         options?: never;
@@ -3029,10 +3199,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One of the project's windows. */
+        /**
+         * Get a project's maintenance window
+         * @description One of the project's windows.
+         */
         get: operations["maintenance_get_project_window"];
+        /** Replace a project's maintenance window */
         put: operations["maintenance_update_project"];
         post?: never;
+        /** Delete a project's maintenance window */
         delete: operations["maintenance_delete_project"];
         options?: never;
         head?: never;
@@ -3048,9 +3223,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Names a tree: every file's path, blob and executable bit, as compact
-         *     JSON with files sorted by path, sent as the bytes `digest` is the
-         *     SHA-256 of. Every blob it names must have been uploaded to the project.
+         * Put a manifest
+         * @description Names a tree: every file's path, blob and executable bit, as compact JSON with files sorted by path, sent as the bytes `digest` is the SHA-256 of. Every blob it names must have been uploaded to the project.
          */
         put: operations["suites_put_manifest"];
         post?: never;
@@ -3067,11 +3241,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List a project's members */
         get: operations["projects_list_members"];
         /**
-         * Gives a person, group or key of the organization a role in the project,
-         *     replacing the one they held here. Inviting someone new to the
-         *     organization is its admins' work.
+         * Set a project member's role
+         * @description Gives a person, group or key of the organization a role in the project, replacing the one they held here. Inviting someone new to the organization is its admins' work.
          */
         put: operations["projects_put_member"];
         post?: never;
@@ -3091,6 +3265,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** Remove a project member */
         delete: operations["projects_remove_member"];
         options?: never;
         head?: never;
@@ -3104,7 +3279,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The project's recent runs, newest first. */
+        /**
+         * List runs
+         * @description The project's recent runs, newest first.
+         */
         get: operations["runs_list_runs"];
         put?: never;
         post?: never;
@@ -3121,6 +3299,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a run */
         get: operations["runs_get_run"];
         put?: never;
         post?: never;
@@ -3138,8 +3317,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Streams an artifact (trace, video, screenshot, network log) recorded with
-         *     a run. Answers byte ranges, so a video seeks.
+         * Get a run's artifact
+         * @description Streams an artifact (trace, video, screenshot, network log) recorded with a run. Answers byte ranges, so a video seeks.
          */
         get: operations["runs_artifact"];
         put?: never;
@@ -3157,7 +3336,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One file inside a run's trace: a film-strip frame or a response body. */
+        /**
+         * Get a file in a run's trace
+         * @description One file inside a run's trace: a film-strip frame or a response body.
+         */
         get: operations["runs_artifact_entry"];
         put?: never;
         post?: never;
@@ -3174,6 +3356,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a run's context */
         get: operations["runs_run_context"];
         put?: never;
         post?: never;
@@ -3192,7 +3375,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Asks the model what went wrong with a failed run. Cached on the run. */
+        /**
+         * Diagnose a failed run
+         * @description Asks the model what went wrong with a failed run. Cached on the run.
+         */
         post: operations["runs_diagnose"];
         delete?: never;
         options?: never;
@@ -3207,7 +3393,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The run's requests, console and film strip, kept beside the run. */
+        /**
+         * Get a run's network log
+         * @description The run's requests, console and film strip, kept beside the run.
+         */
         get: operations["runs_network"];
         put?: never;
         post?: never;
@@ -3225,9 +3414,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A browser check run's tests, each with its attempts across the run's
-         *     retry chain and the files kept for each. Empty for other kinds and for
-         *     runs recorded before tests were.
+         * List a run's tests
+         * @description A browser check run's tests, each with its attempts across the run's retry chain and the files kept for each. Empty for other kinds and for runs recorded before tests were.
          */
         get: operations["runs_run_tests"];
         put?: never;
@@ -3245,7 +3433,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What the run sent through its tunnel, per target and outcome. */
+        /**
+         * Get a run's tunnel traffic
+         * @description What the run sent through its tunnel, per target and outcome.
+         */
         get: operations["runs_run_traffic"];
         put?: never;
         post?: never;
@@ -3263,18 +3454,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The project's sessions, newest first, recordings and drafts' among them,
-         *     with how many each status holds under the other filters.
+         * List browser sessions
+         * @description The project's sessions, newest first, recordings and drafts' among them, with how many each status holds under the other filters.
          */
         get: operations["sessions_list"];
         put?: never;
         /**
-         * Opens a session: a runner at the location starts the browser, and the
-         *     session's endpoint drives it. Refused with 429 when the plan's quota of
-         *     open sessions is reached or no runner there can start it within a few
-         *     seconds, with `Retry-After`; a `cdp` or `mcp` session comes with a
-         *     connect URL. Takes `Idempotency-Key`, so a retried open holds one place
-         *     of the quota.
+         * Open a browser session
+         * @description Opens a session: a runner at the location starts the browser, and the session's endpoint drives it. Refused with 429 when the plan's quota of open sessions is reached or no runner there can start it within a few seconds, with `Retry-After`; a `cdp` or `mcp` session comes with a connect URL. Takes `Idempotency-Key`, so a retried open holds one place of the quota.
          */
         post: operations["sessions_create"];
         delete?: never;
@@ -3293,9 +3480,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Ends every open session of the caller's own (started by the same
-         *     person, an agent of theirs, or the same API key) that carries all of
-         *     `labels`: the clean-up after a pipeline that was killed.
+         * End your labelled sessions
+         * @description Ends every open session of the caller's own (started by the same person, an agent of theirs, or the same API key) that carries all of `labels`: the clean-up after a pipeline that was killed.
          */
         post: operations["sessions_end_labelled"];
         delete?: never;
@@ -3311,7 +3497,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A session; with `waitSeconds`, held until it has started or ended. */
+        /**
+         * Get a browser session
+         * @description A session; with `waitSeconds`, held until it has started or ended.
+         */
         get: operations["sessions_get_session"];
         put?: never;
         post?: never;
@@ -3329,11 +3518,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A `cdp` session's `DevTools` endpoint: a WebSocket a CDP client
-         *     (`connectOverCDP`, `ferridriver test --connect`) dials, relayed message
-         *     for message to the browser. Takes the token of a connect URL as
-         *     `?token=`, an API key or an MCP client's access token with
-         *     `sessions:run`. A session not started yet is waited for.
+         * Connect to a session over CDP
+         * @description A `cdp` session's `DevTools` endpoint: a WebSocket a CDP client (`connectOverCDP`, `ferridriver test --connect`) dials, relayed message for message to the browser. Takes the token of a connect URL as `?token=`, an API key or an MCP client's access token with `sessions:run`. A session not started yet is waited for.
          */
         get: operations["sessions_cdp"];
         put?: never;
@@ -3354,9 +3540,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * A fresh connect URL for a `cdp` or `mcp` session: its endpoint's address
-         *     with a token for that endpoint alone, for clients that cannot send an
-         *     `Authorization` header.
+         * Make a new connect URL
+         * @description A fresh connect URL for a `cdp` or `mcp` session: its endpoint's address with a token for that endpoint alone, for clients that cannot send an `Authorization` header.
          */
         post: operations["sessions_connect"];
         delete?: never;
@@ -3373,8 +3558,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * What the session's pages logged to their console, and their uncaught
-         *     errors, in order.
+         * Get a session's console
+         * @description What the session's pages logged to their console, and their uncaught errors, in order.
          */
         get: operations["sessions_console"];
         put?: never;
@@ -3395,13 +3580,14 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Takes control of the live view, so the caller's input reaches the page
-         *     and nobody else's does. Free control goes to whoever may drive; a
-         *     project admin also takes it from someone else, which the timeline
-         *     records.
+         * Take control of a session
+         * @description Takes control of the live view, so the caller's input reaches the page and nobody else's does. Free control goes to whoever may drive; a project admin also takes it from someone else, which the timeline records.
          */
         post: operations["sessions_take_control"];
-        /** Releases control of the live view, so someone else may take it. */
+        /**
+         * Release control of a session
+         * @description Releases control of the live view, so someone else may take it.
+         */
         delete: operations["sessions_release_control"];
         options?: never;
         head?: never;
@@ -3418,9 +3604,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Ends a session: the runner closes the browser, keeping its replay (a
-         *     recording reports its spec first, unless `discard`). One no runner has
-         *     started yet is cancelled instead.
+         * End a browser session
+         * @description Ends a session: the runner closes the browser, keeping its replay (a recording reports its spec first, unless `discard`). One no runner has started yet is cancelled instead.
          */
         post: operations["sessions_end"];
         delete?: never;
@@ -3438,7 +3623,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Moves a session's time limit later, within the plan's longest session. */
+        /**
+         * Extend a session's time limit
+         * @description Moves a session's time limit later, within the plan's longest session.
+         */
         post: operations["sessions_extend"];
         delete?: never;
         options?: never;
@@ -3456,10 +3644,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Asks for a person to do something in the browser (a sign-in with a
-         *     one-time code, a CAPTCHA): the instructions show on the session's page
-         *     with Done and Give up until someone answers or the session ends. A new
-         *     request replaces one still open.
+         * Ask for a person
+         * @description Asks for a person to do something in the browser (a sign-in with a one-time code, a CAPTCHA): the instructions show on the session's page with Done and Give up until someone answers or the session ends. A new request replaces one still open.
          */
         post: operations["sessions_ask_for_a_person"];
         delete?: never;
@@ -3476,8 +3662,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A request for a person; with `waitSeconds`, held until someone answers
-         *     it or the session ends.
+         * Get a request for a person
+         * @description A request for a person; with `waitSeconds`, held until someone answers it or the session ends.
          */
         get: operations["sessions_person_asked"];
         put?: never;
@@ -3497,7 +3683,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Answers an agent's request for a person: Done, or Give up. */
+        /**
+         * Answer a request for a person
+         * @description Answers an agent's request for a person: Done, or Give up.
+         */
         post: operations["sessions_answer_person"];
         delete?: never;
         options?: never;
@@ -3515,9 +3704,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Keeps a session from ending idle while nothing is connected to it, for
-         *     a client between connections (`ferricheck session open` does it while it
-         *     runs).
+         * Keep a session alive
+         * @description Keeps a session from ending idle while nothing is connected to it, for a client between connections (`ferricheck session open` does it while it runs).
          */
         post: operations["sessions_keepalive"];
         delete?: never;
@@ -3533,17 +3721,21 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The MCP endpoint's event stream for messages the server starts. */
+        /**
+         * Stream from a session's MCP endpoint
+         * @description The MCP endpoint's event stream for messages the server starts.
+         */
         get: operations["sessions_mcp_get"];
         put?: never;
         /**
-         * An `mcp` session's MCP endpoint (streamable HTTP): each request is
-         *     relayed to ferridriver's MCP server for the session's browser, its
-         *     answer streamed back. Takes the token of a connect URL as `?token=`, an
-         *     API key or an MCP client's access token with `sessions:run`.
+         * Send to a session's MCP endpoint
+         * @description An `mcp` session's MCP endpoint (streamable HTTP): each request is relayed to ferridriver's MCP server for the session's browser, its answer streamed back. Takes the token of a connect URL as `?token=`, an API key or an MCP client's access token with `sessions:run`.
          */
         post: operations["sessions_mcp_post"];
-        /** Ends the client's MCP session on the server; the browser session stays. */
+        /**
+         * End a session's MCP connection
+         * @description Ends the client's MCP session on the server; the browser session stays.
+         */
         delete: operations["sessions_mcp_delete"];
         options?: never;
         head?: never;
@@ -3558,8 +3750,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The requests the session's pages made: method, URL, status, timing and
-         *     sizes, headers with credentials redacted, no bodies.
+         * Get a session's network log
+         * @description The requests the session's pages made: method, URL, status, timing and sizes, headers with credentials redacted, no bodies.
          */
         get: operations["sessions_network"];
         put?: never;
@@ -3577,6 +3769,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a session's replay */
         get: operations["sessions_replay"];
         put?: never;
         post?: never;
@@ -3593,7 +3786,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One frame of a session's replay, a JPEG, by its place in the replay. */
+        /**
+         * Get a replay frame
+         * @description One frame of a session's replay, a JPEG, by its place in the replay.
+         */
         get: operations["sessions_frame"];
         put?: never;
         post?: never;
@@ -3613,9 +3809,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Keeps the value a recorded fill typed out of an ended recording's spec:
-         *     that step and every other typing the same value read
-         *     `process.env.<name>`, and the value is sealed with the recording.
+         * Keep a recorded secret
+         * @description Keeps the value a recorded fill typed out of an ended recording's spec: that step and every other typing the same value read `process.env.<name>`, and the value is sealed with the recording.
          */
         post: operations["sessions_keep_secret"];
         delete?: never;
@@ -3635,8 +3830,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Lets go of a value a recording kept: a check made from it reads another
-         *     secret, or one typed anew.
+         * Discard a recorded secret
+         * @description Lets go of a value a recording kept: a check made from it reads another secret, or one typed anew.
          */
         delete: operations["sessions_discard_secret"];
         options?: never;
@@ -3654,8 +3849,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Saves the value a recording kept as one of the project's secrets, for a
-         *     check made from it to read, and lets go of the recording's copy.
+         * Save a recorded secret
+         * @description Saves the value a recording kept as one of the project's secrets, for a check made from it to read, and lets go of the recording's copy.
          */
         post: operations["sessions_save_secret"];
         delete?: never;
@@ -3672,15 +3867,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A session's live view: binary messages are screencast frames (an 8-byte
-         *     header holding the viewport's width and height as big-endian `u32`s,
-         *     then a JPEG), text messages are `RecorderUpdate`s. The person holding
-         *     control (`POST .../control`) drives the page by sending
-         *     `RecorderCommand`s as text; anyone else in the project watches. Every
-         *     viewer says how large it shows the frames, as `view` here and as a
-         *     `view` message whenever that changes, and frames are sent at the largest
-         *     size any viewer shows; a viewer that never says is sent them at the
-         *     page's own size.
+         * Watch a session live
+         * @description A session's live view: binary messages are screencast frames (an 8-byte header holding the viewport's width and height as big-endian `u32`s, then a JPEG), text messages are `RecorderUpdate`s. The person holding control (`POST .../control`) drives the page by sending `RecorderCommand`s as text; anyone else in the project watches. Every viewer says how large it shows the frames, as `view` here and as a `view` message whenever that changes, and frames are sent at the largest size any viewer shows; a viewer that never says is sent them at the page's own size.
          */
         get: operations["sessions_socket"];
         put?: never;
@@ -3701,10 +3889,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Saves the browser's storage state (its cookies and local storage) as one
-         *     of the project's browser files, so a check starts signed in as the
-         *     session is. Taken by whoever started the session or holds control, who
-         *     may also manage the project's values.
+         * Save a session's sign-in
+         * @description Saves the browser's storage state (its cookies and local storage) as one of the project's browser files, so a check starts signed in as the session is. Taken by whoever started the session or holds control, who may also manage the project's values.
          */
         post: operations["sessions_save_state"];
         delete?: never;
@@ -3721,8 +3907,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * What happened to a session, oldest first: its own events and, once it
-         *     ended with a replay, the pages it visited.
+         * Get a session's timeline
+         * @description What happened to a session, oldest first: its own events and, once it ended with a replay, the pages it visited.
          */
         get: operations["sessions_timeline"];
         put?: never;
@@ -3744,8 +3930,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Releases a slug the project had before, for another project to take.
-         *     Links, deploy files and CI jobs naming it stop reaching the project.
+         * Release a project's previous slug
+         * @description Releases a slug the project had before, for another project to take. Links, deploy files and CI jobs naming it stop reaching the project.
          */
         delete: operations["projects_release_slug"];
         options?: never;
@@ -3762,7 +3948,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Asks a worker to list a suite whose files and manifest are uploaded. */
+        /**
+         * List a suite on a worker
+         * @description Asks a worker to list a suite whose files and manifest are uploaded.
+         */
         post: operations["suites_start"];
         delete?: never;
         options?: never;
@@ -3777,7 +3966,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A listing at once, or with `waitSeconds` once a worker has made it. */
+        /**
+         * Get a suite listing
+         * @description A listing at once, or with `waitSeconds` once a worker has made it.
+         */
         get: operations["suites_read"];
         put?: never;
         post?: never;
@@ -3794,14 +3986,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The project's recent suite runs, newest first. */
+        /**
+         * List suite runs
+         * @description The project's recent suite runs, newest first.
+         */
         get: operations["suites_list_suite_runs"];
         put?: never;
         /**
-         * Starts a suite run: its tests are grouped into units that the
-         *     location's workers take as they free up. A CI build and attempt that
-         *     already has a run doing the same work gets it back (`200`), so a
-         *     retried step does not run the suite twice.
+         * Start a suite run
+         * @description Starts a suite run: its tests are grouped into units that the location's workers take as they free up. A CI build and attempt that already has a run doing the same work gets it back (`200`), so a retried step does not run the suite twice.
          */
         post: operations["suites_create_suite_run"];
         delete?: never;
@@ -3818,8 +4011,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A suite run with its units. With `waitSeconds` the answer waits until
-         *     the run has a verdict.
+         * Get a suite run
+         * @description A suite run with its units. With `waitSeconds` the answer waits until the run has a verdict.
          */
         get: operations["suites_get_suite_run"];
         put?: never;
@@ -3840,8 +4033,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Stops a run: no more units are handed out, and the workers running its
-         *     units are told to stop at once.
+         * Cancel a suite run
+         * @description Stops a run: no more units are handed out, and the workers running its units are told to stop at once.
          */
         post: operations["suites_cancel_suite_run"];
         delete?: never;
@@ -3857,7 +4050,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Results as they are recorded, oldest first, for following a run live. */
+        /**
+         * Follow a suite run's results
+         * @description Results as they are recorded, oldest first, for following a run live.
+         */
         get: operations["suites_suite_run_results"];
         put?: never;
         post?: never;
@@ -3874,7 +4070,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One attempt with its steps. */
+        /**
+         * Get a test attempt
+         * @description One attempt with its steps.
+         */
         get: operations["suites_suite_result"];
         put?: never;
         post?: never;
@@ -3892,8 +4091,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A trace, video, screenshot or error context of one attempt. Answers byte
-         *     ranges, so a video seeks.
+         * Get a test attempt's artifact
+         * @description A trace, video, screenshot or error context of one attempt. Answers byte ranges, so a video seeks.
          */
         get: operations["suites_result_artifact"];
         put?: never;
@@ -3911,7 +4110,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every test of a run with its attempts, folded into how it ended. */
+        /**
+         * List a suite run's tests
+         * @description Every test of a run with its attempts, folded into how it ended.
+         */
         get: operations["suites_suite_run_tests"];
         put?: never;
         post?: never;
@@ -3929,9 +4131,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A unit's ferridriver events as JSON Lines in the blob schema, step
-         *     events left out: `ferridriver merge-reports` reads them to build the
-         *     run's `JUnit`, JSON or blob report.
+         * Get a unit's events
+         * @description A unit's ferridriver events as JSON Lines in the blob schema, step events left out: `ferridriver merge-reports` reads them to build the run's `JUnit`, JSON or blob report.
          */
         get: operations["suites_unit_events"];
         put?: never;
@@ -3950,8 +4151,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The project's suites, failing ones first, each with its health on its
-         *     default branch.
+         * List suites
+         * @description The project's suites, failing ones first, each with its health on its default branch.
          */
         get: operations["suites_list_suites"];
         put?: never;
@@ -3969,14 +4170,20 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A suite with its health on its default branch and its settings. */
+        /**
+         * Get a suite
+         * @description A suite with its health on its default branch and its settings.
+         */
         get: operations["suites_get_suite"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** Renames a suite, sets its default branch, or who it tells. */
+        /**
+         * Update a suite
+         * @description Renames a suite, sets its default branch, or who it tells.
+         */
         patch: operations["suites_update_suite"];
         trace?: never;
     };
@@ -3988,8 +4195,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A suite's tests over its recent runs on a branch: the flaky, the
-         *     failing, or the slowest first.
+         * List a suite's tests
+         * @description A suite's tests over its recent runs on a branch: the flaky, the failing, or the slowest first.
          */
         get: operations["suites_suite_tests"];
         put?: never;
@@ -4008,9 +4215,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A test's history across runs: how each ended, how long it took, and how
-         *     often it was flaky. A browser check's tests read the same way, each of
-         *     its retry chains one run.
+         * Get a test's history
+         * @description A test's history across runs: how each ended, how long it took, and how often it was flaky. A browser check's tests read the same way, each of its retry chains one run.
          */
         get: operations["suites_get_test"];
         put?: never;
@@ -4031,11 +4237,14 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Mutes a suite's test: it still runs and records its attempts, and its
-         *     failures fail no run started while the mute lasts.
+         * Mute a test
+         * @description Mutes a suite's test: it still runs and records its attempts, and its failures fail no run started while the mute lasts.
          */
         post: operations["suites_mute_test"];
-        /** Ends a test's mute before it runs out. */
+        /**
+         * Unmute a test
+         * @description Ends a test's mute before it runs out.
+         */
         delete: operations["suites_unmute_test"];
         options?: never;
         head?: never;
@@ -4049,8 +4258,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List CI trust policies */
         get: operations["projects_list_trust_policies"];
         put?: never;
+        /** Create a CI trust policy */
         post: operations["projects_create_trust_policy"];
         delete?: never;
         options?: never;
@@ -4066,9 +4277,13 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** Replace a CI trust policy */
         put: operations["projects_update_trust_policy"];
         post?: never;
-        /** Deletes the policy and revokes every token exchanged under it. */
+        /**
+         * Delete a CI trust policy
+         * @description Deletes the policy and revokes every token exchanged under it.
+         */
         delete: operations["projects_delete_trust_policy"];
         options?: never;
         head?: never;
@@ -4082,10 +4297,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The project's tunnels, each with its status. */
+        /**
+         * List tunnels
+         * @description The project's tunnels, each with its status.
+         */
         get: operations["tunnels_list"];
         put?: never;
-        /** Creates a tunnel and its first key, which is shown once. */
+        /**
+         * Create a tunnel
+         * @description Creates a tunnel and its first key, which is shown once.
+         */
         post: operations["tunnels_create"];
         delete?: never;
         options?: never;
@@ -4103,10 +4324,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Opens an ephemeral tunnel for one run, as `ferricheck run --tunnel`
-         *     does: scoped to what the run's tests reach, its key shown once, and
-         *     closed when the run ends. Refused with 429 when the plan's tunnels are
-         *     all connected.
+         * Open a tunnel for one run
+         * @description Opens an ephemeral tunnel for one run, as `ferricheck run --tunnel` does: scoped to what the run's tests reach, its key shown once, and closed when the run ends. Refused with 429 when the plan's tunnels are all connected.
          */
         post: operations["tunnels_create_ephemeral"];
         delete?: never;
@@ -4126,9 +4345,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Closes an ephemeral tunnel, as `ferricheck run --tunnel` does when its
-         *     run ends: its agents are dropped and its keys revoked, and its streams
-         *     stay readable. Whoever opened it, or a project admin, may close it.
+         * Close a tunnel for one run
+         * @description Closes an ephemeral tunnel, as `ferricheck run --tunnel` does when its run ends: its agents are dropped and its keys revoked, and its streams stay readable. Whoever opened it, or a project admin, may close it.
          */
         delete: operations["tunnels_close_ephemeral"];
         options?: never;
@@ -4143,17 +4361,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a tunnel */
         get: operations["tunnels_get_tunnel"];
         put?: never;
         post?: never;
         /**
-         * Deletes a tunnel; one a check still sends its traffic through is
-         *     refused, naming those checks. An ephemeral tunnel is closed instead,
-         *     keeping its run's streams; whoever opened it may close it.
+         * Delete a tunnel
+         * @description Deletes a tunnel; one a check still sends its traffic through is refused, naming those checks. An ephemeral tunnel is closed instead, keeping its run's streams; whoever opened it may close it.
          */
         delete: operations["tunnels_delete"];
         options?: never;
         head?: never;
+        /** Update a tunnel */
         patch: operations["tunnels_update"];
         trace?: never;
     };
@@ -4165,8 +4384,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The tunnel's agents: the ones connected, then those that left in the
-         *     last 30 days, newest first.
+         * List a tunnel's agents
+         * @description The tunnel's agents: the ones connected, then those that left in the last 30 days, newest first.
          */
         get: operations["tunnels_list_agents"];
         put?: never;
@@ -4187,10 +4406,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Drops one agent: each replica holding its sockets tells it to stop and
-         *     closes them, and the same process is refused if it tries again. A
-         *     process started again with a key that works connects as a new agent;
-         *     revoke the key to keep a host out.
+         * Disconnect a tunnel agent
+         * @description Drops one agent: each replica holding its sockets tells it to stop and closes them, and the same process is refused if it tries again. A process started again with a key that works connects as a new agent; revoke the key to keep a host out.
          */
         post: operations["tunnels_disconnect_agent"];
         delete?: never;
@@ -4206,6 +4423,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a tunnel's install commands */
         get: operations["tunnels_install"];
         put?: never;
         post?: never;
@@ -4222,11 +4440,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List a tunnel's keys */
         get: operations["tunnels_list_keys"];
         put?: never;
         /**
-         * A new key for the tunnel, shown once. The others keep working, so agents
-         *     can be moved onto it before the old one is revoked.
+         * Create a tunnel key
+         * @description A new key for the tunnel, shown once. The others keep working, so agents can be moved onto it before the old one is revoked.
          */
         post: operations["tunnels_create_key"];
         delete?: never;
@@ -4246,8 +4465,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Revokes the key: no agent can connect with it again. With `disconnect`,
-         *     the agents connected with it are told to stop.
+         * Revoke a tunnel key
+         * @description Revokes the key: no agent can connect with it again. With `disconnect`, the agents connected with it are told to stop.
          */
         delete: operations["tunnels_revoke_key"];
         options?: never;
@@ -4263,9 +4482,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * What jobs sent through the tunnel, newest first, one row per job,
-         *     target and outcome, with totals over everything the filter matches.
-         *     Kept 7 days.
+         * List a tunnel's traffic
+         * @description What jobs sent through the tunnel, newest first, one row per job, target and outcome, with totals over everything the filter matches. Kept 7 days.
          */
         get: operations["tunnels_streams"];
         put?: never;
@@ -4285,7 +4503,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Brings an archived project back, resuming the checks archiving paused. */
+        /**
+         * Unarchive a project
+         * @description Brings an archived project back, resuming the checks archiving paused.
+         */
         post: operations["projects_unarchive"];
         delete?: never;
         options?: never;
@@ -4301,8 +4522,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The project's usage over the period, its runs by day, and the
-         *     organization's totals to read its share against.
+         * Get a project's usage
+         * @description The project's usage over the period, its runs by day, and the organization's totals to read its share against.
          */
         get: operations["projects_project_usage"];
         put?: never;
@@ -4321,13 +4542,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * What the project's checks read: its own variables, its environments'
-         *     and the organization's, each marked with what hides it when a more
-         *     specific value of its name applies. With `environment`, only what that
-         *     environment's checks read.
+         * List a project's variables
+         * @description What the project's checks read: its own variables, its environments' and the organization's, each marked with what hides it when a more specific value of its name applies. With `environment`, only what that environment's checks read.
          */
         get: operations["variables_list_project"];
         put?: never;
+        /** Create a project's variable */
         post: operations["variables_create_project"];
         delete?: never;
         options?: never;
@@ -4343,23 +4563,22 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * One of the project's or its environments' variables, with what reads it
-         *     and its versions.
+         * Get a project's variable
+         * @description One of the project's or its environments' variables, with what reads it and its versions.
          */
         get: operations["variables_get_project"];
         put?: never;
         post?: never;
         /**
-         * Deletes one of the project's variables. Refused while checks read it and
-         *     nothing broader defines its name; with a broader value, only with
-         *     `fallback`.
+         * Delete a project's variable
+         * @description Deletes one of the project's variables. Refused while checks read it and nothing broader defines its name; with a broader value, only with `fallback`.
          */
         delete: operations["variables_delete_project"];
         options?: never;
         head?: never;
         /**
-         * Gives one of the project's or its environments' variables a new value,
-         *     and kind: a new version.
+         * Change a project's variable
+         * @description Gives one of the project's or its environments' variables a new value, and kind: a new version.
          */
         patch: operations["variables_update_project"];
         trace?: never;
@@ -4371,7 +4590,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What deleting one of the project's variables would change. */
+        /**
+         * Get what deleting a project's variable changes
+         * @description What deleting one of the project's variables would change.
+         */
         get: operations["variables_impact_project"];
         put?: never;
         post?: never;
@@ -4391,8 +4613,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Makes one of the project's variables' earlier versions current again,
-         *     as a new version: undoing a rotation that broke a check.
+         * Restore a project variable's version
+         * @description Makes one of the project's variables' earlier versions current again, as a new version: undoing a rotation that broke a check.
          */
         post: operations["variables_restore_project"];
         delete?: never;
@@ -4410,8 +4632,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Records that the caller opened the project now, for the Recent list of
-         *     their project switcher. Only a person has one.
+         * Record a project visit
+         * @description Records that the caller opened the project now, for the Recent list of their project switcher. Only a person has one.
          */
         put: operations["projects_visit"];
         post?: never;
@@ -4428,7 +4650,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A project's baselines on one branch. */
+        /**
+         * List baselines
+         * @description A project's baselines on one branch.
+         */
         get: operations["visual_list_baselines"];
         put?: never;
         post?: never;
@@ -4446,8 +4671,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The screenshot comparisons of one suite run, one browser check (newest
-         *     first) or one monitor run, with counts of all of them.
+         * List screenshot comparisons
+         * @description The screenshot comparisons of one suite run, one browser check (newest first) or one monitor run, with counts of all of them.
          */
         get: operations["visual_list_comparisons"];
         put?: never;
@@ -4465,6 +4690,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a screenshot comparison */
         get: operations["visual_get_comparison"];
         put?: never;
         post?: never;
@@ -4482,9 +4708,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * One of a comparison's images: `actual` (the screenshot taken),
-         *     `expected` (the baseline) or `diff`. Named by content, so it never
-         *     changes and a browser keeps it.
+         * Get a comparison's image
+         * @description One of a comparison's images: `actual` (the screenshot taken), `expected` (the baseline) or `diff`. Named by content, so it never changes and a browser keeps it.
          */
         get: operations["visual_comparison_image"];
         put?: never;
@@ -4505,9 +4730,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Moves a branch's baselines onto the project's default branch, replacing
-         *     those of the same screenshots, and leaves the branch with none. CI calls
-         *     it once the branch is merged; an agent confirms first.
+         * Merge a branch's baselines
+         * @description Moves a branch's baselines onto the project's default branch, replacing those of the same screenshots, and leaves the branch with none. CI calls it once the branch is merged; an agent confirms first.
          */
         post: operations["visual_merge_baselines"];
         delete?: never;
@@ -4526,13 +4750,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Approves or rejects screenshot comparisons. Approving makes each one's
-         *     screenshot the baseline for its branch (the newest, when two name one
-         *     baseline); rejecting keeps the baseline and marks the change as wrong.
-         *     Other unreviewed comparisons of the same screenshot showing the very
-         *     same image take the decision too. An agent always confirms first, an API
-         *     key when it decides more than ten at once: the first answer is `428`
-         *     with the plan and a token.
+         * Review screenshots
+         * @description Approves or rejects screenshot comparisons. Approving makes each one's screenshot the baseline for its branch (the newest, when two name one baseline); rejecting keeps the baseline and marks the change as wrong. Other unreviewed comparisons of the same screenshot showing the very same image take the decision too. An agent always confirms first, an API key when it decides more than ten at once: the first answer is `428` with the plan and a token.
          */
         post: operations["visual_review"];
         delete?: never;
@@ -4548,11 +4767,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get visual comparison settings */
         get: operations["visual_get_settings"];
         /**
-         * Where a project keeps its baselines, its default branch, and what a
-         *     screenshot with no baseline does. Switching to managed baselines starts
-         *     with none: each screenshot is new until approved.
+         * Replace visual comparison settings
+         * @description Where a project keeps its baselines, its default branch, and what a screenshot with no baseline does. Switching to managed baselines starts with none: each screenshot is new until approved.
          */
         put: operations["visual_put_settings"];
         post?: never;
@@ -4570,8 +4789,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Uptime per check and per tag over a month or a range, with the error
-         *     budget left against a target.
+         * Get an SLA report
+         * @description Uptime per check and per tag over a month or a range, with the error budget left against a target.
          */
         get: operations["reports_sla"];
         put?: never;
@@ -4590,8 +4809,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The same report as CSV: one row per check, then one per tag, then the
-         *     overall figures.
+         * Export an SLA report as CSV
+         * @description The same report as CSV: one row per check, then one per tag, then the overall figures.
          */
         get: operations["reports_sla_csv"];
         put?: never;
@@ -4610,9 +4829,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The project an object of the organization is in now, for a link that
-         *     named another (sent before the object moved) or none. One in a project
-         *     the caller does not reach is not found.
+         * Find an object's project
+         * @description The project an object of the organization is in now, for a link that named another (sent before the object moved) or none. One in a project the caller does not reach is not found.
          */
         get: operations["projects_resolve"];
         put?: never;
@@ -4630,18 +4848,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a runner */
         get: operations["locations_get_runner"];
         put?: never;
         post?: never;
         /**
-         * Removes the runner: its next call is answered `410 Gone` and the
-         *     process stops, and the jobs it held go to another runner once their
-         *     leases lapse. A process holding a key that still works can register
-         *     again, as a new runner. It stays listed as removed for 30 days.
+         * Remove a runner
+         * @description Removes the runner: its next call is answered `410 Gone` and the process stops, and the jobs it held go to another runner once their leases lapse. A process holding a key that still works can register again, as a new runner. It stays listed as removed for 30 days.
          */
         delete: operations["locations_remove_runner"];
         options?: never;
         head?: never;
+        /** Update a runner */
         patch: operations["locations_update_runner"];
         trace?: never;
     };
@@ -4652,6 +4870,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List a runner's connections */
         get: operations["locations_runner_connections"];
         put?: never;
         post?: never;
@@ -4671,8 +4890,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Asks the runner to stop: it is offered no more work, finishes what it
-         *     holds and exits, and its orchestrator may start a replacement.
+         * Drain a runner
+         * @description Asks the runner to stop: it is offered no more work, finishes what it holds and exits, and its orchestrator may start a replacement.
          */
         post: operations["locations_drain_runner"];
         delete?: never;
@@ -4689,9 +4908,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The runner's recent runs in the projects the caller reaches, newest
-         *     first. A runner serves the whole organization, so this is the one list
-         *     of runs that crosses projects.
+         * List a runner's runs
+         * @description The runner's recent runs in the projects the caller reaches, newest first. A runner serves the whole organization, so this is the one list of runs that crosses projects.
          */
         get: operations["locations_runner_runs"];
         put?: never;
@@ -4710,8 +4928,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The recent runs of every project the caller reaches, or of those
-         *     `project` names, newest first.
+         * List runs across projects
+         * @description The recent runs of every project the caller reaches, or of those `project` names, newest first.
          */
         get: operations["runs_list_org_runs"];
         put?: never;
@@ -4729,9 +4947,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The organization's schedules, each with who is on call now and next. */
+        /**
+         * List on-call schedules
+         * @description The organization's schedules, each with who is on call now and next.
+         */
         get: operations["alerting_list_schedules"];
         put?: never;
+        /** Create an on-call schedule */
         post: operations["alerting_create_schedule"];
         delete?: never;
         options?: never;
@@ -4746,16 +4968,17 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get an on-call schedule */
         get: operations["alerting_get_schedule"];
         /**
-         * Renames the schedule and replaces its layers from now on; its time zone
-         *     stays.
+         * Replace an on-call schedule
+         * @description Renames the schedule and replaces its layers from now on; its time zone stays.
          */
         put: operations["alerting_update_schedule"];
         post?: never;
         /**
-         * Refused while an escalation policy pages the schedule; otherwise it is
-         *     deleted softly, restorable for 30 days.
+         * Delete an on-call schedule
+         * @description Refused while an escalation policy pages the schedule; otherwise it is deleted softly, restorable for 30 days.
          */
         delete: operations["alerting_delete_schedule"];
         options?: never;
@@ -4773,8 +4996,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Puts someone on call over every layer for a while. Admins put anyone;
-         *     a member in the schedule's rotations may put themselves, taking cover.
+         * Add an on-call override
+         * @description Puts someone on call over every layer for a while. Admins put anyone; a member in the schedule's rotations may put themselves, taking cover.
          */
         post: operations["alerting_create_override"];
         delete?: never;
@@ -4793,7 +5016,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Removes an override: an admin's, or the person's own. */
+        /**
+         * Remove an on-call override
+         * @description Removes an override: an admin's, or the person's own.
+         */
         delete: operations["alerting_delete_override"];
         options?: never;
         head?: never;
@@ -4809,6 +5035,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Restore an on-call schedule */
         post: operations["alerting_restore_schedule"];
         delete?: never;
         options?: never;
@@ -4824,8 +5051,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The schedule's shifts over a span of up to 62 days: each layer's, the
-         *     overrides, and who is on call as the result.
+         * List a schedule's shifts
+         * @description The schedule's shifts over a span of up to 62 days: each layer's, the overrides, and who is on call as the result.
          */
         get: operations["alerting_shifts"];
         put?: never;
@@ -4843,8 +5070,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List SCIM tokens */
         get: operations["scim_list_tokens"];
         put?: never;
+        /** Create a SCIM token */
         post: operations["scim_create_token"];
         delete?: never;
         options?: never;
@@ -4862,6 +5091,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** Revoke a SCIM token */
         delete: operations["scim_revoke_token"];
         options?: never;
         head?: never;
@@ -4875,12 +5105,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The organization's secret stores. */
+        /**
+         * List secret stores
+         * @description The organization's secret stores.
+         */
         get: operations["variables_list_stores"];
         put?: never;
         /**
-         * Adds a store. A store that trusts ferricheck's tokens answers with what
-         *     to configure there.
+         * Add a secret store
+         * @description Adds a store. A store that trusts ferricheck's tokens answers with what to configure there.
          */
         post: operations["variables_create_store"];
         delete?: never;
@@ -4896,16 +5129,20 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a secret store */
         get: operations["variables_get_store"];
         put?: never;
         post?: never;
-        /** Deletes a store. Refused while a secret variable reads from it. */
+        /**
+         * Delete a secret store
+         * @description Deletes a store. Refused while a secret variable reads from it.
+         */
         delete: operations["variables_delete_store"];
         options?: never;
         head?: never;
         /**
-         * Changes where a store is or how ferricheck signs in; values it gave are
-         *     fetched afresh.
+         * Update a secret store
+         * @description Changes where a store is or how ferricheck signs in; values it gave are fetched afresh.
          */
         patch: operations["variables_update_store"];
         trace?: never;
@@ -4920,8 +5157,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Signs in to the store and, with a reference, reads it, without keeping
-         *     or showing the value.
+         * Test a secret store
+         * @description Signs in to the store and, with a reference, reads it, without keeping or showing the value.
          */
         post: operations["variables_test_store"];
         delete?: never;
@@ -4938,9 +5175,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The sessions of every project the caller reaches, or of those `project`
-         *     names, newest first, with how many each status holds under the other
-         *     filters.
+         * List browser sessions across projects
+         * @description The sessions of every project the caller reaches, or of those `project` names, newest first, with how many each status holds under the other filters.
          */
         get: operations["sessions_list_org"];
         put?: never;
@@ -4958,13 +5194,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get the single sign-on connection */
         get: operations["sso_get_connection"];
         /**
-         * Sets the organization's provider. Turning it on reads the provider's
-         *     discovery document first, so a typo fails here rather than at sign-in.
+         * Set the single sign-on connection
+         * @description Sets the organization's provider. Turning it on reads the provider's discovery document first, so a typo fails here rather than at sign-in.
          */
         put: operations["sso_put_connection"];
         post?: never;
+        /** Remove the single sign-on connection */
         delete: operations["sso_delete_connection"];
         options?: never;
         head?: never;
@@ -4979,15 +5217,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The organization's status pages the caller sees: every one for its
-         *     members, the pages showing a check of their projects for a guest. With
-         *     `project`, only the pages showing a check of those projects.
+         * List status pages
+         * @description The organization's status pages the caller sees: every one for its members, the pages showing a check of their projects for a guest. With `project`, only the pages showing a check of those projects.
          */
         get: operations["status_pages_list"];
         put?: never;
         /**
-         * Creates a draft page; it is published from its settings once its
-         *     components are in place.
+         * Create a status page
+         * @description Creates a draft page; it is published from its settings once its components are in place.
          */
         post: operations["status_pages_create"];
         delete?: never;
@@ -5003,16 +5240,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a status page */
         get: operations["status_pages_get_page"];
         put?: never;
         post?: never;
         /**
-         * Deletes the page with its components; its address stops answering at
-         *     once.
+         * Delete a status page
+         * @description Deletes the page with its components; its address stops answering at once.
          */
         delete: operations["status_pages_delete"];
         options?: never;
         head?: never;
+        /** Update a status page */
         patch: operations["status_pages_update"];
         trace?: never;
     };
@@ -5023,12 +5262,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The maintenance windows announced on the page, soonest first. */
+        /**
+         * List a page's maintenance announcements
+         * @description The maintenance windows announced on the page, soonest first.
+         */
         get: operations["status_pages_list_announcements"];
         put?: never;
         /**
-         * Announces a maintenance window on the page: its next occurrence shows as
-         *     scheduled at once, and subscribers hear of it.
+         * Announce a maintenance window
+         * @description Announces a maintenance window on the page: its next occurrence shows as scheduled at once, and subscribers hear of it.
          */
         post: operations["status_pages_announce"];
         delete?: never;
@@ -5047,13 +5289,16 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Stops announcing the window; the occurrence told now is cancelled. */
+        /**
+         * Stop announcing a window
+         * @description Stops announcing the window; the occurrence told now is cancelled.
+         */
         delete: operations["status_pages_stop_announcing"];
         options?: never;
         head?: never;
         /**
-         * Changes what later steps say and take down; the report told now takes
-         *     a new title at once.
+         * Update an announcement
+         * @description Changes what later steps say and take down; the report told now takes a new title at once.
          */
         patch: operations["status_pages_update_announcement"];
         trace?: never;
@@ -5065,9 +5310,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List a page's components */
         get: operations["status_pages_list_components"];
         put?: never;
-        /** Adds a component at the end of the page. */
+        /**
+         * Add a component
+         * @description Adds a component at the end of the page.
+         */
         post: operations["status_pages_create_component"];
         delete?: never;
         options?: never;
@@ -5084,8 +5333,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Puts the page's components in the order given. Components the caller
-         *     does not see keep their place after the component they followed.
+         * Order a page's components
+         * @description Puts the page's components in the order given. Components the caller does not see keep their place after the component they followed.
          */
         put: operations["status_pages_order_components"];
         post?: never;
@@ -5103,8 +5352,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** Replace a component */
         put: operations["status_pages_update_component"];
         post?: never;
+        /** Delete a component */
         delete: operations["status_pages_delete_component"];
         options?: never;
         head?: never;
@@ -5121,9 +5372,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Looks the page's custom domain up and records it as verified when its
-         *     CNAME names this server, or its addresses are this server's (for an apex
-         *     domain behind a flattening DNS host).
+         * Verify a status page's domain
+         * @description Looks the page's custom domain up and records it as verified when its CNAME names this server, or its addresses are this server's (for an apex domain behind a flattening DNS host).
          */
         post: operations["status_pages_verify_domain"];
         delete?: never;
@@ -5141,11 +5391,12 @@ export interface paths {
         };
         get?: never;
         /**
-         * Replaces the page's logo with the image in the body: PNG, JPEG, WebP or
-         *     SVG, up to 512 KiB.
+         * Replace a status page's logo
+         * @description Replaces the page's logo with the image in the body: PNG, JPEG, WebP or SVG, up to 512 KiB.
          */
         put: operations["status_pages_put_logo"];
         post?: never;
+        /** Remove a status page's logo */
         delete: operations["status_pages_delete_logo"];
         options?: never;
         head?: never;
@@ -5159,11 +5410,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List a page's reports */
         get: operations["status_pages_list_reports"];
         put?: never;
         /**
-         * Opens a report on the page. From an incident, pass its id: the report
-         *     links it and its timeline says so.
+         * Open a status report
+         * @description Opens a report on the page. From an incident, pass its id: the report links it and its timeline says so.
          */
         post: operations["status_pages_create_report"];
         delete?: never;
@@ -5179,18 +5431,21 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a status report */
         get: operations["status_pages_get_report"];
         put?: never;
         post?: never;
         /**
-         * Deletes a report, for one posted by mistake: it leaves the page and the
-         *     uptime it cost goes with it. Subscribers who were told are not told
-         *     again.
+         * Delete a status report
+         * @description Deletes a report, for one posted by mistake: it leaves the page and the uptime it cost goes with it. Subscribers who were told are not told again.
          */
         delete: operations["status_pages_delete_report"];
         options?: never;
         head?: never;
-        /** Renames the report or changes the incidents it is linked to. */
+        /**
+         * Update a status report
+         * @description Renames the report or changes the incidents it is linked to.
+         */
         patch: operations["status_pages_update_report"];
         trace?: never;
     };
@@ -5204,8 +5459,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Publishes a draft automation wrote: the page shows it, and its
-         *     components' impacts count from now.
+         * Publish a draft report
+         * @description Publishes a draft automation wrote: the page shows it, and its components' impacts count from now.
          */
         post: operations["status_pages_publish_report"];
         delete?: never;
@@ -5224,8 +5479,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Posts an update to the report: its new state, what readers should know,
-         *     and what each component suffers now.
+         * Post a status update
+         * @description Posts an update to the report: its new state, what readers should know, and what each component suffers now.
          */
         post: operations["status_pages_post_update"];
         delete?: never;
@@ -5248,8 +5503,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Corrects an update's text. Subscribers who were told are not told
-         *     again; the update says it was edited.
+         * Correct a status update
+         * @description Corrects an update's text. Subscribers who were told are not told again; the update says it was edited.
          */
         patch: operations["status_pages_edit_update"];
         trace?: never;
@@ -5262,14 +5517,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The page's subscribers, newest first. Their addresses are personal
-         *     data, so only those who manage the page see them.
+         * List a page's subscribers
+         * @description The page's subscribers, newest first. Their addresses are personal data, so only those who manage the page see them.
          */
         get: operations["status_pages_list_subscribers"];
         put?: never;
         /**
-         * Adds a subscriber for someone: an email still confirms by its link, a
-         *     webhook by answering its test delivery.
+         * Add a subscriber
+         * @description Adds a subscriber for someone: an email still confirms by its link, a webhook by answering its test delivery.
          */
         post: operations["status_pages_add_subscriber"];
         delete?: never;
@@ -5285,7 +5540,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The page's subscribers as CSV: kind, address, state, components, since. */
+        /**
+         * Export a page's subscribers
+         * @description The page's subscribers as CSV: kind, address, state, components, since.
+         */
         get: operations["status_pages_export_subscribers"];
         put?: never;
         post?: never;
@@ -5305,6 +5563,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** Remove a subscriber */
         delete: operations["status_pages_remove_subscriber"];
         options?: never;
         head?: never;
@@ -5319,8 +5578,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The recent suite runs of every project the caller reaches, or of those
-         *     `project` names, newest first.
+         * List suite runs across projects
+         * @description The recent suite runs of every project the caller reaches, or of those `project` names, newest first.
          */
         get: operations["suites_list_org_suite_runs"];
         put?: never;
@@ -5339,8 +5598,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The suites of every project the caller reaches, or of those `project`
-         *     names, failing ones first.
+         * List suites across projects
+         * @description The suites of every project the caller reaches, or of those `project` names, failing ones first.
          */
         get: operations["suites_list_org_suites"];
         put?: never;
@@ -5359,8 +5618,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The tunnels of every project the caller reaches, or of those `project`
-         *     names, each with its status.
+         * List tunnels across projects
+         * @description The tunnels of every project the caller reaches, or of those `project` names, each with its status.
          */
         get: operations["tunnels_list_org"];
         put?: never;
@@ -5378,6 +5637,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get the organization's usage */
         get: operations["organizations_usage"];
         put?: never;
         post?: never;
@@ -5395,8 +5655,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Usage over a period of whole UTC days, from the hourly rollups the
-         *     meter writes; the current hour shows once the meter has counted it.
+         * Get metered usage
+         * @description Usage over a period of whole UTC days, from the hourly rollups the meter writes; the current hour shows once the meter has counted it.
          */
         get: operations["organizations_metered"];
         put?: never;
@@ -5415,8 +5675,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Each project's share of the period, for every project the caller
-         *     reaches or those `project` names, the busiest first.
+         * Get usage by project
+         * @description Each project's share of the period, for every project the caller reaches or those `project` names, the busiest first.
          */
         get: operations["organizations_by_project"];
         put?: never;
@@ -5435,12 +5695,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The organization's own variables and every reached project's and
-         *     environment's, newest first. A guest, who reaches only projects, gets
-         *     the projects' alone, as does a list narrowed with `project`.
+         * List variables
+         * @description The organization's own variables and every reached project's and environment's, newest first. A guest, who reaches only projects, gets the projects' alone, as does a list narrowed with `project`.
          */
         get: operations["variables_list"];
         put?: never;
+        /** Create a variable */
         post: operations["variables_create"];
         delete?: never;
         options?: never;
@@ -5456,22 +5716,22 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * One of the organization's own variables, with what reads it and its
-         *     versions.
+         * Get a variable
+         * @description One of the organization's own variables, with what reads it and its versions.
          */
         get: operations["variables_get"];
         put?: never;
         post?: never;
         /**
-         * Deletes one of the organization's own variables. Refused while a check
-         *     or location reads it.
+         * Delete a variable
+         * @description Deletes one of the organization's own variables. Refused while a check or location reads it.
          */
         delete: operations["variables_delete"];
         options?: never;
         head?: never;
         /**
-         * Gives one of the organization's own variables a new value, and kind:
-         *     a new version.
+         * Change a variable
+         * @description Gives one of the organization's own variables a new value, and kind: a new version.
          */
         patch: operations["variables_update"];
         trace?: never;
@@ -5483,7 +5743,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What deleting one of the organization's own variables would change. */
+        /**
+         * Get what deleting a variable changes
+         * @description What deleting one of the organization's own variables would change.
+         */
         get: operations["variables_impact"];
         put?: never;
         post?: never;
@@ -5503,8 +5766,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Makes one of the organization's own variables' earlier versions
-         *     current again, as a new version.
+         * Restore a variable's version
+         * @description Makes one of the organization's own variables' earlier versions current again, as a new version.
          */
         post: operations["variables_restore"];
         delete?: never;
@@ -5521,9 +5784,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 200 when `domain` is the verified custom domain of a published page,
-         *     404 otherwise: what a TLS proxy issuing certificates on demand (Caddy's
-         *     `ask`) calls before it requests one.
+         * Check a custom domain
+         * @description 200 when `domain` is the verified custom domain of a published page, 404 otherwise: what a TLS proxy issuing certificates on demand (Caddy's `ask`) calls before it requests one.
          */
         get: operations["status_pages_domain_check"];
         put?: never;
@@ -5542,8 +5804,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The data behind a published status page. Cached for 30 seconds, here and
-         *     by any CDN in front, because a status page sees its traffic during outages.
+         * Get a published status page
+         * @description The data behind a published status page. Cached for 30 seconds, here and by any CDN in front, because a status page sees its traffic during outages.
          */
         get: operations["status_pages_public_page"];
         put?: never;
@@ -5561,7 +5823,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The page's report updates as an Atom feed, newest first. */
+        /**
+         * Get a status page's Atom feed
+         * @description The page's report updates as an Atom feed, newest first.
+         */
         get: operations["status_pages_atom"];
         put?: never;
         post?: never;
@@ -5578,7 +5843,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The page's report updates as an RSS 2.0 feed, newest first. */
+        /**
+         * Get a status page's RSS feed
+         * @description The page's report updates as an RSS 2.0 feed, newest first.
+         */
         get: operations["status_pages_rss"];
         put?: never;
         post?: never;
@@ -5595,7 +5863,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The page's closed reports, newest first, a page at a time. */
+        /**
+         * Get a status page's history
+         * @description The page's closed reports, newest first, a page at a time.
+         */
         get: operations["status_pages_public_history"];
         put?: never;
         post?: never;
@@ -5613,8 +5884,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The page's logo. Its address changes with the logo, so it is cached for
-         *     good; an SVG is sandboxed so it can never run as a document here.
+         * Get a published page's logo
+         * @description The page's logo. Its address changes with the logo, so it is cached for good; an SVG is sandboxed so it can never run as a document here.
          */
         get: operations["status_pages_public_logo"];
         put?: never;
@@ -5633,8 +5904,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * One published report of the page, with every update: what an email or
-         *     a feed links to.
+         * Get a published report
+         * @description One published report of the page, with every update: what an email or a feed links to.
          */
         get: operations["status_pages_public_report"];
         put?: never;
@@ -5655,8 +5926,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Subscribes to a published page's reports, by email (confirmed by a
-         *     link) or webhook (confirmed by a test delivery).
+         * Subscribe to a status page
+         * @description Subscribes to a published page's reports, by email (confirmed by a link) or webhook (confirmed by a test delivery).
          */
         post: operations["status_pages_subscribe"];
         delete?: never;
@@ -5672,13 +5943,17 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Get a subscription */
         get: operations["status_pages_get_subscription"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** Chooses the components a subscriber hears about. */
+        /**
+         * Change a subscription
+         * @description Chooses the components a subscriber hears about.
+         */
         patch: operations["status_pages_change_subscription"];
         trace?: never;
     };
@@ -5691,7 +5966,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Confirms an email subscription: the link in its confirmation email. */
+        /**
+         * Confirm a subscription
+         * @description Confirms an email subscription: the link in its confirmation email.
+         */
         post: operations["status_pages_confirm_subscription"];
         delete?: never;
         options?: never;
@@ -5709,8 +5987,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Ends a subscription: the manage page's button, and the one-click
-         *     unsubscribe (RFC 8058) mailbox providers post to.
+         * Unsubscribe
+         * @description Ends a subscription: the manage page's button, and the one-click unsubscribe (RFC 8058) mailbox providers post to.
          */
         post: operations["status_pages_unsubscribe"];
         delete?: never;
@@ -5727,15 +6005,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The incident a link stands for. It needs no session: the link is the
-         *     credential, and it shows no more than the page it arrived in. The token
-         *     rides in the path, which the request log redacts.
+         * Get the incident a respond link names
+         * @description The incident a link stands for. It needs no session: the link is the credential, and it shows no more than the page it arrived in. The token rides in the path, which the request log redacts.
          */
         get: operations["incidents_view"];
         put?: never;
         /**
-         * Acknowledges or resolves the incident as the person the link was sent
-         *     to, while they may still respond in its project.
+         * Respond to an incident by link
+         * @description Acknowledges or resolves the incident as the person the link was sent to, while they may still respond in its project.
          */
         post: operations["incidents_respond"];
         delete?: never;
@@ -5752,8 +6029,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Who the credentials belong to; lets a tool holding only an API key or an
-         *     agent's token find its organization and what it may do there.
+         * Get who the credentials are
+         * @description Who the credentials belong to; lets a tool holding only an API key or an agent's token find its organization and what it may do there.
          */
         get: operations["auth_whoami"];
         put?: never;

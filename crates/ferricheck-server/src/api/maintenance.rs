@@ -100,6 +100,8 @@ pub(crate) async fn windows(
   )
 }
 
+/// List maintenance windows.
+///
 /// The organization's own windows, covering every project, then the
 /// windows of every project the caller reaches, or of those `project`
 /// names.
@@ -131,6 +133,8 @@ async fn list(
   ))
 }
 
+/// List a project's maintenance windows.
+///
 /// The project's windows, then the organization's, which cover it too.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/maintenance", tag = "maintenance",
   params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Vec<MaintenanceWindow>)))]
@@ -149,6 +153,7 @@ async fn own(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<Maintena
     .ok_or(ApiError::NotFound("maintenance window"))
 }
 
+/// Get a maintenance window.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/maintenance/{id}", tag = "maintenance",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = MaintenanceWindow)))]
 async fn get_window(
@@ -160,6 +165,8 @@ async fn get_window(
   Ok(Json(own(&state, Owner::Org(&access), id).await?))
 }
 
+/// Get a project's maintenance window.
+///
 /// One of the project's windows.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/maintenance/{id}", tag = "maintenance",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = MaintenanceWindow)))]
@@ -271,6 +278,7 @@ async fn set_checks(
   Ok(())
 }
 
+/// Schedule a maintenance window.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/maintenance", tag = "maintenance", params(("org" = String, Path)),
   request_body = WindowInput, responses((status = 201, body = MaintenanceWindow)))]
 async fn create(
@@ -281,6 +289,8 @@ async fn create(
   create_at(&state, Owner::Org(&access), input).await
 }
 
+/// Schedule a project's maintenance window.
+///
 /// A window of the project, covering the project's checks it names.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/maintenance", tag = "maintenance",
   params(("org" = String, Path), ("project" = String, Path)), request_body = WindowInput,
@@ -372,6 +382,7 @@ pub(crate) async fn replace(
   Ok(found.is_some())
 }
 
+/// Replace a maintenance window.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/maintenance/{id}", tag = "maintenance",
   params(("org" = String, Path), ("id" = Uuid, Path)), request_body = WindowInput, responses((status = 200, body = MaintenanceWindow)))]
 async fn update(
@@ -384,6 +395,7 @@ async fn update(
   update_at(&state, Owner::Org(&access), id, input).await
 }
 
+/// Replace a project's maintenance window.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/maintenance/{id}", tag = "maintenance",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = WindowInput,
   responses((status = 200, body = MaintenanceWindow)))]
@@ -417,6 +429,7 @@ async fn update_at(
   Ok(Json(own(state, owner, id).await?))
 }
 
+/// Delete a maintenance window.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/maintenance/{id}", tag = "maintenance",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
 async fn delete(
@@ -428,6 +441,7 @@ async fn delete(
   delete_at(&state, Owner::Org(&access), id).await
 }
 
+/// Delete a project's maintenance window.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/maintenance/{id}", tag = "maintenance",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
 async fn delete_project(

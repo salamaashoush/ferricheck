@@ -141,6 +141,7 @@ async fn fetch_one(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<
     .ok_or(ApiError::NotFound("escalation policy"))
 }
 
+/// List escalation policies.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/escalation-policies", tag = "alerting", params(("org" = String, Path)),
   responses((status = 200, body = Vec<EscalationPolicy>)))]
 async fn list_policies(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<EscalationPolicy>>> {
@@ -154,6 +155,7 @@ async fn list_policies(State(state): State<AppState>, access: OrgAccess) -> ApiR
   ))
 }
 
+/// Get an escalation policy.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/escalation-policies/{id}", tag = "alerting",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = EscalationPolicy)))]
 async fn get_policy(
@@ -305,6 +307,7 @@ fn summary(valid: &Valid) -> serde_json::Value {
           "repeatAfterMinutes": valid.repeat_after, "ackTimeoutMinutes": valid.ack_timeout })
 }
 
+/// Create an escalation policy.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/escalation-policies", tag = "alerting", params(("org" = String, Path)),
   request_body = EscalationPolicyInput, responses((status = 201, body = EscalationPolicy)))]
 async fn create_policy(
@@ -340,6 +343,8 @@ async fn create_policy(
   Ok((StatusCode::CREATED, Json(fetch_one(&state, &access, id).await?)))
 }
 
+/// Replace an escalation policy.
+///
 /// Replaces the policy. Open incidents keep paging by the policy as it was
 /// when they opened.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/escalation-policies/{id}", tag = "alerting",
@@ -384,6 +389,8 @@ async fn update_policy(
   Ok(Json(fetch_one(&state, &access, id).await?))
 }
 
+/// Delete an escalation policy.
+///
 /// Refused while a route sends to the policy. Open incidents it is paging
 /// carry on by their copy of it.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/escalation-policies/{id}", tag = "alerting",

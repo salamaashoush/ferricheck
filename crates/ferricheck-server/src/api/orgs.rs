@@ -138,6 +138,7 @@ pub async fn create_org(
   })
 }
 
+/// List your organizations.
 #[utoipa::path(get, path = "/api/v1/orgs", tag = "organizations", responses((status = 200, body = Vec<OrgSummary>)))]
 async fn list_orgs(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Vec<OrgSummary>>> {
   Ok(Json(
@@ -151,6 +152,7 @@ pub struct CreateOrg {
   pub slug: Option<String>,
 }
 
+/// Create an organization.
 #[utoipa::path(post, path = "/api/v1/orgs", tag = "organizations", request_body = CreateOrg,
   responses((status = 201, body = OrgSummary)))]
 async fn create(
@@ -194,6 +196,7 @@ pub struct Organization {
   pub created_at: DateTime<Utc>,
 }
 
+/// Get an organization.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}", tag = "organizations", params(("org" = String, Path)),
   responses((status = 200, body = Organization)))]
 async fn get_org(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Organization>> {
@@ -225,6 +228,7 @@ pub struct UpdateOrg {
   pub members_create_projects: Option<bool>,
 }
 
+/// Update an organization.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}", tag = "organizations", params(("org" = String, Path)),
   request_body = UpdateOrg, responses((status = 200, body = Organization)))]
 async fn update_org(
@@ -301,6 +305,8 @@ async fn update_org(
   }))
 }
 
+/// Delete an organization.
+///
 /// Deletes the organization and everything in it, artifacts included. It
 /// disappears at once: members lose access, keys and runner tokens stop
 /// working, nothing more runs, public status pages go dark and the slug is
@@ -387,6 +393,7 @@ pub struct Member {
   pub joined_at: DateTime<Utc>,
 }
 
+/// List members.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/members", tag = "organizations", params(("org" = String, Path)),
   responses((status = 200, body = Vec<Member>)))]
 async fn list_members(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Member>>> {
@@ -444,6 +451,8 @@ pub struct UpdateMember {
   pub role: Role,
 }
 
+/// Change a member's role.
+///
 /// Owners manage owners; admins manage everyone else. An organization
 /// always keeps at least one owner. A member's project memberships stay
 /// whatever their role becomes.
@@ -593,6 +602,8 @@ pub(crate) async fn ensure_another_owner(
   Ok(())
 }
 
+/// Remove a member.
+///
 /// Removing someone else needs admin; leaving is [`leave_org`].
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/members/{user}", tag = "organizations",
   params(("org" = String, Path), ("user" = Uuid, Path)), responses((status = 204)))]
@@ -628,6 +639,8 @@ async fn remove_member(
   Ok(StatusCode::NO_CONTENT)
 }
 
+/// Leave an organization.
+///
 /// The caller leaves the organization, losing every project in it. Its
 /// last owner cannot until someone else is made owner.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/leave", tag = "organizations", params(("org" = String, Path)),
@@ -681,6 +694,7 @@ pub struct Invitation {
   pub created_at: DateTime<Utc>,
 }
 
+/// List invitations.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/invitations", tag = "organizations", params(("org" = String, Path)),
   responses((status = 200, body = Vec<Invitation>)))]
 async fn list_invitations(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Invitation>>> {
@@ -727,6 +741,7 @@ pub struct Invite {
   pub projects: Vec<ProjectGrant>,
 }
 
+/// Invite a member.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/invitations", tag = "organizations", params(("org" = String, Path)),
   request_body = Invite, responses((status = 201, body = Invitation)))]
 async fn invite(
@@ -807,6 +822,7 @@ async fn invite(
   Ok((StatusCode::CREATED, Json(invitation)))
 }
 
+/// Revoke an invitation.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/invitations/{id}", tag = "organizations",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
 async fn revoke_invitation(

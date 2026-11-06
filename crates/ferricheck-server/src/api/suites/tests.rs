@@ -510,6 +510,8 @@ pub struct TestQuery {
   pub branch: Option<String>,
 }
 
+/// Get a test's history.
+///
 /// A test's history across runs: how each ended, how long it took, and how
 /// often it was flaky. A browser check's tests read the same way, each of
 /// its retry chains one run.
@@ -675,6 +677,8 @@ impl From<StatRow> for SuiteTestStat {
   }
 }
 
+/// List a suite's tests.
+///
 /// A suite's tests over its recent runs on a branch: the flaky, the
 /// failing, or the slowest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suites/{id}/tests", tag = "suites",
@@ -793,6 +797,8 @@ async fn suite_of_test(state: &AppState, access: &ProjectAccess, test: Uuid) -> 
   }
 }
 
+/// Mute a test.
+///
 /// Mutes a suite's test: it still runs and records its attempts, and its
 /// failures fail no run started while the mute lasts.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/tests/{id}/mute", tag = "suites",
@@ -861,6 +867,8 @@ async fn mute_test(
   }))
 }
 
+/// Unmute a test.
+///
 /// Ends a test's mute before it runs out.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/tests/{id}/mute", tag = "suites",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
@@ -904,6 +912,8 @@ pub struct CheckTest {
   pub stats: TestStats,
 }
 
+/// List a browser check's tests.
+///
 /// The tests of a browser check's script, each with its flake rate and
 /// duration over the check's latest 50 runs.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/tests", tag = "checks",

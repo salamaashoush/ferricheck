@@ -127,6 +127,8 @@ async fn find(state: &AppState, token: &str, resolved: Resolved) -> ApiResult<Fo
   })
 }
 
+/// Get the incident a respond link names.
+///
 /// The incident a link stands for. It needs no session: the link is the
 /// credential, and it shows no more than the page it arrived in. The token
 /// rides in the path, which the request log redacts.
@@ -146,6 +148,8 @@ pub struct RespondInput {
   pub note: Option<String>,
 }
 
+/// Respond to an incident by link.
+///
 /// Acknowledges or resolves the incident as the person the link was sent
 /// to, while they may still respond in its project.
 #[utoipa::path(post, path = "/api/v1/respond/{token}", tag = "incidents", params(("token" = String, Path)),

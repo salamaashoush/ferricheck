@@ -173,6 +173,8 @@ fn statuses(given: Option<&str>) -> ApiResult<Vec<String>> {
     .collect()
 }
 
+/// List screenshot comparisons.
+///
 /// The screenshot comparisons of one suite run, one browser check (newest
 /// first) or one monitor run, with counts of all of them.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/visual/comparisons", tag = "visual",
@@ -335,6 +337,7 @@ async fn load(state: &AppState, project: Uuid, ids: &[Uuid]) -> ApiResult<Vec<Vi
   )
 }
 
+/// Get a screenshot comparison.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/visual/comparisons/{id}", tag = "visual",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = VisualComparison)))]
 async fn get_comparison(
@@ -350,6 +353,8 @@ async fn get_comparison(
     .ok_or(ApiError::NotFound("comparison"))
 }
 
+/// Get a comparison's image.
+///
 /// One of a comparison's images: `actual` (the screenshot taken),
 /// `expected` (the baseline) or `diff`. Named by content, so it never
 /// changes and a browser keeps it.
@@ -494,6 +499,8 @@ fn confirm_review(
   )
 }
 
+/// Review screenshots.
+///
 /// Approves or rejects screenshot comparisons. Approving makes each one's
 /// screenshot the baseline for its branch (the newest, when two name one
 /// baseline); rejecting keeps the baseline and marks the change as wrong.
@@ -617,6 +624,8 @@ pub struct BaselineFilter {
   pub branch: Option<String>,
 }
 
+/// List baselines.
+///
 /// A project's baselines on one branch.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/visual/baselines", tag = "visual",
   params(("org" = String, Path), ("project" = String, Path), BaselineFilter), responses((status = 200, body = Vec<Baseline>)))]
@@ -667,6 +676,8 @@ pub struct MergeOutcome {
   pub baselines: Vec<MergedBaseline>,
 }
 
+/// Merge a branch's baselines.
+///
 /// Moves a branch's baselines onto the project's default branch, replacing
 /// those of the same screenshots, and leaves the branch with none. CI calls
 /// it once the branch is merged; an agent confirms first.
@@ -747,6 +758,7 @@ async fn merge_baselines(
   Ok(Json(outcome(false, plan)))
 }
 
+/// Get visual comparison settings.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/visual/settings", tag = "visual",
   params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = VisualSettings)))]
 async fn get_settings(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<VisualSettings>> {
@@ -754,6 +766,8 @@ async fn get_settings(State(state): State<AppState>, access: ProjectAccess) -> A
   Ok(Json(engine::settings(&mut conn, access.project_id).await?))
 }
 
+/// Replace visual comparison settings.
+///
 /// Where a project keeps its baselines, its default branch, and what a
 /// screenshot with no baseline does. Switching to managed baselines starts
 /// with none: each screenshot is new until approved.

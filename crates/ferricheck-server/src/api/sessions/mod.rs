@@ -659,6 +659,8 @@ fn starter(access: &OrgAccess, started_by: Option<&str>) -> ApiResult<Option<Uui
   }
 }
 
+/// List browser sessions.
+///
 /// The project's sessions, newest first, recordings and drafts' among them,
 /// with how many each status holds under the other filters.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions", tag = "sessions", params(("org" = String, Path), ("project" = String, Path), SessionQuery),
@@ -673,6 +675,8 @@ async fn list(
   Ok(Json(page.with(items)))
 }
 
+/// List browser sessions across projects.
+///
 /// The sessions of every project the caller reaches, or of those `project`
 /// names, newest first, with how many each status holds under the other
 /// filters.
@@ -822,6 +826,8 @@ async fn sessions(
   Ok((rows, Paged { next_cursor, counts }))
 }
 
+/// Get a browser session.
+///
 /// A session; with `waitSeconds`, held until it has started or ended.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}", tag = "sessions",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), Wait), responses((status = 200, body = BrowserSession)))]
@@ -1397,6 +1403,8 @@ async fn insert_row(
   .await
 }
 
+/// Open a browser session.
+///
 /// Opens a session: a runner at the location starts the browser, and the
 /// session's endpoint drives it. Refused with 429 when the plan's quota of
 /// open sessions is reached or no runner there can start it within a few
@@ -1487,6 +1495,8 @@ pub struct EndInput {
   pub discard: bool,
 }
 
+/// End a browser session.
+///
 /// Ends a session: the runner closes the browser, keeping its replay (a
 /// recording reports its spec first, unless `discard`). One no runner has
 /// started yet is cancelled instead.
@@ -1617,6 +1627,8 @@ pub struct EndedSessions {
   pub ended: Vec<Uuid>,
 }
 
+/// End your labelled sessions.
+///
 /// Ends every open session of the caller's own (started by the same
 /// person, an agent of theirs, or the same API key) that carries all of
 /// `labels`: the clean-up after a pipeline that was killed.
@@ -1667,6 +1679,8 @@ async fn end_labelled(
 
 // ── keeping it alive ──
 
+/// Keep a session alive.
+///
 /// Keeps a session from ending idle while nothing is connected to it, for
 /// a client between connections (`ferricheck session open` does it while it
 /// runs).
@@ -1707,6 +1721,8 @@ pub struct ExtendInput {
   pub seconds: u32,
 }
 
+/// Extend a session's time limit.
+///
 /// Moves a session's time limit later, within the plan's longest session.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/extend", tag = "sessions",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = ExtendInput,
@@ -1781,6 +1797,8 @@ async fn extend(
 
 // ── control of the live view ──
 
+/// Take control of a session.
+///
 /// Takes control of the live view, so the caller's input reaches the page
 /// and nobody else's does. Free control goes to whoever may drive; a
 /// project admin also takes it from someone else, which the timeline
@@ -1867,6 +1885,8 @@ async fn take_control(
   Ok(Json(load(&state, &access, id).await?))
 }
 
+/// Release control of a session.
+///
 /// Releases control of the live view, so someone else may take it.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/control", tag = "sessions",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
@@ -1951,6 +1971,8 @@ pub struct ConnectInput {
   pub ttl_seconds: Option<u32>,
 }
 
+/// Make a new connect URL.
+///
 /// A fresh connect URL for a `cdp` or `mcp` session: its endpoint's address
 /// with a token for that endpoint alone, for clients that cannot send an
 /// `Authorization` header.
@@ -2076,6 +2098,8 @@ pub struct SaveStateInput {
   pub replace: bool,
 }
 
+/// Save a session's sign-in.
+///
 /// Saves the browser's storage state (its cookies and local storage) as one
 /// of the project's browser files, so a check starts signed in as the
 /// session is. Taken by whoever started the session or holds control, who
@@ -2255,6 +2279,8 @@ fn live_url(state: &AppState, access: &ProjectAccess, id: Uuid) -> String {
     .unwrap_or_default()
 }
 
+/// Ask for a person.
+///
 /// Asks for a person to do something in the browser (a sign-in with a
 /// one-time code, a CAPTCHA): the instructions show on the session's page
 /// with Done and Give up until someone answers or the session ends. A new
@@ -2358,6 +2384,8 @@ async fn person_request(state: &AppState, access: &ProjectAccess, id: Uuid, requ
   })
 }
 
+/// Get a request for a person.
+///
 /// A request for a person; with `waitSeconds`, held until someone answers
 /// it or the session ends.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/human/{request}", tag = "sessions",
@@ -2389,6 +2417,8 @@ pub struct AnswerInput {
   pub answer: PersonAnswer,
 }
 
+/// Answer a request for a person.
+///
 /// Answers an agent's request for a person: Done, or Give up.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/human/{request}/answer", tag = "sessions",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("request" = Uuid, Path)),

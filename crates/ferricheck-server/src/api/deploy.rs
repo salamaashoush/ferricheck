@@ -522,6 +522,8 @@ async fn within_plan(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, org: Uuid) 
   Ok(())
 }
 
+/// Deploy a declaration.
+///
 /// Syncs the project to the declaration. With an API key, a deploy that
 /// would delete checks first answers 428 with the plan and a confirmation
 /// token, and changes nothing.
@@ -758,6 +760,8 @@ pub(crate) fn key_from(name: &str, fallback: &str, taken: &BTreeSet<String>) -> 
   key
 }
 
+/// Export a declaration.
+///
 /// A project's checks in one environment exactly as `deploy` takes them,
 /// with the project's variables and every environment's, alert routes and
 /// maintenance windows, so what was built in the web app can move into a

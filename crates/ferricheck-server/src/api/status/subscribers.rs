@@ -297,6 +297,8 @@ fn new_subscriber(state: &AppState, input: &SubscribeInput) -> ApiResult<NewSubs
   }
 }
 
+/// Subscribe to a status page.
+///
 /// Subscribes to a published page's reports, by email (confirmed by a
 /// link) or webhook (confirmed by a test delivery).
 #[utoipa::path(post, path = "/api/v1/public/status/{slug}/subscriptions", tag = "status-pages",
@@ -412,6 +414,7 @@ async fn subscription(state: &AppState, id: Uuid) -> ApiResult<Subscription> {
   })
 }
 
+/// Get a subscription.
 #[utoipa::path(get, path = "/api/v1/public/subscriptions/{token}", tag = "status-pages",
   params(("token" = String, Path)), responses((status = 200, body = Subscription)))]
 async fn get_subscription(State(state): State<AppState>, Path(token): Path<String>) -> ApiResult<Json<Subscription>> {
@@ -419,6 +422,8 @@ async fn get_subscription(State(state): State<AppState>, Path(token): Path<Strin
   Ok(Json(subscription(&state, id).await?))
 }
 
+/// Confirm a subscription.
+///
 /// Confirms an email subscription: the link in its confirmation email.
 #[utoipa::path(post, path = "/api/v1/public/subscriptions/{token}/confirm", tag = "status-pages",
   params(("token" = String, Path)), responses((status = 200, body = Subscription)))]
@@ -446,6 +451,8 @@ pub struct SubscriptionChange {
   pub component_ids: Vec<Uuid>,
 }
 
+/// Change a subscription.
+///
 /// Chooses the components a subscriber hears about.
 #[utoipa::path(patch, path = "/api/v1/public/subscriptions/{token}", tag = "status-pages",
   params(("token" = String, Path)), request_body = SubscriptionChange, responses((status = 200, body = Subscription)))]
@@ -463,6 +470,8 @@ async fn change_subscription(
   Ok(Json(subscription(&state, id).await?))
 }
 
+/// Unsubscribe.
+///
 /// Ends a subscription: the manage page's button, and the one-click
 /// unsubscribe (RFC 8058) mailbox providers post to.
 #[utoipa::path(post, path = "/api/v1/public/subscriptions/{token}/unsubscribe", tag = "status-pages",
@@ -555,6 +564,8 @@ async fn subscribers(
   )
 }
 
+/// List a page's subscribers.
+///
 /// The page's subscribers, newest first. Their addresses are personal
 /// data, so only those who manage the page see them.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages/{id}/subscribers", tag = "status-pages",
@@ -574,6 +585,8 @@ async fn list_subscribers(
   Ok(Json(Page::from_overfetch(rows, cursor.limit(), |row| row.id)))
 }
 
+/// Add a subscriber.
+///
 /// Adds a subscriber for someone: an email still confirms by its link, a
 /// webhook by answering its test delivery.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/status-pages/{id}/subscribers", tag = "status-pages",
@@ -598,6 +611,7 @@ async fn add_subscriber(
   Ok((StatusCode::CREATED, Json(answer)))
 }
 
+/// Remove a subscriber.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/status-pages/{id}/subscribers/{subscriber}", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path), ("subscriber" = Uuid, Path)), responses((status = 204)))]
 async fn remove_subscriber(
@@ -630,6 +644,8 @@ async fn remove_subscriber(
   Ok(StatusCode::NO_CONTENT)
 }
 
+/// Export a page's subscribers.
+///
 /// The page's subscribers as CSV: kind, address, state, components, since.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages/{id}/subscribers.csv", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]

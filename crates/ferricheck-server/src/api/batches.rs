@@ -102,6 +102,8 @@ fn normalized_tags(tags: &[String]) -> Vec<String> {
   tags
 }
 
+/// Run checks in a batch.
+///
 /// Queues one run per selected check and location; poll the batch for the
 /// outcome.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/batches", tag = "runs", params(("org" = String, Path), ("project" = String, Path)),
@@ -190,6 +192,8 @@ async fn create_batch(
   Ok((StatusCode::ACCEPTED, Json(load(&state, &access, id).await?)))
 }
 
+/// Get a batch.
+///
 /// The batch's verdict so far. With `waitSeconds` the answer waits until
 /// every run has settled.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/batches/{id}", tag = "runs",

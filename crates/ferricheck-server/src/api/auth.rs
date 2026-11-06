@@ -72,6 +72,8 @@ pub struct WhoAmIUser {
   pub email: String,
 }
 
+/// Get who the credentials are.
+///
 /// Who the credentials belong to; lets a tool holding only an API key or an
 /// agent's token find its organization and what it may do there.
 #[utoipa::path(get, path = "/api/v1/whoami", tag = "auth", responses((status = 200, body = WhoAmI)))]
@@ -364,6 +366,7 @@ async fn invited(state: &AppState, token: &str, email: &str) -> ApiResult<Invite
   })
 }
 
+/// Sign up.
 #[utoipa::path(post, path = "/api/v1/auth/signup", tag = "auth", request_body = SignupRequest,
   responses((status = 201, body = Me), (status = 409, description = "Email taken")))]
 async fn signup(
@@ -476,6 +479,8 @@ pub struct MfaChallenge {
   pub mfa_required: bool,
 }
 
+/// Sign in.
+///
 /// Signs in, or, for an account with a second factor, leaves a challenge
 /// to answer and starts no session yet.
 #[utoipa::path(post, path = "/api/v1/auth/login", tag = "auth", request_body = LoginRequest,
@@ -580,6 +585,7 @@ async fn login(
   )
 }
 
+/// Sign out.
 #[utoipa::path(post, path = "/api/v1/auth/logout", tag = "auth", responses((status = 204)))]
 async fn logout(State(state): State<AppState>, client: Client, jar: CookieJar) -> ApiResult<(StatusCode, CookieJar)> {
   if let Some(cookie) = jar.get(SESSION_COOKIE) {
@@ -646,6 +652,7 @@ pub async fn load_me(state: &AppState, user_id: Uuid) -> ApiResult<Me> {
   })
 }
 
+/// Get your account.
 #[utoipa::path(get, path = "/api/v1/me", tag = "auth", responses((status = 200, body = Me)))]
 async fn me(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Me>> {
   Ok(Json(load_me(&state, auth.user()?).await?))
@@ -659,6 +666,7 @@ pub struct UpdateMe {
   pub theme: Option<Theme>,
 }
 
+/// Update your account.
 #[utoipa::path(patch, path = "/api/v1/me", tag = "auth", request_body = UpdateMe, responses((status = 200, body = Me)))]
 async fn update_me(
   State(state): State<AppState>,
@@ -712,6 +720,8 @@ pub struct ChangePassword {
   pub new_password: String,
 }
 
+/// Change your password.
+///
 /// Signs out every other session and disconnects every agent the account
 /// authorized, as a reset does. An account with no password gets its first
 /// through the emailed reset link (`/auth/forgot-password`), never from a
@@ -813,6 +823,7 @@ pub struct TokenRequest {
   pub token: String,
 }
 
+/// Verify an email address.
 #[utoipa::path(post, path = "/api/v1/auth/verify-email", tag = "auth", request_body = TokenRequest, responses((status = 204)))]
 async fn verify_email(
   State(state): State<AppState>,
@@ -847,6 +858,7 @@ async fn verify_email(
   Ok(StatusCode::NO_CONTENT)
 }
 
+/// Resend the verification email.
 #[utoipa::path(post, path = "/api/v1/me/resend-verification", tag = "auth", responses((status = 204)))]
 async fn resend_verification(State(state): State<AppState>, auth: Auth) -> ApiResult<StatusCode> {
   let user_id = auth.user()?;
@@ -868,6 +880,8 @@ pub struct ForgotPassword {
   pub email: String,
 }
 
+/// Request a password reset.
+///
 /// Always answers 204, so it cannot be used to learn which emails have accounts.
 #[utoipa::path(post, path = "/api/v1/auth/forgot-password", tag = "auth", request_body = ForgotPassword, responses((status = 204)))]
 async fn forgot_password(
@@ -917,6 +931,8 @@ pub struct ResetPassword {
   pub password: String,
 }
 
+/// Reset a password.
+///
 /// Sets the password, verifies the email (the link reached it), signs out
 /// every session and disconnects every agent the account authorized, since
 /// a reset may follow a stolen password.
@@ -978,6 +994,7 @@ pub struct SessionInfo {
   pub current: bool,
 }
 
+/// List your sessions.
 #[utoipa::path(get, path = "/api/v1/me/sessions", tag = "auth", responses((status = 200, body = Vec<SessionInfo>)))]
 async fn list_sessions(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Vec<SessionInfo>>> {
   let user_id = auth.user()?;
@@ -997,6 +1014,7 @@ async fn list_sessions(State(state): State<AppState>, auth: Auth) -> ApiResult<J
   Ok(Json(sessions))
 }
 
+/// Sign out a session.
 #[utoipa::path(delete, path = "/api/v1/me/sessions/{id}", tag = "auth", params(("id" = Uuid, Path)), responses((status = 204)))]
 async fn revoke_session(
   State(state): State<AppState>,
@@ -1043,6 +1061,8 @@ pub struct InvitationToken {
   pub token: String,
 }
 
+/// Look up an invitation.
+///
 /// Looks an invitation up by the token its link carries, without signing
 /// in. A token that names no invitation (mistyped, revoked, or of a
 /// deleted organization) is a 404 that says nothing more. The token rides
@@ -1089,6 +1109,8 @@ async fn look_up_invitation(
   }))
 }
 
+/// Accept an invitation.
+///
 /// For a signed-in user joining another organization. Only the account
 /// with the address the invitation was sent to may accept it, so a link
 /// forwarded or leaked lets nobody else in.

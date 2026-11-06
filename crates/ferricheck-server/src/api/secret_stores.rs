@@ -187,6 +187,8 @@ async fn one(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Secret
     .ok_or(ApiError::NotFound("secret store"))
 }
 
+/// List secret stores.
+///
 /// The organization's secret stores.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/secret-stores", tag = "variables", params(("org" = String, Path)),
   responses((status = 200, body = Vec<SecretStore>)))]
@@ -194,6 +196,7 @@ async fn list_stores(State(state): State<AppState>, access: OrgAccess) -> ApiRes
   Ok(Json(rows(&state, &access, None).await?))
 }
 
+/// Get a secret store.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/secret-stores/{id}", tag = "variables",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = SecretStore)))]
 async fn get_store(
@@ -371,6 +374,8 @@ async fn store_tunnel(
   Ok(Some(tunnel))
 }
 
+/// Add a secret store.
+///
 /// Adds a store. A store that trusts ferricheck's tokens answers with what
 /// to configure there.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/secret-stores", tag = "variables", params(("org" = String, Path)),
@@ -464,6 +469,8 @@ pub struct SecretStoreChange {
   pub projects: Option<Vec<String>>,
 }
 
+/// Update a secret store.
+///
 /// Changes where a store is or how ferricheck signs in; values it gave are
 /// fetched afresh.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/secret-stores/{id}", tag = "variables",
@@ -563,6 +570,8 @@ async fn update_store(
   Ok(Json(one(&state, &access, id).await?))
 }
 
+/// Delete a secret store.
+///
 /// Deletes a store. Refused while a secret variable reads from it.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/secret-stores/{id}", tag = "variables",
   params(("org" = String, Path), ("id" = Uuid, Path)),
@@ -627,6 +636,8 @@ pub struct StoreTestResult {
   pub message: String,
 }
 
+/// Test a secret store.
+///
 /// Signs in to the store and, with a reference, reads it, without keeping
 /// or showing the value.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/secret-stores/{id}/test", tag = "variables",

@@ -206,6 +206,7 @@ pub struct ChannelFilter {
   pub deleted: bool,
 }
 
+/// List alert channels.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/channels", tag = "alerting", params(("org" = String, Path), ChannelFilter),
   responses((status = 200, body = Vec<Channel>)))]
 async fn list(
@@ -236,6 +237,7 @@ const fn yes() -> bool {
   true
 }
 
+/// Create an alert channel.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/channels", tag = "alerting", params(("org" = String, Path)),
   request_body = ChannelInput, responses((status = 201, body = Channel)))]
 async fn create(
@@ -466,6 +468,7 @@ async fn uses(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Chann
   })
 }
 
+/// Get an alert channel.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/channels/{id}", tag = "alerting",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = ChannelDetail)))]
 async fn get_channel(
@@ -529,6 +532,7 @@ pub struct ChannelUpdate {
   pub events: Option<Vec<WebhookEvent>>,
 }
 
+/// Update an alert channel.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/channels/{id}", tag = "alerting",
   params(("org" = String, Path), ("id" = Uuid, Path)), request_body = ChannelUpdate, responses((status = 200, body = Channel)))]
 async fn update(
@@ -621,6 +625,8 @@ async fn update(
   Ok(Json(load_one(&state, &access, channel.id).await?))
 }
 
+/// Delete an alert channel.
+///
 /// Refused while a route, an escalation step, a suite or an open incident
 /// it was paged for uses the channel, naming them. Otherwise
 /// the channel is deleted softly: out of every list and sending nothing,
@@ -711,6 +717,8 @@ async fn delete(
   Ok(StatusCode::NO_CONTENT)
 }
 
+/// Restore an alert channel.
+///
 /// Brings back a channel deleted in the last 30 days, switched off until
 /// someone turns it on.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/channels/{id}/restore", tag = "alerting",
@@ -754,6 +762,8 @@ async fn restore(
   Ok(Json(load_one(&state, &access, channel.id).await?))
 }
 
+/// Send a test alert.
+///
 /// Sends a sample alert now and reports what the channel answered. The
 /// attempt is kept in the delivery log like any other.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/channels/{id}/test", tag = "alerting",
@@ -835,6 +845,8 @@ pub struct RotatedSecret {
   pub previous_valid_until: Option<DateTime<Utc>>,
 }
 
+/// Rotate a webhook's signing secret.
+///
 /// Replaces a webhook's signing secret with a new Standard Webhooks one.
 /// Until the overlap ends, every request carries a signature with each, so
 /// receivers can switch over without dropping a delivery.

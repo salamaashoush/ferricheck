@@ -192,6 +192,7 @@ async fn policies(state: &AppState, project: Uuid, only: Option<Uuid>) -> ApiRes
   rows.into_iter().map(TrustPolicy::try_from).collect()
 }
 
+/// List CI trust policies.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/trust-policies", tag = "projects",
   params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = TrustPolicies)))]
 async fn list_trust_policies(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<TrustPolicies>> {
@@ -394,6 +395,7 @@ fn described(input: &TrustPolicyInput, valid: &Valid) -> Value {
   })
 }
 
+/// Create a CI trust policy.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/trust-policies", tag = "projects",
   params(("org" = String, Path), ("project" = String, Path)), request_body = TrustPolicyInput,
   responses((status = 201, body = TrustPolicy)))]
@@ -436,6 +438,7 @@ async fn create_trust_policy(
   Ok((StatusCode::CREATED, Json(policy)))
 }
 
+/// Replace a CI trust policy.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/trust-policies/{policy}", tag = "projects",
   params(("org" = String, Path), ("project" = String, Path), ("policy" = Uuid, Path)), request_body = TrustPolicyInput,
   responses((status = 200, body = TrustPolicy)))]
@@ -505,6 +508,8 @@ async fn update_trust_policy(
   Ok(Json(policy))
 }
 
+/// Delete a CI trust policy.
+///
 /// Deletes the policy and revokes every token exchanged under it.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/trust-policies/{policy}", tag = "projects",
   params(("org" = String, Path), ("project" = String, Path), ("policy" = Uuid, Path)), responses((status = 204)))]
@@ -612,6 +617,8 @@ fn audiences(payload: &Map<String, Value>) -> Vec<String> {
   }
 }
 
+/// Exchange a CI id token.
+///
 /// Exchanges a CI provider's OIDC id token for a short-lived token in the
 /// project whose trust policy admits it: the issuer pinned, the audience
 /// required, the signature checked against the issuer's published keys,

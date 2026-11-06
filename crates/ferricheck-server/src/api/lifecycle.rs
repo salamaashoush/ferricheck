@@ -243,6 +243,8 @@ async fn resume(tx: &mut Transaction<'_, Postgres>, project: Uuid) -> ApiResult<
   Ok(resumed.len())
 }
 
+/// Archive a project.
+///
 /// Archives the project: every enabled check pauses until it is brought
 /// back, nothing more runs, its tunnels and CI trust policies are refused,
 /// and every page reads only. Its data and retention are unchanged.
@@ -285,6 +287,8 @@ async fn archive(State(state): State<AppState>, mut access: ProjectAccess) -> Ap
   Ok(Json(projects::load(&state, &access).await?))
 }
 
+/// Unarchive a project.
+///
 /// Brings an archived project back, resuming the checks archiving paused.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/unarchive", tag = "projects",
   params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Project)))]
@@ -444,6 +448,8 @@ pub(crate) async fn delete(state: &AppState, access: &ProjectAccess) -> ApiResul
     .ok_or(ApiError::NotFound("project"))
 }
 
+/// List deleted projects.
+///
 /// The deleted projects the caller may restore: those it was an admin of.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/deleted-projects", tag = "projects", params(("org" = String, Path)),
   responses((status = 200, body = Vec<DeletedProject>)))]
@@ -470,6 +476,8 @@ pub struct RestoreInput {
   pub slug: Option<String>,
 }
 
+/// Restore a deleted project.
+///
 /// Restores a deleted project as it was, archived or not, with its checks
 /// resumed. The slugs it had come back where no project took them since;
 /// its own slug taken, it needs another.
@@ -587,6 +595,8 @@ async fn restored_slug(
   Ok(slug)
 }
 
+/// Release a project's previous slug.
+///
 /// Releases a slug the project had before, for another project to take.
 /// Links, deploy files and CI jobs naming it stop reaching the project.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/slugs/{slug}", tag = "projects",
@@ -677,6 +687,7 @@ pub struct ImpactKey {
   pub prefix: String,
 }
 
+/// Get what deleting a project takes.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/impact", tag = "projects",
   params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = ProjectImpact)))]
 async fn impact(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<ProjectImpact>> {

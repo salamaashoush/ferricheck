@@ -212,6 +212,8 @@ async fn own(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<Route> {
     .ok_or(ApiError::NotFound("route"))
 }
 
+/// List alert routes.
+///
 /// The organization's own routes, covering every project, then the routes
 /// of every project the caller reaches, or of those `project` names.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/alert-routes", tag = "alerting", params(("org" = String, Path), ProjectFacet),
@@ -227,6 +229,8 @@ async fn list_routes(
   ))
 }
 
+/// List a project's alert routes.
+///
 /// The project's routes, then the organization's, which cover it too.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/alert-routes", tag = "alerting",
   params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Vec<Route>)))]
@@ -236,6 +240,7 @@ async fn list_project_routes(State(state): State<AppState>, access: ProjectAcces
   ))
 }
 
+/// Get an alert route.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/alert-routes/{id}", tag = "alerting",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Route)))]
 async fn get_route(
@@ -246,6 +251,8 @@ async fn get_route(
   Ok(Json(own(&state, Owner::Org(&access), path.1).await?))
 }
 
+/// Get a project's alert route.
+///
 /// One of the project's routes.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/alert-routes/{id}", tag = "alerting",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Route)))]
@@ -411,6 +418,7 @@ pub(crate) async fn check_route(
   })
 }
 
+/// Create an alert route.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/alert-routes", tag = "alerting", params(("org" = String, Path)),
   request_body = RouteInput, responses((status = 201, body = Route)))]
 async fn create_route(
@@ -421,6 +429,8 @@ async fn create_route(
   create_at(&state, Owner::Org(&access), input).await
 }
 
+/// Create a project's alert route.
+///
 /// A route of the project, covering its checks or its tunnels.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/alert-routes", tag = "alerting",
   params(("org" = String, Path), ("project" = String, Path)), request_body = RouteInput,
@@ -513,6 +523,7 @@ pub(crate) async fn replace(
   fetched(tx, owner, id).await.map(Some)
 }
 
+/// Replace an alert route.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/alert-routes/{id}", tag = "alerting",
   params(("org" = String, Path), ("id" = Uuid, Path)), request_body = RouteInput, responses((status = 200, body = Route)))]
 async fn update_route(
@@ -524,6 +535,8 @@ async fn update_route(
   update_at(&state, Owner::Org(&access), path.1, input).await
 }
 
+/// Replace a project's alert route.
+///
 /// Replaces where one of the project's routes sends and what it covers.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/alert-routes/{id}", tag = "alerting",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = RouteInput,
@@ -553,6 +566,7 @@ async fn update_at(state: &AppState, owner: Owner<'_>, id: Uuid, input: RouteInp
   Ok(Json(route))
 }
 
+/// Delete an alert route.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/alert-routes/{id}", tag = "alerting",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204), (status = 409)))]
 async fn delete_route(
@@ -563,6 +577,7 @@ async fn delete_route(
   delete_at(&state, Owner::Org(&access), path.1).await
 }
 
+/// Delete a project's alert route.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/alert-routes/{id}", tag = "alerting",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
 async fn delete_project_route(
@@ -619,6 +634,8 @@ pub struct CoveringRoute {
   pub reaches: Vec<String>,
 }
 
+/// Get who hears about a check.
+///
 /// Who hears when a check fails: the routes covering it now, and whom each
 /// reaches first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/alerting", tag = "alerting",

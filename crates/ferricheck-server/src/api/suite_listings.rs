@@ -66,6 +66,8 @@ pub struct SuiteListing {
   pub error: Option<String>,
 }
 
+/// List a suite on a worker.
+///
 /// Asks a worker to list a suite whose files and manifest are uploaded.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/suite-listings", tag = "suites",
   params(("org" = String, Path), ("project" = String, Path)), request_body = ListingRequest,
@@ -120,6 +122,8 @@ async fn start(
   ))
 }
 
+/// Get a suite listing.
+///
 /// A listing at once, or with `waitSeconds` once a worker has made it.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-listings/{id}", tag = "suites",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), crate::api::wait::Wait),

@@ -314,6 +314,8 @@ pub(crate) async fn load(state: &AppState, access: &ProjectAccess) -> ApiResult<
   .view(state, &access.slug, access.role, access.can())
 }
 
+/// List projects.
+///
 /// The projects the caller reaches, each with the caller's role and rights.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects", tag = "projects", params(("org" = String, Path)),
   responses((status = 200, body = Vec<Project>)))]
@@ -330,6 +332,7 @@ async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Jso
   Ok(Json(projects))
 }
 
+/// Get a project.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}", tag = "projects",
   params(("org" = String, Path), ("project" = String, Path, description = "The project's slug or id")),
   responses((status = 200, body = Project)))]
@@ -349,6 +352,8 @@ pub struct ProjectInput {
   pub default_access: DefaultAccess,
 }
 
+/// Create a project.
+///
 /// Creates a project. A person who creates one becomes its admin.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects", tag = "projects", params(("org" = String, Path)),
   request_body = ProjectInput, responses((status = 201, body = Project)))]
@@ -439,6 +444,7 @@ pub struct ProjectPatch {
   pub default_access: Option<DefaultAccess>,
 }
 
+/// Update a project.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}", tag = "projects",
   params(("org" = String, Path), ("project" = String, Path)), request_body = ProjectPatch,
   responses((status = 200, body = Project)))]
@@ -520,6 +526,8 @@ async fn update(
   Ok(Json(load(&state, &access).await?))
 }
 
+/// Delete a project.
+///
 /// Deletes the project, restorably for 30 days: it leaves every list and
 /// URL now, nothing in it runs, and its slugs are free for others. The
 /// maintenance loop purges it, stored artifacts included, after that.
@@ -547,6 +555,8 @@ pub(crate) fn project_slug(slug: Option<&str>, name: &str) -> ApiResult<String> 
   Ok(made)
 }
 
+/// Record a project visit.
+///
 /// Records that the caller opened the project now, for the Recent list of
 /// their project switcher. Only a person has one.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/visit", tag = "projects",
@@ -663,6 +673,8 @@ async fn nested(state: &AppState, kind: ObjectKind, id: Uuid, org: Uuid) -> ApiR
   }))
 }
 
+/// Find an object's project.
+///
 /// The project an object of the organization is in now, for a link that
 /// named another (sent before the object moved) or none. One in a project
 /// the caller does not reach is not found.
@@ -911,6 +923,7 @@ pub struct ProjectMembers {
   pub known_groups: Vec<String>,
 }
 
+/// List a project's members.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/members", tag = "projects",
   params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = ProjectMembers)))]
 async fn list_members(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<ProjectMembers>> {
@@ -1163,6 +1176,8 @@ pub struct MemberInput {
   pub role: ProjectRole,
 }
 
+/// Set a project member's role.
+///
 /// Gives a person, group or key of the organization a role in the project,
 /// replacing the one they held here. Inviting someone new to the
 /// organization is its admins' work.
@@ -1234,6 +1249,7 @@ async fn put_member(
   Ok(StatusCode::NO_CONTENT)
 }
 
+/// Remove a project member.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/members/{member}", tag = "projects",
   params(("org" = String, Path), ("project" = String, Path),
          ("member" = Uuid, Path, description = "The membership's id")),
@@ -1279,6 +1295,8 @@ pub struct ProjectKeyInput {
   pub expires_at: Option<DateTime<Utc>>,
 }
 
+/// Create a project API key.
+///
 /// Makes an API key for this project alone: a guest of the organization
 /// holding `role` here. Its token is shown once.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/api-keys", tag = "projects",

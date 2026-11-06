@@ -110,7 +110,6 @@ x509-parser = "0.18"
 uuid = { version = "1", features = ["v7", "v4", "serde"] }
 utoipa = { version = "6", features = ["axum_extras", "uuid", "chrono", "preserve_order"] }
 utoipa-axum = "0.3"
-utoipa-scalar = { version = "0.4", features = ["axum"] }
 
 [profile.release]
 lto = "fat"

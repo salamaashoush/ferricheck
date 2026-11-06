@@ -60,6 +60,8 @@ impl JobView {
   }
 }
 
+/// Get a job.
+///
 /// A job's state. With `waitSeconds` the answer waits until the job is done
 /// or cancelled, so a client waiting on a test need not poll.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/jobs/{id}", tag = "jobs",
@@ -130,6 +132,8 @@ pub fn not_run(reason: &str) -> serde_json::Value {
   .unwrap_or_default()
 }
 
+/// Cancel a job.
+///
 /// Withdraws a test no runner has picked up yet. One already running
 /// finishes; its result is still recorded.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/jobs/{id}/cancel", tag = "jobs",
@@ -197,6 +201,8 @@ async fn job_artifact(state: &AppState, access: &ProjectAccess, job: Uuid, name:
   live(serde_json::from_value(value).map_err(anyhow::Error::from)?)
 }
 
+/// Get a job's network log.
+///
 /// A test's requests, console and film strip.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/jobs/{id}/network", tag = "jobs",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = NetworkLog)))]
@@ -210,6 +216,8 @@ async fn network(
   Ok(Json(read_network_log(&state, &artifact).await?))
 }
 
+/// Get a job's artifact.
+///
 /// An artifact a test recorded. Answers byte ranges, so a video seeks.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/jobs/{id}/artifacts/{name}", tag = "jobs",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("name" = String, Path)),
@@ -225,6 +233,8 @@ async fn artifact(
   serve_artifact(&state, artifact, &headers).await
 }
 
+/// Get a file in a job's trace.
+///
 /// One file inside a test's trace: a film-strip frame or a response body.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/jobs/{id}/artifacts/{name}/entries/{entry}", tag = "jobs",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("name" = String, Path), ("entry" = String, Path)),

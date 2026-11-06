@@ -186,6 +186,8 @@ fn ignored() -> Json<Received> {
   })
 }
 
+/// Receive an incident tool's event.
+///
 /// Receives what `PagerDuty`, Jira Service Management or incident.io sends
 /// back for the alerts a channel opened there. Answers 401 to a request it
 /// cannot verify, and 200 to the rest, so the tool does not retry an event

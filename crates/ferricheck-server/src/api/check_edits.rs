@@ -162,6 +162,8 @@ fn patch_policy(policy: &mut RunPolicy, change: &CheckPatch) {
   }
 }
 
+/// Change some of a check.
+///
 /// Changes some of a check's fields, validated as a full update would be.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}", tag = "checks",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = CheckPatch, responses((status = 200, body = Check)))]
@@ -257,6 +259,8 @@ async fn patch(
   Ok(Json(load(&state, access.project_id, id).await?))
 }
 
+/// Duplicate a check.
+///
 /// A paused copy of the check, to change without touching the original.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/duplicate", tag = "checks",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 201, body = Check)))]
@@ -334,6 +338,8 @@ const MAX_BULK: usize = 500;
 /// Pausing more checks than this at once with an API key needs confirming.
 pub const PAUSE_WITHOUT_CONFIRMATION: usize = 10;
 
+/// Act on many checks.
+///
 /// One action over many checks, in one transaction: all of them or none.
 /// With an API key, `delete` and a `pause` of more than ten checks first
 /// answer 428 with the checks they would change and a confirmation token.
@@ -652,6 +658,8 @@ pub struct CheckVersion {
   pub created_at: DateTime<Utc>,
 }
 
+/// List a check's versions.
+///
 /// The check's saved definitions, newest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/versions", tag = "checks",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<CheckVersion>)))]

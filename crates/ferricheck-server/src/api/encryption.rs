@@ -64,6 +64,8 @@ async fn read(state: &AppState, access: &OrgAccess) -> ApiResult<Encryption> {
   })
 }
 
+/// Get the organization's data key.
+///
 /// The organization's data key, which seals its secret variables, browser
 /// files, channel settings and other credentials.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/encryption", tag = "organizations",
@@ -73,6 +75,8 @@ async fn encryption(State(state): State<AppState>, access: OrgAccess) -> ApiResu
   Ok(Json(read(&state, &access).await?))
 }
 
+/// Rotate the organization's data key.
+///
 /// Starts a new data key: everything sealed from now on uses it, and what
 /// the old one sealed moves to it in the background. Refused while an
 /// earlier rotation is still moving values.

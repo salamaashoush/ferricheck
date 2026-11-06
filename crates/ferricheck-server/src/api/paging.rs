@@ -129,6 +129,7 @@ fn stop(
   })
 }
 
+/// Get whom an incident paged.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/paging", tag = "alerting",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
   responses((status = 200, body = Paging)))]

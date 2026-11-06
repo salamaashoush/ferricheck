@@ -157,6 +157,8 @@ pub struct InboxFilter {
   pub project: Vec<String>,
 }
 
+/// List incidents across projects.
+///
 /// The incidents of every project the caller reaches, for whoever is on
 /// call across them.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/incidents", tag = "incidents",
@@ -173,6 +175,8 @@ async fn inbox(
   Ok(Json(page(&state, access.org_id, None, reach, &cursor, &filter).await?))
 }
 
+/// List incidents.
+///
 /// The project's incidents, newest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/incidents", tag = "incidents",
   params(("org" = String, Path), ("project" = String, Path), Cursor, IncidentFilter),
@@ -401,6 +405,7 @@ fn actions(access: &ProjectAccess, incident: &Incident) -> Vec<IncidentAction> {
   can
 }
 
+/// Get an incident.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}", tag = "incidents",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = IncidentDetail)))]
 async fn get_incident(
@@ -451,6 +456,8 @@ pub struct IncidentInput {
   pub note: Option<String>,
 }
 
+/// Open an incident.
+///
 /// Opens an incident by hand, for a problem no check caught or one a check
 /// is about to. It alerts like any other and stays open until resolved.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/incidents", tag = "incidents", params(("org" = String, Path), ("project" = String, Path)),
@@ -561,6 +568,8 @@ pub struct IncidentUpdate {
   pub parent_id: Patch<Uuid>,
 }
 
+/// Update an incident.
+///
 /// Changes the title, severity, assignee or parent; each change lands on the
 /// timeline.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}", tag = "incidents",
@@ -782,6 +791,8 @@ pub(crate) async fn resolve(
   Ok(())
 }
 
+/// Acknowledge an incident.
+///
 /// Tells everyone (and `PagerDuty`) that someone is on it, and stops the
 /// escalation and reminders.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/acknowledge", tag = "incidents",
@@ -810,6 +821,8 @@ pub struct ResolveRequest {
   pub resolution: Resolution,
 }
 
+/// Resolve an incident.
+///
 /// Closes the incident by hand. If the check is still failing, its next
 /// failure opens a new one.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/resolve", tag = "incidents",
@@ -847,6 +860,7 @@ pub struct CommentRequest {
   pub body: String,
 }
 
+/// Comment on an incident.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/comments", tag = "incidents",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = CommentRequest,
   responses((status = 201, body = IncidentEvent)))]

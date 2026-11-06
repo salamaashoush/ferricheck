@@ -112,6 +112,7 @@ async fn load(state: &AppState, user: Uuid) -> ApiResult<MyPaging> {
   })
 }
 
+/// Get how you are paged.
 #[utoipa::path(get, path = "/api/v1/me/paging", tag = "auth", responses((status = 200, body = MyPaging)))]
 async fn get_paging(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<MyPaging>> {
   Ok(Json(load(&state, auth.user()?).await?))
@@ -142,6 +143,8 @@ fn check(rules: &[Rule], field: &str, browsers: i64) -> ApiResult<()> {
   Ok(())
 }
 
+/// Replace your paging rules.
+///
 /// Replaces the caller's rules for both urgencies.
 #[utoipa::path(put, path = "/api/v1/me/paging/rules", tag = "auth", request_body = Rules,
   responses((status = 200, body = MyPaging)))]
@@ -194,6 +197,8 @@ pub struct BrowserKeys {
   pub auth: String,
 }
 
+/// Turn on push in a browser.
+///
 /// Turns push on for a browser, or renews it when it subscribed before.
 #[utoipa::path(post, path = "/api/v1/me/paging/browsers", tag = "auth", request_body = BrowserInput,
   responses((status = 201, body = MyPaging)))]
@@ -231,6 +236,8 @@ async fn add_browser(
   Ok((StatusCode::CREATED, Json(load(&state, user).await?)))
 }
 
+/// Turn off push in a browser.
+///
 /// Turns push off for a browser.
 #[utoipa::path(delete, path = "/api/v1/me/paging/browsers/{id}", tag = "auth", params(("id" = Uuid, Path)),
   responses((status = 204)))]
@@ -257,6 +264,8 @@ pub struct PushTest {
   pub failed: Vec<String>,
 }
 
+/// Send yourself a test page.
+///
 /// Pushes a test page to every browser the caller turned push on in.
 #[utoipa::path(post, path = "/api/v1/me/paging/test", tag = "auth", responses((status = 200, body = PushTest)))]
 async fn test_push(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<PushTest>> {

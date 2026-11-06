@@ -70,6 +70,8 @@ async fn post(state: &AppState, path: &str, form: &[(&str, String)]) -> ApiResul
   Ok(body)
 }
 
+/// Start a checkout.
+///
 /// Starts a Stripe Checkout for the Team plan.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/billing/checkout", tag = "organizations", params(("org" = String, Path)),
   responses((status = 200, body = Redirect)))]
@@ -129,6 +131,8 @@ async fn checkout(State(state): State<AppState>, access: OrgAccess) -> ApiResult
   Ok(Json(Redirect { url: url.to_owned() }))
 }
 
+/// Open the billing portal.
+///
 /// Opens the Stripe Customer Portal to change or cancel the subscription.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/billing/portal", tag = "organizations", params(("org" = String, Path)),
   responses((status = 200, body = Redirect)))]
@@ -209,6 +213,8 @@ fn plan_for(status: &str) -> &'static str {
   }
 }
 
+/// Receive a billing event.
+///
 /// Stripe's events. Unauthenticated; the signature is the authentication.
 #[utoipa::path(post, path = "/api/v1/billing/webhook", tag = "organizations",
   request_body(content = String, content_type = "application/json", description = "A Stripe event"),

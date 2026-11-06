@@ -66,6 +66,7 @@ fn name_of(name: &str) -> ApiResult<String> {
   }
 }
 
+/// List environments.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/environments", tag = "environments", params(("org" = String, Path), ("project" = String, Path)),
   responses((status = 200, body = Vec<Environment>)))]
 async fn list(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Vec<Environment>>> {
@@ -85,6 +86,8 @@ async fn list(State(state): State<AppState>, access: ProjectAccess) -> ApiResult
   Ok(Json(environments))
 }
 
+/// List environments across projects.
+///
 /// The environments of every project the caller reaches, or of those
 /// `project` names, newest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/environments", tag = "environments", params(("org" = String, Path), Cursor, ProjectFacet),
@@ -123,6 +126,7 @@ pub struct EnvironmentInput {
   pub name: String,
 }
 
+/// Create an environment.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/environments", tag = "environments", params(("org" = String, Path), ("project" = String, Path)),
   request_body = EnvironmentInput, responses((status = 201, body = Environment)))]
 async fn create(
@@ -166,6 +170,8 @@ pub struct EnvironmentRename {
   pub name: String,
 }
 
+/// Rename an environment.
+///
 /// Renames the environment. A declaration that deploys to it by its old
 /// name creates a new one, so rename it there too.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}/environments/{id}", tag = "environments",
@@ -221,6 +227,8 @@ async fn update(
   Ok(Json(environment))
 }
 
+/// Delete an environment.
+///
 /// Deletes the environment with its variables. One that checks still run
 /// in, or that a CI trust policy releases, is refused: they would quietly
 /// lose its values.

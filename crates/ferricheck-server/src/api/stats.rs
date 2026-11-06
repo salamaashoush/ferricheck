@@ -222,6 +222,8 @@ impl MetricAccumulator {
   }
 }
 
+/// Get a check's script metrics.
+///
 /// What a browser check's script recorded with `check.metric`, every
 /// location together, from the hourly rollup.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/metrics", tag = "checks",
@@ -314,6 +316,7 @@ struct Gathered {
   points: Vec<(DateTime<Utc>, MetricAccumulator)>,
 }
 
+/// Get a check's statistics.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/stats", tag = "checks",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), WindowQuery), responses((status = 200, body = CheckStats)))]
 async fn check_stats(
@@ -399,6 +402,8 @@ pub struct VitalsPoint {
   pub vitals: ferricheck_core::protocol::WebVitals,
 }
 
+/// Get a check's Web Vitals.
+///
 /// Web Vitals from each performance run in the window, oldest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/vitals", tag = "checks",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), WindowQuery), responses((status = 200, body = Vec<VitalsPoint>)))]
@@ -500,6 +505,8 @@ pub struct OverviewQuery {
   pub project: Option<String>,
 }
 
+/// Get the overview.
+///
 /// Checks, runs and incidents across the projects the caller reaches, or
 /// in one of them.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/overview", tag = "checks", params(("org" = String, Path), OverviewQuery),
@@ -658,6 +665,7 @@ pub struct Usage {
   pub billing_status: Option<String>,
 }
 
+/// Get the organization's usage.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/usage", tag = "organizations", params(("org" = String, Path)),
   responses((status = 200, body = Usage)))]
 async fn usage(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Usage>> {

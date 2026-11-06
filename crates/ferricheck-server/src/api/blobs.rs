@@ -49,6 +49,8 @@ pub struct MissingBlobs {
   pub missing: Vec<String>,
 }
 
+/// Find missing blobs.
+///
 /// Which of these blobs the project lacks. Those it has count as used, so
 /// retention keeps them.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/blobs/missing", tag = "suites",
@@ -139,6 +141,8 @@ struct Receiving {
   keeping: Keeping,
 }
 
+/// Upload blobs.
+///
 /// Uploads blobs as a pack: for each, a line `"<digest> <size>\n"` and then
 /// exactly that many bytes. Each blob is checked against its digest before
 /// it is kept, and one the project has is skipped. A pack carries at most
@@ -302,6 +306,8 @@ pub struct ManifestInfo {
   pub size: u64,
 }
 
+/// Put a manifest.
+///
 /// Names a tree: every file's path, blob and executable bit, as compact
 /// JSON with files sorted by path, sent as the bytes `digest` is the
 /// SHA-256 of. Every blob it names must have been uploaded to the project.

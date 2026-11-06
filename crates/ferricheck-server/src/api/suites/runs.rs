@@ -1095,6 +1095,8 @@ async fn queue_run(
   Ok(Some((id, planned.len())))
 }
 
+/// Start a suite run.
+///
 /// Starts a suite run: its tests are grouped into units that the
 /// location's workers take as they free up. A CI build and attempt that
 /// already has a run doing the same work gets it back (`200`), so a
@@ -1209,6 +1211,8 @@ pub struct SuiteRunFilter {
   pub status: Option<String>,
 }
 
+/// List suite runs.
+///
 /// The project's recent suite runs, newest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs", tag = "suites",
   params(("org" = String, Path), ("project" = String, Path), Cursor, SuiteRunFilter), responses((status = 200, body = Page<SuiteRunSummary>)))]
@@ -1223,6 +1227,8 @@ async fn list_suite_runs(
   ))
 }
 
+/// List suite runs across projects.
+///
 /// The recent suite runs of every project the caller reaches, or of those
 /// `project` names, newest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/suite-runs", tag = "suites",
@@ -1571,6 +1577,8 @@ fn about(event: &Event, run: Uuid) -> bool {
   event.kind == "suite.updated" && event.data["suiteRunId"].as_str() == Some(run.to_string().as_str())
 }
 
+/// Get a suite run.
+///
 /// A suite run with its units. With `waitSeconds` the answer waits until
 /// the run has a verdict.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}", tag = "suites",
@@ -1602,6 +1610,8 @@ pub struct CancelSuiteRun {
   pub ci: bool,
 }
 
+/// Cancel a suite run.
+///
 /// Stops a run: no more units are handed out, and the workers running its
 /// units are told to stop at once.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/cancel", tag = "suites",
@@ -1724,6 +1734,8 @@ pub(super) fn artifacts_of(value: Value) -> Vec<ResultArtifact> {
   serde_json::from_value(value).unwrap_or_default()
 }
 
+/// Follow a suite run's results.
+///
 /// Results as they are recorded, oldest first, for following a run live.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/results", tag = "suites",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ResultsQuery), responses((status = 200, body = SuiteResults)))]
@@ -1796,6 +1808,8 @@ async fn suite_run_results(
   Ok(Json(results))
 }
 
+/// List a suite run's tests.
+///
 /// Every test of a run with its attempts, folded into how it ended.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/tests", tag = "suites",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), TestsQuery), responses((status = 200, body = Vec<SuiteTest>)))]
@@ -1926,6 +1940,8 @@ pub struct SuiteResultDetail {
   pub steps: Value,
 }
 
+/// Get a test attempt.
+///
 /// One attempt with its steps.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/results/{result}", tag = "suites",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("result" = Uuid, Path)),
@@ -1974,6 +1990,8 @@ async fn suite_result(
   }))
 }
 
+/// Get a test attempt's artifact.
+///
 /// A trace, video, screenshot or error context of one attempt. Answers byte
 /// ranges, so a video seeks.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/results/{result}/artifacts/{name}", tag = "suites",
@@ -2005,6 +2023,8 @@ async fn result_artifact(
   crate::api::runs::serve_artifact(&state, artifact, &headers).await
 }
 
+/// Get a unit's events.
+///
 /// A unit's ferridriver events as JSON Lines in the blob schema, step
 /// events left out: `ferridriver merge-reports` reads them to build the
 /// run's `JUnit`, JSON or blob report.

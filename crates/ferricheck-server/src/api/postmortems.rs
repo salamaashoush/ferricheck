@@ -251,6 +251,7 @@ async fn load(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Postmortem> {
   })
 }
 
+/// Get a postmortem.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/postmortem", tag = "incidents",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
   responses((status = 200, body = Postmortem)))]
@@ -284,6 +285,8 @@ pub struct PostmortemInput {
   pub public_body: String,
 }
 
+/// Save a postmortem.
+///
 /// Saves the postmortem. A completed one is read-only until it is reopened
 /// as a draft or in review.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/postmortem", tag = "incidents",
@@ -370,6 +373,8 @@ const fn yes() -> bool {
   true
 }
 
+/// Publish a postmortem.
+///
 /// Publishes the public postmortem on every published status report of the
 /// incident: readers see it under the report.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/postmortem/publish", tag = "incidents",
@@ -458,6 +463,8 @@ pub struct KeyEventInput {
   pub key: bool,
 }
 
+/// Mark a timeline event as key.
+///
 /// Marks a timeline event as key, or not: the postmortem lists key events.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/events/{event}/key", tag = "incidents",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("event" = Uuid, Path)),
@@ -502,6 +509,7 @@ pub struct FollowUpFilter {
   pub owner: Option<Uuid>,
 }
 
+/// List an incident's follow-ups.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/follow-ups", tag = "incidents",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
   responses((status = 200, body = Vec<FollowUp>)))]
@@ -566,6 +574,7 @@ fn link(given: Option<&str>) -> ApiResult<Option<String>> {
     .transpose()
 }
 
+/// Add a follow-up.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/follow-ups", tag = "incidents",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = FollowUpInput,
   responses((status = 201, body = Vec<FollowUp>)))]
@@ -636,6 +645,7 @@ pub struct FollowUpChange {
   pub link: Patch<String>,
 }
 
+/// Update a follow-up.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/follow-ups/{follow_up}", tag = "incidents",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("follow_up" = Uuid, Path)),
   request_body = FollowUpChange, responses((status = 200, body = Vec<FollowUp>)))]
@@ -706,6 +716,7 @@ async fn change_follow_up(
   ))
 }
 
+/// Delete a follow-up.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/follow-ups/{follow_up}", tag = "incidents",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("follow_up" = Uuid, Path)),
   responses((status = 204)))]
@@ -754,6 +765,8 @@ pub struct FollowUpProjects {
   pub project: Vec<String>,
 }
 
+/// List follow-ups across projects.
+///
 /// Follow-ups of every project the caller reaches: open ones first, the
 /// soonest due first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/follow-ups", tag = "incidents",
@@ -772,6 +785,7 @@ async fn org_follow_ups(
   Ok(Json(Page::from_overfetch(rows, cursor.limit(), |row| row.id)))
 }
 
+/// List a project's follow-ups.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/follow-ups", tag = "incidents",
   params(("org" = String, Path), ("project" = String, Path), Cursor, FollowUpFilter),
   responses((status = 200, body = Page<FollowUp>)))]

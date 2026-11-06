@@ -93,6 +93,8 @@ struct Planned {
   refused: Option<String>,
 }
 
+/// Move checks to another project.
+///
 /// Moves checks to another project, all of them or none: one refused (a
 /// browser file, tunnel or location the target lacks, or a check deploy
 /// manages) keeps the whole set where it is. The caller needs to be a

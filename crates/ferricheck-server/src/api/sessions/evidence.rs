@@ -89,6 +89,7 @@ pub struct Replay {
   pub pages: Vec<PageEvent>,
 }
 
+/// Get a session's replay.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/replay", tag = "sessions",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
   responses((status = 200, body = Replay), (status = 404, description = "It kept no replay")))]
@@ -109,6 +110,8 @@ async fn replay(
   }))
 }
 
+/// Get a replay frame.
+///
 /// One frame of a session's replay, a JPEG, by its place in the replay.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/replay/frames/{n}", tag = "sessions",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), ("n" = u32, Path)),
@@ -146,6 +149,8 @@ pub struct SessionConsole {
   pub entries: Vec<ConsoleEntry>,
 }
 
+/// Get a session's console.
+///
 /// What the session's pages logged to their console, and their uncaught
 /// errors, in order.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/console", tag = "sessions",
@@ -171,6 +176,8 @@ pub struct SessionNetwork {
   pub entries: Vec<NetworkEntry>,
 }
 
+/// Get a session's network log.
+///
 /// The requests the session's pages made: method, URL, status, timing and
 /// sizes, headers with credentials redacted, no bodies.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/network", tag = "sessions",
@@ -208,6 +215,8 @@ pub struct SessionTimeline {
   pub items: Vec<TimelineItem>,
 }
 
+/// Get a session's timeline.
+///
 /// What happened to a session, oldest first: its own events and, once it
 /// ended with a replay, the pages it visited.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/timeline", tag = "sessions",

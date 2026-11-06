@@ -97,6 +97,8 @@ fn xml(content_type: &'static str, body: String) -> Response {
     .into_response()
 }
 
+/// Get a status page's Atom feed.
+///
 /// The page's report updates as an Atom feed, newest first.
 #[utoipa::path(get, path = "/api/v1/public/status/{slug}/feed.atom", tag = "status-pages",
   params(("slug" = String, Path)), responses((status = 200, content_type = "application/atom+xml", body = String)))]
@@ -129,6 +131,8 @@ async fn atom(State(state): State<AppState>, Path(slug): Path<String>) -> ApiRes
   Ok(xml("application/atom+xml; charset=utf-8", body))
 }
 
+/// Get a status page's RSS feed.
+///
 /// The page's report updates as an RSS 2.0 feed, newest first.
 #[utoipa::path(get, path = "/api/v1/public/status/{slug}/feed.rss", tag = "status-pages",
   params(("slug" = String, Path)), responses((status = 200, content_type = "application/rss+xml", body = String)))]

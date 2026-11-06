@@ -285,6 +285,8 @@ fn assemble<'a>(
   })
 }
 
+/// Get a pool's scaling signal.
+///
 /// One pool's signal. A private pool's is its organization's to read; a
 /// public pool serves every organization, so only the platform's staff
 /// read its signal here (its operators can also scrape `/metrics`).

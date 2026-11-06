@@ -87,6 +87,8 @@ async fn announcements(state: &AppState, page: Uuid, id: Option<Uuid>) -> ApiRes
   )
 }
 
+/// List a page's maintenance announcements.
+///
 /// The maintenance windows announced on the page, soonest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages/{id}/announcements", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<Announcement>)))]
@@ -168,6 +170,8 @@ async fn set_components(
   Ok(())
 }
 
+/// Announce a maintenance window.
+///
 /// Announces a maintenance window on the page: its next occurrence shows as
 /// scheduled at once, and subscribers hear of it.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/status-pages/{id}/announcements", tag = "status-pages",
@@ -246,6 +250,8 @@ pub struct AnnouncementUpdate {
   pub notify: Option<bool>,
 }
 
+/// Update an announcement.
+///
 /// Changes what later steps say and take down; the report told now takes
 /// a new title at once.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/status-pages/{id}/announcements/{announcement}", tag = "status-pages",
@@ -303,6 +309,8 @@ async fn update_announcement(
   ))
 }
 
+/// Stop announcing a window.
+///
 /// Stops announcing the window; the occurrence told now is cancelled.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/status-pages/{id}/announcements/{announcement}", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path), ("announcement" = Uuid, Path)),

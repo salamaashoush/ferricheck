@@ -216,6 +216,8 @@ pub struct ScheduleFilter {
   pub deleted: bool,
 }
 
+/// List on-call schedules.
+///
 /// The organization's schedules, each with who is on call now and next.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/schedules", tag = "alerting",
   params(("org" = String, Path), ScheduleFilter), responses((status = 200, body = Vec<Schedule>)))]
@@ -313,6 +315,7 @@ async fn detail(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Sch
   })
 }
 
+/// Get an on-call schedule.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/schedules/{id}", tag = "alerting",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = ScheduleDetail)))]
 async fn get_schedule(
@@ -432,6 +435,7 @@ async fn write_layers(
   Ok(())
 }
 
+/// Create an on-call schedule.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/schedules", tag = "alerting", params(("org" = String, Path)),
   request_body = ScheduleInput, responses((status = 201, body = ScheduleDetail)))]
 async fn create_schedule(
@@ -482,6 +486,8 @@ async fn create_schedule(
   Ok((StatusCode::CREATED, Json(detail(&state, &access, id).await?)))
 }
 
+/// Replace an on-call schedule.
+///
 /// Renames the schedule and replaces its layers from now on; its time zone
 /// stays.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/schedules/{id}", tag = "alerting",
@@ -527,6 +533,8 @@ async fn update_schedule(
   Ok(Json(detail(&state, &access, id).await?))
 }
 
+/// Delete an on-call schedule.
+///
 /// Refused while an escalation policy pages the schedule; otherwise it is
 /// deleted softly, restorable for 30 days.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/schedules/{id}", tag = "alerting",
@@ -582,6 +590,7 @@ async fn delete_schedule(
   Ok(StatusCode::NO_CONTENT)
 }
 
+/// Restore an on-call schedule.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/schedules/{id}/restore", tag = "alerting",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = ScheduleDetail)))]
 async fn restore_schedule(
@@ -660,6 +669,8 @@ pub struct Shifts {
   pub people: Vec<Person>,
 }
 
+/// List a schedule's shifts.
+///
 /// The schedule's shifts over a span of up to 62 days: each layer's, the
 /// overrides, and who is on call as the result.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/schedules/{id}/shifts", tag = "alerting",
@@ -744,6 +755,8 @@ pub struct OverrideInput {
   pub ends_at: DateTime<Utc>,
 }
 
+/// Add an on-call override.
+///
 /// Puts someone on call over every layer for a while. Admins put anyone;
 /// a member in the schedule's rotations may put themselves, taking cover.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/schedules/{id}/overrides", tag = "alerting",
@@ -813,6 +826,8 @@ async fn create_override(
   Ok((StatusCode::CREATED, Json(detail(&state, &access, id).await?)))
 }
 
+/// Remove an on-call override.
+///
 /// Removes an override: an admin's, or the person's own.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/schedules/{id}/overrides/{override_id}", tag = "alerting",
   params(("org" = String, Path), ("id" = Uuid, Path), ("override_id" = Uuid, Path)), responses((status = 204)))]
@@ -868,6 +883,8 @@ pub struct OnCallNow {
   pub on_call: Option<OnCall>,
 }
 
+/// Get who is on call.
+///
 /// Who is on call now in each of the organization's schedules.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/on-call", tag = "alerting", params(("org" = String, Path)),
   responses((status = 200, body = Vec<OnCallNow>)))]
@@ -934,6 +951,8 @@ async fn shifts_of(state: &AppState, user: Uuid, from: DateTime<Utc>, to: DateTi
   Ok(mine)
 }
 
+/// List your shifts.
+///
 /// The caller's own shifts over the next 30 days, in every organization.
 #[utoipa::path(get, path = "/api/v1/me/shifts", tag = "auth", responses((status = 200, body = Vec<MyShift>)))]
 async fn my_shifts(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Vec<MyShift>>> {
@@ -950,6 +969,8 @@ pub struct CalendarFeed {
   pub url: String,
 }
 
+/// Make a calendar feed of your shifts.
+///
 /// Makes the caller a new calendar feed URL of their shifts, replacing any
 /// before it.
 #[utoipa::path(post, path = "/api/v1/me/calendar-token", tag = "auth", responses((status = 200, body = CalendarFeed)))]

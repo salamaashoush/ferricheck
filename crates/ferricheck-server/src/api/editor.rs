@@ -52,6 +52,8 @@ pub struct TypesFile {
   pub content: &'static str,
 }
 
+/// Get the script editor's types.
+///
 /// Declarations for `@ferridriver/test`, which scripts import, and for the
 /// globals a check's script sees.
 #[utoipa::path(
@@ -166,6 +168,8 @@ pub fn device(name: &str) -> Option<&'static DeviceDescriptor> {
   DEVICES.iter().find(|device| device.name == name)
 }
 
+/// List emulated devices.
+///
 /// Playwright's device registry, as `context.device` accepts it.
 #[utoipa::path(
   get,

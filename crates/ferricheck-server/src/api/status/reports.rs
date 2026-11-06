@@ -376,6 +376,7 @@ pub struct ReportFilter {
   pub open: Option<bool>,
 }
 
+/// List a page's reports.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages/{id}/reports", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path), Cursor, ReportFilter),
   responses((status = 200, body = Page<StatusReport>)))]
@@ -773,6 +774,8 @@ async fn tell_incidents(tx: &mut Transaction<'_, Postgres>, report: Uuid, author
   Ok(())
 }
 
+/// Open a status report.
+///
 /// Opens a report on the page. From an incident, pass its id: the report
 /// links it and its timeline says so.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/status-pages/{id}/reports", tag = "status-pages",
@@ -829,6 +832,7 @@ async fn create_report(
   Ok((StatusCode::CREATED, Json(detail(&state, &access, page, id).await?)))
 }
 
+/// Get a status report.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages/{id}/reports/{report}", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path), ("report" = Uuid, Path)),
   responses((status = 200, body = StatusReportDetail)))]
@@ -871,6 +875,8 @@ pub struct ReportChange {
   pub incident_ids: Option<Vec<Uuid>>,
 }
 
+/// Update a status report.
+///
 /// Renames the report or changes the incidents it is linked to.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/status-pages/{id}/reports/{report}", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path), ("report" = Uuid, Path)), request_body = ReportChange,
@@ -935,6 +941,8 @@ async fn update_report(
   Ok(Json(detail(&state, &access, page, id).await?))
 }
 
+/// Delete a status report.
+///
 /// Deletes a report, for one posted by mistake: it leaves the page and the
 /// uptime it cost goes with it. Subscribers who were told are not told
 /// again.
@@ -978,6 +986,8 @@ pub struct UpdateInput {
   pub notify: bool,
 }
 
+/// Post a status update.
+///
 /// Posts an update to the report: its new state, what readers should know,
 /// and what each component suffers now.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/status-pages/{id}/reports/{report}/updates", tag = "status-pages",
@@ -1041,6 +1051,8 @@ pub struct UpdateEdit {
   pub message: String,
 }
 
+/// Correct a status update.
+///
 /// Corrects an update's text. Subscribers who were told are not told
 /// again; the update says it was edited.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/status-pages/{id}/reports/{report}/updates/{update}", tag = "status-pages",
@@ -1092,6 +1104,8 @@ pub struct PublishInput {
   pub notify: bool,
 }
 
+/// Publish a draft report.
+///
 /// Publishes a draft automation wrote: the page shows it, and its
 /// components' impacts count from now.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/status-pages/{id}/reports/{report}/publish", tag = "status-pages",

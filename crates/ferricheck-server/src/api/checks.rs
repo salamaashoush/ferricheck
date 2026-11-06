@@ -297,6 +297,7 @@ pub async fn load(state: &AppState, project: Uuid, id: Uuid) -> ApiResult<Check>
     .ok_or(ApiError::NotFound("check"))
 }
 
+/// List checks.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks", tag = "checks", params(("org" = String, Path), ("project" = String, Path), CheckFilter),
   responses((status = 200, body = Vec<Check>)))]
 async fn list(
@@ -307,6 +308,8 @@ async fn list(
   Ok(Json(fetch(&state, &Within::project(&access), None, &filter).await?))
 }
 
+/// List checks across projects.
+///
 /// The checks of every project the caller reaches, or of those `project`
 /// names, by name.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/checks", tag = "checks", params(("org" = String, Path), CheckFilter, ProjectFacet),
@@ -321,6 +324,7 @@ async fn list_org(
   Ok(Json(fetch(&state, &within, None, &filter).await?))
 }
 
+/// Get a check.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}", tag = "checks",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Check)))]
 async fn get_check(
@@ -1164,6 +1168,7 @@ pub(crate) async fn store(
   Ok((id, true))
 }
 
+/// Create a check.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/checks", tag = "checks", params(("org" = String, Path), ("project" = String, Path)),
   request_body = CheckInput, responses((status = 201, body = Check)))]
 async fn create(
@@ -1197,6 +1202,7 @@ async fn create(
   Ok((StatusCode::CREATED, Json(load(&state, access.project_id, id).await?)))
 }
 
+/// Replace a check.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}", tag = "checks",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = CheckInput, responses((status = 200, body = Check)))]
 async fn update(
@@ -1234,6 +1240,7 @@ async fn update(
   Ok(Json(load(&state, access.project_id, id).await?))
 }
 
+/// Delete a check.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}", tag = "checks",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
   responses((status = 204), (status = 409, description = "A status page component shows it")))]
@@ -1288,6 +1295,7 @@ pub struct Queued {
   pub jobs: Vec<Uuid>,
 }
 
+/// Run a check now.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/run", tag = "checks",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = RunNow, responses((status = 202, body = Queued)))]
 async fn run_now(
@@ -1369,6 +1377,8 @@ pub struct Mute {
   pub reason: Option<String>,
 }
 
+/// Mute a check.
+///
 /// Silences notifications; the check keeps running and recording.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/mute", tag = "checks",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = Mute, responses((status = 204)))]
@@ -1501,6 +1511,8 @@ fn validate_env(env: &[EnvOverride]) -> ApiResult<()> {
   Ok(())
 }
 
+/// Test a check without saving it.
+///
 /// Runs a definition once without saving it; poll the job for its result.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/checks/test", tag = "checks", params(("org" = String, Path), ("project" = String, Path)),
   request_body = TestRequest, responses((status = 202, body = crate::api::types::Created)))]

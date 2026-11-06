@@ -194,6 +194,8 @@ async fn pages(
     .collect()
 }
 
+/// List status pages.
+///
 /// The organization's status pages the caller sees: every one for its
 /// members, the pages showing a check of their projects for a guest. With
 /// `project`, only the pages showing a check of those projects.
@@ -272,6 +274,8 @@ async fn custom_domain(state: &AppState, page: Uuid, given: &str) -> ApiResult<O
   Ok(Some(domain))
 }
 
+/// Create a status page.
+///
 /// Creates a draft page; it is published from its settings once its
 /// components are in place.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/status-pages", tag = "status-pages", params(("org" = String, Path)),
@@ -331,6 +335,7 @@ pub(crate) async fn detail(state: &AppState, access: &OrgAccess, id: Uuid) -> Ap
   Ok(StatusPageDetail { page, url, dns_target })
 }
 
+/// Get a status page.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages/{id}", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = StatusPageDetail)))]
 async fn get_page(
@@ -362,6 +367,7 @@ pub struct PageUpdate {
   pub feeds: Option<bool>,
 }
 
+/// Update a status page.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/status-pages/{id}", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path)), request_body = PageUpdate,
   responses((status = 200, body = StatusPageDetail)))]
@@ -476,6 +482,8 @@ fn accent(given: &str) -> ApiResult<Option<String>> {
   Ok(Some(colour))
 }
 
+/// Verify a status page's domain.
+///
 /// Looks the page's custom domain up and records it as verified when its
 /// CNAME names this server, or its addresses are this server's (for an apex
 /// domain behind a flattening DNS host).
@@ -590,6 +598,8 @@ fn logo_type(bytes: &[u8]) -> Option<&'static str> {
   }
 }
 
+/// Replace a status page's logo.
+///
 /// Replaces the page's logo with the image in the body: PNG, JPEG, WebP or
 /// SVG, up to 512 KiB.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/status-pages/{id}/logo", tag = "status-pages",
@@ -624,6 +634,7 @@ async fn put_logo(
   Ok(Json(detail(&state, &access, id).await?))
 }
 
+/// Remove a status page's logo.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/status-pages/{id}/logo", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = StatusPageDetail)))]
 async fn delete_logo(
@@ -647,6 +658,8 @@ async fn delete_logo(
   Ok(Json(detail(&state, &access, id).await?))
 }
 
+/// Delete a status page.
+///
 /// Deletes the page with its components; its address stops answering at
 /// once.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/status-pages/{id}", tag = "status-pages",

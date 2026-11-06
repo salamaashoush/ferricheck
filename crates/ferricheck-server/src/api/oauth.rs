@@ -103,6 +103,7 @@ fn redirect_uri(state: &AppState, provider: Provider) -> String {
     .link(&format!("/api/v1/auth/oauth/{}/callback", provider.as_str()))
 }
 
+/// List sign-in providers.
 #[utoipa::path(get, path = "/api/v1/auth/providers", tag = "auth", responses((status = 200, body = Vec<Provider>)))]
 async fn providers(State(state): State<AppState>) -> Json<Vec<Provider>> {
   Json(
@@ -142,6 +143,7 @@ pub(crate) fn safe_redirect(path: Option<&str>) -> String {
   }
 }
 
+/// Start a provider sign-in.
 #[utoipa::path(get, path = "/api/v1/auth/oauth/{provider}/start", tag = "auth",
   params(("provider" = String, Path), StartQuery), responses((status = 303, description = "To the provider")))]
 async fn start(
@@ -200,6 +202,7 @@ struct Identity {
   name: String,
 }
 
+/// Finish a provider sign-in.
 #[utoipa::path(get, path = "/api/v1/auth/oauth/{provider}/callback", tag = "auth",
   params(("provider" = String, Path), CallbackQuery), responses((status = 303, description = "Into the app, signed in")))]
 async fn callback(

@@ -333,6 +333,7 @@ impl AuditFilter {
   }
 }
 
+/// List audit log entries.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/audit", tag = "audit",
   params(("org" = String, Path), Cursor, AuditFilter, AuditProjects), responses((status = 200, body = Page<AuditEntry>)))]
 async fn list(
@@ -349,6 +350,8 @@ async fn list(
   ))
 }
 
+/// List a project's audit log entries.
+///
 /// The organization's log, the entries about this project only.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/audit", tag = "audit",
   params(("org" = String, Path), ("project" = String, Path), Cursor, AuditFilter),
@@ -412,6 +415,8 @@ async fn entries(
   Ok(Page::from_overfetch(rows, limit, |row| row.id))
 }
 
+/// Export the audit log.
+///
 /// The log as JSON Lines, oldest first, one entry per line in the shape the
 /// audit stream delivers. Takes the same filters as the list.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/audit/export", tag = "audit",
@@ -429,6 +434,8 @@ async fn export(
   export_lines(&state, &access, projects, filter, filename).await
 }
 
+/// Export a project's audit log.
+///
 /// The project's entries as JSON Lines, as the organization's export writes them.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/audit/export", tag = "audit",
   params(("org" = String, Path), ("project" = String, Path), AuditFilter),

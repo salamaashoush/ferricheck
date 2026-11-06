@@ -167,6 +167,8 @@ pub(crate) async fn page(
   )
 }
 
+/// List deliveries.
+///
 /// Every delivery the caller may read across the organization, newest
 /// first: those of the projects it reaches and, for anyone but a guest,
 /// those about no project.
@@ -193,6 +195,8 @@ async fn list_deliveries(
   Ok(Json(Page::from_overfetch(rows, cursor.limit(), |row| row.id)))
 }
 
+/// List a project's deliveries.
+///
 /// The deliveries of the project's incidents and tunnels, newest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/deliveries", tag = "alerting",
   params(("org" = String, Path), ("project" = String, Path), Cursor, DeliveryFilter),
@@ -234,6 +238,7 @@ pub struct DeliveryDetail {
   pub can: Vec<OrgAction>,
 }
 
+/// Get a delivery.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/deliveries/{id}", tag = "alerting",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = DeliveryDetail)))]
 async fn get_delivery(
@@ -276,6 +281,8 @@ async fn get_delivery(
   }))
 }
 
+/// Send a delivery again.
+///
 /// Sends a delivery again, as a new entry in the log under the same
 /// `webhook-id`, so a receiver that deduplicates sees one message.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/deliveries/{id}/replay", tag = "alerting",

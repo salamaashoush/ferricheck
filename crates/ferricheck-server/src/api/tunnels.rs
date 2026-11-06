@@ -410,6 +410,8 @@ pub struct TunnelQuery {
   pub closed: bool,
 }
 
+/// List tunnels.
+///
 /// The project's tunnels, each with its status.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tunnels", tag = "tunnels", params(("org" = String, Path), ("project" = String, Path), TunnelQuery),
   responses((status = 200, body = Vec<Tunnel>)))]
@@ -421,6 +423,8 @@ async fn list(
   Ok(Json(fetch(&state, &Within::project(&access), None, &query).await?))
 }
 
+/// List tunnels across projects.
+///
 /// The tunnels of every project the caller reaches, or of those `project`
 /// names, each with its status.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/tunnels", tag = "tunnels", params(("org" = String, Path), TunnelQuery, ProjectFacet),
@@ -435,6 +439,7 @@ async fn list_org(
   Ok(Json(fetch(&state, &within, None, &query).await?))
 }
 
+/// Get a tunnel.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}", tag = "tunnels",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Tunnel)))]
 async fn get_tunnel(
@@ -584,6 +589,8 @@ async fn created(state: &AppState, access: &ProjectAccess, inserted: Inserted) -
   })
 }
 
+/// Create a tunnel.
+///
 /// Creates a tunnel and its first key, which is shown once.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/tunnels", tag = "tunnels", params(("org" = String, Path), ("project" = String, Path)),
   request_body = TunnelInput, responses((status = 201, body = TunnelCreated)))]
@@ -607,6 +614,8 @@ pub struct EphemeralInput {
   pub allowlist: Vec<String>,
 }
 
+/// Open a tunnel for one run.
+///
 /// Opens an ephemeral tunnel for one run, as `ferricheck run --tunnel`
 /// does: scoped to what the run's tests reach, its key shown once, and
 /// closed when the run ends. Refused with 429 when the plan's tunnels are
@@ -642,6 +651,8 @@ async fn create_ephemeral(
   Ok((StatusCode::CREATED, Json(created(&state, &access, inserted).await?)))
 }
 
+/// Close a tunnel for one run.
+///
 /// Closes an ephemeral tunnel, as `ferricheck run --tunnel` does when its
 /// run ends: its agents are dropped and its keys revoked, and its streams
 /// stay readable. Whoever opened it, or a project admin, may close it.
@@ -711,6 +722,7 @@ pub struct TunnelPatch {
   pub offline_alert_minutes: Patch<i32>,
 }
 
+/// Update a tunnel.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}", tag = "tunnels",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = TunnelPatch, responses((status = 200, body = Tunnel)))]
 async fn update(
@@ -779,6 +791,8 @@ async fn update(
   Ok(Json(load(&state, &access, id).await?))
 }
 
+/// Delete a tunnel.
+///
 /// Deletes a tunnel; one a check still sends its traffic through is
 /// refused, naming those checks. An ephemeral tunnel is closed instead,
 /// keeping its run's streams; whoever opened it may close it.
@@ -925,6 +939,7 @@ pub struct TunnelInstall {
   pub min_agent_version: Option<String>,
 }
 
+/// Get a tunnel's install commands.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/install", tag = "tunnels",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = TunnelInstall)))]
 async fn install(
@@ -1066,6 +1081,8 @@ pub struct AgentQuery {
   pub removed: bool,
 }
 
+/// List a tunnel's agents.
+///
 /// The tunnel's agents: the ones connected, then those that left in the
 /// last 30 days, newest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/agents", tag = "tunnels",
@@ -1102,6 +1119,8 @@ pub async fn agents(state: &AppState, tunnel: Uuid, removed: bool) -> sqlx::Resu
   Ok(rows.into_iter().map(|row| to_agent(state, row)).collect())
 }
 
+/// Disconnect a tunnel agent.
+///
 /// Drops one agent: each replica holding its sockets tells it to stop and
 /// closes them, and the same process is refused if it tries again. A
 /// process started again with a key that works connects as a new agent;
@@ -1178,6 +1197,7 @@ pub struct TunnelKeyCreated {
   pub token: String,
 }
 
+/// List a tunnel's keys.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/keys", tag = "tunnels",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<TunnelKey>)))]
 async fn list_keys(
@@ -1251,6 +1271,8 @@ pub struct TunnelKeyInput {
   pub expires_at: Option<DateTime<Utc>>,
 }
 
+/// Create a tunnel key.
+///
 /// A new key for the tunnel, shown once. The others keep working, so agents
 /// can be moved onto it before the old one is revoked.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/keys", tag = "tunnels",
@@ -1302,6 +1324,8 @@ pub struct RevokeTunnelKeyQuery {
   pub disconnect: bool,
 }
 
+/// Revoke a tunnel key.
+///
 /// Revokes the key: no agent can connect with it again. With `disconnect`,
 /// the agents connected with it are told to stop.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}/keys/{key}", tag = "tunnels",
@@ -1456,6 +1480,8 @@ fn outcomes(given: Option<&str>) -> ApiResult<Option<Vec<String>>> {
   Ok(Some(picked))
 }
 
+/// List a tunnel's traffic.
+///
 /// What jobs sent through the tunnel, newest first, one row per job,
 /// target and outcome, with totals over everything the filter matches.
 /// Kept 7 days.

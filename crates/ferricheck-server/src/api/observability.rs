@@ -146,6 +146,7 @@ async fn load(state: &AppState, org: Uuid) -> ApiResult<ObservabilitySettings> {
   })
 }
 
+/// Get the trace export settings.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/observability", tag = "organizations", params(("org" = String, Path)),
   responses((status = 200, body = ObservabilitySettings)))]
 async fn get_settings(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<ObservabilitySettings>> {
@@ -203,6 +204,7 @@ fn valid_headers(headers: &BTreeMap<String, String>) -> Result<(), ApiError> {
   Ok(())
 }
 
+/// Replace the trace export settings.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/observability", tag = "organizations", params(("org" = String, Path)),
   request_body = ObservabilityInput, responses((status = 200, body = ObservabilitySettings)))]
 async fn put_settings(

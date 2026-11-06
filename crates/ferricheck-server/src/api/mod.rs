@@ -20,6 +20,7 @@ pub mod data;
 pub mod deliveries;
 pub mod deploy;
 pub mod deploy_alerts;
+pub mod document;
 pub mod drafts;
 pub mod editor;
 pub mod encryption;
@@ -86,7 +87,6 @@ use tower_http::trace::TraceLayer;
 use utoipa::OpenApi;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa_axum::router::OpenApiRouter;
-use utoipa_scalar::{Scalar, Servable};
 
 use crate::state::AppState;
 
@@ -209,42 +209,14 @@ fn request_router() -> OpenApiRouter<AppState> {
 #[must_use]
 pub fn openapi() -> utoipa::openapi::OpenApi {
   let mut doc = openapi_router().into_openapi();
-  name_operations(&mut doc);
-  idempotency::document(&mut doc);
-  locations::document(&mut doc);
+  finish(&mut doc);
   doc
 }
 
-/// Handlers share short names across modules (`list`, `create`), and utoipa
-/// uses the function name as the operation id. Prefixing the tag makes each
-/// unique (`incidents_list`), which client generators depend on.
-fn name_operations(doc: &mut utoipa::openapi::OpenApi) {
-  for item in doc.paths.paths.values_mut() {
-    let operations = [
-      &mut item.get,
-      &mut item.post,
-      &mut item.put,
-      &mut item.patch,
-      &mut item.delete,
-      &mut item.head,
-      &mut item.options,
-      &mut item.trace,
-    ];
-    for operation in operations.into_iter().flatten() {
-      let tag = operation
-        .tags
-        .as_ref()
-        .and_then(|tags| tags.first())
-        .cloned()
-        .unwrap_or_default()
-        .replace('-', "_");
-      if let Some(id) = &operation.operation_id
-        && !tag.is_empty()
-      {
-        operation.operation_id = Some(format!("{tag}_{id}"));
-      }
-    }
-  }
+fn finish(doc: &mut utoipa::openapi::OpenApi) {
+  document::finish(doc);
+  idempotency::document(doc);
+  locations::document(doc);
 }
 
 /// What a file a run or a job produced is served with: the job's code chose
@@ -258,13 +230,15 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
   let (api, mut doc) = request_router().split_for_parts();
   let (sockets, socket_doc) = socket_router().split_for_parts();
   doc.merge(socket_doc);
-  name_operations(&mut doc);
-  idempotency::document(&mut doc);
-  locations::document(&mut doc);
+  finish(&mut doc);
   // A route layer runs after routing, so the guard sees which route matched.
   let api = api
     .route_layer(axum::middleware::from_fn_with_state(state.clone(), idempotency::guard))
-    .merge(Scalar::with_url("/api/docs", doc.clone()))
+    // The reference lives in the docs now, rendered from this document.
+    .route(
+      "/api/docs",
+      axum::routing::get(|| std::future::ready(axum::response::Redirect::permanent("/docs/api"))),
+    )
     .route(
       "/api/openapi.json",
       axum::routing::get(move || std::future::ready(axum::Json(doc.clone()))),

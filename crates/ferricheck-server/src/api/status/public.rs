@@ -257,6 +257,8 @@ fn cached<T: Serialize>(body: &T, preview: bool) -> Response {
   ([(header::CACHE_CONTROL, control)], Json(body)).into_response()
 }
 
+/// Get a published status page.
+///
 /// The data behind a published status page. Cached for 30 seconds, here and
 /// by any CDN in front, because a status page sees its traffic during outages.
 #[utoipa::path(get, path = "/api/v1/public/status/{slug}", tag = "status-pages", params(("slug" = String, Path), PreviewQuery),
@@ -281,6 +283,8 @@ async fn public_page(
   Ok(cached(&*status, query.preview))
 }
 
+/// Get a status page's history.
+///
 /// The page's closed reports, newest first, a page at a time.
 #[utoipa::path(get, path = "/api/v1/public/status/{slug}/history", tag = "status-pages",
   params(("slug" = String, Path), PreviewQuery, Cursor), responses((status = 200, body = Page<PublicReport>)))]
@@ -308,6 +312,8 @@ async fn public_history(
   ))
 }
 
+/// Get a published report.
+///
 /// One published report of the page, with every update: what an email or
 /// a feed links to.
 #[utoipa::path(get, path = "/api/v1/public/status/{slug}/reports/{id}", tag = "status-pages",
@@ -336,6 +342,8 @@ async fn public_report(
   Ok(cached(&report, query.preview))
 }
 
+/// Get a published page's logo.
+///
 /// The page's logo. Its address changes with the logo, so it is cached for
 /// good; an SVG is sandboxed so it can never run as a document here.
 #[utoipa::path(get, path = "/api/v1/public/status/{slug}/logo", tag = "status-pages",
@@ -382,6 +390,8 @@ pub struct DomainQuery {
   pub domain: String,
 }
 
+/// Check a custom domain.
+///
 /// 200 when `domain` is the verified custom domain of a published page,
 /// 404 otherwise: what a TLS proxy issuing certificates on demand (Caddy's
 /// `ask`) calls before it requests one.

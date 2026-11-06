@@ -78,6 +78,7 @@ pub struct ScimTokenCreated {
   pub base_url: String,
 }
 
+/// List SCIM tokens.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/scim-tokens", tag = "scim", params(("org" = String, Path)),
   responses((status = 200, body = Vec<ScimToken>)))]
 async fn list_tokens(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<ScimToken>>> {
@@ -98,6 +99,7 @@ pub struct ScimTokenInput {
   pub name: String,
 }
 
+/// Create a SCIM token.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/scim-tokens", tag = "scim", params(("org" = String, Path)),
   request_body = ScimTokenInput, responses((status = 201, body = ScimTokenCreated)))]
 async fn create_token(
@@ -141,6 +143,7 @@ async fn create_token(
   ))
 }
 
+/// Revoke a SCIM token.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/scim-tokens/{id}", tag = "scim",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
 async fn revoke_token(

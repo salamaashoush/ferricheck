@@ -47,6 +47,7 @@ pub struct OrgRow {
   pub created_at: DateTime<Utc>,
 }
 
+/// List every organization.
 #[utoipa::path(get, path = "/api/v1/admin/organizations", tag = "organizations",
   responses((status = 200, body = Vec<OrgRow>)))]
 async fn organizations(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Vec<OrgRow>>> {
@@ -71,6 +72,7 @@ pub struct PlanInput {
   pub plan: String,
 }
 
+/// Set an organization's plan.
 #[utoipa::path(put, path = "/api/v1/admin/organizations/{id}/plan", tag = "organizations",
   params(("id" = Uuid, Path)), request_body = PlanInput, responses((status = 204)))]
 async fn set_plan(

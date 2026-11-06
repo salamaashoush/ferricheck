@@ -64,6 +64,7 @@ pub struct MfaStatus {
   pub required_by: Vec<String>,
 }
 
+/// Get your two-factor status.
 #[utoipa::path(get, path = "/api/v1/me/mfa", tag = "auth", responses((status = 200, body = MfaStatus)))]
 async fn status(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<MfaStatus>> {
   let user = auth.user()?;
@@ -104,6 +105,8 @@ pub struct TotpSetup {
   pub qr: Option<String>,
 }
 
+/// Start enrolling an authenticator.
+///
 /// Starts enrolling an authenticator. Nothing changes for sign-in until a
 /// code from it is confirmed.
 #[utoipa::path(post, path = "/api/v1/me/mfa/totp", tag = "auth", request_body = SetupRequest,
@@ -169,6 +172,8 @@ pub struct RecoveryCodes {
   pub recovery_codes: Vec<String>,
 }
 
+/// Turn on two-factor authentication.
+///
 /// Turns two-factor authentication on with the first code from the
 /// authenticator just enrolled, and signs out every other session.
 #[utoipa::path(post, path = "/api/v1/me/mfa/totp/confirm", tag = "auth", request_body = CodeRequest,
@@ -216,6 +221,8 @@ async fn confirm(
   Ok(Json(RecoveryCodes { recovery_codes: codes }))
 }
 
+/// Turn off two-factor authentication.
+///
 /// Turns two-factor authentication off, given a current code or a recovery
 /// code. Refused while an organization you belong to requires it.
 #[utoipa::path(delete, path = "/api/v1/me/mfa/totp", tag = "auth", request_body = CodeRequest,
@@ -259,6 +266,8 @@ async fn disable(State(state): State<AppState>, auth: Auth, Json(body): Json<Cod
   Ok(StatusCode::NO_CONTENT)
 }
 
+/// Make new recovery codes.
+///
 /// A fresh set of recovery codes; the old ones stop working.
 #[utoipa::path(post, path = "/api/v1/me/mfa/recovery-codes", tag = "auth", request_body = CodeRequest,
   responses((status = 200, body = RecoveryCodes)))]
@@ -283,6 +292,8 @@ pub struct MfaPassed {
   pub redirect: String,
 }
 
+/// Answer a two-factor challenge.
+///
 /// Answers the challenge a sign-in left: a code from the authenticator or a
 /// recovery code. Starts the session.
 #[utoipa::path(post, path = "/api/v1/auth/mfa", tag = "auth", request_body = CodeRequest,

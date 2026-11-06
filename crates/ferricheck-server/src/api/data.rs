@@ -88,12 +88,15 @@ async fn settings(state: &AppState, org: Uuid) -> ApiResult<DataSettings> {
   })
 }
 
+/// Get the data controls.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/data-controls", tag = "organizations", params(("org" = String, Path)),
   responses((status = 200, body = DataSettings)))]
 async fn get_controls(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<DataSettings>> {
   Ok(Json(settings(&state, access.org_id).await?))
 }
 
+/// Replace the data controls.
+///
 /// Replaces the organization's data controls. A shorter artifact retention
 /// also brings forward the expiry of artifacts already kept, counted from
 /// the run that kept them; shorter run and audit retention apply at the
@@ -176,6 +179,8 @@ async fn bring_forward(
   Ok(())
 }
 
+/// Export the organization's data.
+///
 /// Everything the organization holds, as JSON Lines: one record per line,
 /// each with a `type` and the columns it is stored with. Credentials stay
 /// out: channel configurations, secret values, key and runner token hashes,

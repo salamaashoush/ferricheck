@@ -949,6 +949,8 @@ pub struct VariableFilter {
   pub level: Option<Level>,
 }
 
+/// List variables.
+///
 /// The organization's own variables and every reached project's and
 /// environment's, newest first. A guest, who reaches only projects, gets
 /// the projects' alone, as does a list narrowed with `project`.
@@ -1007,6 +1009,8 @@ pub struct EnvironmentView {
   pub environment: Option<String>,
 }
 
+/// List a project's variables.
+///
 /// What the project's checks read: its own variables, its environments'
 /// and the organization's, each marked with what hides it when a more
 /// specific value of its name applies. With `environment`, only what that
@@ -1265,6 +1269,8 @@ async fn detail(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<Varia
   })
 }
 
+/// Get a variable.
+///
 /// One of the organization's own variables, with what reads it and its
 /// versions.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/variables/{id}", tag = "variables",
@@ -1277,6 +1283,8 @@ async fn get(
   Ok(Json(detail(&state, Owner::Org(&access), path.1).await?))
 }
 
+/// Get a project's variable.
+///
 /// One of the project's or its environments' variables, with what reads it
 /// and its versions.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/variables/{id}", tag = "variables",
@@ -1311,6 +1319,7 @@ pub struct VariableInput {
   pub environment_id: Option<Uuid>,
 }
 
+/// Create a variable.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/variables", tag = "variables", params(("org" = String, Path)),
   request_body = VariableInput, responses((status = 201, body = Variable)))]
 async fn create(
@@ -1321,6 +1330,7 @@ async fn create(
   create_at(&state, Owner::Org(&access), input).await
 }
 
+/// Create a project's variable.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/variables", tag = "variables",
   params(("org" = String, Path), ("project" = String, Path)), request_body = VariableInput,
   responses((status = 201, body = Variable)))]
@@ -1573,6 +1583,8 @@ pub struct VariableChange {
   pub kind: Option<VariableKind>,
 }
 
+/// Change a variable.
+///
 /// Gives one of the organization's own variables a new value, and kind:
 /// a new version.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/variables/{id}", tag = "variables",
@@ -1587,6 +1599,8 @@ async fn update(
   update_at(&state, Owner::Org(&access), path.1, input).await
 }
 
+/// Change a project's variable.
+///
 /// Gives one of the project's or its environments' variables a new value,
 /// and kind: a new version.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}/variables/{id}", tag = "variables",
@@ -1676,6 +1690,8 @@ async fn update_at(state: &AppState, owner: Owner<'_>, id: Uuid, input: Variable
   Ok(Json(row_of(state, owner, id).await?.into_variable(owner.org())))
 }
 
+/// Restore a variable's version.
+///
 /// Makes one of the organization's own variables' earlier versions
 /// current again, as a new version.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/variables/{id}/versions/{version}/restore", tag = "variables",
@@ -1689,6 +1705,8 @@ async fn restore(
   restore_at(&state, Owner::Org(&access), path.1, path.2).await
 }
 
+/// Restore a project variable's version.
+///
 /// Makes one of the project's variables' earlier versions current again,
 /// as a new version: undoing a rotation that broke a check.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/variables/{id}/versions/{version}/restore",
@@ -1802,6 +1820,8 @@ pub struct CheckValue {
   pub changed: bool,
 }
 
+/// Get what a check reads.
+///
 /// What the check's next run would read for each name its definition
 /// reads, where each comes from, and which differ from its last run.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/values", tag = "variables",
@@ -2055,6 +2075,8 @@ async fn impact_at(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<Va
   })
 }
 
+/// Get what deleting a variable changes.
+///
 /// What deleting one of the organization's own variables would change.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/variables/{id}/impact", tag = "variables",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = VariableImpact)))]
@@ -2066,6 +2088,8 @@ async fn impact(
   Ok(Json(impact_at(&state, Owner::Org(&access), path.1).await?))
 }
 
+/// Get what deleting a project's variable changes.
+///
 /// What deleting one of the project's variables would change.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/variables/{id}/impact", tag = "variables",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
@@ -2087,6 +2111,8 @@ pub struct DeleteOptions {
   pub fallback: bool,
 }
 
+/// Delete a variable.
+///
 /// Deletes one of the organization's own variables. Refused while a check
 /// or location reads it.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/variables/{id}", tag = "variables",
@@ -2101,6 +2127,8 @@ async fn delete(
   delete_at(&state, Owner::Org(&access), path.1, options).await
 }
 
+/// Delete a project's variable.
+///
 /// Deletes one of the project's variables. Refused while checks read it and
 /// nothing broader defines its name; with a broader value, only with
 /// `fallback`.

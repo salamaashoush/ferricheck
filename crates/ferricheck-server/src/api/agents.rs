@@ -204,6 +204,7 @@ pub(crate) fn redirect_with(uri: &str, params: &[(&str, &str)]) -> String {
 
 const EXPIRED: &str = "this authorization request expired or was already answered; start again from your agent";
 
+/// Get an authorization request.
 #[utoipa::path(get, path = "/api/v1/oauth/requests/{id}", tag = "agents",
   params(("id" = Uuid, Path)), responses((status = 200, body = AuthorizationRequest)))]
 async fn request(
@@ -364,6 +365,8 @@ async fn consenting(state: &AppState, actor: &Actor, client: &Requester, body: &
   })
 }
 
+/// Approve an authorization request.
+///
 /// Grants the client what the person picked, in one organization, and
 /// sends the browser back to it with a single-use code.
 #[utoipa::path(post, path = "/api/v1/oauth/requests/{id}/approve", tag = "agents",
@@ -499,6 +502,7 @@ async fn answer_request(
   Ok(Some(code))
 }
 
+/// Deny an authorization request.
 #[utoipa::path(post, path = "/api/v1/oauth/requests/{id}/deny", tag = "agents",
   params(("id" = Uuid, Path)), responses((status = 200, body = ConsentAnswer)))]
 async fn deny(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<ConsentAnswer>> {
@@ -553,6 +557,8 @@ pub struct DeviceRequest {
 /// (RFC 8628 section 5.1): ten a minute.
 const DEVICE_LOOKUPS: Quota = Quota::per_minute("device", 10);
 
+/// Look up a device code.
+///
 /// The device authorization a user code names, for the consent screen.
 #[utoipa::path(post, path = "/api/v1/oauth/device/lookup", tag = "agents", request_body = DeviceLookup,
   responses((status = 200, body = DeviceRequest)))]
@@ -641,6 +647,8 @@ impl GrantRow {
   }
 }
 
+/// List the organization's connected agents.
+///
 /// Every agent connected to the organization, whoever authorized it: the
 /// admin's view. A person's own agents, in every organization, are at
 /// `/me/agents`.
@@ -666,6 +674,8 @@ async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Jso
   Ok(Json(rows.into_iter().map(|row| row.shown(&state, me)).collect()))
 }
 
+/// Disconnect an agent.
+///
 /// Disconnects any member's agent at once: its tokens stop working on the
 /// next request.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/agents/{id}", tag = "agents",
@@ -692,6 +702,8 @@ async fn revoke(
   Ok(StatusCode::NO_CONTENT)
 }
 
+/// List your connected agents.
+///
 /// The person's own agents, in every organization they belong to.
 #[utoipa::path(get, path = "/api/v1/me/agents", tag = "agents",
   responses((status = 200, body = Vec<ConnectedAgent>)))]
@@ -717,6 +729,8 @@ async fn list_mine(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<
   ))
 }
 
+/// Disconnect one of your agents.
+///
 /// Disconnects one of the person's own agents, in whichever organization
 /// it acts.
 #[utoipa::path(delete, path = "/api/v1/me/agents/{id}", tag = "agents",
@@ -805,6 +819,8 @@ async fn policy_view(state: &AppState, org: Uuid) -> ApiResult<AgentPolicyView> 
   Ok(AgentPolicyView { policy, clients })
 }
 
+/// Get the agent policy.
+///
 /// The organization's agent policy, with the clients its list may name.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/agent-policy", tag = "agents", params(("org" = String, Path)),
   responses((status = 200, body = AgentPolicyView)))]
@@ -813,6 +829,8 @@ async fn get_policy(State(state): State<AppState>, access: OrgAccess) -> ApiResu
   Ok(Json(policy_view(&state, access.org_id).await?))
 }
 
+/// Replace the agent policy.
+///
 /// Replaces the organization's agent policy. It applies to every grant at
 /// once, at its next use.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/agent-policy", tag = "agents", params(("org" = String, Path)),

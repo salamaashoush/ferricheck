@@ -91,6 +91,7 @@ pub struct SsoSettings {
   pub callback_url: String,
 }
 
+/// Get the single sign-on connection.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/sso", tag = "sso", params(("org" = String, Path)),
   responses((status = 200, body = SsoSettings)))]
 async fn get_connection(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<SsoSettings>> {
@@ -141,6 +142,8 @@ const fn member() -> Role {
   Role::Member
 }
 
+/// Set the single sign-on connection.
+///
 /// Sets the organization's provider. Turning it on reads the provider's
 /// discovery document first, so a typo fails here rather than at sign-in.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/sso", tag = "sso", params(("org" = String, Path)),
@@ -273,6 +276,7 @@ async fn can_require(state: &AppState, org: Uuid, enabled: bool) -> ApiResult<()
   }
 }
 
+/// Remove the single sign-on connection.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/sso", tag = "sso", params(("org" = String, Path)),
   responses((status = 204)))]
 async fn delete_connection(State(state): State<AppState>, access: OrgAccess) -> ApiResult<StatusCode> {
@@ -319,6 +323,7 @@ impl From<DomainRow> for DomainClaim {
   }
 }
 
+/// List verified domains.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/domains", tag = "sso", params(("org" = String, Path)),
   responses((status = 200, body = Vec<DomainClaim>)))]
 async fn list_domains(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<DomainClaim>>> {
@@ -339,6 +344,8 @@ pub struct DomainInput {
   pub domain: String,
 }
 
+/// Claim a domain.
+///
 /// Claims a domain; it counts once the TXT record it names is published and
 /// verified.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/domains", tag = "sso", params(("org" = String, Path)),
@@ -378,6 +385,8 @@ async fn add_domain(
   Ok((StatusCode::CREATED, Json(row.into())))
 }
 
+/// Verify a domain.
+///
 /// Looks the TXT record up and, when it is there, marks the domain proven.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/domains/{id}/verify", tag = "sso",
   params(("org" = String, Path), ("id" = Uuid, Path)),
@@ -446,6 +455,7 @@ async fn txt_records(state: &AppState, name: &str) -> Result<Vec<String>, String
   )
 }
 
+/// Remove a domain.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/domains/{id}", tag = "sso",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
 async fn remove_domain(
@@ -491,6 +501,7 @@ pub struct GroupRole {
   pub role: String,
 }
 
+/// List group roles.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/group-roles", tag = "sso", params(("org" = String, Path)),
   responses((status = 200, body = Vec<GroupRole>)))]
 async fn list_group_roles(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<GroupRole>>> {
@@ -514,6 +525,8 @@ pub struct GroupRoleInput {
   pub role: Role,
 }
 
+/// Map a group to a role.
+///
 /// Maps an identity-provider group to a role. Members' access follows at
 /// their next sign-in or provisioning update.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/group-roles", tag = "sso", params(("org" = String, Path)),
@@ -554,6 +567,7 @@ async fn add_group_role(
   Ok((StatusCode::CREATED, Json(row)))
 }
 
+/// Remove a group role.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/group-roles/{id}", tag = "sso",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
 async fn remove_group_role(
@@ -590,6 +604,8 @@ pub struct Discovered {
   pub url: String,
 }
 
+/// Find an address's identity provider.
+///
 /// Finds the identity provider for an address by its domain.
 #[utoipa::path(post, path = "/api/v1/auth/sso/discover", tag = "auth", request_body = DiscoverRequest,
   responses((status = 200, body = Discovered), (status = 404, description = "No SSO for that domain")))]
@@ -636,6 +652,8 @@ pub struct StartQuery {
   pub email: Option<String>,
 }
 
+/// Start a single sign-on.
+///
 /// Sends the browser to the organization's provider.
 #[utoipa::path(get, path = "/api/v1/auth/sso/{org}/start", tag = "auth",
   params(("org" = String, Path), StartQuery), responses((status = 303, description = "To the identity provider")))]
@@ -735,6 +753,8 @@ pub struct CallbackQuery {
   pub error_description: Option<String>,
 }
 
+/// Finish a single sign-on.
+///
 /// Where the provider sends the browser back.
 #[utoipa::path(get, path = "/api/v1/auth/sso/callback", tag = "auth", params(CallbackQuery),
   responses((status = 303, description = "Into the app, signed in")))]

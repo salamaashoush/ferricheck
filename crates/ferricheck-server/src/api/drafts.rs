@@ -63,6 +63,8 @@ pub struct Draft {
   pub updated_at: DateTime<Utc>,
 }
 
+/// List AI drafts.
+///
 /// The project's drafts, newest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/drafts", tag = "drafts", params(("org" = String, Path), ("project" = String, Path), Cursor),
   responses((status = 200, body = Page<Draft>)))]
@@ -74,6 +76,8 @@ async fn list(
   Ok(Json(drafts(&state, &Within::project(&access), &cursor).await?))
 }
 
+/// List AI drafts across projects.
+///
 /// The drafts of every project the caller reaches, or of those `project`
 /// names, newest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/drafts", tag = "drafts", params(("org" = String, Path), Cursor, ProjectFacet),
@@ -108,6 +112,7 @@ async fn drafts(state: &AppState, within: &Within, cursor: &Cursor) -> ApiResult
   Ok(Page::from_overfetch(rows, limit, |row| row.id))
 }
 
+/// Get an AI draft.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/drafts/{id}", tag = "drafts",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Draft)))]
 async fn get_draft(
@@ -131,6 +136,7 @@ pub struct DraftInput {
   pub browser: BrowserName,
 }
 
+/// Start an AI draft.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/drafts", tag = "drafts", params(("org" = String, Path), ("project" = String, Path)),
   request_body = DraftInput, responses((status = 202, body = Draft)))]
 async fn create(
@@ -196,6 +202,8 @@ async fn one(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<Dr
   .ok_or(ApiError::NotFound("draft"))
 }
 
+/// Retry an AI draft.
+///
 /// Starts a failed draft again from its page, with a fresh set of attempts,
 /// at the location and in the browser it first ran in.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/drafts/{id}/retry", tag = "drafts",

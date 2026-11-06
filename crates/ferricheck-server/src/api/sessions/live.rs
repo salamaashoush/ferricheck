@@ -596,6 +596,8 @@ fn follow_driver(state: &AppState, id: Uuid) -> (watch::Receiver<Option<Uuid>>, 
   (receiver, task)
 }
 
+/// Watch a session live.
+///
 /// A session's live view: binary messages are screencast frames (an 8-byte
 /// header holding the viewport's width and height as big-endian `u32`s,
 /// then a JPEG), text messages are `RecorderUpdate`s. The person holding
@@ -1304,6 +1306,8 @@ async fn authorize(
   Ok(())
 }
 
+/// Connect to a session over CDP.
+///
 /// A `cdp` session's `DevTools` endpoint: a WebSocket a CDP client
 /// (`connectOverCDP`, `ferridriver test --connect`) dials, relayed message
 /// for message to the browser. Takes the token of a connect URL as
@@ -1495,6 +1499,8 @@ async fn internal_cdp(
   )
 }
 
+/// Send to a session's MCP endpoint.
+///
 /// An `mcp` session's MCP endpoint (streamable HTTP): each request is
 /// relayed to ferridriver's MCP server for the session's browser, its
 /// answer streamed back. Takes the token of a connect URL as `?token=`, an
@@ -1511,6 +1517,8 @@ async fn mcp_post(
   mcp(state, caller, path.2, request).await
 }
 
+/// Stream from a session's MCP endpoint.
+///
 /// The MCP endpoint's event stream for messages the server starts.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp", tag = "sessions",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),
@@ -1524,6 +1532,8 @@ async fn mcp_get(
   mcp(state, caller, path.2, request).await
 }
 
+/// End a session's MCP connection.
+///
 /// Ends the client's MCP session on the server; the browser session stays.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp", tag = "sessions",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)),

@@ -510,6 +510,7 @@ pub struct LocationQuery {
   pub deleted: bool,
 }
 
+/// List locations.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations", tag = "locations", params(("org" = String, Path), LocationQuery),
   responses((status = 200, body = Vec<Location>)))]
 async fn list(
@@ -543,6 +544,7 @@ pub(crate) async fn location_id(db: &sqlx::PgPool, org: Uuid, key: &str) -> ApiR
   .ok_or(ApiError::NotFound("location"))
 }
 
+/// Get a location.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}", tag = "locations",
   params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), responses((status = 200, body = Location)))]
 async fn get(
@@ -555,6 +557,8 @@ async fn get(
   Ok(Json(one(&state, &access, id).await?))
 }
 
+/// List a project's locations.
+///
 /// The locations a project may use: the shared ones and the
 /// organization's that run every project's work or were granted to this
 /// one. Its check form, suites, sessions and drafts pick from these.
@@ -568,6 +572,8 @@ async fn project_locations(State(state): State<AppState>, access: ProjectAccess)
   Ok(Json(locations(&state, &access.org, listing).await?))
 }
 
+/// Get a location's projects.
+///
 /// Which projects the location runs the work of.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/grant", tag = "locations",
   params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")),
@@ -593,6 +599,8 @@ pub struct LocationGrantInput {
   pub projects: Vec<String>,
 }
 
+/// Set a location's projects.
+///
 /// Sets which projects a private location runs the work of. Narrowing it is
 /// refused with `409` while checks of a project it would no longer run use
 /// it, naming those projects and how many checks each has here; otherwise
@@ -812,6 +820,7 @@ pub struct LocationInput {
   pub isolation: Option<Isolation>,
 }
 
+/// Create a private location.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/locations", tag = "locations", params(("org" = String, Path)),
   request_body = LocationInput, responses((status = 201, body = Location)))]
 async fn create(
@@ -953,6 +962,7 @@ pub struct LocationPatch {
   pub max_running: Patch<i32>,
 }
 
+/// Update a location.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/locations/{id}", tag = "locations",
   params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), request_body = LocationPatch, responses((status = 200, body = Location)))]
 async fn update(
@@ -1222,6 +1232,8 @@ async fn refuse_exclusive(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: Uu
 /// How many names a refusal spells out before "and N more".
 const NAMED_IN_REFUSAL: usize = 5;
 
+/// Delete a location.
+///
 /// Deletes the location softly: it leaves every check, picker and list,
 /// its runners' tokens stop working and the work queued there is called
 /// off, while reports, suite runs and sessions keep naming it. Refused
@@ -1322,6 +1334,8 @@ pub struct LocationCheck {
   pub exclusive: bool,
 }
 
+/// List a location's checks.
+///
 /// This organization's checks that run at the location, the ones with no
 /// other location first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/checks", tag = "locations",
@@ -1365,6 +1379,7 @@ pub struct RunnerInstall {
   pub version: String,
 }
 
+/// Get a location's install commands.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/install", tag = "locations",
   params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), responses((status = 200, body = RunnerInstall)))]
 async fn install(
@@ -1549,6 +1564,7 @@ pub struct RunnerQuery {
   pub revoked: bool,
 }
 
+/// List a location's runners.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/runners", tag = "locations",
   params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug"), RunnerQuery), responses((status = 200, body = Vec<Runner>)))]
 async fn list_runners(
@@ -1607,6 +1623,7 @@ async fn runner(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Run
   Ok(to_runner(state, row))
 }
 
+/// Get a runner.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/runners/{id}", tag = "locations",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Runner)))]
 async fn get_runner(
@@ -1632,6 +1649,8 @@ pub struct RunnerCreated {
   pub token: String,
 }
 
+/// Add a runner by hand.
+///
 /// Deprecated: runners join with a location key (`POST
 /// /locations/{id}/keys`) and register themselves, one runner per process.
 /// A runner added here has a token of its own that every process started
@@ -1689,6 +1708,7 @@ pub struct RunnerPatch {
   pub paused: Option<bool>,
 }
 
+/// Update a runner.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/runners/{id}", tag = "locations",
   params(("org" = String, Path), ("id" = Uuid, Path)), request_body = RunnerPatch, responses((status = 200, body = Runner)))]
 async fn update_runner(
@@ -1757,6 +1777,8 @@ async fn update_runner(
   Ok(Json(runner(&state, &access, id).await?))
 }
 
+/// Remove a runner.
+///
 /// Removes the runner: its next call is answered `410 Gone` and the
 /// process stops, and the jobs it held go to another runner once their
 /// leases lapse. A process holding a key that still works can register
@@ -1858,6 +1880,8 @@ async fn remove_runners(
   Ok(removed)
 }
 
+/// Drain a runner.
+///
 /// Asks the runner to stop: it is offered no more work, finishes what it
 /// holds and exits, and its orchestrator may start a replacement.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/runners/{id}/drain", tag = "locations",
@@ -1924,6 +1948,7 @@ pub struct RunnerConnections {
   pub online_share7d: Option<f64>,
 }
 
+/// List a runner's connections.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/runners/{id}/connections", tag = "locations",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = RunnerConnections)))]
 async fn runner_connections(
@@ -1964,6 +1989,8 @@ async fn runner_connections(
   }))
 }
 
+/// List a runner's runs.
+///
 /// The runner's recent runs in the projects the caller reaches, newest
 /// first. A runner serves the whole organization, so this is the one list
 /// of runs that crosses projects.
@@ -2023,6 +2050,7 @@ pub struct LocationKey {
   pub expires_at: Option<DateTime<Utc>>,
 }
 
+/// List a location's keys.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/keys", tag = "locations",
   params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), responses((status = 200, body = Vec<LocationKey>)))]
 async fn list_keys(
@@ -2074,6 +2102,7 @@ pub struct LocationKeyCreated {
   pub token: String,
 }
 
+/// Create a location key.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/locations/{id}/keys", tag = "locations",
   params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), request_body = LocationKeyInput,
   responses((status = 201, body = LocationKeyCreated)))]
@@ -2159,6 +2188,8 @@ pub struct RevokeKeyQuery {
   pub disconnect: bool,
 }
 
+/// Revoke a location key.
+///
 /// Revokes the key: no runner can register with it again. With
 /// `disconnect`, the runners that joined with it are removed too.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/locations/{id}/keys/{key}", tag = "locations",
@@ -2323,6 +2354,8 @@ pub async fn queue_depth(db: &sqlx::PgPool, location: Option<Uuid>, org: Option<
   .await
 }
 
+/// Get a location's queue.
+///
 /// What is waiting at a location for a runner, by requirement. At a public
 /// location, only this organization's work.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/queue", tag = "locations",

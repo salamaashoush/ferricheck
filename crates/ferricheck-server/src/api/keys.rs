@@ -125,6 +125,7 @@ pub(crate) async fn load(db: &sqlx::PgPool, org: Uuid, only: Option<Uuid>) -> Ap
   Ok(listed)
 }
 
+/// List API keys.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/api-keys", tag = "api-keys", params(("org" = String, Path)),
   responses((status = 200, body = Vec<ApiKey>)))]
 async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<ApiKey>>> {
@@ -157,6 +158,7 @@ pub struct KeyCreated {
   pub token: String,
 }
 
+/// Create an API key.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/api-keys", tag = "api-keys", params(("org" = String, Path)),
   request_body = KeyInput, responses((status = 201, body = KeyCreated)))]
 async fn create(
@@ -256,6 +258,7 @@ pub(crate) async fn insert(
   Ok((id, token))
 }
 
+/// Revoke an API key.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/api-keys/{id}", tag = "api-keys",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
 async fn revoke(

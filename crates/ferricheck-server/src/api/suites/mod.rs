@@ -360,6 +360,8 @@ async fn suites(
   Ok(rows.into_iter().map(|row| suite_of(state, access, row)).collect())
 }
 
+/// List suites.
+///
 /// The project's suites, failing ones first, each with its health on its
 /// default branch.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suites", tag = "suites",
@@ -374,6 +376,8 @@ async fn list_suites(
   ))
 }
 
+/// List suites across projects.
+///
 /// The suites of every project the caller reaches, or of those `project`
 /// names, failing ones first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/suites", tag = "suites",
@@ -401,6 +405,8 @@ pub(crate) async fn load_suite(state: &AppState, access: &ProjectAccess, id: Uui
   .ok_or(ApiError::NotFound("suite"))
 }
 
+/// Get a suite.
+///
 /// A suite with its health on its default branch and its settings.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suites/{id}", tag = "suites",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Suite)))]
@@ -431,6 +437,8 @@ pub struct SuiteUpdate {
   pub notify: Option<NotifyInput>,
 }
 
+/// Update a suite.
+///
 /// Renames a suite, sets its default branch, or who it tells.
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/projects/{project}/suites/{id}", tag = "suites",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = SuiteUpdate,

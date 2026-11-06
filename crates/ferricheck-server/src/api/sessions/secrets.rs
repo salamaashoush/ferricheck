@@ -223,6 +223,8 @@ pub struct KeepSecret {
   pub name: String,
 }
 
+/// Keep a recorded secret.
+///
 /// Keeps the value a recorded fill typed out of an ended recording's spec:
 /// that step and every other typing the same value read
 /// `process.env.<name>`, and the value is sealed with the recording.
@@ -336,6 +338,8 @@ pub struct SaveSecret {
   pub environment_id: Option<Uuid>,
 }
 
+/// Save a recorded secret.
+///
 /// Saves the value a recording kept as one of the project's secrets, for a
 /// check made from it to read, and lets go of the recording's copy.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/secrets/{name}/save",
@@ -398,6 +402,8 @@ async fn save_secret(
   Ok(created)
 }
 
+/// Discard a recorded secret.
+///
 /// Lets go of a value a recording kept: a check made from it reads another
 /// secret, or one typed anew.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/secrets/{name}",

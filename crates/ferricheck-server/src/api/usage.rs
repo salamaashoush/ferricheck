@@ -114,6 +114,8 @@ fn period(given: &Period) -> ApiResult<(NaiveDate, NaiveDate)> {
   Ok((from, to))
 }
 
+/// Get metered usage.
+///
 /// Usage over a period of whole UTC days, from the hourly rollups the
 /// meter writes; the current hour shows once the meter has counted it.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/usage/metered", tag = "organizations",
@@ -328,6 +330,8 @@ async fn usage_of(
   )
 }
 
+/// Get usage by project.
+///
 /// Each project's share of the period, for every project the caller
 /// reaches or those `project` names, the busiest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/usage/projects", tag = "organizations",
@@ -345,6 +349,8 @@ async fn by_project(
   ))
 }
 
+/// Get a project's usage.
+///
 /// The project's usage over the period, its runs by day, and the
 /// organization's totals to read its share against.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/usage", tag = "projects",

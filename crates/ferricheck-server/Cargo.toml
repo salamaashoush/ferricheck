@@ -65,7 +65,6 @@ tracing.workspace = true
 url.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
-utoipa-scalar.workspace = true
 uuid.workspace = true
 webpki-roots.workspace = true
 
