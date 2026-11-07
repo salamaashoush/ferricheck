@@ -449,8 +449,10 @@ the person may make anything. It makes things in the scope the page is in:
 project's, or every reached project's with the project's name beside
 each. Then the projects, recent first, an archived one only when searched
 for. Inside a project with setup steps left, "Set up Storefront" (Get
-started) reopens its guide; once two letters are typed, a Documentation
-group holds the docs' five best matches from their own index. Then every section of the level and each of its tabs ("Alerts /
+started) reopens its guide. Last of all, once two letters are typed, a
+Documentation group holds the docs' five best matches from their own
+index, each with its docs group in `faint`, so the app's own pages come
+first and a guide never takes a section's name. Then every section of the level and each of its tabs ("Alerts /
 Channels"), the locations, the status pages, the alert channels and the
 on-call schedules, and Connect an agent…. Last come the settings the
 person may read: a viewer is offered no Members, API keys or Single

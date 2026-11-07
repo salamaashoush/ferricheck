@@ -231,27 +231,6 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               </CommandItem>
             </CommandGroup>
           )}
-          {docs.length > 0 && (
-            <CommandGroup heading="Documentation" forceMount>
-              {docs.map((hit) => (
-                <CommandItem
-                  key={hit.path}
-                  value={`docs ${hit.path}`}
-                  forceMount
-                  onSelect={() => {
-                    setOpen(false);
-                    const [to, hash] = hit.path.split("#");
-                    void navigate({ to: to as "/docs", hash });
-                  }}
-                >
-                  <BookOpen />
-                  <span className="min-w-0 flex-1 truncate">
-                    {hit.heading ? `${hit.title} / ${hit.heading}` : hit.title}
-                  </span>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          )}
           <CommandGroup heading="Agents">
             <CommandItem
               value="Connect an agent MCP Claude Code Cursor VS Code CLI"
@@ -401,6 +380,30 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
                 );
               })}
           </CommandGroup>
+          {docs.length > 0 && (
+            <CommandGroup heading="Documentation" forceMount>
+              {docs.map((hit) => (
+                <CommandItem
+                  key={hit.path}
+                  value={`docs ${hit.path}`}
+                  forceMount
+                  onSelect={() => {
+                    setOpen(false);
+                    const [to, hash] = hit.path.split("#");
+                    void navigate({ to: to as "/docs", hash });
+                  }}
+                >
+                  <BookOpen />
+                  <span className="min-w-0 flex-1 truncate">
+                    {hit.heading ? `${hit.title} / ${hit.heading}` : hit.title}
+                  </span>
+                  {/* The docs' group, as the docs' own search shows it, keeps a page
+                      apart from the section of the app it is named after. */}
+                  <span className="shrink-0 type-meta text-faint">{hit.group}</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
         </CommandList>
       </CommandDialog>
     </>
