@@ -73,6 +73,24 @@ wait_healthy() {
   done
 }
 
+# Compose makes a network again when its settings change and reconnects the
+# running containers to the new one without their service names, so nothing
+# resolves `postgres` afterwards; for a selection of services (--no-deps) it
+# keeps the old network instead. A network whose settings changed is made
+# again with the whole stack down, a minute without service.
+remake_changed_networks() {
+  local name ipv6 internal have changed=()
+  while read -r name ipv6 internal; do
+    have=$(docker network inspect -f '{{.EnableIPv6}} {{.Internal}}' "$name" 2>/dev/null) || continue
+    [ "$have" = "$ipv6 $internal" ] || changed+=("$name")
+  done < <(compose config --format json \
+    | jq -r '.networks // {} | to_entries[] | select(.value.external != true)
+             | "\(.value.name) \(.value.enable_ipv6 // false) \(.value.internal // false)"')
+  [ "${#changed[@]}" -gt 0 ] || return 1
+  log "the settings of ${changed[*]} changed; stopping the stack to make them again"
+  compose down --remove-orphans
+}
+
 # Caddy takes the Caddyfile in place, finishing what it serves.
 reload_caddy() {
   compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
@@ -138,6 +156,7 @@ cmd_up() {
   [ -f "$ETC/ferricheck.env" ] || die "$ETC/ferricheck.env is missing (Deploy on Hetzner, Secrets)"
   compose pull --quiet --ignore-buildable
   compose build --quiet
+  remake_changed_networks || true
   if [ "$(role)" = controlplane ]; then
     compose up -d --remove-orphans --wait --wait-timeout 300
     reload_caddy
@@ -163,20 +182,28 @@ cmd_upgrade() {
   if [ "$(role)" = runner ]; then
     env_set "$ETC/ferricheck.env" FERRICHECK_VERSION "$version"
     printf '%s\n' "$previous" >"$ETC/previous-version"
+    remake_changed_networks || true
     compose up -d runner
     wait_healthy runner
     log "runner now on $version"
     return
   fi
+  local rolling=yes
+  if remake_changed_networks; then
+    rolling=no
+    compose up -d --wait postgres
+  fi
   FERRICHECK_VERSION=$version compose run --rm --no-deps migrate
   env_set "$ETC/ferricheck.env" FERRICHECK_VERSION "$version"
   printf '%s\n' "$previous" >"$ETC/previous-version"
-  for replica in controlplane-1 controlplane-2; do
-    compose up -d --no-deps "$replica"
-    wait_healthy "$replica"
-  done
-  compose up -d --no-deps web
-  wait_healthy web
+  if [ "$rolling" = yes ]; then
+    for replica in controlplane-1 controlplane-2; do
+      compose up -d --no-deps "$replica"
+      wait_healthy "$replica"
+    done
+    compose up -d --no-deps web
+    wait_healthy web
+  fi
   compose build --quiet --pull postgres
   compose up -d --remove-orphans --wait --wait-timeout 300
   reload_caddy

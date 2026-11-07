@@ -34,6 +34,7 @@ packages:
   - ufw
   - unattended-upgrades
   - restic
+  - jq
 
 # Browsers and Postgres take memory in bursts; a little swap turns an
 # out-of-memory kill into a slow minute.
