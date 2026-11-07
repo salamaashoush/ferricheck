@@ -48,6 +48,20 @@ reference:
 generate: openapi reference
   cd web && bun run api
 
+# The CLI for one target, packaged as a release asset in dist/: the
+# binary in ferricheck-<target>.tar.gz, and its SHA-256 beside it, which
+# /install.sh checks. Linux targets cross-compile with cargo-zigbuild.
+release-cli target:
+  #!/usr/bin/env sh
+  set -eu
+  case "{{target}}" in
+    *-linux-*) cargo zigbuild --release --locked -p ferricheck --target "{{target}}" ;;
+    *) cargo build --release --locked -p ferricheck --target "{{target}}" ;;
+  esac
+  mkdir -p dist
+  tar -czf "dist/ferricheck-{{target}}.tar.gz" -C "target/{{target}}/release" ferricheck
+  cd dist && shasum -a 256 "ferricheck-{{target}}.tar.gz" > "ferricheck-{{target}}.tar.gz.sha256"
+
 # The job image sandboxed runners start a container of per job, which the
 # sandbox tests take as FERRICHECK_SANDBOX_IMAGE. Further arguments go to
 # the build: `--build-context ferridriver=<dir>` uses a ferridriver built

@@ -9,3 +9,4 @@ web/dist/
 web/.nitro/
 web/e2e/test-results/
 web/e2e/.types/
+/dist/

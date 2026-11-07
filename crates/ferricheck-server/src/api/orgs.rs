@@ -90,8 +90,9 @@ pub async fn create_org(
   let name = non_empty("organization name", name, 80)?;
   let base = slug.map_or_else(|| slugify(&name), slugify);
   if base.len() < 3 {
-    return Err(ApiError::Unprocessable(
-      "pick a slug of at least 3 letters or digits".to_owned(),
+    return Err(ApiError::invalid(
+      if slug.is_some() { "slug" } else { "name" },
+      "pick a slug of at least 3 letters or digits",
     ));
   }
   if slug.is_some() {
@@ -150,31 +151,91 @@ async fn list_orgs(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<
 pub struct CreateOrg {
   pub name: String,
   pub slug: Option<String>,
+  /// Its first project, made with it in one transaction, as onboarding
+  /// does, so a refused project leaves no organization behind. A refusal
+  /// names the field as `project.name` or `project.slug`.
+  pub project: Option<FirstProject>,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct FirstProject {
+  pub name: String,
+  pub slug: Option<String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedOrg {
+  #[serde(flatten)]
+  pub organization: OrgSummary,
+  /// The first project's slug, when one was asked for.
+  pub project: Option<String>,
 }
 
 /// Create an organization.
+///
+/// With `project`, its first project too, in the same transaction.
 #[utoipa::path(post, path = "/api/v1/orgs", tag = "organizations", request_body = CreateOrg,
-  responses((status = 201, body = OrgSummary)))]
+  responses((status = 201, body = CreatedOrg)))]
 async fn create(
   State(state): State<AppState>,
   auth: Auth,
   client: Client,
   Json(body): Json<CreateOrg>,
-) -> ApiResult<(StatusCode, Json<OrgSummary>)> {
+) -> ApiResult<(StatusCode, Json<CreatedOrg>)> {
   let user = auth.user()?;
+  if body.name.trim().is_empty() {
+    return Err(ApiError::invalid("name", "name the organization"));
+  }
+  let project = body
+    .project
+    .as_ref()
+    .map(|project| {
+      if project.name.trim().is_empty() {
+        return Err(ApiError::invalid("project.name", "name the first project"));
+      }
+      let name = non_empty("name", &project.name, 80)?;
+      let slug = crate::api::projects::project_slug(project.slug.as_deref(), &name).map_err(|e| e.within("project"))?;
+      Ok((name, slug))
+    })
+    .transpose()?;
   let mut tx = state.db.begin().await?;
   let org = create_org(&mut tx, user, &body.name, body.slug.as_deref()).await?;
+  let actor = crate::api::auth::person(user, "session", &client);
   audit::write(
     &mut *tx,
     audit::Scope::Org(org.id),
-    crate::api::auth::person(user, "session", &client),
+    actor,
     "organization.created",
     &org.slug,
     json!({ "name": org.name }),
   )
   .await?;
+  let project = match project {
+    Some((name, slug)) => {
+      let new = crate::api::projects::NewProject {
+        name: &name,
+        slug: &slug,
+        description: "",
+        default_access: ferricheck_core::DefaultAccess::default(),
+      };
+      Some(
+        crate::api::projects::create_in(&mut tx, org.id, actor, &new)
+          .await?
+          .slug()
+          .to_owned(),
+      )
+    },
+    None => None,
+  };
   tx.commit().await?;
-  Ok((StatusCode::CREATED, Json(org)))
+  Ok((
+    StatusCode::CREATED,
+    Json(CreatedOrg {
+      organization: org,
+      project,
+    }),
+  ))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -801,25 +862,60 @@ async fn invite(
     json!({ "role": body.role, "projects": invitation.projects }),
   )
   .await?;
-  let org_name = sqlx::query_scalar!("SELECT name FROM organizations WHERE id = $1", access.org_id)
-    .fetch_one(&mut *tx)
-    .await?;
+  let names = sqlx::query!(
+    r#"SELECT o.name AS organization, (SELECT name FROM users WHERE id = $2) AS inviter,
+              coalesce((SELECT array_agg(p.name ORDER BY p.name) FROM projects p
+                        WHERE p.id = ANY($3) AND p.deleted_at IS NULL), '{}') AS "projects!"
+       FROM organizations o WHERE o.id = $1"#,
+    access.org_id,
+    access.actor.user_id(),
+    &invitation
+      .projects
+      .iter()
+      .map(|grant| grant.project_id)
+      .collect::<Vec<_>>(),
+  )
+  .fetch_one(&mut *tx)
+  .await?;
   tx.commit().await?;
   let link = state.config.link(&format!("/invite?token={token}"));
   state
     .mailer
     .send(Mail {
       to: email,
-      subject: format!("You are invited to {org_name} on ferricheck"),
-      text: format!(
-        "You have been invited to join {org_name} as {}.\n\nAccept: {link}\n\nThe invitation expires in 7 days.",
-        body.role
+      subject: format!("You are invited to {} on ferricheck", names.organization),
+      text: invitation_text(
+        names.inviter.as_deref(),
+        &names.organization,
+        body.role,
+        &names.projects,
+        &link,
       ),
       html: None,
     })
     .await
     .map_err(ApiError::Internal)?;
   Ok((StatusCode::CREATED, Json(invitation)))
+}
+
+/// The invitation email: who invited whom to what, with which role and
+/// projects, and the link.
+fn invitation_text(inviter: Option<&str>, organization: &str, role: Role, projects: &[String], link: &str) -> String {
+  let who = inviter.unwrap_or("Someone");
+  let role = role.as_str();
+  let article = if role.starts_with(['a', 'e', 'i', 'o', 'u']) {
+    "an"
+  } else {
+    "a"
+  };
+  let reach = match projects {
+    [] => String::new(),
+    [one] => format!(", with access to the {one} project"),
+    [rest @ .., last] => format!(", with access to the {} and {last} projects", rest.join(", ")),
+  };
+  format!(
+    "{who} invited you to join {organization} on ferricheck as {article} {role}{reach}.\n\nAccept: {link}\n\nThe invitation expires in 7 days."
+  )
 }
 
 /// Revoke an invitation.
@@ -911,6 +1007,31 @@ mod tests {
       checked >= 15,
       "the route tree and config were read ({checked} segments)"
     );
+  }
+
+  #[test]
+  fn an_invitation_says_who_invited_whom_to_what() {
+    let text = super::invitation_text(
+      Some("Salama Ashoush"),
+      "Acme",
+      ferricheck_core::Role::Admin,
+      &["Payments".to_owned(), "Storefront".to_owned()],
+      "https://example.com/invite?token=t",
+    );
+    assert!(
+      text.starts_with(
+        "Salama Ashoush invited you to join Acme on ferricheck as an admin, with access to the Payments and \
+         Storefront projects.\n"
+      ),
+      "{text}"
+    );
+    let plain = super::invitation_text(None, "Acme", ferricheck_core::Role::Member, &[], "l");
+    assert!(
+      plain.starts_with("Someone invited you to join Acme on ferricheck as a member.\n"),
+      "{plain}"
+    );
+    let one = super::invitation_text(None, "Acme", ferricheck_core::Role::Guest, &["Web".to_owned()], "l");
+    assert!(one.contains("as a guest, with access to the Web project."), "{one}");
   }
 
   #[test]

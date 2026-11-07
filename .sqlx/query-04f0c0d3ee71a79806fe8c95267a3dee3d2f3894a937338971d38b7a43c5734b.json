@@ -1,0 +1,99 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.name AS organization, u.name AS \"inviter?\", i.role, i.expires_at, i.email::text AS \"email!\",\n              i.accepted_at IS NOT NULL AS \"accepted!\", i.expires_at <= now() AS \"expired!\",\n              coalesce((SELECT array_agg(p.slug ORDER BY p.name) FROM invitation_projects ip\n                        JOIN projects p ON p.id = ip.project_id AND p.deleted_at IS NULL\n                        WHERE ip.invitation_id = i.id), '{}') AS \"project_slugs!\",\n              coalesce((SELECT array_agg(p.name ORDER BY p.name) FROM invitation_projects ip\n                        JOIN projects p ON p.id = ip.project_id AND p.deleted_at IS NULL\n                        WHERE ip.invitation_id = i.id), '{}') AS \"project_names!\"\n       FROM invitations i\n       JOIN organizations o ON o.id = i.org_id AND o.deletion_requested_at IS NULL\n       LEFT JOIN users u ON u.id = i.invited_by\n       WHERE i.token_hash = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "organization",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "inviter?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "invitations",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "invitations",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "email!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "accepted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "expired!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "project_slugs!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "project_names!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "04f0c0d3ee71a79806fe8c95267a3dee3d2f3894a937338971d38b7a43c5734b"
+}

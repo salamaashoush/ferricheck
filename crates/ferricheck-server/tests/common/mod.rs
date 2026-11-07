@@ -55,6 +55,7 @@ pub fn config(database_url: String) -> ServerConfig {
     database_pool: 8,
     bind: "127.0.0.1:0".parse().unwrap(),
     public_url: ORIGIN.parse().unwrap(),
+    releases_url: "https://example.com/releases".parse().unwrap(),
     secret_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".to_owned(),
     secret_keys_previous: String::new(),
     storage: format!(
@@ -298,33 +299,34 @@ impl TestApp {
     self.request(Method::POST, path, Some(auth), Some(body)).await
   }
 
-  /// Signs up, names the organization's first project [`PROJECT`], and
-  /// returns the session cookie and the new organization's slug.
+  /// Signs up, then makes the organization with its first project
+  /// [`PROJECT`] as onboarding does, and returns the session cookie and the
+  /// new organization's slug.
   pub async fn signup(&self, email: &str, org: &str) -> (String, String) {
     let response = self
       .request(
         Method::POST,
         "/api/v1/auth/signup",
         None,
-        Some(json!({ "name": "Salama", "email": email, "password": "correct horse battery", "organization": org })),
+        Some(json!({ "name": "Salama", "email": email, "password": "correct horse battery" })),
       )
       .await;
     assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
-    let slug = response.body["organizations"][0]["slug"].as_str().unwrap().to_owned();
     let cookie = response.set_cookie.unwrap();
     // From the server's own origin, which a test may have moved off ORIGIN.
     let origin = self.state.config.public_url.origin().ascii_serialization();
-    let project = self
+    let created = self
       .request_with(
         Method::POST,
-        &format!("/api/v1/orgs/{slug}/projects"),
+        "/api/v1/orgs",
         Some(&cookie),
-        Some(json!({ "name": "Web", "slug": PROJECT })),
+        Some(json!({ "name": org, "project": { "name": "Web", "slug": PROJECT } })),
         &[("origin", &origin)],
       )
       .await;
-    assert_eq!(project.status, StatusCode::CREATED, "{}", project.body);
-    (cookie, slug)
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(created.body["project"], PROJECT, "{}", created.body);
+    (cookie, created.body["slug"].as_str().unwrap().to_owned())
   }
 
   pub async fn project(&self, cookie: &str, org: &str) -> String {

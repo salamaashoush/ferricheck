@@ -13886,6 +13886,78 @@
     "scope": "checks:read"
   },
   {
+    "description": "What a project still needs set up, of the steps the credentials may act on: a check, a run that passed, somewhere for alerts to go, a teammate, and CI or an agent. Each step is done because the thing exists, whoever made it; tell the user what is left.",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "name": "get_project_setup",
+    "outputSchema": {
+      "$defs": {
+        "SetupItem": {
+          "properties": {
+            "done": {
+              "type": "boolean"
+            },
+            "step": {
+              "$ref": "#/$defs/SetupStep"
+            }
+          },
+          "required": [
+            "step",
+            "done"
+          ],
+          "type": "object"
+        },
+        "SetupStep": {
+          "enum": [
+            "monitor",
+            "watchItRun",
+            "hearWhenItFails",
+            "inviteYourTeam",
+            "connectCiOrAnAgent"
+          ],
+          "type": "string"
+        }
+      },
+      "properties": {
+        "dismissedAt": {
+          "description": "When the caller hid the guide, if they did.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "steps": {
+          "description": "The steps the caller may act on, in order; a step they cannot is left\nout, so a viewer gets none.",
+          "items": {
+            "$ref": "#/$defs/SetupItem"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "type": "object"
+    },
+    "readOnly": true,
+    "route": "GET /api/v1/orgs/{org}/projects/{project}/setup",
+    "scope": "checks:read"
+  },
+  {
     "description": "A run's full result: error, assertions or test outcomes, timings and any AI diagnosis. values says what it read: its environment and, for each name, where the value came from (source test, check, environment, project or organization; none when nothing defined it, which leaves the run not judged with cause configuration), which version, and a plain value, never a secret's. Its artifacts (trace, video, screenshots, network log) come as links to fetch with the same API key.",
     "destructive": false,
     "idempotent": false,

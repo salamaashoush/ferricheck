@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::api::audit::{self, Scope};
 use crate::api::mfa;
-use crate::api::orgs::{OrgSummary, create_org};
+use crate::api::orgs::OrgSummary;
 use crate::api::types::non_empty;
 use crate::auth::{Auth, Client, ClientIp, SESSION_COOKIE, SessionMethod};
 use crate::config::SESSION_TTL;
@@ -223,9 +223,8 @@ pub struct SignupRequest {
   pub name: String,
   pub email: String,
   pub password: String,
-  /// Creates this organization with the new user as its owner.
-  pub organization: Option<String>,
-  /// Joins through an invitation instead.
+  /// Joins the organization an invitation is for. Without one the account
+  /// belongs to no organization until onboarding makes one.
   pub invitation: Option<String>,
 }
 
@@ -437,18 +436,6 @@ async fn signup(
       "member.joined",
       user_id,
       json!({ "email": email, "role": invitation.role, "signup": true }),
-    )
-    .await?;
-  }
-  if let Some(org_name) = &body.organization {
-    let org = create_org(&mut tx, user_id, org_name, None).await?;
-    audit::write(
-      &mut *tx,
-      Scope::Org(org.id),
-      person(user_id, "password", &client),
-      "organization.created",
-      &org.slug,
-      json!({ "name": org.name }),
     )
     .await?;
   }
@@ -1048,12 +1035,23 @@ async fn revoke_session(
 #[serde(rename_all = "camelCase")]
 pub struct InvitationPreview {
   pub organization: String,
+  /// The address it was sent to, which only that address's account may
+  /// accept it with; whoever holds the link received it there.
+  pub email: String,
+  /// The projects the invitee reaches once they accept, by name and slug.
+  pub projects: Vec<InvitedProject>,
   /// The person who sent it, unless their account has gone since.
   pub inviter: Option<String>,
   pub role: String,
   pub expires_at: DateTime<Utc>,
   /// `pending`, `expired` or `accepted`.
   pub state: &'static str,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct InvitedProject {
+  pub slug: String,
+  pub name: String,
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
@@ -1082,8 +1080,14 @@ async fn look_up_invitation(
   )
   .await?;
   let row = sqlx::query!(
-    r#"SELECT o.name AS organization, u.name AS "inviter?", i.role, i.expires_at,
-              i.accepted_at IS NOT NULL AS "accepted!", i.expires_at <= now() AS "expired!"
+    r#"SELECT o.name AS organization, u.name AS "inviter?", i.role, i.expires_at, i.email::text AS "email!",
+              i.accepted_at IS NOT NULL AS "accepted!", i.expires_at <= now() AS "expired!",
+              coalesce((SELECT array_agg(p.slug ORDER BY p.name) FROM invitation_projects ip
+                        JOIN projects p ON p.id = ip.project_id AND p.deleted_at IS NULL
+                        WHERE ip.invitation_id = i.id), '{}') AS "project_slugs!",
+              coalesce((SELECT array_agg(p.name ORDER BY p.name) FROM invitation_projects ip
+                        JOIN projects p ON p.id = ip.project_id AND p.deleted_at IS NULL
+                        WHERE ip.invitation_id = i.id), '{}') AS "project_names!"
        FROM invitations i
        JOIN organizations o ON o.id = i.org_id AND o.deletion_requested_at IS NULL
        LEFT JOIN users u ON u.id = i.invited_by
@@ -1102,6 +1106,13 @@ async fn look_up_invitation(
   };
   Ok(Json(InvitationPreview {
     organization: row.organization,
+    email: row.email,
+    projects: row
+      .project_slugs
+      .into_iter()
+      .zip(row.project_names)
+      .map(|(slug, name)| InvitedProject { slug, name })
+      .collect(),
     inviter: row.inviter,
     role: row.role,
     expires_at: row.expires_at,

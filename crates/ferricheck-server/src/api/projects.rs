@@ -168,6 +168,12 @@ pub(crate) struct ProjectRow {
 }
 
 impl ProjectRow {
+  pub(crate) fn slug(&self) -> &str {
+    &self.slug
+  }
+}
+
+impl ProjectRow {
   /// The project as a caller holding `role` sees it, with `can` the actions
   /// that role allows; an archived project's are narrowed to what stays open.
   pub(crate) fn view(
@@ -372,6 +378,44 @@ async fn create(
     return Err(ApiError::conflict_on(field, holder.taken(&slug, &free)));
   }
   let mut tx = state.db.begin().await?;
+  let row = create_in(
+    &mut tx,
+    access.org_id,
+    audit::Actor::from(&access),
+    &NewProject {
+      name: &name,
+      slug: &slug,
+      description: &description,
+      default_access: body.default_access,
+    },
+  )
+  .await?;
+  tx.commit().await?;
+  // Only a person's credential or an admin's can create one, and either is
+  // its admin now; the reach this request resolved predates it.
+  let role = ProjectRole::Admin;
+  Ok((
+    StatusCode::CREATED,
+    Json(row.view(&state, &access.slug, role, access.can_as(role))?),
+  ))
+}
+
+/// A project about to be made: its fields, checked by the caller.
+pub(crate) struct NewProject<'a> {
+  pub name: &'a str,
+  pub slug: &'a str,
+  pub description: &'a str,
+  pub default_access: DefaultAccess,
+}
+
+/// Makes a project in `tx`: its row and slug, its creator its admin, the
+/// audit entry and the event. The caller has checked the slug is free.
+pub(crate) async fn create_in(
+  tx: &mut Transaction<'_, Postgres>,
+  org: Uuid,
+  actor: audit::Actor<'_>,
+  project: &NewProject<'_>,
+) -> ApiResult<ProjectRow> {
   let row = sqlx::query_as!(
     ProjectRow,
     r#"INSERT INTO projects (org_id, slug, name, description, default_access, created_by)
@@ -385,54 +429,37 @@ async fn create(
                  0::bigint AS "suites!", 0::bigint AS "failing_suites!", 0::bigint AS "environments!",
                  0::bigint AS "tunnels!", NULL::uuid AS "suite_run_id?", NULL::text AS "suite_run_status?",
                  NULL::text AS "suite_run_branch?", NULL::timestamptz AS "suite_run_at?""#,
-    access.org_id,
-    slug,
-    name,
-    description,
-    body.default_access.as_str(),
-    access.actor.user_id(),
+    org,
+    project.slug,
+    project.name,
+    project.description,
+    project.default_access.as_str(),
+    actor.user,
   )
-  .fetch_one(&mut *tx)
+  .fetch_one(&mut **tx)
   .await?;
-  lifecycle::claim_slug(&mut tx, access.org_id, row.id, &slug).await?;
-  if let Some(user) = access.actor.user_id() {
-    grant(
-      &mut tx,
-      access.org_id,
-      row.id,
-      Principal::User(user),
-      ProjectRole::Admin,
-    )
-    .await?;
+  lifecycle::claim_slug(tx, org, row.id, project.slug).await?;
+  if let Some(user) = actor.user {
+    grant(tx, org, row.id, Principal::User(user), ProjectRole::Admin).await?;
   }
   audit::write(
-    &mut *tx,
-    audit::Scope::Project {
-      org: access.org_id,
-      project: row.id,
-    },
-    audit::Actor::from(&access),
+    &mut **tx,
+    audit::Scope::Project { org, project: row.id },
+    actor,
     "project.created",
-    &slug,
-    json!({ "name": name, "projectId": row.id, "defaultAccess": body.default_access }),
+    project.slug,
+    json!({ "name": project.name, "projectId": row.id, "defaultAccess": project.default_access }),
   )
   .await?;
   publish(
-    &mut *tx,
-    access.org_id,
+    &mut **tx,
+    org,
     Some(row.id),
     "project.updated",
     json!({ "change": "created" }),
   )
   .await?;
-  tx.commit().await?;
-  // Only a person's credential or an admin's can create one, and either is
-  // its admin now; the reach this request resolved predates it.
-  let role = ProjectRole::Admin;
-  Ok((
-    StatusCode::CREATED,
-    Json(row.view(&state, &access.slug, role, access.can_as(role))?),
-  ))
+  Ok(row)
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

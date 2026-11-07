@@ -31,6 +31,7 @@ pub mod health;
 pub mod idempotency;
 pub mod inbound;
 pub mod incidents;
+pub mod install;
 pub mod jobs;
 pub mod keys;
 pub mod lifecycle;
@@ -54,6 +55,7 @@ pub mod schedules;
 pub mod scim;
 pub mod secret_stores;
 pub mod sessions;
+pub mod setup;
 pub mod signals;
 pub mod sso;
 pub mod stats;
@@ -157,6 +159,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(scim::tokens_router())
     .merge(orgs::router())
     .merge(projects::router())
+    .merge(setup::router())
     .merge(lifecycle::router())
     .merge(checks::router())
     .merge(check_edits::router())
@@ -261,6 +264,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
     .merge(authorize::router())
     .merge(runner::router())
     .merge(ping::router())
+    .merge(install::router())
     .merge(schedules::calendar_router())
     .merge(trace_viewer::router())
     .merge(health::router(&state.config, metrics))

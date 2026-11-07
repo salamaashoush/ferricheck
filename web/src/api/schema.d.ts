@@ -851,7 +851,10 @@ export interface paths {
         /** List your organizations */
         get: operations["organizations_list_orgs"];
         put?: never;
-        /** Create an organization */
+        /**
+         * Create an organization
+         * @description With `project`, its first project too, in the same transaction.
+         */
         post: operations["organizations_create"];
         delete?: never;
         options?: never;
@@ -3914,6 +3917,47 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a project's setup guide
+         * @description The steps the caller may act on and whether each is done, read from what the project and its organization hold now, and whether the caller hid the guide.
+         */
+        get: operations["projects_setup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/setup/dismissal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Hide a project's setup guide
+         * @description For the caller alone; another person still sees it.
+         */
+        put: operations["projects_dismiss"];
+        post?: never;
+        /** Show a project's setup guide again */
+        delete: operations["projects_reopen"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7685,10 +7729,15 @@ export interface components {
         CreateOrg: {
             name: string;
             slug?: string | null;
+            project?: components["schemas"]["FirstProject"] | null;
         };
         Created: {
             /** Format: uuid */
             id: string;
+        };
+        CreatedOrg: components["schemas"]["OrgSummary"] & {
+            /** @description The first project's slug, when one was asked for. */
+            project?: string | null;
         };
         Credentials: {
             username: string;
@@ -8453,6 +8502,10 @@ export interface components {
             id: string;
             name: string;
         };
+        FirstProject: {
+            name: string;
+            slug?: string | null;
+        };
         FollowUp: {
             /** Format: uuid */
             id: string;
@@ -8991,6 +9044,13 @@ export interface components {
          */
         InvitationPreview: {
             organization: string;
+            /**
+             * @description The address it was sent to, which only that address's account may
+             *     accept it with; whoever holds the link received it there.
+             */
+            email: string;
+            /** @description The projects the invitee reaches once they accept, by name and slug. */
+            projects: components["schemas"]["InvitedProject"][];
             /** @description The person who sent it, unless their account has gone since. */
             inviter?: string | null;
             role: string;
@@ -9007,6 +9067,10 @@ export interface components {
              *     nothing else.
              */
             projects?: components["schemas"]["ProjectGrant"][];
+        };
+        InvitedProject: {
+            slug: string;
+            name: string;
         };
         /**
          * @description How a runner separates jobs: as processes on a machine its owner
@@ -12788,6 +12852,22 @@ export interface components {
         SessionTimeline: {
             items: components["schemas"]["TimelineItem"][];
         };
+        Setup: {
+            /**
+             * @description The steps the caller may act on, in order; a step they cannot is left
+             *     out, so a viewer gets none.
+             */
+            steps: components["schemas"]["SetupItem"][];
+            /**
+             * Format: date-time
+             * @description When the caller hid the guide, if they did.
+             */
+            dismissedAt?: string | null;
+        };
+        SetupItem: {
+            step: components["schemas"]["SetupStep"];
+            done: boolean;
+        };
         SetupRequest: {
             /**
              * @description The account's password, when it has one: a borrowed session alone must
@@ -12796,6 +12876,8 @@ export interface components {
              */
             password?: string;
         };
+        /** @enum {string} */
+        SetupStep: "monitor" | "watchItRun" | "hearWhenItFails" | "inviteYourTeam" | "connectCiOrAnAgent";
         /**
          * @description How bad an incident is: a check's setting, carried by the incidents it
          *     opens and changeable on each.
@@ -12825,9 +12907,10 @@ export interface components {
             name: string;
             email: string;
             password: string;
-            /** @description Creates this organization with the new user as its owner. */
-            organization?: string | null;
-            /** @description Joins through an invitation instead. */
+            /**
+             * @description Joins the organization an invitation is for. Without one the account
+             *     belongs to no organization until onboarding makes one.
+             */
             invitation?: string | null;
         };
         Size: {
@@ -16285,7 +16368,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OrgSummary"];
+                    "application/json": components["schemas"]["CreatedOrg"];
                 };
             };
         };
@@ -21762,6 +21845,68 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SessionTimeline"];
                 };
+            };
+        };
+    };
+    projects_setup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Setup"];
+                };
+            };
+        };
+    };
+    projects_dismiss: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    projects_reopen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

@@ -1,0 +1,216 @@
+#![cfg(test)]
+//! A project's setup guide: each step done because the thing exists,
+//! whoever made it, and only the steps the caller may act on.
+
+mod common;
+
+use axum::http::{Method, StatusCode};
+use common::{PROJECT, TestApp};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+async fn steps(app: &TestApp, auth: &str, org: &str) -> Value {
+  let setup = app
+    .get(&format!("/api/v1/orgs/{org}/projects/{PROJECT}/setup"), auth)
+    .await;
+  assert_eq!(setup.status, StatusCode::OK, "{}", setup.body);
+  setup.body
+}
+
+fn done(setup: &Value) -> Vec<(String, bool)> {
+  setup["steps"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|item| {
+      (
+        item["step"].as_str().unwrap().to_owned(),
+        item["done"].as_bool().unwrap(),
+      )
+    })
+    .collect()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn every_step_is_done_by_what_exists(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let base = format!("/api/v1/orgs/{org}");
+  let fresh = steps(&app, &cookie, &org).await;
+  assert_eq!(
+    done(&fresh),
+    [
+      ("monitor".to_owned(), false),
+      ("watchItRun".to_owned(), false),
+      ("hearWhenItFails".to_owned(), false),
+      ("inviteYourTeam".to_owned(), false),
+      ("connectCiOrAnAgent".to_owned(), false),
+    ]
+  );
+  assert_eq!(fresh["dismissedAt"], Value::Null);
+
+  // A check made with an API key, not the web app, completes the first step
+  // and, being an API key's, the last.
+  let key = app
+    .post(
+      &format!("{base}/api-keys"),
+      &cookie,
+      json!({ "name": "ci", "role": "member" }),
+    )
+    .await;
+  assert_eq!(key.status, StatusCode::CREATED, "{}", key.body);
+  let token = key.body["token"].as_str().unwrap().to_owned();
+  let check = app
+    .request(
+      Method::POST,
+      &format!("{base}/projects/{PROJECT}/checks"),
+      Some(&token),
+      Some(json!({ "name": "Ping", "kind": "heartbeat", "config": { "periodSeconds": 3600 }, "intervalSeconds": 60 })),
+    )
+    .await;
+  assert_eq!(check.status, StatusCode::CREATED, "{}", check.body);
+  let check_id: Uuid = check.body["id"].as_str().unwrap().parse().unwrap();
+  let after = done(&steps(&app, &cookie, &org).await);
+  assert!(after.contains(&("monitor".to_owned(), true)), "{after:?}");
+  assert!(after.contains(&("connectCiOrAnAgent".to_owned(), true)), "{after:?}");
+  assert!(after.contains(&("watchItRun".to_owned(), false)), "{after:?}");
+
+  let org_id: Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
+    .bind(&org)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  sqlx::query(
+    "INSERT INTO runs (org_id, check_id, trigger, status, started_at, duration_ms)
+     VALUES ($1, $2, 'schedule', 'failed', now(), 1)",
+  )
+  .bind(org_id)
+  .bind(check_id)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  assert!(
+    done(&steps(&app, &cookie, &org).await).contains(&("watchItRun".to_owned(), false)),
+    "a failed run is not it"
+  );
+  sqlx::query(
+    "INSERT INTO runs (org_id, check_id, trigger, status, started_at, duration_ms)
+     VALUES ($1, $2, 'schedule', 'passed', now(), 1)",
+  )
+  .bind(org_id)
+  .bind(check_id)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+
+  let channel = app
+    .post(
+      &format!("{base}/channels"),
+      &cookie,
+      json!({ "name": "Deploy hook", "config": { "kind": "webhook", "url": "https://example.com/hook" } }),
+    )
+    .await;
+  assert_eq!(channel.status, StatusCode::CREATED, "{}", channel.body);
+  let invited = app
+    .post(
+      &format!("{base}/invitations"),
+      &cookie,
+      json!({ "email": "ana@example.com", "role": "member" }),
+    )
+    .await;
+  assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.body);
+  assert!(done(&steps(&app, &cookie, &org).await).iter().all(|(_, done)| *done));
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_guide_offers_only_what_the_caller_may_do_and_hides_for_them_alone(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let (viewer, _) = app.signup("vera@example.com", "Vera's own").await;
+  let (member, _) = app.signup("mia@example.com", "Mia's own").await;
+  for (email, role) in [("vera@example.com", "viewer"), ("mia@example.com", "member")] {
+    sqlx::query(
+      "INSERT INTO memberships (org_id, user_id, role)
+       SELECT o.id, u.id, $3 FROM organizations o, users u WHERE o.slug = $1 AND u.email = $2",
+    )
+    .bind(&org)
+    .bind(email)
+    .bind(role)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  }
+  let names = |setup: &Value| -> Vec<String> { done(setup).into_iter().map(|(step, _)| step).collect() };
+  assert!(
+    names(&steps(&app, &viewer, &org).await).is_empty(),
+    "a viewer gets no guide"
+  );
+  assert_eq!(
+    names(&steps(&app, &member, &org).await),
+    ["monitor", "watchItRun", "connectCiOrAnAgent"],
+    "a member manages no members or channels"
+  );
+
+  let path = format!("/api/v1/orgs/{org}/projects/{PROJECT}/setup/dismissal");
+  let dismissed = app.request(Method::PUT, &path, Some(&owner), None).await;
+  assert_eq!(dismissed.status, StatusCode::NO_CONTENT, "{}", dismissed.body);
+  assert!(steps(&app, &owner, &org).await["dismissedAt"].is_string());
+  assert_eq!(
+    steps(&app, &member, &org).await["dismissedAt"],
+    Value::Null,
+    "another person still sees it"
+  );
+  let reopened = app.request(Method::DELETE, &path, Some(&owner), None).await;
+  assert_eq!(reopened.status, StatusCode::NO_CONTENT);
+  assert_eq!(steps(&app, &owner, &org).await["dismissedAt"], Value::Null);
+}
+
+/// An agent asked to set a project up reads what is left through MCP.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_agent_reads_what_is_left_to_set_up(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &cookie,
+      json!({ "name": "agent", "role": "admin" }),
+    )
+    .await;
+  let key = key.body["token"].as_str().unwrap().to_owned();
+  let request = axum::http::Request::builder()
+    .method("POST")
+    .uri("/mcp")
+    .header("host", "ferricheck.example.com")
+    .header("authorization", format!("Bearer {key}"))
+    .header("content-type", "application/json")
+    .header("accept", "application/json, text/event-stream")
+    .header("mcp-protocol-version", "2025-06-18")
+    .body(axum::body::Body::from(
+      json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+              "params": { "name": "get_project_setup", "arguments": { "project": PROJECT } } })
+      .to_string(),
+    ))
+    .unwrap();
+  let response = tower::ServiceExt::oneshot(app.router.clone(), request).await.unwrap();
+  let bytes = http_body_util::BodyExt::collect(response.into_body())
+    .await
+    .unwrap()
+    .to_bytes();
+  let text = String::from_utf8_lossy(&bytes);
+  let message: Value = text
+    .lines()
+    .filter_map(|line| line.strip_prefix("data:"))
+    .filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok())
+    .find(|message| message.get("result").is_some())
+    .unwrap_or_else(|| serde_json::from_str(&text).unwrap());
+  let setup = &message["result"]["structuredContent"];
+  assert_eq!(setup["steps"][0]["step"], "monitor", "{text}");
+  assert_eq!(setup["steps"][0]["done"], false, "{text}");
+  assert_eq!(
+    setup["steps"].as_array().unwrap().len(),
+    5,
+    "an admin key may act on every step: {text}"
+  );
+}

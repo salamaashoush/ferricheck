@@ -27,6 +27,8 @@ fn config(storage: &Path) -> ServerConfig {
     database_pool: 8,
     bind: "127.0.0.1:0".parse().unwrap(),
     public_url: ORIGIN.parse().unwrap(),
+
+    releases_url: "https://example.com/releases".parse().unwrap(),
     secret_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".to_owned(),
     secret_keys_previous: String::new(),
     storage: format!("file://{}", storage.display()),
@@ -340,10 +342,7 @@ impl Stack {
     let signup = http
       .post(format!("{base}/api/v1/auth/signup"))
       .header("origin", ORIGIN)
-      .json(
-        &json!({ "name": "Salama", "email": "salama@example.com", "password": "correct horse battery",
-                     "organization": "Acme" }),
-      )
+      .json(&json!({ "name": "Salama", "email": "salama@example.com", "password": "correct horse battery" }))
       .send()
       .await
       .unwrap();
@@ -354,7 +353,17 @@ impl Stack {
       .next()
       .unwrap()
       .to_owned();
-    let org = signup.json::<Value>().await.unwrap()["organizations"][0]["slug"]
+    let org = http
+      .post(format!("{base}/api/v1/orgs"))
+      .header("origin", ORIGIN)
+      .header("cookie", &cookie)
+      .json(&json!({ "name": "Acme" }))
+      .send()
+      .await
+      .unwrap()
+      .json::<Value>()
+      .await
+      .unwrap()["slug"]
       .as_str()
       .unwrap()
       .to_owned();

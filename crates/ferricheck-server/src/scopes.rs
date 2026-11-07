@@ -332,7 +332,7 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     // Export also marks the project's checks as managed by deploy.
     ["checks" | "drafts", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
     // Opening the project (`visit`) writes only to the caller's own Recent list.
-    ["visit" | "runs" | "usage"] | ["runs" | "batches" | "jobs", "{id}", ..] => Need::Scope(ChecksRead),
+    ["visit" | "runs" | "usage"] | ["setup", ..] | ["runs" | "batches" | "jobs", "{id}", ..] => Need::Scope(ChecksRead),
     ["locations"] if read => Need::Scope(ChecksRead),
     ["variables" | "environments" | "browser-files", ..] => pick(ChecksRead, SecretsWrite),
     ["incidents" | "follow-ups", ..] => pick(IncidentsRead, IncidentsWrite),

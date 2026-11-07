@@ -126,6 +126,23 @@ impl ApiError {
     }
   }
 
+  /// Names a refused field inside the object the request sent it in
+  /// (`project.slug`), for a request holding two objects' fields.
+  #[must_use]
+  pub fn within(self, object: &str) -> Self {
+    match self {
+      Self::Invalid { field, message } => Self::Invalid {
+        field: format!("{object}.{field}"),
+        message,
+      },
+      Self::ConflictOn { field, message } => Self::ConflictOn {
+        field: format!("{object}.{field}"),
+        message,
+      },
+      other => other,
+    }
+  }
+
   /// Moves a conflict over `field` onto `source`, with `message`, for a
   /// request that derived `field` from `source` rather than sending it.
   #[must_use]

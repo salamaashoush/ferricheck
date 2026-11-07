@@ -1,0 +1,63 @@
+name: Release
+
+# The CLI for macOS and Linux on arm64 and amd64, attached to the GitHub
+# release of a version tag. Every control plane's /install.sh downloads
+# the asset for its own version from here and checks it against the
+# .sha256 beside it. The images are images.yml's.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, os: macos-14 }
+          - { target: x86_64-apple-darwin, os: macos-13 }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      # /install.sh asks for the release of the version the server was built
+      # as, so a tag that names another would install nothing.
+      - name: The tag is the workspace's version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          test "${GITHUB_REF_NAME#v}" = "$version" || { echo "tag $GITHUB_REF_NAME is not v$version"; exit 1; }
+      - run: rustup target add ${{ matrix.target }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,cargo-zigbuild
+      - if: runner.os == 'Linux'
+        uses: mlugg/setup-zig@v2
+      - name: Build and package
+        run: just release-cli ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.target }}
+          path: dist/*
+
+  publish:
+    needs: cli
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cli-*
+          path: dist
+          merge-multiple: true
+      - name: Attach the CLI to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes ""
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber

@@ -1,0 +1,60 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n         EXISTS (SELECT 1 FROM checks WHERE project_id = $1)\n           OR EXISTS (SELECT 1 FROM suite_runs WHERE project_id = $1) AS \"monitor!\",\n         EXISTS (SELECT 1 FROM runs r JOIN checks c ON c.id = r.check_id\n                 WHERE c.project_id = $1 AND r.org_id = $2 AND r.status = 'passed')\n           OR EXISTS (SELECT 1 FROM suite_runs WHERE project_id = $1 AND status = 'passed') AS \"watch_it_run!\",\n         EXISTS (SELECT 1 FROM alert_channels WHERE org_id = $2 AND deleted_at IS NULL)\n           OR EXISTS (SELECT 1 FROM alert_routes WHERE org_id = $2 AND NOT fallback\n                      AND (project_id IS NULL OR project_id = $1)) AS \"hear_when_it_fails!\",\n         (SELECT count(*) FROM memberships WHERE org_id = $2 AND suspended_at IS NULL) > 1\n           OR EXISTS (SELECT 1 FROM invitations WHERE org_id = $2 AND accepted_at IS NULL AND expires_at > now())\n           AS \"invite_your_team!\",\n         EXISTS (SELECT 1 FROM trust_policies WHERE project_id = $1)\n           OR EXISTS (SELECT 1 FROM suite_runs WHERE project_id = $1)\n           OR EXISTS (SELECT 1 FROM checks WHERE project_id = $1 AND key IS NOT NULL)\n           OR EXISTS (SELECT 1 FROM audit_log WHERE org_id = $2 AND project_id = $1\n                      AND auth_method IN ('api_key', 'mcp', 'oidc')) AS \"connect_ci_or_an_agent!\",\n         (SELECT dismissed_at FROM setup_dismissals WHERE user_id = $3 AND project_id = $1) AS dismissed_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "monitor!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "watch_it_run!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "hear_when_it_fails!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "invite_your_team!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "connect_ci_or_an_agent!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "dismissed_at",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "ded0791f4fa0061a7c39b0de8137876f0c54d8d9361162250ef6642665c957eb"
+}

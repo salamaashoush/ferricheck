@@ -17,6 +17,16 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_PUBLIC_URL", default_value = "http://localhost:3000")]
   pub public_url: url::Url,
 
+  /// Where `/install.sh` downloads the CLI from: release assets named
+  /// `ferricheck-<target>.tar.gz` with a `.sha256` beside each, under
+  /// `<this>/v<version>/`, for the version this server runs.
+  #[arg(
+    long,
+    env = "FERRICHECK_RELEASES_URL",
+    default_value = "https://github.com/salamaashoush/ferricheck/releases/download"
+  )]
+  pub releases_url: url::Url,
+
   /// 32 bytes, base64: the operator key, which wraps each organization's
   /// data key and seals what belongs to no organization.
   #[arg(long, env = "FERRICHECK_SECRET_KEY", hide_env_values = true)]

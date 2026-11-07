@@ -11,6 +11,7 @@ mod ephemeral;
 mod files;
 mod github;
 mod incidents;
+mod init;
 mod keys;
 mod locations;
 mod login;
@@ -139,6 +140,12 @@ enum Command {
   ferricheck whoami
   ferricheck whoami --output json")]
   Whoami(login::WhoamiArgs),
+  /// Write a `ferricheck.toml` naming a project, with one HTTP check to run
+  /// with `test` and ship with `deploy`. It never replaces a file.
+  #[command(after_help = "Examples:
+  ferricheck init --project storefront --url https://example.com
+  ferricheck init --project storefront --file monitoring/ferricheck.toml")]
+  Init(init::InitArgs),
   /// Sync the checks, values, alert routes and maintenance windows declared
   /// in a file to a project.
   #[command(after_help = "Examples:
@@ -389,6 +396,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Login(args) => login::login(args, out).await,
     Command::Logout(args) => login::logout(args, out).await,
     Command::Whoami(args) => login::whoami(args, out).await,
+    Command::Init(args) => init::run(args, out),
     Command::Deploy(args) => deploy::run(args, out).await,
     Command::Export(args) => deploy::export(args, out).await,
     Command::Test(args) => trial::run(args, out).await,

@@ -3200,17 +3200,49 @@ async fn an_invitation_is_looked_up_by_its_token(pool: PgPool) {
   assert_eq!(valid.body["role"], "member");
   assert_eq!(valid.body["state"], "pending");
   assert!(valid.body["expiresAt"].is_string());
+  // The address it was sent to, which whoever holds the link received it
+  // at, so the sign-up it leads to need not ask for it again; and the
+  // projects it carries by name and slug. Still no ids.
+  assert_eq!(valid.body["email"], "dev@example.com");
+  assert_eq!(valid.body["projects"], json!([]));
   let keys: Vec<&String> = valid.body.as_object().unwrap().keys().collect();
   assert_eq!(
     keys,
-    ["expiresAt", "inviter", "organization", "role", "state"],
-    "no email, no ids"
+    [
+      "email",
+      "expiresAt",
+      "inviter",
+      "organization",
+      "projects",
+      "role",
+      "state"
+    ],
+    "no ids"
   );
 
   sqlx::query("UPDATE invitations SET expires_at = now() - interval '1 minute' WHERE email = 'late@example.com'")
     .execute(&app.state.db)
     .await
     .unwrap();
+  let web = app.project(&owner, &org).await;
+  let with_project = app
+    .post(
+      &format!("/api/v1/orgs/{org}/invitations"),
+      &owner,
+      json!({ "email": "web@example.com", "role": "guest", "projects": [{ "projectId": web, "role": "member" }] }),
+    )
+    .await;
+  assert_eq!(with_project.status, StatusCode::CREATED, "{}", with_project.body);
+  sqlx::query("UPDATE invitations SET token_hash = $1 WHERE email = 'web@example.com'")
+    .bind(ferricheck_server::crypto::hash_token("fci_web"))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(
+    look_up("fci_web").await.body["projects"],
+    json!([{ "slug": "web", "name": "Web" }])
+  );
+
   let expired = look_up("fci_late").await;
   assert_eq!(expired.status, StatusCode::OK, "{}", expired.body);
   assert_eq!(expired.body["state"], "expired");
@@ -3422,4 +3454,70 @@ async fn organizations_cannot_take_a_page_of_the_web_app(pool: PgPool) {
     written.is_err(),
     "the schema refuses a reserved slug written past the API"
   );
+}
+
+/// Signing up makes an account and nothing else; onboarding then makes the
+/// organization and its first project in one request, and a refused
+/// project leaves no organization behind.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn onboarding_makes_the_organization_and_its_first_project_together(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let signup = app
+    .request(
+      Method::POST,
+      "/api/v1/auth/signup",
+      None,
+      Some(json!({ "name": "Salama", "email": "salama@example.com", "password": "correct horse battery" })),
+    )
+    .await;
+  assert_eq!(signup.status, StatusCode::CREATED, "{}", signup.body);
+  assert_eq!(signup.body["organizations"], json!([]), "an account alone");
+  let cookie = signup.set_cookie.unwrap();
+
+  let refused = app
+    .post(
+      "/api/v1/orgs",
+      &cookie,
+      json!({ "name": "Acme", "project": { "name": "Settings" } }),
+    )
+    .await;
+  assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+  assert_eq!(refused.body["error"]["field"], "project.slug", "{}", refused.body);
+  let unnamed = app
+    .post(
+      "/api/v1/orgs",
+      &cookie,
+      json!({ "name": " ", "project": { "name": "Web" } }),
+    )
+    .await;
+  assert_eq!(unnamed.body["error"]["field"], "name", "{}", unnamed.body);
+  let no_project_name = app
+    .post(
+      "/api/v1/orgs",
+      &cookie,
+      json!({ "name": "Acme", "project": { "name": "" } }),
+    )
+    .await;
+  assert_eq!(
+    no_project_name.body["error"]["field"], "project.name",
+    "{}",
+    no_project_name.body
+  );
+  let me = app.get("/api/v1/me", &cookie).await;
+  assert_eq!(me.body["organizations"], json!([]), "nothing half made: {}", me.body);
+
+  let created = app
+    .post(
+      "/api/v1/orgs",
+      &cookie,
+      json!({ "name": "Acme", "project": { "name": "Storefront", "slug": "shop" } }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  assert_eq!(created.body["slug"], "acme");
+  assert_eq!(created.body["project"], "shop");
+  let project = app.get("/api/v1/orgs/acme/projects/shop", &cookie).await;
+  assert_eq!(project.status, StatusCode::OK, "{}", project.body);
+  assert_eq!(project.body["name"], "Storefront");
+  assert_eq!(project.body["role"], "admin", "its creator administers it");
 }

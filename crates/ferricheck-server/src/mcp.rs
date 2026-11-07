@@ -1427,6 +1427,11 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
   ("list_projects", Method::GET, "/api/v1/orgs/{org}/projects"),
   ("get_project", Method::GET, "/api/v1/orgs/{org}/projects/{project}"),
   (
+    "get_project_setup",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/setup",
+  ),
+  (
     "move_checks",
     Method::POST,
     "/api/v1/orgs/{org}/projects/{project}/checks/move",
@@ -3400,6 +3405,25 @@ impl Mcp {
       async {
         let base = self.in_project(&parts, &p.project).await?;
         self.call(&parts, Method::GET, &base, None).await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "What a project still needs set up, of the steps the credentials may act on: a check, a run that passed, somewhere for alerts to go, a teammate, and CI or an agent. Each step is done because the thing exists, whoever made it; tell the user what is left.",
+    output_schema = output("Setup"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn get_project_setup(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<InProject>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self.call(&parts, Method::GET, &format!("{base}/setup"), None).await
       }
       .await,
     )

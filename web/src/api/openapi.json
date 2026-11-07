@@ -1417,6 +1417,7 @@
           "organizations"
         ],
         "summary": "Create an organization",
+        "description": "With `project`, its first project too, in the same transaction.",
         "operationId": "organizations_create",
         "requestBody": {
           "content": {
@@ -1433,7 +1434,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OrgSummary"
+                  "$ref": "#/components/schemas/CreatedOrg"
                 }
               }
             }
@@ -13977,6 +13978,116 @@
             "session": []
           }
         ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/setup": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Get a project's setup guide",
+        "description": "The steps the caller may act on and whether each is done, read from what the project and its organization hold now, and whether the caller hid the guide.",
+        "operationId": "projects_setup",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Setup"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/setup/dismissal": {
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Hide a project's setup guide",
+        "description": "For the caller alone; another person still sees it.",
+        "operationId": "projects_dismiss",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        },
+        "x-ferricheck-internal": true
+      },
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Show a project's setup guide again",
+        "operationId": "projects_reopen",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        },
+        "x-ferricheck-internal": true
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/slugs/{slug}": {
@@ -27568,6 +27679,17 @@
               "string",
               "null"
             ]
+          },
+          "project": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FirstProject",
+                "description": "Its first project, made with it in one transaction, as onboarding\ndoes, so a refused project leaves no organization behind. A refusal\nnames the field as `project.name` or `project.slug`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -27582,6 +27704,25 @@
             "format": "uuid"
           }
         }
+      },
+      "CreatedOrg": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/OrgSummary"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "project": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The first project's slug, when one was asked for."
+              }
+            }
+          }
+        ]
       },
       "Credentials": {
         "type": "object",
@@ -29530,6 +29671,23 @@
           }
         }
       },
+      "FirstProject": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "FollowUp": {
         "type": "object",
         "required": [
@@ -31063,6 +31221,8 @@
         "description": "What an invitation link shows before anyone signs in: only what the\ntoken itself proves.",
         "required": [
           "organization",
+          "email",
+          "projects",
           "role",
           "expiresAt",
           "state"
@@ -31070,6 +31230,17 @@
         "properties": {
           "organization": {
             "type": "string"
+          },
+          "email": {
+            "type": "string",
+            "description": "The address it was sent to, which only that address's account may\naccept it with; whoever holds the link received it there."
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvitedProject"
+            },
+            "description": "The projects the invitee reaches once they accept, by name and slug."
           },
           "inviter": {
             "type": [
@@ -31110,6 +31281,21 @@
               "$ref": "#/components/schemas/ProjectGrant"
             },
             "description": "Memberships the invitee holds once they accept; a guest reaches\nnothing else."
+          }
+        }
+      },
+      "InvitedProject": {
+        "type": "object",
+        "required": [
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -41560,6 +41746,44 @@
           }
         }
       },
+      "Setup": {
+        "type": "object",
+        "required": [
+          "steps"
+        ],
+        "properties": {
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SetupItem"
+            },
+            "description": "The steps the caller may act on, in order; a step they cannot is left\nout, so a viewer gets none."
+          },
+          "dismissedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the caller hid the guide, if they did."
+          }
+        }
+      },
+      "SetupItem": {
+        "type": "object",
+        "required": [
+          "step",
+          "done"
+        ],
+        "properties": {
+          "step": {
+            "$ref": "#/components/schemas/SetupStep"
+          },
+          "done": {
+            "type": "boolean"
+          }
+        }
+      },
       "SetupRequest": {
         "type": "object",
         "properties": {
@@ -41568,6 +41792,16 @@
             "description": "The account's password, when it has one: a borrowed session alone must\nnot be able to bind someone else's authenticator to the account. An\naccount without one needs a session started in the last 15 minutes."
           }
         }
+      },
+      "SetupStep": {
+        "type": "string",
+        "enum": [
+          "monitor",
+          "watchItRun",
+          "hearWhenItFails",
+          "inviteYourTeam",
+          "connectCiOrAnAgent"
+        ]
       },
       "Severity": {
         "type": "string",
@@ -41663,19 +41897,12 @@
           "password": {
             "type": "string"
           },
-          "organization": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Creates this organization with the new user as its owner."
-          },
           "invitation": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Joins through an invitation instead."
+            "description": "Joins the organization an invitation is for. Without one the account\nbelongs to no organization until onboarding makes one."
           }
         }
       },

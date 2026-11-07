@@ -40,7 +40,8 @@ pub fn internal(method: &Method, path: &str) -> bool {
     return false;
   }
   let browser_only = path.starts_with("/api/v1/orgs/{org}/billing/")
-    || (*method == Method::PUT && path == "/api/v1/orgs/{org}/projects/{project}/visit");
+    || (*method == Method::PUT && path == "/api/v1/orgs/{org}/projects/{project}/visit")
+    || path == "/api/v1/orgs/{org}/projects/{project}/setup/dismissal";
   browser_only || INTERNAL_PREFIXES.iter().any(|prefix| path.starts_with(prefix))
 }
 

@@ -1847,6 +1847,21 @@ const ROWS: &[Row] = &[
     "/projects/{project}/visit",
     None,
   ),
+  // Hiding the setup guide, and showing it again, are the caller's own.
+  (
+    None,
+    "PUT",
+    "/projects/{project}/setup/dismissal",
+    "/projects/{project}/setup/dismissal",
+    None,
+  ),
+  (
+    None,
+    "DELETE",
+    "/projects/{project}/setup/dismissal",
+    "/projects/{project}/setup/dismissal",
+    None,
+  ),
   (
     None,
     "GET",
@@ -4211,7 +4226,7 @@ async fn sso_signs_in_through_the_organizations_provider_and_refuses_forgeries(p
       Method::POST,
       "/api/v1/auth/signup",
       None,
-      Some(json!({ "name": "New", "email": "new@acme.example", "password": "correct horse battery", "organization": "New" })),
+      Some(json!({ "name": "New", "email": "new@acme.example", "password": "correct horse battery" })),
     )
     .await;
   assert_eq!(signup.body["error"]["code"], "sso_required", "{}", signup.body);

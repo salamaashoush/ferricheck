@@ -56,6 +56,19 @@
           "values": []
         },
         {
+          "default": "https://github.com/salamaashoush/ferricheck/releases/download",
+          "env": "FERRICHECK_RELEASES_URL",
+          "help": "Where `/install.sh` downloads the CLI from: release assets named `ferricheck-<target>.tar.gz` with a `.sha256` beside each, under `<this>/v<version>/`, for the version this server runs.",
+          "long": "releases-url",
+          "name": "--releases-url",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "RELEASES_URL",
+          "values": []
+        },
+        {
           "default": null,
           "env": "FERRICHECK_SECRET_KEY",
           "help": "32 bytes, base64: the operator key, which wraps each organization's data key and seals what belongs to no organization.",
@@ -1596,6 +1609,61 @@
       ],
       "subcommands": [],
       "usage": "ferricheck whoami [OPTIONS]"
+    },
+    {
+      "about": "Write a `ferricheck.toml` naming a project, with one HTTP check to run with `test` and ship with `deploy`. It never replaces a file.",
+      "args": [
+        {
+          "default": null,
+          "env": "FERRICHECK_PROJECT",
+          "help": "The project the file deploys into, by slug; `ferricheck projects list` shows them.",
+          "long": "project",
+          "name": "--project",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "PROJECT",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": null,
+          "help": "The address the first check requests. Asked for when left out and this is a terminal.",
+          "long": "url",
+          "name": "--url",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "URL",
+          "values": []
+        },
+        {
+          "default": "ferricheck.toml",
+          "env": null,
+          "help": "Where to write the file.",
+          "long": "file",
+          "name": "--file",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": "f",
+          "value": "FILE",
+          "values": []
+        }
+      ],
+      "examples": [
+        "ferricheck init --project storefront --url https://example.com",
+        "ferricheck init --project storefront --file monitoring/ferricheck.toml"
+      ],
+      "longAbout": null,
+      "operating": false,
+      "path": [
+        "init"
+      ],
+      "subcommands": [],
+      "usage": "ferricheck init [OPTIONS]"
     },
     {
       "about": "Sync the checks, values, alert routes and maintenance windows declared in a file to a project.",
