@@ -47,6 +47,11 @@ docker compose up -d
   a certificate on its first visit once it is verified, and no other name
   does. It also balances the replicas on an internal port (8080) for the web
   app and the runner, which nothing outside reaches.
+- The stack's network has IPv6 (Docker 27 or newer gives it a unique
+  local prefix), so Caddy sees an IPv6 client's own address and sign-in
+  limits, sessions and the audit log name it. On a host whose kernel has
+  IPv6 turned off, set `enable_ipv6: false` for the `default` network in
+  an override file and publish no `AAAA` record.
 - The first account to sign up is staff. Add a location, create a key on its
   Keys tab, put it in `FERRICHECK_LOCATION_KEY` with `DOCKER_GID` (the group
   owning `/var/run/docker.sock`), and start the runner:

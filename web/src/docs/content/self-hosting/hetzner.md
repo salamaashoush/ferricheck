@@ -208,7 +208,10 @@ names the step; the first boot may have rebooted once for a new kernel.
 In Cloudflare, with the proxy off (grey cloud):
 
 - `A` and `AAAA` records for `FERRICHECK_DOMAIN` to the control plane
-  host's addresses (`hcloud server ip ferricheck-1`, and `-6`).
+  host's addresses (`hcloud server ip ferricheck-1`, and `-6`). The
+  compose stack's network has IPv6 of its own, so Caddy sees each IPv6
+  client's own address; on an IPv4-only network Docker would hand every
+  IPv6 client over as one address, sharing one sign-in limit.
 - A `CAA` record `0 issue "letsencrypt.org"` on the zone, if you keep one.
 - The SPF, DKIM and DMARC records your SMTP provider gives for the domain
   of `FERRICHECK_MAIL_FROM`.
@@ -335,7 +338,10 @@ DNS or an expired certificate.
 - Sign-up and invitation emails arrive, from the right address, past the
   recipient's spam filter (SPF and DKIM pass in the message's headers).
 - Your session under Account, Security shows your own address, not a
-  private one: the client's address reaches the control plane.
+  private one: the client's address reaches the control plane. Sign in
+  once over IPv4 and once over IPv6 (`curl -4` and `curl -6` to
+  `https://<domain>/api/v1/auth/providers` show both paths answer), and
+  both sessions list the address you came from.
 - The runner is online and the `ops` check passes; `ferricheck-heartbeat`
   is up in healthchecks.io.
 - `sudo ferricheck-host status` lists a base backup and two restic

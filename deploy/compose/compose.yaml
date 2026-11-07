@@ -143,6 +143,16 @@ services:
       - caddy-data:/data
       - caddy-config:/config
 
+networks:
+  # Caddy publishes 80 and 443 from this network. Were it IPv4 only, Docker
+  # would hand each IPv6 client to Caddy through its userland proxy, from
+  # the network's gateway, so every IPv6 client would share that one
+  # address: one sign-in limit for all of them, and the gateway's address
+  # in sessions and the audit log. Docker (27 or newer) gives it a unique
+  # local prefix of its own.
+  default:
+    enable_ipv6: true
+
 volumes:
   postgres:
   storage:
