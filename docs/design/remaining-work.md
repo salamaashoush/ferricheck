@@ -9,8 +9,9 @@ item names where the gap lives so it can be picked up cold.
 - ferricheck `main` is local only: nothing has been pushed since 2026-10-23,
   so CI has never run on any of the work below. Locally `just check`, the
   web gates and the web e2e (192 specs) pass; the Rust suite runs 826
-  tests, server e2e (53) and conformance (6) among them, and all pass but
-  `a_recording_follows_its_tabs` (Known issues).
+  tests, server e2e (53) and conformance (6) among them, and all pass with
+  a ferridriver from 7a63e2e8 on, which keeps a popup's opener past the
+  page handle that opened it.
 - ferridriver `main` is ahead of origin by the commits listed under Landed
   (from 164c2cb7 to adb6aace); origin is at 60d7649a, whose CI was red on
   three test fixtures that are fixed locally.
@@ -427,12 +428,6 @@ From the production foundations work, checked only partly on a laptop:
   the default 30 s. Repro: `goto` any page, `pushState` to `/pushed`,
   `page.url()`, then `waitForURL(/pushed/, { timeout: 2000 })`. The web
   e2e specs' URL assertions pass, so it may be the MCP binding only.
-- `crates/ferricheck-server/tests/e2e.rs` `a_recording_follows_its_tabs`
-  fails most runs on 3aaae25 (one pass in three) and later: the recorded
-  spec clicks the link that opens a tab without `waitForEvent('popup')`,
-  then uses `page1` without declaring it, so the spec the recording saves
-  does not run. Why the recorder misses the popup is not known yet.
-
 - `crates/ferricheck/tests/run.rs` `suites_run_on_the_grid_through_the_cli`
   can exceed the `--timeout 120` it gives the CLI when the whole suite runs
   at once on one machine; it passes alone in a few seconds. The limit is the
