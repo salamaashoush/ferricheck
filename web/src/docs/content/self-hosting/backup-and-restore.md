@@ -14,6 +14,10 @@ agree:
   data key is wrapped under one, so a database restored without the key
   that wrapped it holds secrets nothing can open.
 
+`deploy/hetzner` does all three for the compose stack, with pgBackRest
+and restic to a Storage Box, and drills the restore
+([Deploy on Hetzner, Backups](/docs/self-hosting/hetzner#backups)).
+
 ## Postgres
 
 Run Postgres with continuous WAL archiving and take a base backup daily, so

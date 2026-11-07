@@ -94,6 +94,7 @@ export const DOCS = [
       { slug: "overview", title: "Overview" },
       { slug: "configuration", title: "Configuration" },
       { slug: "deploying", title: "Deploying" },
+      { slug: "hetzner", title: "Deploy on Hetzner" },
       { slug: "runners", title: "Runners and pools" },
       { slug: "capacity", title: "Capacity" },
       { slug: "backup-and-restore", title: "Backup and restore" },

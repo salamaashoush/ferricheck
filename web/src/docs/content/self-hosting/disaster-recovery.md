@@ -34,3 +34,7 @@ Bring things back in this order:
 6. Check that the platform's own alerts have cleared (Watching ferricheck
    itself): the scheduler caught up, every public pool has runners and the
    queue drains.
+
+On the Hetzner setup, steps 1 and 2 are `ferricheck-host restore-db` and
+`restore-files`, and the rest follows from `ferricheck-host up`
+([Deploy on Hetzner, Restoring](/docs/self-hosting/hetzner#restoring)).

@@ -16,8 +16,11 @@ summary: The pieces of an install: the control plane, runners, the web app, Post
 - **Web app**: the `web/` image, with `FERRICHECK_API_URL` pointing at the
   control plane. It proxies `/api`, `/ping`, `/mcp` and the OAuth metadata
   under `/.well-known/`, and relays a browser session's live view and CDP
-  socket from `/sockets/sessions/{org}/{project}/{id}`, so put only the web
-  app on the public hostname. The server reads `FERRICHECK_API_URL` when it starts, not when
+  socket from `/sockets/sessions/{org}/{project}/{id}`, so put the web app
+  on the public hostname, with `/runner/` and `/tunnel/` going to the
+  control plane for runners and tunnel agents outside your network (a
+  private location's), as `deploy/compose`'s Caddyfile and the Helm
+  chart's Ingress do. The server reads `FERRICHECK_API_URL` when it starts, not when
   the image is built, so one image serves any control plane; it refuses to
   start without it rather than guess one. Give it `FERRICHECK_PUBLIC_URL` as
   well, the same origin the control plane has, so it can tell its own

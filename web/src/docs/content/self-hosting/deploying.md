@@ -22,6 +22,10 @@ fat LTO needs.
 
 ## Docker Compose
 
+[Deploy on Hetzner](/docs/self-hosting/hetzner) walks through this file
+on two Hetzner Cloud servers from nothing, with backups, mail, DNS and a
+dead-man's switch.
+
 `deploy/compose` runs the whole stack on one Docker host: two control plane
 replicas, the web app, Postgres, RustFS for artifacts and Caddy in front
 (`compose.yaml`), and a runner with the Docker sandbox (`runner.yaml`), on
