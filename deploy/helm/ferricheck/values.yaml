@@ -98,9 +98,11 @@ web:
     type: ClusterIP
     port: 3000
 
-# Put only the web app on the public hostname; it proxies the API. Status
-# page custom domains need a proxy that issues certificates on demand
-# (Caddy, asking /api/v1/public/domains/check), not this Ingress.
+# The web app on the public hostname, which proxies the API, with /runner/
+# and /tunnel/ going to the control plane for runners and tunnel agents
+# outside the cluster. Status page custom domains need a proxy that issues
+# certificates on demand (Caddy, asking /api/v1/public/domains/check), not
+# this Ingress.
 ingress:
   enabled: false
   className: ""

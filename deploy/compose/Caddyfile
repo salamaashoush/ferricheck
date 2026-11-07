@@ -28,9 +28,26 @@
 	}
 }
 
+# Both replicas, for runners and tunnel agents elsewhere, which speak to
+# the control plane itself, and for the web app and a runner beside them.
+(to-control-plane) {
+	reverse_proxy controlplane-1:8080 controlplane-2:8080 {
+		health_uri /readyz
+		health_interval 5s
+		lb_try_duration 10s
+		header_up X-Forwarded-For {client_ip}
+	}
+}
+
 {$FERRICHECK_DOMAIN} {
 	encode zstd gzip
-	import to-web
+	@agents path /runner/* /tunnel/*
+	handle @agents {
+		import to-control-plane
+	}
+	handle {
+		import to-web
+	}
 }
 
 https:// {
@@ -40,12 +57,7 @@ https:// {
 	import to-web
 }
 
-# The control plane replicas, for the web app and the runner; not published.
+# The control plane for the web app and a runner beside it; not published.
 http://:8080 {
-	reverse_proxy controlplane-1:8080 controlplane-2:8080 {
-		health_uri /readyz
-		health_interval 5s
-		lb_try_duration 10s
-		header_up X-Forwarded-For {client_ip}
-	}
+	import to-control-plane
 }
