@@ -1,0 +1,80 @@
+#!/bin/bash
+# Deploys a version of ferricheck to one host, from the operator's machine:
+# the deploy files of that version's commit, and the host's env files
+# rendered by `op inject` from 1Password and streamed over SSH straight into
+# /etc/ferricheck (mode 600). They are never written on this machine, and
+# are rendered again on every deploy, so a changed field reaches the host
+# with the next one. Then ferricheck-host rolls the stack onto the version.
+#
+#   deploy/hetzner/deploy <ssh host> <version> <ferricheck.env.op> [backup.env.op]
+#
+# <version> is a release (0.2.0) or the full SHA of a commit on main. The
+# host refuses one whose three images are not all published for both
+# architectures, which CI does only once every check on the commit passed.
+# The templates name 1Password fields as {{ op://<vault>/<item>/<field> }}
+# (deploy/hetzner/env.op.example); a control plane takes both, a runner the
+# first alone. FERRICHECK_SSH replaces `ssh`, options and all.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(git -C "$here" rev-parse --show-toplevel)
+
+die() { echo "deploy: $*" >&2; exit 1; }
+log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
+
+host=${1:-}
+version=${2:-}
+env_template=${3:-}
+backup_template=${4:-}
+[ -n "$host" ] && [ -n "$version" ] && [ -n "$env_template" ] \
+  || die "usage: deploy <ssh host> <version> <ferricheck.env.op> [backup.env.op]"
+read -r -a ssh <<<"${FERRICHECK_SSH:-ssh}"
+remote() { "${ssh[@]}" "$host" "$@"; }
+
+case "$version" in
+  [0-9]*.[0-9]*.[0-9]*) rev=v$version ;;
+  *)
+    [[ $version =~ ^[0-9a-f]{40}$ ]] \
+      || die "a version is a release (0.2.0) or a full 40-character commit SHA, not $version"
+    rev=$version
+    ;;
+esac
+git -C "$repo" cat-file -e "$rev^{commit}" 2>/dev/null || die "$rev is not in this checkout; git fetch --tags first"
+for template in "$env_template" ${backup_template:+"$backup_template"}; do
+  [ -f "$template" ] || die "$template does not exist"
+done
+command -v op >/dev/null || die "the 1Password CLI (op) is not on PATH"
+
+# The version's own ferricheck-host checks its images before anything on
+# the host changes.
+git -C "$repo" show "$rev:deploy/hetzner/ferricheck-host" | remote sudo bash -s published "$version"
+
+# Renders a template into a host file beside it (.new), then puts it in
+# place only once the whole render arrived: an `op` that fails part way
+# leaves the host's file as it was.
+render() {
+  local template=$1 file=$2
+  shift 2
+  if ! { op inject -i "$template" && printf '%s\n' "$@"; } \
+    | remote "sudo sh -c 'umask 077 && cat >$file.new && test -s $file.new'"; then
+    remote "sudo rm -f $file.new" || true
+    die "rendering $template failed; $file on $host is unchanged"
+  fi
+  remote "sudo sh -c 'chmod 600 $file.new && mv $file.new $file'"
+}
+
+# The version running now, which ferricheck-host's upgrade goes from and
+# names for a rollback; none before the first deploy.
+current=$(remote "sudo sed -n 's/^FERRICHECK_VERSION=//p' /etc/ferricheck/ferricheck.env 2>/dev/null" || true)
+render "$env_template" /etc/ferricheck/ferricheck.env "FERRICHECK_VERSION=${current:-$version}"
+[ -z "$backup_template" ] || render "$backup_template" /etc/ferricheck/backup.env
+log "rendered the env files on $host"
+
+"$repo/deploy/hetzner/user-data" bundle "$rev" | remote sudo ferricheck-host install -
+if [ -z "$current" ]; then
+  # What ferricheck.service runs at boot, here with its output and status.
+  remote sudo ferricheck-host up
+  log "$host started on $version"
+else
+  remote sudo ferricheck-host upgrade "$version"
+fi
