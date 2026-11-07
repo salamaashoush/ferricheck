@@ -3780,13 +3780,24 @@ async fn a_recording_follows_its_tabs(_: PgPoolOptions, connect: PgConnectOption
     })
     .await;
     let spec = finished["recording"]["spec"].as_str().unwrap();
-    for line in [
-      "waitForEvent('popup')",
-      "page1.getByRole('button', { name: 'Helpful' }).click()",
-      "page.getByRole('button', { name: 'Here' }).click()",
-    ] {
-      assert!(spec.contains(line), "{line} missing from the spec:\n{spec}");
-    }
+    let body: Vec<&str> = spec
+      .lines()
+      .map(str::trim)
+      .skip_while(|line| !line.starts_with("await page.goto("))
+      .skip(1)
+      .take_while(|line| !line.is_empty() && *line != "});")
+      .collect();
+    assert_eq!(
+      body,
+      [
+        "const page1Promise = page.waitForEvent('popup');",
+        "await page.getByRole('link', { name: 'Help' }).click();",
+        "const page1 = await page1Promise;",
+        "await page1.getByRole('button', { name: 'Helpful' }).click();",
+        "await page.getByRole('button', { name: 'Here' }).click();",
+      ],
+      "{spec}"
+    );
 
     shutdown.cancel();
     runner.await.unwrap().unwrap();
