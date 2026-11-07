@@ -18,6 +18,8 @@ tests:
         values: "2x15"
       - series: ferricheck_reseal_pending{instance="a"}
         values: "0x15"
+      - series: ferricheck_mail_oldest_seconds{instance="a"}
+        values: "30x15"
       - series: ferricheck_database_connections{instance="a",state="used"}
         values: "20x15"
       - series: ferricheck_database_connections{instance="a",state="max"}
@@ -42,6 +44,9 @@ tests:
         exp_alerts: []
       - eval_time: 5m
         alertname: FerricheckDeliveriesFailing
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: FerricheckMailStuck
         exp_alerts: []
       - eval_time: 5m
         alertname: FerricheckReplicasDisagree
@@ -70,7 +75,19 @@ tests:
         values: "1x30"
       - series: ferricheck_pools_without_runners{instance="a"}
         values: "1x30"
+      - series: ferricheck_mail_oldest_seconds{instance="a"}
+        values: "900+60x30"
     alert_rule_test:
+      - eval_time: 3m
+        alertname: FerricheckMailStuck
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: FerricheckMailStuck
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "An email has waited 25m 0s to be sent."
+              description: Sign-up, invitation and password reset emails are queued and retried until their links expire. Check FERRICHECK_SMTP_URL and the SMTP server; the control plane's log names the error.
       - eval_time: 20m
         alertname: FerricheckResealStuck
         exp_alerts:

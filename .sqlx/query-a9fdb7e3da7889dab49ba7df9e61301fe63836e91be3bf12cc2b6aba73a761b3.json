@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM notifications WHERE event IN ('otlp.span', 'operator.heartbeat') AND status <> 'pending'\n       AND created_at < now() - interval '1 day'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "a9fdb7e3da7889dab49ba7df9e61301fe63836e91be3bf12cc2b6aba73a761b3"
+}

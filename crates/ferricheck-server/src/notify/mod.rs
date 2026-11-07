@@ -24,6 +24,9 @@ use deliver::{Envelope, Failure, Outbound, Payload, Receipt};
 
 const BATCH: i64 = 50;
 const MAX_ATTEMPTS: i16 = 8;
+/// The operator's dead-man's switch, pinged for a passing run of the
+/// operator's organization (`engine::record`).
+pub const HEARTBEAT: &str = "operator.heartbeat";
 
 pub async fn run_notifier(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -164,7 +167,9 @@ async fn settle(
     Err(failure) => {
       tracing::warn!(notification = %row.id, error = %failure.message, "delivery failed");
       metrics::counter!("ferricheck_notifications_total", "result" => "failed").increment(1);
-      let give_up = failure.gone || row.attempts >= MAX_ATTEMPTS;
+      // A heartbeat sent late would vouch for a platform that may have
+      // stopped since; the next passing run sends a fresh one.
+      let give_up = failure.gone || row.attempts >= MAX_ATTEMPTS || row.event == HEARTBEAT;
       let wait = deliver::backoff(row.attempts, failure.retry_after);
       sqlx::query!(
         r#"UPDATE notifications SET
@@ -349,6 +354,9 @@ fn failed(error: &dyn std::fmt::Display) -> Failure {
 async fn send_one(state: &AppState, row: &Claimed) -> (Option<Value>, Result<Receipt, Failure>) {
   if row.event == "otlp.span" {
     return (None, export(state, row.org_id, &row.payload).await);
+  }
+  if row.event == HEARTBEAT {
+    return (None, ping_operator(state).await);
   }
   let mut request = None;
   let result = deliver_row(state, row, &mut request).await;
@@ -555,6 +563,35 @@ async fn export(state: &AppState, org: Uuid, body: &Value) -> Result<Receipt, Fa
       gone: error.downcast_ref::<otlp::Rejected>().is_some(),
       ..failed(&error)
     })
+}
+
+/// Fetches `FERRICHECK_OPERATOR_HEARTBEAT_URL`, which a dead-man's switch
+/// such as healthchecks.io takes as the platform saying it is alive.
+async fn ping_operator(state: &AppState) -> Result<Receipt, Failure> {
+  let Some(url) = &state.config.operator_heartbeat_url else {
+    return Ok(Receipt::skipped("FERRICHECK_OPERATOR_HEARTBEAT_URL is not set"));
+  };
+  crate::egress::check_url(url.as_str(), state.config.allow_private_egress).map_err(|e| failed(&e))?;
+  let started = std::time::Instant::now();
+  let response = state.egress.get(url.clone()).send().await.map_err(|e| failed(&e))?;
+  let status = response.status();
+  let body = response.text().await.unwrap_or_default();
+  let receipt = Receipt {
+    status: Some(status.as_u16()),
+    latency_ms: u32::try_from(started.elapsed().as_millis()).ok(),
+    excerpt: Some(body.chars().take(200).collect()),
+    ..Receipt::default()
+  };
+  if status.is_success() {
+    Ok(receipt)
+  } else {
+    Err(Failure {
+      receipt,
+      message: format!("the heartbeat URL answered {status}"),
+      gone: false,
+      retry_after: None,
+    })
+  }
 }
 
 /// Delivers after checking a customer-supplied URL against egress rules.

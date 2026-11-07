@@ -61,6 +61,13 @@ groups:
         annotations:
           summary: "{{ $value | humanizePercentage }} of alert deliveries in the last 15 minutes failed."
           description: Channels are refusing or unreachable. The deliveries log (ferricheck deliveries --failed) names them.
+      - alert: FerricheckMailStuck
+        expr: max(ferricheck_mail_oldest_seconds) > 600
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "An email has waited {{ $value | humanizeDuration }} to be sent."
+          description: Sign-up, invitation and password reset emails are queued and retried until their links expire. Check FERRICHECK_SMTP_URL and the SMTP server; the control plane's log names the error.
       - alert: FerricheckResealStuck
         expr: max(ferricheck_reseal_pending) > 0 and max(ferricheck_reseal_pending) >= max(ferricheck_reseal_pending offset 10m)
         for: 5m

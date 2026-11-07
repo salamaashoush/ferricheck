@@ -210,6 +210,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   let (failures, passes) = (streak.failures, streak.passes);
   usage(&mut tx, &input, &check, duration).await?;
 
+  heartbeat(&mut tx, state, &input, &check.org_slug, run_id, status).await?;
   let silenced = in_maintenance || check.muted_until.is_some_and(|until| until > Utc::now());
   if !silenced {
     announce_run(&mut tx, &input, &check, run_id, status, &streak).await?;
@@ -233,6 +234,39 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   tx.commit().await?;
   metrics::counter!("ferricheck_runs_total", "status" => status.as_str()).increment(1);
   Ok(outcome)
+}
+
+/// Queues the operator's heartbeat for a scheduled run (or its retry) of
+/// the operator's organization that passed, unless one was queued in the last minute. The
+/// notifier sends it, so it arrives only while scheduling, running,
+/// recording and delivering all work.
+async fn heartbeat(
+  tx: &mut Transaction<'_, Postgres>,
+  state: &AppState,
+  input: &RunInput,
+  org_slug: &str,
+  run_id: Uuid,
+  status: RunStatus,
+) -> sqlx::Result<()> {
+  if status.is_failure()
+    || !matches!(input.trigger, Trigger::Schedule | Trigger::Retry)
+    || state.config.operator_heartbeat_url.is_none()
+    || state.config.operator_org.as_deref() != Some(org_slug)
+  {
+    return Ok(());
+  }
+  sqlx::query!(
+    r#"INSERT INTO notifications (org_id, event, payload)
+       SELECT $1, $4, jsonb_build_object('runId', $2::uuid, 'checkId', $3::uuid)
+       WHERE NOT EXISTS (SELECT 1 FROM notifications WHERE event = $4 AND id >= uuidv7(interval '-1 minute'))"#,
+    input.org_id,
+    run_id,
+    input.check_id,
+    crate::notify::HEARTBEAT,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
 }
 
 /// Queues the next attempt after the backoff: where this one ran, or with

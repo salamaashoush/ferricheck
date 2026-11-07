@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM mail_outbox WHERE status <> 'pending' AND created_at < now() - interval '30 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "07b0ff302bdf484718a6ad7bf650a18ea9a4bb38453c39b009a324553b22d842"
+}

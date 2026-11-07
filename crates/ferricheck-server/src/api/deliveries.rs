@@ -139,7 +139,8 @@ pub(crate) async fn page(
            LEFT JOIN projects p ON p.id = coalesce(i.project_id,
              (SELECT pr.id FROM projects pr WHERE pr.org_id = n.org_id
                 AND pr.slug = n.payload->'subject'->>'project' AND n.payload->'subject'->>'kind' IN ('tunnel', 'suite')))
-           WHERE n.org_id = $1 AND n.kind <> 'span' AND n.id < $2 AND ($11::uuid IS NULL OR n.id = $11)
+           WHERE n.org_id = $1 AND n.kind <> 'span' AND n.event <> 'operator.heartbeat' AND n.id < $2
+             AND ($11::uuid IS NULL OR n.id = $11)
          ) d
          WHERE ($4::text[] IS NULL OR d.status = ANY($4))
            AND ($5::text[] IS NULL OR d.kind = ANY($5))

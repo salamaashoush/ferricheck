@@ -20,6 +20,11 @@ its deduplication key):
   and no runner online, for five minutes.
 - **Deliveries failing**: at least five alert deliveries in the last 15
   minutes failed, and at least half of them, for five minutes.
+- **Email not going out**: a sign-up, invitation or password reset email
+  has waited over ten minutes, for five minutes. They are retried until
+  their links expire; give the operator organization a route that is not
+  email (Slack, a webhook, a pager), or this alert waits for the same SMTP
+  server.
 - **Operator key rewrapping stuck**: values are still under an earlier
   operator key and none has moved for ten minutes.
 - **The database near its connection limit**: 80% of `max_connections` in
@@ -35,12 +40,35 @@ it stops (`replicas`), which is how replicas that disagree show.
 `/metrics` carries the same readings from any replica:
 `ferricheck_scheduler_lag_seconds`, `ferricheck_queue_oldest_seconds`,
 `ferricheck_pools_without_runners`,
-`ferricheck_deliveries_recent{outcome}`, `ferricheck_reseal_pending`,
+`ferricheck_deliveries_recent{outcome}`, `ferricheck_mail_pending`,
+`ferricheck_mail_oldest_seconds`, `ferricheck_reseal_pending`,
 `ferricheck_database_connections{state}`,
 `ferricheck_replicas{version,operator_key}`,
 `ferricheck_replica_clock_skew_seconds` and
 `ferricheck_platform_condition{condition}` (1 while a condition has alerted
 and not cleared), beside the queue and pool series (Autoscaling a pool).
+
+## A dead-man's switch
+
+None of the above can say that ferricheck has stopped altogether: a host
+that is down sends nothing. `FERRICHECK_OPERATOR_HEARTBEAT_URL` points the
+platform at an outside service that alerts when it stops hearing from it,
+such as a healthchecks.io check's ping URL. Whenever a scheduled run (or
+its retry) of a check in `FERRICHECK_OPERATOR_ORG` passes, the run's
+transaction queues a heartbeat in the same outbox alerts go through, at
+most one a minute, and the notifier fetches the URL. The pings therefore
+stop when the scheduler, every runner of those checks, recording runs or
+delivering alerts does, not only when a process stops answering. A ping
+the far end refuses is not retried, since a late one would vouch for a
+platform that may have stopped since; the next passing run sends a fresh
+one. Heartbeats are not in the organization's delivery log.
+
+Give the operator organization one check whose passing proves the
+platform end to end, such as a browser check of the public sign-in page
+every five minutes from the location the customers' runners serve, and set
+the switch's period to that interval with a grace of two or three more.
+Watch the public URL from outside as well (an uptime service), which also
+covers a broken TLS certificate or DNS.
 
 `deploy/helm/ferricheck/files/prometheus-rules.yaml` holds recording rules
 and alerts on them, for a Prometheus that pages on its own, including

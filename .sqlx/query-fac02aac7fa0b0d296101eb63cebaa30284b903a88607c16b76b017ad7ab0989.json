@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM notifications WHERE event = 'operator.heartbeat'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "fac02aac7fa0b0d296101eb63cebaa30284b903a88607c16b76b017ad7ab0989"
+}

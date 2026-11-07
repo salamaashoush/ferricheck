@@ -180,6 +180,15 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_OPERATOR_ORG")]
   pub operator_org: Option<String>,
 
+  /// A dead-man's switch, such as a healthchecks.io ping URL, fetched
+  /// whenever a scheduled run of a check in the operator's organization
+  /// passes, at most once a minute, through the notification outbox. Its
+  /// pings stop when the scheduler, the runners, recording runs or
+  /// delivering alerts does, which a process answering health checks
+  /// would not show.
+  #[arg(long, env = "FERRICHECK_OPERATOR_HEARTBEAT_URL", hide_env_values = true)]
+  pub operator_heartbeat_url: Option<url::Url>,
+
   /// The token Prometheus presents (`Authorization: Bearer`) to read
   /// `/metrics` on the API's address. Without it, or
   /// `FERRICHECK_METRICS_BIND`, `/metrics` is not served at all.

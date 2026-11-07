@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT count(*) FILTER (WHERE status = 'sent') AS \"sent!\",\n              count(*) FILTER (WHERE status = 'failed' OR (status = 'pending' AND attempts > 0)) AS \"failed!\"\n       FROM notifications WHERE id >= uuidv7(interval '-15 minutes')",
+  "query": "SELECT count(*) FILTER (WHERE status = 'sent') AS \"sent!\",\n              count(*) FILTER (WHERE status = 'failed' OR (status = 'pending' AND attempts > 0)) AS \"failed!\"\n       FROM notifications WHERE id >= uuidv7(interval '-15 minutes') AND event <> 'operator.heartbeat'",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       null
     ]
   },
-  "hash": "76025e519af65207dfe630b4afa0d9b6cc1fb9695d17efc2faaf03629847ada1"
+  "hash": "bf471f3d5532428a158964e4983558bb8d670a10f8a8947448e0fad7bb8eaac3"
 }

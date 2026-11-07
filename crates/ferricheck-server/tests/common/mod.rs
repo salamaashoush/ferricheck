@@ -94,6 +94,7 @@ pub fn config(database_url: String) -> ServerConfig {
     min_runner_version: None,
     min_tunnel_version: None,
     operator_org: None,
+    operator_heartbeat_url: None,
     runs_jobs: false,
     metrics_token: None,
     metrics_bind: None,

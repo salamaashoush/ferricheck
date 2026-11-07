@@ -36,6 +36,8 @@ x-control-plane: &control-plane
     FERRICHECK_MAIL_FROM:
     FERRICHECK_SIGNUP: ${FERRICHECK_SIGNUP:-invite}
     FERRICHECK_OPERATOR_ORG:
+    # A dead-man's switch pinged while the operator's checks pass.
+    FERRICHECK_OPERATOR_HEARTBEAT_URL:
     # /metrics answers only a scraper presenting this token.
     FERRICHECK_METRICS_TOKEN:
     # Caddy is the only way in, and it sets X-Forwarded-For.

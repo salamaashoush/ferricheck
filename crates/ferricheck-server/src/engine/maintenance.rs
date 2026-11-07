@@ -107,6 +107,9 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   sqlx::query!("DELETE FROM respond_tokens WHERE expires_at < now()")
     .execute(&state.db)
     .await?;
+  sqlx::query!("DELETE FROM mail_outbox WHERE status <> 'pending' AND created_at < now() - interval '30 days'")
+    .execute(&state.db)
+    .await?;
   sqlx::query!("DELETE FROM notifications WHERE status <> 'pending' AND created_at < now() - interval '30 days'")
     .execute(&state.db)
     .await?;
@@ -120,9 +123,11 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   sqlx::query!("DELETE FROM on_call_schedules WHERE deleted_at < now() - interval '30 days'")
     .execute(&state.db)
     .await?;
-  // One span per run adds up; a delivered span has nothing left to show.
+  // One span per run adds up, and a heartbeat a minute; once sent, neither
+  // has anything left to show.
   sqlx::query!(
-    "DELETE FROM notifications WHERE event = 'otlp.span' AND status <> 'pending' AND created_at < now() - interval '1 day'"
+    "DELETE FROM notifications WHERE event IN ('otlp.span', 'operator.heartbeat') AND status <> 'pending'
+       AND created_at < now() - interval '1 day'"
   )
   .execute(&state.db)
   .await?;

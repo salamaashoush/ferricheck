@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notifications (org_id, event, payload)\n       SELECT $1, $4, jsonb_build_object('runId', $2::uuid, 'checkId', $3::uuid)\n       WHERE NOT EXISTS (SELECT 1 FROM notifications WHERE event = $4 AND id >= uuidv7(interval '-1 minute'))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f8de72f66d9f568319bed322bfb1ee1101636c2c558d17a6d55c7a421fc77769"
+}

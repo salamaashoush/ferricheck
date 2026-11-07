@@ -27,17 +27,19 @@ pub enum Condition {
   QueueGrowing,
   PoolWithoutRunners,
   DeliveriesFailing,
+  MailStuck,
   ResealStuck,
   DatabaseConnections,
   ReplicasDisagree,
 }
 
 impl Condition {
-  pub const ALL: [Self; 7] = [
+  pub const ALL: [Self; 8] = [
     Self::SchedulerBehind,
     Self::QueueGrowing,
     Self::PoolWithoutRunners,
     Self::DeliveriesFailing,
+    Self::MailStuck,
     Self::ResealStuck,
     Self::DatabaseConnections,
     Self::ReplicasDisagree,
@@ -50,6 +52,7 @@ impl Condition {
       Self::QueueGrowing => "queue_growing",
       Self::PoolWithoutRunners => "pool_without_runners",
       Self::DeliveriesFailing => "deliveries_failing",
+      Self::MailStuck => "mail_stuck",
       Self::ResealStuck => "reseal_stuck",
       Self::DatabaseConnections => "database_connections",
       Self::ReplicasDisagree => "replicas_disagree",
@@ -65,9 +68,11 @@ impl Condition {
   const fn hold(self) -> chrono::TimeDelta {
     match self {
       Self::SchedulerBehind => chrono::TimeDelta::minutes(2),
-      Self::QueueGrowing | Self::PoolWithoutRunners | Self::DeliveriesFailing | Self::DatabaseConnections => {
-        chrono::TimeDelta::minutes(5)
-      },
+      Self::QueueGrowing
+      | Self::PoolWithoutRunners
+      | Self::DeliveriesFailing
+      | Self::MailStuck
+      | Self::DatabaseConnections => chrono::TimeDelta::minutes(5),
       // Judged over its own window of no progress.
       Self::ResealStuck => chrono::TimeDelta::zero(),
       Self::ReplicasDisagree => chrono::TimeDelta::minutes(10),
@@ -80,6 +85,9 @@ const SCHEDULER_LAG: f64 = 60.0;
 /// Work runners can take that has waited this long means too few of them.
 const QUEUE_WAIT: f64 = 300.0;
 const DELIVERIES_FAILED: i64 = 5;
+/// Sign-up, invitation and reset emails retry for minutes on their own;
+/// one still unsent after this has met more than a blip.
+const MAIL_WAIT: f64 = 600.0;
 /// Rewrapping that has moved nothing for this long is stuck.
 const RESEAL_STALL: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 const CONNECTIONS_PERCENT: i64 = 80;
@@ -99,6 +107,9 @@ pub struct Measurements {
   /// Alert deliveries of the last 15 minutes.
   pub deliveries_sent: i64,
   pub deliveries_failed: i64,
+  /// Emails queued and not yet sent, and how long the oldest has waited.
+  pub mail_pending: i64,
+  pub mail_oldest_seconds: f64,
   /// Data keys, TOTP secrets and push keys under an earlier operator key,
   /// and values on a retired data key.
   pub reseal_pending: i64,
@@ -146,7 +157,13 @@ pub async fn measure(state: &AppState) -> anyhow::Result<Measurements> {
   let deliveries = sqlx::query!(
     r#"SELECT count(*) FILTER (WHERE status = 'sent') AS "sent!",
               count(*) FILTER (WHERE status = 'failed' OR (status = 'pending' AND attempts > 0)) AS "failed!"
-       FROM notifications WHERE id >= uuidv7(interval '-15 minutes')"#
+       FROM notifications WHERE id >= uuidv7(interval '-15 minutes') AND event <> 'operator.heartbeat'"#
+  )
+  .fetch_one(db)
+  .await?;
+  let mail = sqlx::query!(
+    r#"SELECT count(*) AS "pending!", coalesce(extract(epoch FROM now() - min(created_at)), 0)::float8 AS "oldest!"
+       FROM mail_outbox WHERE status = 'pending'"#
   )
   .fetch_one(db)
   .await?;
@@ -191,6 +208,8 @@ pub async fn measure(state: &AppState) -> anyhow::Result<Measurements> {
     pools_without_runners,
     deliveries_sent: deliveries.sent,
     deliveries_failed: deliveries.failed,
+    mail_pending: mail.pending,
+    mail_oldest_seconds: mail.oldest.max(0.0),
     reseal_pending,
     database_connections: connections.used,
     database_max_connections: connections.max,
@@ -253,6 +272,16 @@ pub fn judge(condition: Condition, m: &Measurements, memory: &Value, now: DateTi
         format!(
           "{} of {total} alert deliveries in the last 15 minutes failed.",
           m.deliveries_failed
+        )
+      });
+      (bad.and_then(major), Value::Null)
+    },
+    Condition::MailStuck => {
+      let bad = (m.mail_oldest_seconds > MAIL_WAIT).then(|| {
+        format!(
+          "{} emails are waiting to be sent, the oldest for {:.0} minutes: check the SMTP server.",
+          m.mail_pending,
+          m.mail_oldest_seconds / 60.0
         )
       });
       (bad.and_then(major), Value::Null)
@@ -523,6 +552,7 @@ const fn describe(condition: Condition) -> &'static str {
     Condition::QueueGrowing => "The queue",
     Condition::PoolWithoutRunners => "Every public pool's runners",
     Condition::DeliveriesFailing => "Alert delivery",
+    Condition::MailStuck => "Email",
     Condition::ResealStuck => "Operator key rewrapping",
     Condition::DatabaseConnections => "The database's connections",
     Condition::ReplicasDisagree => "Agreement between replicas",
@@ -573,6 +603,16 @@ pub async fn render(state: &AppState) -> anyhow::Result<String> {
     ],
   );
   gauge(
+    "ferricheck_mail_pending",
+    "Emails (sign-up, invitations, resets, digests) queued and not yet sent.",
+    &[(String::new(), count(m.mail_pending))],
+  );
+  gauge(
+    "ferricheck_mail_oldest_seconds",
+    "How long the oldest unsent email has waited.",
+    &[(String::new(), m.mail_oldest_seconds)],
+  );
+  gauge(
     "ferricheck_reseal_pending",
     "Sealed keys and values still under an earlier operator key or a retired data key.",
     &[(String::new(), count(m.reseal_pending))],
@@ -585,21 +625,10 @@ pub async fn render(state: &AppState) -> anyhow::Result<String> {
       ("{state=\"max\"}".to_owned(), count(m.database_max_connections)),
     ],
   );
-  let mut versions: Vec<(String, f64)> = Vec::new();
-  for replica in &m.replicas {
-    let labels = format!(
-      "{{version=\"{}\",operator_key=\"{}\"}}",
-      replica.version, replica.operator_key
-    );
-    match versions.iter_mut().find(|(seen, _)| *seen == labels) {
-      Some((_, n)) => *n += 1.0,
-      None => versions.push((labels, 1.0)),
-    }
-  }
   gauge(
     "ferricheck_replicas",
     "Live control plane replicas, by release and operator key.",
-    &versions,
+    &replicas_by_release(&m.replicas),
   );
   gauge(
     "ferricheck_replica_clock_skew_seconds",
@@ -629,6 +658,22 @@ pub async fn render(state: &AppState) -> anyhow::Result<String> {
   Ok(text)
 }
 
+/// How many live replicas run each release under each operator key.
+fn replicas_by_release(replicas: &[Replica]) -> Vec<(String, f64)> {
+  let mut versions: Vec<(String, f64)> = Vec::new();
+  for replica in replicas {
+    let labels = format!(
+      "{{version=\"{}\",operator_key=\"{}\"}}",
+      replica.version, replica.operator_key
+    );
+    match versions.iter_mut().find(|(seen, _)| *seen == labels) {
+      Some((_, n)) => *n += 1.0,
+      None => versions.push((labels, 1.0)),
+    }
+  }
+  versions
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -655,6 +700,8 @@ mod tests {
       queue_oldest_seconds: 40.0,
       deliveries_sent: 100,
       deliveries_failed: 4,
+      mail_pending: 2,
+      mail_oldest_seconds: 120.0,
       database_connections: 50,
       database_max_connections: 200,
       ..Measurements::default()
@@ -669,6 +716,8 @@ mod tests {
       pools_without_runners: vec!["EU West".to_owned()],
       deliveries_sent: 3,
       deliveries_failed: 9,
+      mail_pending: 3,
+      mail_oldest_seconds: 1500.0,
       database_connections: 170,
       database_max_connections: 200,
       ..Measurements::default()
@@ -689,6 +738,10 @@ mod tests {
     assert_eq!(
       title(Condition::DeliveriesFailing),
       "9 of 12 alert deliveries in the last 15 minutes failed."
+    );
+    assert_eq!(
+      title(Condition::MailStuck),
+      "3 emails are waiting to be sent, the oldest for 25 minutes: check the SMTP server."
     );
     let connections = judge(Condition::DatabaseConnections, &sick, &Value::Null, at(0))
       .0
