@@ -138,11 +138,19 @@ cmd_activate() {
     install -d -m 700 "$DUMPS"
     install -m 644 "$CURRENT"/hetzner/systemd/ferricheck-backup@.service \
       "$CURRENT"/hetzner/systemd/ferricheck-backup-*.timer /etc/systemd/system/
+    # A timer an earlier release had and this one dropped would go on
+    # running a job that no longer exists.
+    local timer
+    for timer in /etc/systemd/system/ferricheck-backup-*.timer; do
+      [ -e "$CURRENT/hetzner/systemd/${timer##*/}" ] && continue
+      systemctl disable --now "${timer##*/}" || true
+      rm -f "$timer"
+    done
   fi
   systemctl daemon-reload
   systemctl enable ferricheck.service
   if [ "$(role)" = controlplane ]; then
-    systemctl enable ferricheck-backup-{base,wal,dump,files,offsite,check}.timer
+    systemctl enable ferricheck-backup-{base,wal,dump,offsite,check}.timer
   fi
   # Releases older than the five newest go; the current one always stays.
   local keep
@@ -371,7 +379,7 @@ cmd_backup_init() {
 cmd_backup() {
   need_root backup
   [ "$(role)" = controlplane ] || die "backups run on the control plane host"
-  local job=${1:?usage: ferricheck-host backup <init|base|wal|dump|files|offsite|check>} out status=0
+  local job=${1:?usage: ferricheck-host backup <init|base|wal|dump|offsite|check>} out status=0
   if [ "$job" = init ]; then
     cmd_backup_init
     return
@@ -396,10 +404,6 @@ cmd_backup() {
         mv "$DUMPS/ferricheck.dump.part" "$DUMPS/ferricheck.dump"
         restic_ backup --tag dump --host ferricheck "$DUMPS"
         restic_ forget --tag dump --host ferricheck --keep-daily 14 --keep-weekly 8 --keep-monthly 12 --prune
-        ;;
-      files)
-        restic_ backup --tag files --host ferricheck "$(docker volume inspect -f '{{.Mountpoint}}' ferricheck_storage)"
-        restic_ forget --tag files --host ferricheck --keep-daily 14 --keep-weekly 8 --keep-monthly 12 --prune
         ;;
       # The night's dump and every artifact the store holds, encrypted, to
       # a bucket at another provider that keeps each version under object
@@ -455,23 +459,6 @@ cmd_restore_db() {
   cmd_backup base
 }
 
-# Replaces the artifact store's files with a restic snapshot (the newest
-# by default).
-cmd_restore_files() {
-  need_root restore-files
-  local snapshot=${1:-latest} mountpoint
-  backup_access
-  confirm "This replaces the artifact store's files on this host with snapshot $snapshot."
-  # Made first on a new host, so its volume exists to restore into.
-  compose up -d --no-deps storage
-  compose stop storage
-  mountpoint=$(docker volume inspect -f '{{.Mountpoint}}' ferricheck_storage)
-  find "$mountpoint" -mindepth 1 -delete
-  restic_ restore "$snapshot" --tag files --host ferricheck --target /
-  compose up -d --no-deps --wait storage
-  log "artifact store restored from $snapshot"
-}
-
 # Replaces the database with a night's dump from the offsite bucket (the
 # newest by default), for when the Storage Box's archive is lost too. The
 # database it replaces stays as ferricheck_before_restore.
@@ -523,9 +510,8 @@ ferricheck-host install <bundle.tar.gz|->   put a deploy bundle in place and ena
 ferricheck-host up                          pull, build and start the stack
 ferricheck-host upgrade [version]           migrate and replace the replicas one at a time
 ferricheck-host compose <args>              docker compose on this host's project
-ferricheck-host backup <job>                init, base, wal, dump, files, offsite or check
+ferricheck-host backup <job>                init, base, wal, dump, offsite or check
 ferricheck-host restore-db [time|latest]    restore Postgres from the Storage Box
-ferricheck-host restore-files [snapshot]    restore the artifact store from the Storage Box
 ferricheck-host restore-dump [day|latest]   restore Postgres from a dump in the offsite bucket
 ferricheck-host restore-artifacts           copy artifacts back from the offsite bucket
 ferricheck-host status                      the stack, the base backups and the snapshots
@@ -543,7 +529,6 @@ main() {
     compose) compose "$@" ;;
     backup) cmd_backup "$@" ;;
     restore-db) cmd_restore_db "$@" ;;
-    restore-files) cmd_restore_files "$@" ;;
     restore-dump) cmd_restore_dump "$@" ;;
     restore-artifacts) cmd_restore_artifacts ;;
     status) cmd_status ;;

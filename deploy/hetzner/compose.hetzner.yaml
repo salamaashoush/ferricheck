@@ -1,10 +1,26 @@
 # deploy/compose/compose.yaml on a Hetzner host (deploy/hetzner): Postgres
 # archiving continuously to the Storage Box over SFTP with pgBackRest,
-# encrypted before it leaves the host, and Caddy reading its configuration
+# encrypted before it leaves the host, artifacts in Hetzner Object Storage
+# rather than on this host's disk, and Caddy reading its configuration
 # from a directory ferricheck-host keeps current. ferricheck-host passes
 # /etc/ferricheck/backup.env, which holds the Storage Box's address and the
 # encryption passphrase.
 services:
+  # The bucket is in ferricheck.env (FERRICHECK_STORAGE and AWS_*), so the
+  # local store and the job making its bucket never start.
+  storage:
+    profiles: [local-storage]
+  storage-bucket:
+    profiles: [local-storage]
+  controlplane-1:
+    depends_on: !override
+      migrate:
+        condition: service_completed_successfully
+  controlplane-2:
+    depends_on: !override
+      migrate:
+        condition: service_completed_successfully
+
   # A new bundle's Caddyfile is reloaded in place, so a release that changes
   # it drops no connection; a file mounted from the release would make
   # Caddy start again.
