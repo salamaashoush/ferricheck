@@ -30,7 +30,12 @@ the tree only expands.
 
 Each replica also applies pending migrations when it starts, under the
 migrator's lock, so a replica started before the migration finished waits
-for it rather than running on half a schema.
+for it rather than running on half a schema. A replica of the release
+before, restarted while the rollout lasts or started again to roll back,
+runs on the newer schema: it logs that the database was migrated by a
+later release and starts, rather than refusing. Rolling back is therefore
+the upgrade again with the previous version; the schema stays as the newer
+release left it.
 
 ## Upgrading runners
 

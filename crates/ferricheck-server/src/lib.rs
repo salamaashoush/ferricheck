@@ -44,7 +44,33 @@ use sqlx::postgres::PgPoolOptions;
 pub use config::ServerConfig;
 pub use state::AppState;
 
-pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
+/// The schema's migrations. A database a later release migrated is left as
+/// it is rather than refused: while a rolling upgrade lasts, and after a
+/// rollback, the release before runs on the schema the next one expanded
+/// (`migration_policy`).
+pub static MIGRATOR: std::sync::LazyLock<sqlx::migrate::Migrator> = std::sync::LazyLock::new(|| {
+  let mut migrator = sqlx::migrate!("../../migrations");
+  migrator.set_ignore_missing(true);
+  migrator
+});
+
+/// Applies this release's pending migrations, saying so when the database
+/// already has some of a later release.
+pub async fn migrate(pool: &sqlx::PgPool) -> anyhow::Result<()> {
+  MIGRATOR.run(pool).await.context("running migrations")?;
+  let ours = MIGRATOR.iter().map(|m| m.version).max().unwrap_or_default();
+  let newest = sqlx::query_scalar!(r#"SELECT max(version) AS "version!" FROM _sqlx_migrations"#)
+    .fetch_one(pool)
+    .await?;
+  if newest > ours {
+    tracing::warn!(
+      schema = newest,
+      release = ours,
+      "the database was migrated by a later release; running on it, as a rolling upgrade or a rollback does"
+    );
+  }
+  Ok(())
+}
 
 pub async fn connect(config: &ServerConfig) -> anyhow::Result<sqlx::PgPool> {
   PgPoolOptions::new()
@@ -66,7 +92,7 @@ pub async fn serve(
   listening: Option<tokio::sync::oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
   let pool = connect(&config).await?;
-  MIGRATOR.run(&pool).await.context("running migrations")?;
+  migrate(&pool).await?;
   let state = AppState::new(pool.clone(), config.clone())?;
   data_migrations::run(&pool, &state.crypto).await?;
   engine::maintenance::ensure_partitions(&state).await?;

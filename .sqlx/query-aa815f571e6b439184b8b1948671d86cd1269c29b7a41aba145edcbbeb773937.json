@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)\n     VALUES ($1, 'from the next release', true, '\\x00', 1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "aa815f571e6b439184b8b1948671d86cd1269c29b7a41aba145edcbbeb773937"
+}

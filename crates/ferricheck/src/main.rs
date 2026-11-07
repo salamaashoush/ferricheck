@@ -386,7 +386,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
       let pool = sqlx::PgPool::connect(&database_url)
         .await
         .context("connecting to Postgres")?;
-      ferricheck_server::MIGRATOR.run(&pool).await?;
+      ferricheck_server::migrate(&pool).await?;
       let crypto = ferricheck_server::crypto::Crypto::new(&secret_key, &secret_keys_previous)?;
       ferricheck_server::data_migrations::run(&pool, &crypto).await?;
       tracing::info!("migrations applied");
@@ -444,7 +444,7 @@ mod embedded {
   /// refused while other replicas use the database.
   pub async fn register(config: &ServerConfig, isolation: ferricheck_core::Isolation) -> anyhow::Result<String> {
     let pool = ferricheck_server::connect(config).await?;
-    ferricheck_server::MIGRATOR.run(&pool).await?;
+    ferricheck_server::migrate(&pool).await?;
     let location = sqlx::query_scalar::<_, uuid::Uuid>(
       "INSERT INTO locations (slug, name, region) VALUES ('local', 'Local', 'self-hosted')
        ON CONFLICT ((coalesce(org_id, '00000000-0000-0000-0000-000000000000'::uuid)), slug) WHERE deleted_at IS NULL
