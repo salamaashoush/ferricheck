@@ -1,0 +1,11 @@
+[Unit]
+Description=ferricheck backup: the dump and the artifacts to the offsite bucket
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 UTC
+RandomizedDelaySec=5min
+Persistent=true
+Unit=ferricheck-backup@offsite.service
+
+[Install]
+WantedBy=timers.target

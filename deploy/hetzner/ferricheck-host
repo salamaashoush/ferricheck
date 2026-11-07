@@ -11,6 +11,7 @@ readonly CURRENT=$ROOT/current
 readonly BACKUP_KEYS=$ETC/backup
 readonly DUMPS=/var/backups/ferricheck
 readonly STANZA=ferricheck
+readonly RCLONE_IMAGE=rclone/rclone:1.76.0
 
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
 die() { log "error: $*"; exit 1; }
@@ -141,7 +142,7 @@ cmd_activate() {
   systemctl daemon-reload
   systemctl enable ferricheck.service
   if [ "$(role)" = controlplane ]; then
-    systemctl enable ferricheck-backup-{base,wal,dump,files,check}.timer
+    systemctl enable ferricheck-backup-{base,wal,dump,files,offsite,check}.timer
   fi
   # Releases older than the five newest go; the current one always stays.
   local keep
@@ -228,6 +229,82 @@ restic_() {
     restic --repo sftp:storagebox:/home/restic -o sftp.args="-F $BACKUP_KEYS/ssh_config" "$@"
 }
 
+# A setting of the control plane as Compose resolves it, so the backups read
+# the artifact store the replicas write.
+control_plane_env() {
+  compose config --format json | jq -r --arg key "$1" '.services["controlplane-1"].environment[$key] // empty'
+}
+
+# The artifact store as an rclone path: the bucket, then its prefix if any.
+artifacts_path() {
+  local storage
+  storage=$(control_plane_env FERRICHECK_STORAGE)
+  case "$storage" in
+    s3://*) storage=${storage#s3://}; printf '%s\n' "${storage%/}" ;;
+    *) die "the artifact store is $storage; the offsite copy takes an s3:// store" ;;
+  esac
+}
+
+# rclone in a container on the stack's network, with three remotes: `files:`
+# the artifact store the control plane writes, `offsite:` the bucket at
+# another provider, and `vault:` that bucket through rclone's encryption,
+# which is how everything offsite is written and read. The settings go in
+# a file only root reads, not on a command line every user can list.
+rclone_() {
+  local settings bucket endpoint host virtual password key entry hosts=() status=0
+  bucket=$(artifacts_path)
+  bucket=${bucket%%/*}
+  endpoint=$(control_plane_env AWS_ENDPOINT)
+  virtual=$(control_plane_env AWS_VIRTUAL_HOSTED_STYLE_REQUEST)
+  # rclone puts the bucket in the host itself for virtual-hosted requests.
+  if [ "$virtual" = true ]; then
+    host=${endpoint#*://}
+    [ "${host#"$bucket".}" = "$host" ] || endpoint="${endpoint%%://*}://${host#"$bucket".}"
+  fi
+  for key in OFFSITE_ENDPOINT OFFSITE_REGION OFFSITE_BUCKET OFFSITE_ACCESS_KEY_ID OFFSITE_SECRET_ACCESS_KEY OFFSITE_PASSWORD; do
+    [ -n "$(env_get "$ETC/backup.env" "$key")" ] || die "$key is unset in $ETC/backup.env (Deploy on Hetzner, The offsite copy)"
+  done
+  password=$(env_get "$ETC/backup.env" OFFSITE_PASSWORD | docker run --rm -i "$RCLONE_IMAGE" obscure -)
+  settings=$(mktemp /run/ferricheck-rclone.XXXXXX)
+  cat >"$settings" <<SETTINGS
+RCLONE_CONFIG_FILES_TYPE=s3
+RCLONE_CONFIG_FILES_PROVIDER=Other
+RCLONE_CONFIG_FILES_ENDPOINT=$endpoint
+RCLONE_CONFIG_FILES_REGION=$(control_plane_env AWS_REGION)
+RCLONE_CONFIG_FILES_ACCESS_KEY_ID=$(control_plane_env AWS_ACCESS_KEY_ID)
+RCLONE_CONFIG_FILES_SECRET_ACCESS_KEY=$(control_plane_env AWS_SECRET_ACCESS_KEY)
+RCLONE_CONFIG_FILES_FORCE_PATH_STYLE=$([ "$virtual" = true ] && echo false || echo true)
+RCLONE_CONFIG_FILES_NO_CHECK_BUCKET=true
+RCLONE_CONFIG_OFFSITE_TYPE=s3
+RCLONE_CONFIG_OFFSITE_PROVIDER=Other
+RCLONE_CONFIG_OFFSITE_ENDPOINT=$(env_get "$ETC/backup.env" OFFSITE_ENDPOINT)
+RCLONE_CONFIG_OFFSITE_REGION=$(env_get "$ETC/backup.env" OFFSITE_REGION)
+RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID=$(env_get "$ETC/backup.env" OFFSITE_ACCESS_KEY_ID)
+RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY=$(env_get "$ETC/backup.env" OFFSITE_SECRET_ACCESS_KEY)
+RCLONE_CONFIG_OFFSITE_NO_CHECK_BUCKET=true
+RCLONE_CONFIG_OFFSITE_LEAVE_PARTS_ON_ERROR=true
+RCLONE_CONFIG_VAULT_TYPE=crypt
+RCLONE_CONFIG_VAULT_REMOTE=offsite:$(env_get "$ETC/backup.env" OFFSITE_BUCKET)
+RCLONE_CONFIG_VAULT_PASSWORD=$password
+SETTINGS
+  # The offsite key may not delete, and aborting a failed multipart upload
+  # is a delete (LEAVE_PARTS_ON_ERROR); the bucket's lifecycle rule clears
+  # unfinished uploads instead.
+  # Names the replicas are given (compose.local.yaml) reach the same hosts here.
+  while read -r entry; do
+    [ -z "$entry" ] || hosts+=(--add-host "$entry")
+  done < <(compose config --format json | jq -r '.services["controlplane-1"].extra_hosts // [] | .[]')
+  docker run --rm -i --network ferricheck_default "${hosts[@]}" --env-file "$settings" \
+    --memory 512m --oom-score-adj 500 -v "$DUMPS:$DUMPS" "$RCLONE_IMAGE" "$@" || status=$?
+  rm -f "$settings"
+  return "$status"
+}
+
+# The newest day the offsite bucket holds a dump for.
+offsite_latest() {
+  rclone_ lsf --dirs-only vault:db | sort | tail -n 1 | tr -d /
+}
+
 # The SSH key and settings both pgBackRest (in the Postgres container, as
 # its postgres user) and restic (here) reach the Storage Box with. A new
 # host makes a key of its own, which the Storage Box must be given.
@@ -294,7 +371,7 @@ cmd_backup_init() {
 cmd_backup() {
   need_root backup
   [ "$(role)" = controlplane ] || die "backups run on the control plane host"
-  local job=${1:?usage: ferricheck-host backup <init|base|wal|dump|files|check>} out status=0
+  local job=${1:?usage: ferricheck-host backup <init|base|wal|dump|files|offsite|check>} out status=0
   if [ "$job" = init ]; then
     cmd_backup_init
     return
@@ -324,9 +401,20 @@ cmd_backup() {
         restic_ backup --tag files --host ferricheck "$(docker volume inspect -f '{{.Mountpoint}}' ferricheck_storage)"
         restic_ forget --tag files --host ferricheck --keep-daily 14 --keep-weekly 8 --keep-monthly 12 --prune
         ;;
+      # The night's dump and every artifact the store holds, encrypted, to
+      # a bucket at another provider that keeps each version under object
+      # lock; its key may not delete, so nothing here does.
+      offsite)
+        [ -n "$(find "$DUMPS/ferricheck.dump" -mmin -1560 2>/dev/null)" ] \
+          || die "$DUMPS holds no dump from the last 26 hours; the dump job runs first"
+        (cd "$DUMPS" && sha256sum ferricheck.dump >SHA256SUMS)
+        rclone_ copy "$DUMPS" "vault:db/$(date -u +%F)" --include ferricheck.dump --include SHA256SUMS
+        rclone_ copy "files:$(artifacts_path)" vault:artifacts --size-only --fast-list
+        ;;
       check)
         pgbackrest verify
         restic_ check --read-data-subset=10%
+        rclone_ cryptcheck "$DUMPS" "vault:db/$(offsite_latest)" --include ferricheck.dump
         ;;
       *) die "unknown backup job $job" ;;
     esac
@@ -384,6 +472,43 @@ cmd_restore_files() {
   log "artifact store restored from $snapshot"
 }
 
+# Replaces the database with a night's dump from the offsite bucket (the
+# newest by default), for when the Storage Box's archive is lost too. The
+# database it replaces stays as ferricheck_before_restore.
+cmd_restore_dump() {
+  need_root restore-dump
+  [ "$(role)" = controlplane ] || die "the database is on the control plane host"
+  local day=${1:-latest} work
+  [ "$day" != latest ] || day=$(offsite_latest)
+  [ -n "$day" ] || die "the offsite bucket holds no dump"
+  confirm "This replaces the database with the dump of $day from the offsite bucket; the current one stays as ferricheck_before_restore."
+  work=$(mktemp -d "$DUMPS/restore.XXXXXX")
+  rclone_ copy "vault:db/$day" "$work"
+  (cd "$work" && sha256sum --check SHA256SUMS)
+  compose stop controlplane-1 controlplane-2 web
+  compose exec -T postgres psql -U ferricheck -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'ferricheck' AND pid <> pg_backend_pid();
+DROP DATABASE IF EXISTS ferricheck_before_restore;
+ALTER DATABASE ferricheck RENAME TO ferricheck_before_restore;
+CREATE DATABASE ferricheck OWNER ferricheck;
+SQL
+  compose exec -T postgres pg_restore -U ferricheck -d ferricheck --no-owner --exit-on-error <"$work/ferricheck.dump"
+  rm -rf "$work"
+  compose up -d --wait --wait-timeout 300
+  log "database restored from the dump of $day; drop ferricheck_before_restore once it is checked"
+  # The restored database's recovery window starts with a base backup of it.
+  cmd_backup base
+}
+
+# Copies back every artifact the offsite bucket holds that the store lacks
+# or holds at another size; nothing in the store is removed.
+cmd_restore_artifacts() {
+  need_root restore-artifacts
+  confirm "This copies the artifacts the offsite bucket holds back into the store ($(artifacts_path))."
+  rclone_ copy vault:artifacts "files:$(artifacts_path)" --size-only --fast-list
+  log "artifacts copied back from the offsite bucket"
+}
+
 cmd_status() {
   compose ps
   if [ "$(role)" = controlplane ] && [ -f "$BACKUP_KEYS/ssh_config" ]; then
@@ -398,9 +523,11 @@ ferricheck-host install <bundle.tar.gz|->   put a deploy bundle in place and ena
 ferricheck-host up                          pull, build and start the stack
 ferricheck-host upgrade [version]           migrate and replace the replicas one at a time
 ferricheck-host compose <args>              docker compose on this host's project
-ferricheck-host backup <job>                init, base, wal, dump, files or check
+ferricheck-host backup <job>                init, base, wal, dump, files, offsite or check
 ferricheck-host restore-db [time|latest]    restore Postgres from the Storage Box
 ferricheck-host restore-files [snapshot]    restore the artifact store from the Storage Box
+ferricheck-host restore-dump [day|latest]   restore Postgres from a dump in the offsite bucket
+ferricheck-host restore-artifacts           copy artifacts back from the offsite bucket
 ferricheck-host status                      the stack, the base backups and the snapshots
 EOF
 }
@@ -417,6 +544,8 @@ main() {
     backup) cmd_backup "$@" ;;
     restore-db) cmd_restore_db "$@" ;;
     restore-files) cmd_restore_files "$@" ;;
+    restore-dump) cmd_restore_dump "$@" ;;
+    restore-artifacts) cmd_restore_artifacts ;;
     status) cmd_status ;;
     help | -h | --help) usage ;;
     *) usage; exit 2 ;;
