@@ -113,6 +113,10 @@ pub fn run_args(spec: &Spec<'_>) -> Result<Vec<OsString>, SpecError> {
   );
   push(&["--cpus", &cpus, "--memory", &memory, "--memory-swap", &memory]);
   push(&["--pids-limit", &pids, "--shm-size", &shm, "--ulimit", "core=0"]);
+  // When the host runs short of memory the kernel takes a job's browser
+  // before the runner or anything else on the host: a job lost is one run
+  // to retry, the runner lost is every job it holds.
+  push(&["--oom-score-adj", "500"]);
   let scratch = format!("{SCRATCH}:rw,nosuid,nodev,size={}m,mode=1777", limits.disk_mb);
   push(&["--tmpfs", &scratch]);
   for (name, value) in [
@@ -251,6 +255,7 @@ mod tests {
     assert_eq!(values(&args, "--pids-limit"), ["512"]);
     assert_eq!(values(&args, "--shm-size"), ["512m"]);
     assert_eq!(values(&args, "--ulimit"), ["core=0"]);
+    assert_eq!(values(&args, "--oom-score-adj"), ["500"], "the first the kernel stops");
     assert_eq!(values(&args, "--tmpfs"), ["/tmp:rw,nosuid,nodev,size=1024m,mode=1777"]);
     assert!(values(&args, "--env").contains(&"HOME=/tmp"));
     let doubled = LIMITS.times(2);
