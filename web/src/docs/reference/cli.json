@@ -70,6 +70,32 @@
         },
         {
           "default": null,
+          "env": "FERRICHECK_CLI_RELEASE",
+          "help": "The release whose CLI `/install.sh` installs: the newest release this build contains, which the images of a commit on main carry (`git describe --tags --abbrev=0`), or `none` for a build older than every release. Unset, this build's own version.",
+          "long": "cli-release",
+          "name": "--cli-release",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "CLI_RELEASE",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_BUILD_SHA",
+          "help": "The commit this build was made from, which the images carry.",
+          "long": "build-sha",
+          "name": "--build-sha",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "BUILD_SHA",
+          "values": []
+        },
+        {
+          "default": null,
           "env": "FERRICHECK_SECRET_KEY",
           "help": "32 bytes, base64: the operator key, which wraps each organization's data key and seals what belongs to no organization.",
           "long": "secret-key",

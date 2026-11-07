@@ -76,8 +76,18 @@ async fn serve(files: HashMap<String, Vec<u8>>) -> String {
 }
 
 async fn script(pool: PgPool, releases: &str) -> String {
+  script_of(pool, releases, None).await
+}
+
+/// The script of a server whose images name `cli_release`.
+async fn script_of(pool: PgPool, releases: &str, cli_release: Option<&str>) -> String {
   let releases: url::Url = releases.parse().unwrap();
-  let app = TestApp::with(pool, |config| config.releases_url = releases);
+  let cli_release = cli_release.map(str::to_owned);
+  let app = TestApp::with(pool, |config| {
+    config.releases_url = releases;
+    config.cli_release = cli_release;
+    config.build_sha = Some("0123456789abcdef0123456789abcdef01234567".to_owned());
+  });
   let (status, headers, body) = app.raw("/install.sh", "", None).await;
   assert_eq!(status, StatusCode::OK);
   assert!(
@@ -149,5 +159,47 @@ async fn the_installer_refuses_a_release_whose_checksum_differs(pool: PgPool) {
   let output = run(&script, &home).await;
   assert!(!output.status.success());
   assert!(String::from_utf8_lossy(&output.stderr).contains("does not match its published checksum"));
+  assert!(!home.join("bin/ferricheck").exists(), "nothing installed");
+}
+
+/// A build of main after a release installs that release's CLI, not one
+/// named after the workspace's own version, which may not be released.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_build_between_releases_installs_the_newest_release_it_contains(pool: PgPool) {
+  let (bytes, digest) = release("0.0.9");
+  let asset = format!("/releases/v0.0.9/{}", target());
+  let files = HashMap::from([
+    (asset.clone(), bytes),
+    (
+      format!("{asset}.sha256"),
+      format!("{digest}  {}\n", target()).into_bytes(),
+    ),
+  ]);
+  let script = script_of(pool, &serve(files).await, Some("v0.0.9")).await;
+
+  let home = scratch("between");
+  let output = run(&script, &home).await;
+  let stdout = String::from_utf8_lossy(&output.stdout);
+  assert!(
+    output.status.success(),
+    "{stdout}{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  assert!(stdout.contains("Installed ferricheck 0.0.9"), "{stdout}");
+  assert!(home.join("bin/ferricheck").exists());
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_build_before_every_release_says_how_to_build_the_cli(pool: PgPool) {
+  let script = script_of(pool, &serve(HashMap::new()).await, Some("none")).await;
+
+  let home = scratch("unreleased");
+  let output = run(&script, &home).await;
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(!output.status.success());
+  assert!(
+    stderr.contains("--rev 0123456789abcdef0123456789abcdef01234567 ferricheck"),
+    "{stderr}"
+  );
   assert!(!home.join("bin/ferricheck").exists(), "nothing installed");
 }

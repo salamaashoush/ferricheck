@@ -23,6 +23,8 @@ fn config(storage: &Path, public: &str) -> ServerConfig {
     public_url: public.parse().unwrap(),
 
     releases_url: "https://example.com/releases".parse().unwrap(),
+    cli_release: None,
+    build_sha: None,
     secret_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".to_owned(),
     secret_keys_previous: String::new(),
     storage: format!("file://{}", storage.display()),

@@ -1,8 +1,13 @@
 //! `/install.sh`: the CLI's installer, served by every control plane for
-//! the version it runs, so `curl -fsSL <host>/install.sh | sh` installs a
-//! CLI that speaks this server's API. It downloads the release asset for
-//! the machine, refuses it unless its SHA-256 matches the checksum
-//! published beside it, installs it, and prints the next command.
+//! the code it runs, so `curl -fsSL <host>/install.sh | sh` installs a CLI
+//! that speaks this server's API. It downloads the release asset for the
+//! machine, refuses it unless its SHA-256 matches the checksum published
+//! beside it, installs it, and prints the next command.
+//!
+//! The release is the newest one this build contains: a build of a commit
+//! on main between two releases speaks every API the release before it
+//! did, since the API only grows. A build older than every release has no
+//! CLI to download, and the script says how to build one from its commit.
 
 use axum::Router;
 use axum::extract::State;
@@ -16,13 +21,38 @@ pub fn router() -> Router<AppState> {
   Router::new().route("/install.sh", get(script))
 }
 
+/// The release `/install.sh` installs, or `None` when this build is older
+/// than every release.
+#[must_use]
+pub fn release(config: &crate::config::ServerConfig) -> Option<&str> {
+  match config.cli_release.as_deref().map(str::trim) {
+    Some("none") => None,
+    Some(release) if !release.is_empty() && shell_safe(release) => Some(release.trim_start_matches('v')),
+    _ => Some(env!("CARGO_PKG_VERSION")),
+  }
+}
+
+/// Values written into the script stay words to the shell.
+fn shell_safe(value: &str) -> bool {
+  value
+    .chars()
+    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_'))
+}
+
 /// The installer, its release and this server's address filled in.
 #[must_use]
-pub fn render(releases: &str, version: &str, origin: &str) -> String {
+pub fn render(releases: &str, release: Option<&str>, build: Option<&str>, origin: &str) -> String {
+  let origin = origin.trim_end_matches('/');
+  let Some(version) = release else {
+    let build = build
+      .filter(|build| !build.is_empty() && shell_safe(build))
+      .unwrap_or("its commit");
+    return NO_RELEASE.replace("@BUILD@", build).replace("@ORIGIN@", origin);
+  };
   TEMPLATE
     .replace("@RELEASES@", releases.trim_end_matches('/'))
     .replace("@VERSION@", version)
-    .replace("@ORIGIN@", origin.trim_end_matches('/'))
+    .replace("@ORIGIN@", origin)
 }
 
 async fn script(State(state): State<AppState>) -> impl IntoResponse {
@@ -33,12 +63,24 @@ async fn script(State(state): State<AppState>) -> impl IntoResponse {
       (header::CONTENT_TYPE, "text/x-shellscript; charset=utf-8"),
       (header::CACHE_CONTROL, "public, max-age=300"),
     ],
-    render(config.releases_url.as_str(), env!("CARGO_PKG_VERSION"), &origin),
+    render(
+      config.releases_url.as_str(),
+      release(config),
+      config.build_sha.as_deref(),
+      &origin,
+    ),
   )
 }
 
+const NO_RELEASE: &str = r#"#!/bin/sh
+# @ORIGIN@ runs a build (@BUILD@) older than every release of the CLI.
+echo "ferricheck install: @ORIGIN@ runs a build (@BUILD@) made before the first release, so there is no CLI to download for it." >&2
+echo "Build it from that commit: cargo install --locked --git https://github.com/salamaashoush/ferricheck --rev @BUILD@ ferricheck" >&2
+exit 1
+"#;
+
 const TEMPLATE: &str = r#"#!/bin/sh
-# Installs the ferricheck CLI @VERSION@, the version @ORIGIN@ runs.
+# Installs the ferricheck CLI @VERSION@, the newest release in the build @ORIGIN@ runs.
 #   curl -fsSL @ORIGIN@/install.sh | sh
 # FERRICHECK_INSTALL_DIR picks where it goes (default: ~/.local/bin).
 set -eu
@@ -112,13 +154,28 @@ mod tests {
   fn the_script_names_this_servers_release_and_address() {
     let script = super::render(
       "https://example.com/releases/",
-      "1.2.3",
+      Some("1.2.3"),
+      Some("0123456789abcdef0123456789abcdef01234567"),
       "https://ferricheck.example.com/",
     );
     assert!(script.contains(r#"version="1.2.3""#));
     assert!(script.contains(r#"releases="https://example.com/releases""#));
     assert!(script.contains("Next: ferricheck login --url $origin"));
     assert!(script.contains(r#"origin="https://ferricheck.example.com""#));
+    assert!(!script.contains('@'), "every placeholder is filled");
+  }
+
+  #[test]
+  fn a_build_before_every_release_names_its_commit() {
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    let script = super::render(
+      "https://example.com/releases",
+      None,
+      Some(sha),
+      "https://ferricheck.example.com",
+    );
+    assert!(script.contains(&format!("--rev {sha} ferricheck")), "{script}");
+    assert!(script.contains("exit 1"));
     assert!(!script.contains('@'), "every placeholder is filled");
   }
 }

@@ -27,6 +27,17 @@ pub struct ServerConfig {
   )]
   pub releases_url: url::Url,
 
+  /// The release whose CLI `/install.sh` installs: the newest release this
+  /// build contains, which the images of a commit on main carry
+  /// (`git describe --tags --abbrev=0`), or `none` for a build older than
+  /// every release. Unset, this build's own version.
+  #[arg(long, env = "FERRICHECK_CLI_RELEASE")]
+  pub cli_release: Option<String>,
+
+  /// The commit this build was made from, which the images carry.
+  #[arg(long, env = "FERRICHECK_BUILD_SHA")]
+  pub build_sha: Option<String>,
+
   /// 32 bytes, base64: the operator key, which wraps each organization's
   /// data key and seals what belongs to no organization.
   #[arg(long, env = "FERRICHECK_SECRET_KEY", hide_env_values = true)]

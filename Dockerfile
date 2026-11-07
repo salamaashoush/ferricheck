@@ -59,6 +59,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
  && echo "deb [signed-by=/etc/apt/keyrings/kubernetes.asc] https://pkgs.k8s.io/core:/stable:/$KUBERNETES_MINOR/deb/ /" > /etc/apt/sources.list.d/kubernetes.list \
  && apt-get update && apt-get install -y --no-install-recommends docker-ce-cli kubectl \
  && rm -rf /var/lib/apt/lists/*
+# The commit the image was built from and the newest release that commit
+# contains, whose CLI /install.sh installs; CI sets both for every image.
+ARG FERRICHECK_BUILD_SHA=
+ARG FERRICHECK_CLI_RELEASE=
+ENV FERRICHECK_BUILD_SHA=$FERRICHECK_BUILD_SHA FERRICHECK_CLI_RELEASE=$FERRICHECK_CLI_RELEASE
 USER ferricheck
 ENV FERRICHECK_BIND=0.0.0.0:8080 FERRICHECK_STORAGE=file:///home/ferricheck/artifacts
 EXPOSE 8080

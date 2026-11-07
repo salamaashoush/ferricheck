@@ -56,6 +56,8 @@ pub fn config(database_url: String) -> ServerConfig {
     bind: "127.0.0.1:0".parse().unwrap(),
     public_url: ORIGIN.parse().unwrap(),
     releases_url: "https://example.com/releases".parse().unwrap(),
+    cli_release: None,
+    build_sha: None,
     secret_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".to_owned(),
     secret_keys_previous: String::new(),
     storage: format!(
