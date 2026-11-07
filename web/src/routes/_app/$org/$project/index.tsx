@@ -1,10 +1,19 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { ArrowRight, FileChartColumn, FileCode, Plus, Sparkles, Video } from "lucide-react";
-import { checksQuery, projectLocationsQuery, overviewQuery, projectsQuery, suiteRunsQuery } from "#/api/queries";
+import { ArrowRight, FileChartColumn, Plus } from "lucide-react";
+import {
+  checksQuery,
+  meQuery,
+  projectLocationsQuery,
+  overviewQuery,
+  projectsQuery,
+  setupQuery,
+  suiteRunsQuery,
+} from "#/api/queries";
 import type { Schemas } from "#/api/client";
 import { ChartLegend, RunsChart, runsLegend } from "#/components/app/charts";
 import { CodeBlock } from "#/components/app/code-block";
+import { DocsLink } from "#/components/app/docs-link";
 import { checkColumns, sortChecks } from "#/components/app/check-columns";
 import { DataTable, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
@@ -12,6 +21,7 @@ import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { QuickStart } from "#/components/app/quick-start";
+import { SetupGuidePage, SetupGuideSection, useSetupGuide } from "#/components/app/setup-guide";
 import { useRights } from "#/hooks/use-rights";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
@@ -30,6 +40,8 @@ export const Route = createFileRoute("/_app/$org/$project/")({
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
       context.queryClient.ensureQueryData(projectLocationsQuery(params.org, params.project)),
       context.queryClient.ensureInfiniteQueryData(suiteRunsQuery(params.org, params.project, {})),
+      context.queryClient.ensureQueryData(setupQuery(params.org, params.project)),
+      context.queryClient.ensureQueryData(meQuery),
     ]),
   pendingComponent: () => <PageSkeleton template="dashboard" />,
   component: Overview,
@@ -51,6 +63,18 @@ function Overview() {
 
   const current = projects.find((p) => p.slug === project);
   const empty = checks.length === 0 && overview.suiteRuns.finished === 0 && suites.length === 0;
+  const guide = useSetupGuide(org, project);
+
+  // The guide is the whole page until the first run arrives; from then the
+  // dashboard says how the checks are, with the steps left under it.
+  const waiting = empty || checks.every((check) => check.status === "pending");
+  if (waiting && guide.open && current) {
+    return (
+      <Page>
+        <SetupGuidePage org={org} project={current} />
+      </Page>
+    );
+  }
 
   if (empty && !can.project(project, "checks.edit")) {
     return (
@@ -83,27 +107,30 @@ function Overview() {
             action={
               <div className="flex w-full flex-col items-center gap-4">
                 <QuickStart org={org} project={project} />
-                <div className="flex flex-wrap justify-center gap-2">
-                  <Button variant="outline" size="sm" asChild>
-                    <Link to="/$org/$project/checks/new" params={{ org, project }}>
-                      <Plus /> New check
-                    </Link>
-                  </Button>
-                  <Button variant="outline" size="sm" asChild>
-                    <Link
-                      to="/$org/$project/sessions"
-                      params={{ org, project }}
-                      search={{ create: true, preset: "recording" }}
-                    >
-                      <Video /> Record a journey
-                    </Link>
-                  </Button>
-                  <Button variant="outline" size="sm" asChild>
-                    <Link to="/$org/$project/drafts" params={{ org, project }} search={{ create: true }}>
-                      <Sparkles /> Write one with AI
-                    </Link>
-                  </Button>
-                </div>
+                <p className="type-meta text-muted-foreground">
+                  Or build one:{" "}
+                  <Link to="/$org/$project/checks/new" params={{ org, project }} className="text-link hover:underline">
+                    New check
+                  </Link>
+                  {" · "}
+                  <Link
+                    to="/$org/$project/sessions"
+                    params={{ org, project }}
+                    search={{ create: true, preset: "recording" }}
+                    className="text-link hover:underline"
+                  >
+                    Record a journey
+                  </Link>
+                  {" · "}
+                  <Link
+                    to="/$org/$project/drafts"
+                    params={{ org, project }}
+                    search={{ create: true }}
+                    className="text-link hover:underline"
+                  >
+                    Write one with AI
+                  </Link>
+                </p>
               </div>
             }
           />
@@ -117,9 +144,9 @@ function Overview() {
             label="Copy ferricheck.toml"
             code={`project = "${project}"\n\n[[check]]\nkey = "home"\nname = "Home page"\nkind = "http"\nintervalSeconds = 300\nconfig = { url = "https://example.com/" }\n`}
           />
-          <p className="mt-3 flex items-center gap-1.5 text-muted-foreground">
-            <FileCode className="size-4" aria-hidden />
-            Then run <code className="font-mono type-meta">ferricheck deploy</code> in that directory.
+          <p className="mt-3 max-w-[72ch] text-muted-foreground">
+            Then run <code className="font-mono type-meta">ferricheck deploy</code> in that directory.{" "}
+            <DocsLink to="/docs/get-started/from-code">Quickstart from code</DocsLink> installs the CLI and signs it in.
           </p>
         </Section>
       </Page>
@@ -225,6 +252,8 @@ function Overview() {
           ]}
         />
       </div>
+
+      {current && <SetupGuideSection org={org} project={current} />}
 
       <Section
         id="incidents"

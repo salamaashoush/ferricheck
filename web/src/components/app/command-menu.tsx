@@ -1,8 +1,20 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useInfiniteQuery, useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { BellRing, Bot, CalendarDays, CircleAlert, FolderPlus, MapPin, Megaphone, Search } from "lucide-react";
+import {
+  BellRing,
+  BookOpen,
+  Bot,
+  CalendarDays,
+  CircleAlert,
+  FolderPlus,
+  ListChecks,
+  MapPin,
+  Megaphone,
+  Search,
+} from "lucide-react";
+import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import {
   channelsQuery,
@@ -11,10 +23,13 @@ import {
   locationsQuery,
   orgQuery,
   projectsQuery,
+  keys,
   schedulesQuery,
+  setupQuery,
   statusPagesQuery,
 } from "#/api/queries";
 import { useConnectAgent } from "#/components/app/connect-agent";
+import { searchDocs } from "#/components/app/docs/search";
 import { ACTIVE, incidentRef } from "#/lib/incidents";
 import { recentProjects, sectionIcon } from "#/components/app/nav";
 import { settingsIcon, useSettingsGroups } from "#/components/app/settings-nav";
@@ -107,6 +122,38 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
   const active = incidents.data?.pages[0]?.items ?? [];
   const channels = useQuery({ ...channelsQuery(org), enabled: open && organization.can.includes("alerts.read") });
   const schedules = useQuery({ ...schedulesQuery(org), enabled: open && organization.can.includes("alerts.read") });
+  const setup = useQuery({ ...setupQuery(org, slug ?? ""), enabled: open && Boolean(slug) });
+  const queryClient = useQueryClient();
+  const reopenGuide = useMutation({
+    mutationFn: async () => {
+      if (setup.data?.dismissedAt)
+        await unwrap(
+          api.DELETE("/api/v1/orgs/{org}/projects/{project}/setup/dismissal", {
+            params: { path: { org, project: slug! } },
+          }),
+        );
+    },
+    onSettled: async () => {
+      await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "setup"] });
+      await navigate({ to: "/$org/$project", params: { org, project: slug! } });
+    },
+  });
+  // Find answers "how do I" too: the docs' own index, loaded the first time it is asked.
+  const [docs, setDocs] = useState<Awaited<ReturnType<typeof searchDocs>>>([]);
+  useEffect(() => {
+    const text = query.trim();
+    if (!open || text.length < 2) {
+      setDocs([]);
+      return;
+    }
+    let current = true;
+    void searchDocs(text, 5).then((found) => {
+      if (current) setDocs(found);
+    });
+    return () => {
+      current = false;
+    };
+  }, [open, query]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "k" && (event.metaKey || event.ctrlKey)) {
@@ -170,6 +217,41 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
               </CommandItem>
             )}
           </CommandGroup>
+          {project && setup.data && setup.data.steps.some((item) => !item.done) && (
+            <CommandGroup heading="Get started">
+              <CommandItem
+                value={`Set up ${project.name} setup guide get started`}
+                onSelect={() => {
+                  setOpen(false);
+                  reopenGuide.mutate(undefined);
+                }}
+              >
+                <ListChecks />
+                Set up {project.name}
+              </CommandItem>
+            </CommandGroup>
+          )}
+          {docs.length > 0 && (
+            <CommandGroup heading="Documentation" forceMount>
+              {docs.map((hit) => (
+                <CommandItem
+                  key={hit.path}
+                  value={`docs ${hit.path}`}
+                  forceMount
+                  onSelect={() => {
+                    setOpen(false);
+                    const [to, hash] = hit.path.split("#");
+                    void navigate({ to: to as "/docs", hash });
+                  }}
+                >
+                  <BookOpen />
+                  <span className="min-w-0 flex-1 truncate">
+                    {hit.heading ? `${hit.title} / ${hit.heading}` : hit.title}
+                  </span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
           <CommandGroup heading="Agents">
             <CommandItem
               value="Connect an agent MCP Claude Code Cursor VS Code CLI"

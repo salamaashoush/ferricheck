@@ -55,7 +55,6 @@ import { Route as AppAccountAgentsRouteImport } from './routes/_app/account/agen
 import { Route as AppAccountPagingRouteImport } from './routes/_app/account/paging'
 import { Route as AppAccountSecurityRouteImport } from './routes/_app/account/security'
 import { Route as AppOnboardingIndexRouteImport } from './routes/_app/onboarding/index'
-import { Route as AppOnboardingOrgRouteImport } from './routes/_app/onboarding/$org'
 import { Route as AuthLoginMfaRouteImport } from './routes/_auth/login_.mfa'
 import { Route as AuthRespondTokenRouteImport } from './routes/_auth/respond.$token'
 import { Route as DocsApiIndexRouteImport } from './routes/docs/api/index'
@@ -486,11 +485,6 @@ const AppAccountSecurityRoute = AppAccountSecurityRouteImport.update({
 const AppOnboardingIndexRoute = AppOnboardingIndexRouteImport.update({
   id: '/onboarding/',
   path: '/onboarding/',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppOnboardingOrgRoute = AppOnboardingOrgRouteImport.update({
-  id: '/onboarding/$org',
-  path: '/onboarding/$org',
   getParentRoute: () => AppRoute,
 } as any)
 const AuthLoginMfaRoute = AuthLoginMfaRouteImport.update({
@@ -1697,7 +1691,6 @@ export interface FileRoutesByFullPath {
   '/account/agents': typeof AppAccountAgentsRoute
   '/account/paging': typeof AppAccountPagingRoute
   '/account/security': typeof AppAccountSecurityRoute
-  '/onboarding/$org': typeof AppOnboardingOrgRoute
   '/login/mfa': typeof AuthLoginMfaRoute
   '/respond/$token': typeof AuthRespondTokenRoute
   '/docs/cli/$': typeof DocsCliSplatRoute
@@ -1917,7 +1910,6 @@ export interface FileRoutesByTo {
   '/account/agents': typeof AppAccountAgentsRoute
   '/account/paging': typeof AppAccountPagingRoute
   '/account/security': typeof AppAccountSecurityRoute
-  '/onboarding/$org': typeof AppOnboardingOrgRoute
   '/login/mfa': typeof AuthLoginMfaRoute
   '/respond/$token': typeof AuthRespondTokenRoute
   '/docs/cli/$': typeof DocsCliSplatRoute
@@ -2127,7 +2119,6 @@ export interface FileRoutesById {
   '/_app/account/agents': typeof AppAccountAgentsRoute
   '/_app/account/paging': typeof AppAccountPagingRoute
   '/_app/account/security': typeof AppAccountSecurityRoute
-  '/_app/onboarding/$org': typeof AppOnboardingOrgRoute
   '/_auth/login_/mfa': typeof AuthLoginMfaRoute
   '/_auth/respond/$token': typeof AuthRespondTokenRoute
   '/docs/cli/$': typeof DocsCliSplatRoute
@@ -2379,7 +2370,6 @@ export interface FileRouteTypes {
     | '/account/agents'
     | '/account/paging'
     | '/account/security'
-    | '/onboarding/$org'
     | '/login/mfa'
     | '/respond/$token'
     | '/docs/cli/$'
@@ -2599,7 +2589,6 @@ export interface FileRouteTypes {
     | '/account/agents'
     | '/account/paging'
     | '/account/security'
-    | '/onboarding/$org'
     | '/login/mfa'
     | '/respond/$token'
     | '/docs/cli/$'
@@ -2808,7 +2797,6 @@ export interface FileRouteTypes {
     | '/_app/account/agents'
     | '/_app/account/paging'
     | '/_app/account/security'
-    | '/_app/onboarding/$org'
     | '/_auth/login_/mfa'
     | '/_auth/respond/$token'
     | '/docs/cli/$'
@@ -3351,13 +3339,6 @@ declare module '@tanstack/react-router' {
       path: '/onboarding'
       fullPath: '/onboarding/'
       preLoaderRoute: typeof AppOnboardingIndexRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/onboarding/$org': {
-      id: '/_app/onboarding/$org'
-      path: '/onboarding/$org'
-      fullPath: '/onboarding/$org'
-      preLoaderRoute: typeof AppOnboardingOrgRouteImport
       parentRoute: typeof AppRoute
     }
     '/_auth/login_/mfa': {
@@ -5942,7 +5923,6 @@ interface AppRouteChildren {
   AppOrgRoute: typeof AppOrgRouteWithChildren
   AppAuthorizeRoute: typeof AppAuthorizeRoute
   AppDeviceRoute: typeof AppDeviceRoute
-  AppOnboardingOrgRoute: typeof AppOnboardingOrgRoute
   AppOnboardingIndexRoute: typeof AppOnboardingIndexRoute
 }
 
@@ -5951,7 +5931,6 @@ const AppRouteChildren: AppRouteChildren = {
   AppOrgRoute: AppOrgRouteWithChildren,
   AppAuthorizeRoute: AppAuthorizeRoute,
   AppDeviceRoute: AppDeviceRoute,
-  AppOnboardingOrgRoute: AppOnboardingOrgRoute,
   AppOnboardingIndexRoute: AppOnboardingIndexRoute,
 }
 

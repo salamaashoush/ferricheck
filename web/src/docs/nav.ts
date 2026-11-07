@@ -14,6 +14,7 @@ export const DOCS = [
     pages: [
       { slug: "introduction", title: "Introduction" },
       { slug: "quickstart", title: "Quickstart" },
+      { slug: "from-code", title: "Quickstart from code" },
       { slug: "with-an-agent", title: "Quickstart with an agent" },
       { slug: "concepts", title: "Concepts" },
     ],

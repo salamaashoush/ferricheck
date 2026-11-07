@@ -1,6 +1,6 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import { AuthHeader } from "#/components/app/auth-header";
@@ -20,7 +20,6 @@ const schema = z.object({
   name: z.string().trim().min(1, "Enter your name"),
   email: z.email("Enter a valid email"),
   password: z.string().min(10, "Use at least 10 characters"),
-  organization: z.string(),
 });
 
 function Signup() {
@@ -28,40 +27,56 @@ function Signup() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [error, setError] = useState<string>();
+  // An invitation names the address it went to, which is the only one that
+  // may accept it, so the person is not asked to type it again.
+  const invited = useQuery({
+    queryKey: ["invitation", invitation],
+    queryFn: () => unwrap(api.GET("/api/v1/invitations/lookup", { params: { query: { token: invitation! } } })),
+    enabled: Boolean(invitation),
+    retry: false,
+    staleTime: Infinity,
+  });
   const form = useAppForm({
-    defaultValues: { name: "", email: "", password: "", organization: "" },
+    defaultValues: { name: "", email: "", password: "" },
     listeners: { onChange: retireServerError },
-    validators: {
-      onSubmit: invitation ? schema : schema.extend({ organization: z.string().trim().min(2, "Name your team") }),
-    },
+    validators: { onSubmit: schema },
     onSubmit: async ({ value }) => {
       setError(undefined);
       clearServerErrors(form);
       try {
         const me = await unwrap(
           api.POST("/api/v1/auth/signup", {
-            body: {
-              ...value,
-              organization: invitation ? null : value.organization,
-              invitation: invitation ?? null,
-            },
+            body: { ...value, invitation: invitation ?? null },
           }),
         );
         remember(queryClient, me);
-        // A new organization names its first project before anything else.
-        const created = invitation ? undefined : me.organizations[0];
-        await navigate(
-          created ? { to: "/onboarding/$org", params: { org: created.slug } } : { to: landing(me, redirect) },
-        );
+        const [project] = invited.data?.projects ?? [];
+        const org = me.organizations[0];
+        if (invitation && org && project && invited.data?.projects.length === 1) {
+          await navigate({ to: "/$org/$project", params: { org: org.slug, project: project.slug } });
+        } else {
+          // Without an invitation the account belongs to no organization yet.
+          await navigate({ to: invitation ? landing(me, redirect) : "/onboarding" });
+        }
       } catch (cause) {
         setError(placeError(form, cause));
       }
     },
   });
+  const address = invited.data?.email;
+  useEffect(() => {
+    if (address) form.setFieldValue("email", address);
+  }, [address, form]);
   return (
     <div className="flex flex-col gap-6">
       <AuthHeader
-        title={invitation ? "Join your team" : "Start monitoring in minutes"}
+        title={
+          invitation
+            ? invited.data
+              ? `Join ${invited.data.organization}`
+              : "Join your team"
+            : "Start monitoring in minutes"
+        }
         description={
           invitation
             ? "Create your account with the address the invitation was sent to."
@@ -87,7 +102,14 @@ function Signup() {
           </form.AppField>
           <form.AppField name="email">
             {(field) => (
-              <field.TextField label="Email" type="email" autoComplete="email" placeholder="you@company.com" />
+              <field.TextField
+                label="Email"
+                type="email"
+                autoComplete="email"
+                placeholder="you@company.com"
+                readOnly={Boolean(address)}
+                description={address ? "The address the invitation was sent to." : undefined}
+              />
             )}
           </form.AppField>
           <form.AppField name="password">
@@ -95,18 +117,6 @@ function Signup() {
               <field.PasswordField label="Password" autoComplete="new-password" description="At least 10 characters." />
             )}
           </form.AppField>
-          {!invitation && (
-            <form.AppField name="organization">
-              {(field) => (
-                <field.TextField
-                  label="Team name"
-                  placeholder="Acme"
-                  autoComplete="organization"
-                  description="You can rename it later."
-                />
-              )}
-            </form.AppField>
-          )}
           <form.AppForm>
             <form.SubmitButton className="w-full">Create account</form.SubmitButton>
           </form.AppForm>

@@ -104,7 +104,7 @@ function DocTabs({ children }: { children: ReactNode }) {
   const first = tabs[0]?.props.label ?? "";
   return (
     <Tabs defaultValue={first} className="my-4 gap-3">
-      <TabsList variant="line" className="-mx-1">
+      <TabsList variant="line" className="-mx-1 max-w-full overflow-x-auto">
         {tabs.map((tab) => (
           <TabsTrigger key={tab.props.label} value={tab.props.label}>
             {tab.props.label}

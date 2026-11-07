@@ -104,7 +104,7 @@ async function followsTarget() {
     await fetch(`${base}/mcp`, { method: "POST", headers: { accept: "application/json, text/event-stream" } });
     assert.equal(api.seen.find((r) => r.url === "/mcp")?.accept, "application/json, text/event-stream");
 
-    for (const path of ["/ping/token", "/trace/view", "/.well-known/oauth-authorization-server"]) {
+    for (const path of ["/ping/token", "/trace/view", "/install.sh", "/.well-known/oauth-authorization-server"]) {
       assert.equal((await fetch(`${base}${path}`)).status, 200, path);
       assert.ok(
         api.seen.some((r) => r.url === path),

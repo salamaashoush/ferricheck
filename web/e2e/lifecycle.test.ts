@@ -160,7 +160,7 @@ test("a member leaves the organization, and its only owner cannot", async ({ pag
   const member = await context.newPage();
   await open(member, `/signup?invitation=${token}`);
   await member.getByLabel("Name", { exact: true }).fill("Ben Example");
-  await member.getByLabel("Email").fill(email);
+  await expect(member.getByLabel("Email")).toHaveValue(email);
   await member.getByLabel("Password", { exact: true }).fill("correct horse battery");
   await member.getByRole("button", { name: "Create account" }).click();
   await expect.poll(() => new URL(member.url()).pathname).not.toMatch(/^\/signup/);

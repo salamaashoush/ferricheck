@@ -13,14 +13,15 @@ import { docs } from "./src/docs/plugin";
 const api = process.env.FERRICHECK_API_URL ?? "http://localhost:8080";
 
 // What this server proxies to the control plane: the API, the event stream,
-// heartbeat pings, MCP and the OAuth metadata MCP clients discover at this
-// origin. Registered as nitro handlers rather than in the dev server's
+// heartbeat pings, MCP, the CLI's installer and the OAuth metadata MCP
+// clients discover at this origin. Registered as nitro handlers rather than in the dev server's
 // proxy, which never sees these paths: nitro answers them first.
 const proxied = [
   "/api/**",
   "/ping/**",
   "/trace/**",
   "/mcp",
+  "/install.sh",
   "/.well-known/oauth-protected-resource",
   "/.well-known/oauth-protected-resource/**",
   "/.well-known/oauth-authorization-server",

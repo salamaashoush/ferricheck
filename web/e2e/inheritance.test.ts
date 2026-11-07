@@ -56,7 +56,7 @@ async function projectAdmin(page: Page, browser: Browser, baseURL: string | unde
   const person = await context.newPage();
   await open(person, `/signup?invitation=${token}`);
   await person.getByLabel("Name", { exact: true }).fill("Cy Example");
-  await person.getByLabel("Email").fill(email);
+  await expect(person.getByLabel("Email")).toHaveValue(email);
   await person.getByLabel("Password", { exact: true }).fill("correct horse battery");
   await person.getByRole("button", { name: "Create account" }).click();
   await expect.poll(() => new URL(person.url()).pathname).not.toMatch(/^\/signup/);

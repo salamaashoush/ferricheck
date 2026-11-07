@@ -1661,3 +1661,10 @@ export const encryptionQuery = (org: string) =>
     // A rotation in progress is followed until it finishes.
     refetchInterval: (query) => (query.state.data?.rotation ? 5000 : false),
   });
+
+/** A project's setup guide: the steps the caller may act on, each done or not, and their dismissal. */
+export const setupQuery = (org: string, project: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "setup", project],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/projects/{project}/setup", { params: { path: { org, project } } })),
+  });

@@ -448,7 +448,9 @@ the person may make anything. It makes things in the scope the page is in:
 **Command menu.** Find lists the checks of the level the page is at: the
 project's, or every reached project's with the project's name beside
 each. Then the projects, recent first, an archived one only when searched
-for. Then every section of the level and each of its tabs ("Alerts /
+for. Inside a project with setup steps left, "Set up Storefront" (Get
+started) reopens its guide; once two letters are typed, a Documentation
+group holds the docs' five best matches from their own index. Then every section of the level and each of its tabs ("Alerts /
 Channels"), the locations, the status pages, the alert channels and the
 on-call schedules, and Connect an agent…. Last come the settings the
 person may read: a viewer is offered no Members, API keys or Single
@@ -681,10 +683,22 @@ quiet `ok`); a StatStrip of four; then sections.
   `neutral` "Every check is paused" when every check is; Checks
   passing, Uptime 7 days, Suite pass rate 30 days (the default branch's
   runs), Open incidents; sections Recent incidents, Checks worst first
-  (the ten that most need a look), Runs chart, Latest suite runs. With
-  nothing to monitor, the page is one EmptyState holding the quick start,
-  New check, Record a journey and Write one with AI, then "Deploy from
-  code" with a deploy file naming the project.
+  (the ten that most need a look), Runs chart, Latest suite runs. Until
+  its first run, a project whose setup guide is open for the person is
+  the guide (`setup-guide.tsx`, `docs/design/onboarding.md`): the H1
+  Overview, "N steps left" in the meta row and a ghost Dismiss, then one
+  Panel of numbered steps (Monitor something, Watch it run, Hear when it
+  fails, Invite your team, Connect CI or an agent), each a 24px mark (an
+  `ok` check when done), its `type-subheading` title, and the current
+  step's controls. Monitor something holds line tabs (Paste an address,
+  From code, With an agent) and a line of links (New check, Record a
+  journey, Write one with AI). Once a run arrives the page is the
+  dashboard, with the steps left as a Section "Set up Storefront" after
+  the StatStrip. Steps come from `GET .../setup`, each done because the
+  thing exists; only a dismissal is stored, per person. With the guide
+  dismissed and nothing to monitor, the page is one EmptyState holding
+  the quick start, then "Deploy from code" with a deploy file naming the
+  project.
 - **The organization's** (`/$org`): "2 projects failing: Storefront (2
   checks), Payments (1 check)"; Projects failing, Open incidents, Checks
   failing, Uptime 7 days; sections Projects (worst first, with New
@@ -1127,8 +1141,9 @@ none does, so their inputs and help text line up.
   one sentence on what it is for, and one action that creates the first
   one: the list's create action, which then shows nowhere else on the
   page.
-- **A page with nothing at all** (the overview before the first check) is a
-  single EmptyState holding the quick start, nothing else.
+- **A page with nothing at all** (the overview before the first check) is
+  the setup guide for whoever may act on it (Dashboard), and an
+  EmptyState saying who can for anyone else.
 - **A secondary list inside a card** uses the `inline` EmptyState, one
   quiet line ("No values of its own. Its checks read the project's.").
 - **Filters that hide everything** quote the filter ("No checks match
@@ -1210,7 +1225,9 @@ a redirect.
 
 **Auth** (sign in, sign up, password reset, email confirmation, invitation,
 and onboarding and an agent's consent screen without the showcase): the split screen, with the form column
-top-aligned at 14vh so short forms do not float. Titles use `type-stat`,
+top-aligned at 14vh so short forms do not float. `AuthFrame` is the one
+frame: a short form's column (`max-w-sm`), or `wide` for a consent
+screen's scopes; no route sets the width itself. Titles use `type-stat`,
 errors are InlineAlerts. The showcase is the one expressive surface: its
 headline is larger than the app scale allows anywhere else.
 

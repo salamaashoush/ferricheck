@@ -22,6 +22,7 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
   switch (type) {
     case "run.completed":
       return [
+        [...keys.org(org), "setup"],
         keys.checks(org),
         keys.runs(org),
         [...keys.org(org), "overview"],
@@ -45,7 +46,7 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
         ...check,
       ];
     case "check.updated":
-      return [keys.checks(org), ...check];
+      return [keys.checks(org), [...keys.org(org), "setup"], ...check];
     case "draft.updated":
       return [keys.drafts(org)];
     case "session.updated":
@@ -63,6 +64,7 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
         [...keys.org(org), "environments"],
         [...keys.org(org), "trust-policies"],
         [...keys.org(org), "browser-files"],
+        [...keys.org(org), "setup"],
       ];
     case "agent.updated":
       return [
@@ -81,6 +83,7 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
       return [keys.tunnels(org)];
     case "alerting.updated":
       return [
+        [...keys.org(org), "setup"],
         [...keys.org(org), "alert-routes"],
         [...keys.org(org), "maintenance"],
         [...keys.org(org), "channels"],
@@ -103,6 +106,7 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
           ]
         : [
             keys.suites(org),
+            [...keys.org(org), "setup"],
             ...(data.suiteRunId ? [[...keys.visual(org), "comparisons", { suiteRun: data.suiteRunId }]] : []),
           ];
     default:

@@ -7,7 +7,7 @@ import type { Schemas } from "#/api/client";
 import { authorizationRequestQuery } from "#/api/queries";
 import type { Scope } from "#/lib/scopes";
 import { AuthHeader } from "#/components/app/auth-header";
-import { Brand } from "#/components/app/brand";
+import { AuthFrame } from "#/components/app/auth-frame";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { KeyValue } from "#/components/app/key-value";
 import { ScopePicker } from "#/components/app/scope-picker";
@@ -29,18 +29,13 @@ export const Route = createFileRoute("/_app/authorize")({
 function Authorize() {
   const { request, error } = Route.useSearch();
   return (
-    <div className="flex min-h-svh flex-col gap-4 p-6 md:p-10">
-      <Brand className="text-lg" />
-      <main className="flex flex-1 justify-center py-8 md:pt-[14vh]">
-        <div className="flex w-full max-w-lg flex-col gap-6">
-          {error || !request ? (
-            <Refused message={error ?? "The link has no authorization request in it."} />
-          ) : (
-            <Consent id={request} />
-          )}
-        </div>
-      </main>
-    </div>
+    <AuthFrame wide>
+      {error || !request ? (
+        <Refused message={error ?? "The link has no authorization request in it."} />
+      ) : (
+        <Consent id={request} />
+      )}
+    </AuthFrame>
   );
 }
 

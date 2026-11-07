@@ -65,38 +65,13 @@ async function guest(browser: Browser, baseURL: string | undefined, page: Page, 
   const person = await context.newPage();
   await open(person, `/signup?invitation=${token}`);
   await person.getByLabel("Name", { exact: true }).fill("Cy Example");
-  await person.getByLabel("Email").fill(email);
+  await expect(person.getByLabel("Email")).toHaveValue(email);
   await person.getByLabel("Password", { exact: true }).fill("correct horse battery");
   await person.getByRole("button", { name: "Create account" }).click();
   await expect.poll(() => new URL(person.url()).pathname).not.toMatch(/^\/signup/);
   await ready(person);
   return { context, page: person };
 }
-
-test("onboarding names the first project and lands on its overview", async ({ page }) => {
-  const id = unique();
-  await open(page, "/signup");
-  await page.getByLabel("Name", { exact: true }).fill("Salama");
-  await page.getByLabel("Email").fill(`onboarding-${id}@example.com`);
-  await page.getByLabel("Password", { exact: true }).fill("correct horse battery");
-  await page.getByLabel("Team name").fill(`Onboarding ${id}`);
-  await page.getByRole("button", { name: "Create account" }).click();
-
-  await expect(page.getByRole("heading", { name: "What are you monitoring first?" })).toBeVisible();
-  await ready(page);
-  const org = new URL(page.url()).pathname.split("/")[2]!;
-  const create = page.getByRole("button", { name: "Create project" });
-  await expect(create).toBeDisabled();
-  await page.getByLabel("Name").fill("Storefront");
-  await expect(page.getByLabel("Slug")).toHaveValue("storefront");
-  await page.getByLabel("Slug").fill("shop");
-  await create.click();
-
-  await expect(page.getByLabel("Address to monitor")).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/${org}/shop$`));
-  await expect(switcherOf(page, "Storefront")).toBeVisible();
-  await page.request.delete(`/api/v1/orgs/${org}`, { headers: origin(page) });
-});
 
 test("switching project keeps the section, and from a detail page lands on the list", async ({ page }) => {
   const org = await signUp(page, "Switching");
@@ -305,8 +280,9 @@ test("creating a project from the switcher lands on its empty overview", async (
   await dialog.getByRole("button", { name: "Create project" }).click();
 
   await expect(page).toHaveURL(new RegExp(`/${org}/payments-api$`));
-  await expect(page.getByText("Monitor your first site")).toBeVisible();
-  await expect(page.getByText('project = "payments-api"')).toBeVisible();
+  await expect(page.getByRole("heading", { level: 3, name: "Monitor something" })).toBeVisible();
+  await page.getByRole("tab", { name: "From code" }).click();
+  await expect(page.getByText("ferricheck init --project payments-api")).toBeVisible();
   await expect(switcherOf(page, "Payments API")).toBeVisible();
 });
 

@@ -691,6 +691,48 @@ Server and build:
 Docs come first because the guide's steps link into them; each phase ends
 with the full gate.
 
+## Built, and what changed from the design
+
+- **Phase 4.** Sign-up makes an account; `POST /orgs` takes `project` and
+  makes both in one transaction, a refused project naming
+  `project.name` or `project.slug` (`ApiError::within`). `/onboarding` is
+  one screen in `AuthFrame`, which now also holds the consent and device
+  screens, so no route sets a width. The guide is `api/setup.rs` (one
+  statement over what exists, `setup_dismissals` for the rest),
+  `setup-guide.tsx`, Find's "Set up Storefront", and live updates from the
+  events that already announce each write.
+- **The guide is the page until the first run, not until the first
+  check.** Once a check exists the dashboard has something true to say
+  only after a run; a project whose checks have run but never passed is
+  failing, which the dashboard's status says first, with Watch it run in
+  the steps left showing the failure. A first pass therefore turns the
+  page into the dashboard, whose status line ("All 1 check passing") is
+  the green the person waited for.
+- **Viewers get no step.** "Connect CI or an agent" needs `checks.edit`
+  too: a viewer's agent or pipeline could change nothing, and the design's
+  rule (no checklist a person cannot act on) wins over listing it.
+- **Add a channel and Invite member open their own pages' dialogs**
+  (`?create=true`, and `project` ticking the project in the invite
+  dialog) rather than a second copy of each dialog on the overview: one
+  home per action.
+- **Agents read the guide with `get_project_setup`**, a tool of its own
+  over `GET .../setup`, rather than a field on `get_project`: every tool is
+  one API operation, which the docs and the scope table rely on.
+- **Invitations.** The lookup answers the invited address and the
+  projects (by slug and name, no ids); the sign-up shows the address read
+  only, and accepting an invitation to one project lands in it. The email
+  names the inviter, the role with its article and the projects. The
+  general rule for `landing()` was dropped: an owner with one project
+  would lose the Projects page.
+- **The CLI.** `ferricheck init` writes the file and never replaces one.
+  Every control plane serves `/install.sh` for its own version (from
+  `FERRICHECK_RELEASES_URL`, the GitHub releases by default), which
+  verifies the asset's `.sha256` before installing; `release.yml` builds
+  macOS and Linux on arm64 and amd64 on a version tag with `just
+  release-cli`, refusing a tag that is not the workspace's version. Set up
+  CI's jobs, Connect an agent's CLI tab and the docs install it; jobs
+  install ferridriver with its own installer. Homebrew is later.
+
 ## Questions for the owner
 
 1. **How is the CLI installed?** Nothing outside this repository can get

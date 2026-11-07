@@ -3,7 +3,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip
 import { initials } from "#/components/app/nav";
 import { Badge } from "#/components/ui/badge";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { z } from "zod";
 import { ShieldCheck, Trash2, UserPlus } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
@@ -27,6 +28,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#
 type Role = Schemas["Role"];
 
 export const Route = createFileRoute("/_app/$org/settings/members")({
+  // `project` ticks a project in the invite dialog, for a link from a project's setup guide.
+  validateSearch: z.object({ create: z.boolean().optional(), project: z.string().optional() }),
   loader: ({ context, params }) =>
     Promise.all([
       context.queryClient.ensureQueryData(membersQuery(params.org)),
@@ -60,7 +63,8 @@ function Members() {
   const owners = organization.can.includes("owners.manage");
   const memberships = (grants: Grant[]) =>
     grants.map((grant) => `${projectName(grant.projectId)} (${projectRoleText(grant.role)})`).join(", ");
-  const [inviting, setInviting] = useCreateDialog();
+  const [inviting, setInviting] = useCreateDialog(["project"]);
+  const { project: invitingTo } = Route.useSearch();
   const invitations = useQuery({ ...invitationsQuery(org), enabled: admin });
   const invalidates = [
     [...keys.org(org), "members"],
@@ -280,7 +284,15 @@ function Members() {
         />
       )}
 
-      {admin && <InviteDialog org={org} projects={projects} open={inviting} onOpenChange={setInviting} />}
+      {admin && (
+        <InviteDialog
+          org={org}
+          projects={projects}
+          open={inviting}
+          onOpenChange={setInviting}
+          preset={projects.find((p) => p.slug === invitingTo)?.id}
+        />
+      )}
     </>
   );
 }
@@ -290,15 +302,21 @@ function InviteDialog({
   projects,
   open,
   onOpenChange,
+  preset,
 }: {
   org: string;
   projects: Schemas["Project"][];
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** A project to tick when the dialog opens. */
+  preset?: string;
 }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("member");
   const [grants, setGrants] = useState<Grant[]>([]);
+  useEffect(() => {
+    if (open && preset) setGrants([{ projectId: preset, role: "member" }]);
+  }, [open, preset]);
   const invite = useAction(
     () =>
       unwrap(
@@ -309,7 +327,10 @@ function InviteDialog({
       ),
     {
       success: (inv) => `Invitation sent to ${inv.email}`,
-      invalidates: [[...keys.org(org), "invitations"]],
+      invalidates: [
+        [...keys.org(org), "invitations"],
+        [...keys.org(org), "setup"],
+      ],
       inline: true,
     },
   );

@@ -59,10 +59,14 @@ export function setups(origin: string): Setup[] {
       key: "cli",
       label: "ferricheck CLI",
       intro:
-        "For an agent with a shell, and for you: sign the CLI in once, and every command acts as you. Over SSH or with no browser here, add --device and enter the code it shows on any device.",
-      steps: [{ code: `ferricheck login --url ${origin}` }, { code: "ferricheck skills > FERRICHECK.md" }],
+        "For an agent with a shell, and for you: install the CLI this server runs, then sign it in once, and every command acts as you. Over SSH or with no browser here, add --device to login and enter the code it shows on any device.",
+      steps: [
+        { code: `curl -fsSL ${origin}/install.sh | sh` },
+        { code: `ferricheck login --url ${origin}` },
+        { code: "ferricheck skills > FERRICHECK.md" },
+      ],
       after:
-        "The second command writes what an agent needs to drive ferricheck, starting with its first five minutes. The CLI shows in Connected agents as ferricheck CLI on this machine.",
+        "The last command writes what an agent needs to drive ferricheck, starting with its first five minutes. The CLI shows in Connected agents as ferricheck CLI on this machine.",
     },
     {
       key: "other",

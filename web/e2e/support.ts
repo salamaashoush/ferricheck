@@ -65,16 +65,16 @@ export async function signUp(page: Page, org: string) {
   await page.getByLabel("Name", { exact: true }).fill("Salama");
   await page.getByLabel("Email").fill(`e2e-${id}@example.com`);
   await page.getByLabel("Password", { exact: true }).fill("correct horse battery");
-  await page.getByLabel("Team name").fill(`${org} ${id}`);
   await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page.getByRole("heading", { name: "What are you monitoring first?" })).toBeVisible();
+  // Sign-up makes the account; onboarding names the organization and its
+  // first project on one screen.
+  await expect(page.getByRole("heading", { name: "Set up your organization" })).toBeVisible();
   await ready(page);
-  await page.getByLabel("Name").fill(FIRST_PROJECT.name);
-  await expect(page.getByLabel("Slug")).toHaveValue(FIRST_PROJECT.slug);
-  await page.getByRole("button", { name: "Create project" }).click();
-  // The signup page's own subtitle mentions monitoring a first site, so wait
-  // for something only the new project's overview has.
-  await expect(page.getByLabel("Address to monitor")).toBeVisible();
+  await page.getByLabel("Organization name").fill(`${org} ${id}`);
+  await page.getByLabel("First project").fill(FIRST_PROJECT.name);
+  await page.getByRole("button", { name: "Create organization" }).click();
+  await expect(page).toHaveURL(new RegExp(`/${FIRST_PROJECT.slug}$`));
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
   const slug = new URL(page.url()).pathname.split("/")[1]!;
   signedUp.push(slug);
   return slug;
@@ -142,7 +142,7 @@ export async function join(browser: Browser, baseURL: string | undefined, token:
   const person = await context.newPage();
   await open(person, `/signup?invitation=${token}`);
   await person.getByLabel("Name", { exact: true }).fill(name);
-  await person.getByLabel("Email").fill(email);
+  await expect(person.getByLabel("Email")).toHaveValue(email);
   await person.getByLabel("Password", { exact: true }).fill("correct horse battery");
   await person.getByRole("button", { name: "Create account" }).click();
   await expect.poll(() => new URL(person.url()).pathname).not.toMatch(/^\/signup/);

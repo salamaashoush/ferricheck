@@ -14,6 +14,8 @@ const SCOPES: Scope[] = [
   { path: "/api", manualRedirects: true },
   { path: "/ping" },
   { path: "/trace" },
+  // The CLI's installer, which each control plane serves for its own version.
+  { path: "/install.sh" },
   // h3 drops Accept unless told to forward it, and an MCP server refuses a
   // request that does not accept both JSON and event streams.
   { path: "/mcp", forwardAccept: true },

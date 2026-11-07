@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ArrowRight } from "lucide-react";
@@ -12,10 +11,10 @@ import { Spinner } from "#/components/ui/spinner";
 
 /**
  * One field from nothing to monitored: an uptime check on the URL every
- * five minutes, and (optionally) a Web Vitals check every hour.
+ * five minutes, and (optionally) a Web Vitals check every hour. It stays on
+ * the page, where the setup guide shows the first run arriving.
  */
 export function QuickStart({ org, project }: { org: string; project: string }) {
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
   const [url, setUrl] = useState("");
@@ -34,13 +33,13 @@ export function QuickStart({ org, project }: { org: string; project: string }) {
       return;
     }
     if (!location) {
-      setError("No location can run checks yet; add a runner under Settings → Locations.");
+      setError("No location can run this project's checks yet; add a private location under Locations.");
       return;
     }
     setBusy(true);
     try {
       const common = { locations: [location.id], enabled: true };
-      const uptime = await unwrap(
+      await unwrap(
         api.POST("/api/v1/orgs/{org}/projects/{project}/checks", {
           params: { path: { org, project } },
           body: { ...common, name: target.host, kind: "http", config: { url: target.href }, intervalSeconds: 300 },
@@ -63,8 +62,8 @@ export function QuickStart({ org, project }: { org: string; project: string }) {
           toast.warning(`Web Vitals check not created: ${errorMessage(cause)}`),
         );
       }
+      setUrl("");
       await queryClient.invalidateQueries({ queryKey: keys.org(org) });
-      await navigate({ to: "/$org/$project/checks/$checkId", params: { org, project, checkId: uptime.id } });
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -75,7 +74,7 @@ export function QuickStart({ org, project }: { org: string; project: string }) {
   return (
     <form
       method="post"
-      className="flex w-full max-w-lg flex-col gap-3"
+      className="flex w-full max-w-[42rem] flex-col gap-3"
       onSubmit={(event) => {
         event.preventDefault();
         void start();

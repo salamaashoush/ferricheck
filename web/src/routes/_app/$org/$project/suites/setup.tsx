@@ -31,12 +31,22 @@ const PROVIDERS: { value: Provider; label: string; file: string }[] = [
   { value: "buildkite", label: "Buildkite", file: ".buildkite/pipeline.yml" },
 ];
 
-/** A job running the suite in `dir`, authenticated by OIDC when a policy trusts the provider. */
+/** ferridriver's own installer, which puts it in ~/.ferridriver/bin. */
+const FERRIDRIVER_INSTALL =
+  "curl -fsSL https://raw.githubusercontent.com/salamaashoush/ferridriver/main/install.sh | bash";
+
+/**
+ * A job running the suite in its directory, authenticated by OIDC when a
+ * policy trusts the provider. It installs the ferricheck CLI from this
+ * server, at the version it runs, and ferridriver, which lists the suite.
+ */
 function job(
   provider: Provider,
   { url, org, project, oidc }: { url: string; org: string; project: string; oidc: boolean },
 ) {
   const key = oidc ? "" : "\n    FERRICHECK_API_KEY: ${{ secrets.FERRICHECK_API_KEY }}";
+  const install = [`curl -fsSL ${url}/install.sh | sh`, FERRIDRIVER_INSTALL];
+  const path = 'export PATH="$HOME/.local/bin:$HOME/.ferridriver/bin:$PATH"';
   switch (provider) {
     case "github":
       return `on: [push, pull_request]
@@ -54,6 +64,9 @@ jobs:
       GITHUB_TOKEN: \${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+      - run: ${install[0]}
+      - run: ${install[1]}
+      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH" && echo "$HOME/.ferridriver/bin" >> "$GITHUB_PATH"
       - run: npm ci
       - run: ferricheck run --github-status --pr-comment --reporter junit=results.xml`;
     case "gitlab":
@@ -63,6 +76,9 @@ jobs:
     FERRICHECK_ORG: ${org}
     FERRICHECK_PROJECT: ${project}
   script:
+    - ${install[0]}
+    - ${install[1]}
+    - ${path}
     - npm ci
     - ferricheck run --reporter junit=results.xml
   artifacts:
@@ -76,6 +92,9 @@ jobs:
       FERRICHECK_ORG: ${org}
       FERRICHECK_PROJECT: ${project}
     commands:
+      - ${install[0]}
+      - ${install[1]}
+      - ${path}
       - npm ci
       - ferricheck run --reporter junit=results.xml`;
   }

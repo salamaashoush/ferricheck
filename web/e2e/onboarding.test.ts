@@ -1,0 +1,257 @@
+import { mailUrl } from "./stack";
+import {
+  FIRST_PROJECT,
+  apiHost,
+  apiUrl,
+  expect,
+  invitationLink,
+  invite,
+  join,
+  open,
+  origin,
+  ready,
+  signUp,
+  test,
+  unique,
+} from "./support";
+import type { Page } from "@ferridriver/test";
+
+const guide = (page: Page) => page.getByRole("heading", { level: 3, name: "Monitor something" });
+
+test("sign-up makes an account and onboarding the organization and its first project on one screen", async ({
+  page,
+}) => {
+  const id = unique();
+  await open(page, "/signup");
+  await expect(page.getByLabel("Team name")).toHaveCount(0);
+  await page.getByLabel("Name", { exact: true }).fill("Salama");
+  await page.getByLabel("Email").fill(`onboarding-${id}@example.com`);
+  await page.getByLabel("Password", { exact: true }).fill("correct horse battery");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page).toHaveURL(/\/onboarding$/);
+  await expect(page.getByRole("heading", { name: "Set up your organization" })).toBeVisible();
+  await ready(page);
+
+  await page.getByLabel("Organization name").fill(`Onboarding ${id}`);
+  await expect(page.getByText(`/onboarding-${id}`, { exact: true })).toBeVisible();
+  // A project named after a page of the organization is refused on its own field, and nothing is made.
+  await page.getByLabel("First project").fill("Settings");
+  await page.getByRole("button", { name: "Create organization" }).click();
+  await expect(page.getByText("settings is a page of the organization and cannot name a project.")).toBeVisible();
+  const me = (await (await page.request.get("/api/v1/me")).json()) as { organizations: unknown[] };
+  expect(me.organizations).toEqual([]);
+
+  await page.getByLabel("First project").fill("Storefront");
+  await page.getByRole("button", { name: "Change" }).last().click();
+  await page.getByLabel("Project slug").fill("shop");
+  await page.getByRole("button", { name: "Create organization" }).click();
+  await expect(page).toHaveURL(new RegExp(`/onboarding-${id}/shop$`));
+  await expect(guide(page)).toBeVisible();
+  await expect(page.getByText("5 steps left")).toBeVisible();
+  await page.request.delete(`/api/v1/orgs/onboarding-${id}`, { headers: origin(page) });
+});
+
+test("the first run arrives on the guide over the event stream, and a failure keeps the step open", async ({
+  page,
+}) => {
+  const org = await signUp(page, "First run");
+  await page.getByLabel("Also track its Core Web Vitals every hour").uncheck();
+  await page.getByLabel("Address to monitor").fill(`${apiUrl}/healthz`);
+  await page.getByRole("button", { name: "Monitor" }).click();
+  // The guide names the new check while its first run is on its way...
+  const watch = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Watch it run" }) });
+  await expect(watch.getByRole("link", { name: apiHost, exact: true })).toBeVisible();
+  // ...and, with no reload, the run turns the page into the dashboard with the steps left.
+  await expect(page.getByText("All 1 check passing")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("heading", { level: 2, name: `Set up ${FIRST_PROJECT.name}` })).toBeVisible();
+  await expect(page.getByText("3 steps left")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 3, name: "Watch it run" })).toHaveCount(0);
+
+  // A second project whose first check cannot connect.
+  const created = await page.request.post(`/api/v1/orgs/${org}/projects`, {
+    headers: origin(page),
+    data: { name: "Broken", slug: "broken" },
+  });
+  expect(created.status()).toBe(201);
+  await open(page, `/${org}/broken`);
+  await page.getByLabel("Also track its Core Web Vitals every hour").uncheck();
+  await page.getByLabel("Address to monitor").fill("http://127.0.0.1:9");
+  await page.getByRole("button", { name: "Monitor" }).click();
+  const failed = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Watch it run" }) });
+  await expect(failed.getByText(/^Failed/)).toBeVisible({ timeout: 60_000 });
+  await expect(failed.getByRole("link", { name: "Edit check" })).toBeVisible();
+});
+
+test("a check made with an API key completes the first step on an open overview", async ({ page }) => {
+  const org = await signUp(page, "Key made");
+  await expect(guide(page)).toBeVisible();
+  const key = await page.request.post(`/api/v1/orgs/${org}/api-keys`, {
+    headers: origin(page),
+    data: { name: "ci", role: "member" },
+  });
+  const token = ((await key.json()) as { token: string }).token;
+  const check = await page.request.post(`/api/v1/orgs/${org}/projects/${FIRST_PROJECT.slug}/checks`, {
+    headers: { authorization: `Bearer ${token}` },
+    data: { name: "Nightly job", kind: "heartbeat", config: { periodSeconds: 86400 }, intervalSeconds: 60 },
+  });
+  expect(check.status()).toBe(201);
+  // No reload: the event stream brings the check. Being an API key's work,
+  // it completes the first step and the last, and the second waits on it.
+  await expect(page.getByText("3 steps left")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 3, name: "Monitor something (done)" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 3, name: "Connect CI or an agent (done)" })).toBeVisible();
+  const watch = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Watch it run" }) });
+  await expect(watch.getByRole("link", { name: "Nightly job" })).toBeVisible();
+});
+
+test("inviting from the guide ticks the project, and the invitee joins it without retyping their address", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const org = await signUp(page, "Invite step");
+  await page.getByRole("link", { name: "Invite member…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Invite a member" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("checkbox", { name: FIRST_PROJECT.name })).toBeChecked();
+  const email = `ana-${unique()}@example.com`;
+  await dialog.getByLabel("Email").fill(email);
+  await dialog.getByRole("button", { name: "Send invitation" }).click();
+  await expect(page.getByText(`Invitation sent to ${email}`)).toBeVisible();
+
+  const messages = (await (await page.request.get(`${mailUrl}/messages?to=${email}`)).json()) as { text: string }[];
+  expect(messages.at(-1)!.text).toContain("Salama invited you to join Invite step");
+  expect(messages.at(-1)!.text).toContain(`as a member, with access to the ${FIRST_PROJECT.name} project.`);
+
+  await open(page, `/${org}/${FIRST_PROJECT.slug}`);
+  await expect(page.getByRole("heading", { level: 3, name: "Invite your team" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Invite member…" })).toHaveCount(0);
+
+  const token = await invitationLink(page, email);
+  const invitee = await join(browser, baseURL, token, email, "Ana Example");
+  await expect(invitee.page.getByLabel("Email")).toHaveCount(0);
+  await expect(invitee.page).toHaveURL(new RegExp(`/${org}/${FIRST_PROJECT.slug}$`));
+  // A member who manages nobody is offered no invite step.
+  await expect(invitee.page.getByRole("heading", { level: 3, name: "Monitor something" })).toBeVisible();
+  await expect(invitee.page.getByRole("heading", { level: 3, name: "Invite your team" })).toHaveCount(0);
+  await invitee.context.close();
+});
+
+test("dismissing hides the guide for this person only, and Find brings it back", async ({ page, browser, baseURL }) => {
+  const org = await signUp(page, "Dismiss");
+  const token = await invite(page, org, `admin-${unique()}@example.com`, "admin");
+  await page.getByRole("button", { name: "Dismiss the setup guide" }).click();
+  await expect(page.getByText("Setup guide hidden. Reopen it from Find.")).toBeVisible();
+  await expect(guide(page)).toHaveCount(0);
+  await expect(page.getByText("Monitor your first site")).toBeVisible();
+  await page.reload();
+  await ready(page);
+  await expect(guide(page)).toHaveCount(0);
+
+  const messages = (await (await page.request.get(`${mailUrl}/messages`)).json()) as { to: string[]; text: string }[];
+  const email = messages.find((m) => m.text.includes(token))!.to[0]!;
+  const other = await join(browser, baseURL, token, email, "Ola Admin");
+  await open(other.page, `/${org}/${FIRST_PROJECT.slug}`);
+  await expect(guide(other.page)).toBeVisible();
+  await other.context.close();
+
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByRole("option", { name: `Set up ${FIRST_PROJECT.name}` }).click();
+  await expect(guide(page)).toBeVisible();
+});
+
+test("a viewer of an empty project gets no guide", async ({ page, browser, baseURL }) => {
+  const org = await signUp(page, "Viewer");
+  const email = `vera-${unique()}@example.com`;
+  const token = await invite(page, org, email, "viewer");
+  const viewer = await join(browser, baseURL, token, email, "Vera Viewer");
+  await open(viewer.page, `/${org}/${FIRST_PROJECT.slug}`);
+  await expect(viewer.page.getByText("Nothing is monitored in this project yet")).toBeVisible();
+  await expect(guide(viewer.page)).toHaveCount(0);
+  await expect(viewer.page.getByRole("button", { name: "Dismiss the setup guide" })).toHaveCount(0);
+  await viewer.context.close();
+});
+
+test("with every step done there is no guide and no Find entry", async ({ page }) => {
+  const org = await signUp(page, "All done");
+  await page.getByLabel("Also track its Core Web Vitals every hour").uncheck();
+  await page.getByLabel("Address to monitor").fill(`${apiUrl}/healthz`);
+  await page.getByRole("button", { name: "Monitor" }).click();
+  await expect(page.getByText("All 1 check passing")).toBeVisible({ timeout: 60_000 });
+  const headers = origin(page);
+  await page.request.post(`/api/v1/orgs/${org}/channels`, {
+    headers,
+    data: { name: "Hook", config: { kind: "webhook", url: "https://example.com/hook" } },
+  });
+  await page.request.post(`/api/v1/orgs/${org}/invitations`, {
+    headers,
+    data: { email: `bo-${unique()}@example.com`, role: "member" },
+  });
+  const policy = await page.request.post(`/api/v1/orgs/${org}/projects/${FIRST_PROJECT.slug}/trust-policies`, {
+    headers,
+    data: {
+      name: "GitHub",
+      provider: "github",
+      audience: new URL(page.url()).origin,
+      conditions: [{ claim: "repository", value: "acme/web" }],
+      scopes: ["suites:run"],
+    },
+  });
+  expect(policy.status()).toBe(201);
+  await open(page, `/${org}/${FIRST_PROJECT.slug}`);
+  await expect(page.getByText(/^All 1 check passing/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: `Set up ${FIRST_PROJECT.name}` })).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByRole("combobox").fill("Set up");
+  await expect(page.getByRole("option", { name: `Set up ${FIRST_PROJECT.name}` })).toHaveCount(0);
+});
+
+test("the code and agent ways in carry this install's address, the organization and the project", async ({ page }) => {
+  const org = await signUp(page, "Ways in");
+  const here = new URL(page.url()).origin;
+  await page.getByRole("tab", { name: "From code" }).click();
+  await expect(page.getByText(`curl -fsSL ${here}/install.sh | sh`)).toBeVisible();
+  await expect(
+    page.getByText(`ferricheck init --project ${FIRST_PROJECT.slug} --url https://example.com`),
+  ).toBeVisible();
+  await page.getByRole("tab", { name: "With an agent" }).click();
+  await expect(page.getByText(`claude mcp add --transport http ferricheck ${here}/mcp`)).toBeVisible();
+  await expect(page.getByText(`to project ${FIRST_PROJECT.slug} in ${org}.`)).toBeVisible();
+
+  // CI jobs install the CLI from this server and ferridriver, which lists the suite.
+  await open(page, `/${org}/${FIRST_PROJECT.slug}/suites/setup`);
+  await expect(page.getByText(`curl -fsSL ${here}/install.sh | sh`).first()).toBeVisible();
+  await expect(page.getByText("ferridriver/main/install.sh | bash").first()).toBeVisible();
+});
+
+for (const width of [1280, 2560]) {
+  for (const scheme of ["light", "dark"] as const) {
+    test(`at ${width}px in ${scheme} the guide fills the page box and nothing wraps`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: scheme });
+      await signUp(page, `Guide ${width} ${scheme}`);
+      const box = (await page.evaluate(() => {
+        const main = document.getElementById("main")!.getBoundingClientRect();
+        const pageBox = document.querySelector("[data-page]")!;
+        const rect = pageBox.getBoundingClientRect();
+        const style = getComputedStyle(pageBox);
+        const panel = document.querySelector("[data-page] ol")!.getBoundingClientRect();
+        const build = [...document.querySelectorAll("p")].find((p) => p.textContent?.startsWith("Or build one"))!;
+        return {
+          start: Math.round(rect.left + parseFloat(style.paddingLeft) - main.left),
+          end: Math.round(window.innerWidth - (rect.right - parseFloat(style.paddingRight))),
+          panel: Math.round(window.innerWidth - panel.right) - 32 <= 2,
+          wraps: build.getBoundingClientRect().height > 24,
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+        };
+      })) as Record<string, number | boolean>;
+      expect(box).toEqual({ start: 32, end: 32, panel: true, wraps: false, overflow: 0 });
+    });
+  }
+}
+
+test("on a phone the guide does not overflow", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signUp(page, "Guide phone");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
+});

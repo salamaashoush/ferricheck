@@ -7,7 +7,8 @@ test("sign up, sign out and sign back in", async ({ page }) => {
     .getByText(/^e2e-\d+@example\.com$/)
     .first()
     .innerText();
-  await page.getByText(email).click();
+  // The setup guide names the address too; the account menu is the person's button.
+  await page.getByRole("button", { name: /account menu/ }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 

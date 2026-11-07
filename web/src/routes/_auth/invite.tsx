@@ -121,8 +121,16 @@ function Pending({ token, preview, from }: { token: string; preview: Preview; fr
   const accept = useMutation({
     mutationFn: () => unwrap(api.POST("/api/v1/invitations/accept", { body: { token } })),
     onSuccess: async (org) => {
-      await queryClient.invalidateQueries({ queryKey: meQuery.queryKey });
-      await navigate({ to: "/$org", params: { org: org.slug } });
+      // Fetched, not just marked stale: the next route checks the person's
+      // organizations from the cache, which must hold the new one.
+      await queryClient.fetchQuery({ ...meQuery, staleTime: 0 });
+      // An invitation to one project is an invitation to that project.
+      const [project] = preview.projects;
+      await navigate(
+        preview.projects.length === 1 && project
+          ? { to: "/$org/$project", params: { org: org.slug, project: project.slug } }
+          : { to: "/$org", params: { org: org.slug } },
+      );
     },
   });
   const signOut = useMutation({
