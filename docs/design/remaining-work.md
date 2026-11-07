@@ -236,6 +236,40 @@ under `docs/design/`:
     environments, Runs not judged and Testing before deploying. Specs
     hold every rail free of repeats and every sidebar label whole.
 
+- Production deploy and its playbooks (2026-11-07), proven on Lima VMs of
+  Ubuntu 24.04 arm64 against stand-ins, each with a drill, a regression
+  test or both, and a negative control:
+  - IPv6 clients: the stack's network has IPv6, so the published ports
+    reach Caddy with the client's own address. Before, every IPv6 client
+    was the network's gateway (172.19.0.1) in sessions, the audit log and
+    the sign-in limits. A release that changes a network's settings now
+    takes the stack down and up whole: Compose reconnected running
+    containers to a remade network without their service names (502s).
+  - `deploy/hetzner/smoke.sh`: the Hetzner control plane installed by
+    ferricheck-host on one disposable host, against stand-ins (registry,
+    SFTP Storage Box, MinIO for Object Storage and B2, Mailpit, a
+    healthchecks recorder): 44 checks from routing and IPv6 to every
+    backup and restore and a runaway stopped at its ceiling. CI runs it
+    (`smoke` job) on a GitHub Ubuntu 24.04 runner.
+  - Deploys from 1Password: `deploy/hetzner/deploy` renders each env file
+    with `op inject` straight into the host over SSH, swapped in only once
+    whole, after the host confirmed the images are published. The owner's
+    local `~/Workspace/ferricheck-ops` holds the templates and a wrapper.
+  - An offsite copy: the nightly dump and every artifact, encrypted by
+    rclone, to a B2 bucket with object lock and a key without delete;
+    `restore-dump` and `restore-artifacts`.
+  - Artifacts in Hetzner Object Storage by its virtual-hosted name, RustFS
+    staying the compose default; memory ceilings and OOM order for every
+    service, Postgres last and jobs first; images for every commit on
+    main once its checks pass, and `/install.sh` installing the newest
+    release a build contains.
+  - Bugs fixed: the storage URL's prefix was ignored (every key at the
+    bucket's root); a virtual-hosted endpoint without the bucket addressed
+    the bare host; runners' presigned uploads went chunked and S3 refused
+    them (411), so every artifact went through the control plane; the
+    runbook's dead-man's switch and uptime check watched `/sign-in`, which
+    redirects to `/login`.
+
 ## Decisions waiting on the owner
 
 - **Behaviour changes from the security fixes**, each the safer default:
@@ -268,10 +302,24 @@ under `docs/design/`:
    room (a `cdp` session costs about 365 MiB; 40 were measured), and the soak
    tests on the final build.
 3. **First deployment.** Prepared and drilled (Landed); the owner follows
-   Deploy on Hetzner: accounts, secrets, two servers, DNS, backups, the
-   runner, the dead-man's switch. It needs the first release's images on
-   ghcr.io for both architectures. Runners in two more regions once
-   customers depend on it, from the same runner user data.
+   Deploy on Hetzner, in this order:
+   1. Push ferridriver, then ferricheck, and watch CI: the `smoke` job's
+      first run on GitHub's runner, then `publish` making the SHA's images.
+   2. Accounts: a Hetzner Cloud project of its own, a Storage Box, an
+      Object Storage bucket and key, a B2 bucket with object lock and a key
+      without `deleteFiles`, Resend's SMTP (an API key for ferricheck),
+      healthchecks.io, an uptime service, a ghcr.io token.
+   3. Secrets into one 1Password item; fill `<vault>` and `<item>` in
+      `~/Workspace/ferricheck-ops/env/*.env.op` and the plain values.
+   4. The two servers from the user data (CAX in nbg1 or hel1, where
+      Hetzner lists them), SSH config names, DNS `A` and `AAAA`.
+   5. ghcr.io login on each host, then `./deploy.sh main-head ferricheck-1`.
+   6. Sign up, the `ops` organization on Enterprise, `backup init`.
+   7. The location and its key into the item, then the runner's deploy.
+   8. The dead-man's switch on `/login`, the healthchecks.io checks, the
+      uptime monitor, the first-day checks, the reputation check from the
+      runner, and the restore drill on a scratch server.
+   Runners in more regions once customers depend on them (Add a region).
 
 ## Security hardening left
 
@@ -296,6 +344,16 @@ Lower than anything fixed, each with its design:
   to a new endpoint by an admin.
 
 ## Not yet verified
+
+- From the production deploy work, what only the real accounts show:
+  Hetzner Object Storage's own S3 (DeleteObjects, presigned PUTs, the
+  `fsn1` signing region; the stand-in was MinIO), B2's object lock and a
+  key without `deleteFiles` (whether S3 DeleteObject hides or is refused),
+  `op inject` against the real item (a fake `op` echoed fixed values), the
+  `smoke` and `publish` jobs on GitHub's runners, `ferricheck-host
+  published` against ghcr.io with a private package, IPv6 from a real
+  client to a Hetzner server, and whether Cloudflare or Akamai challenge
+  the runners' addresses.
 
 From the production foundations work, checked only partly on a laptop:
 
@@ -346,6 +404,16 @@ From the production foundations work, checked only partly on a laptop:
   country.
 
 ## Known issues
+
+- A browser check's `config.tls` (a private CA to trust, a client
+  certificate) is accepted, validated and stored, but the runner never
+  applies it: the browser rejects a private CA's certificate
+  (`ERR_CERT_AUTHORITY_INVALID`). Design: for Chromium, start the job's
+  browser with `--ignore-certificate-errors-spki-list` naming the CA's
+  SPKI (it needs `--user-data-dir`, which the job has), and refuse `tls` on
+  Firefox and WebKit until ferridriver has client certificates and a trust
+  store per context; or refuse `tls` on browser checks until then. The
+  owner's call which.
 
 - `ferridriver-types` reads files outside its crate (`include_str!` of
   `packages/ferridriver-test/*.d.ts` and the device descriptors), so
