@@ -24,6 +24,8 @@ pub struct Storage {
   /// The same store when it can presign requests, so runners put
   /// artifacts straight into it.
   signer: Option<Arc<dyn Signer>>,
+  /// Where in the bucket every key lives: the path of `s3://bucket/prefix`.
+  prefix: Option<Path>,
 }
 
 impl std::fmt::Debug for Storage {
@@ -45,29 +47,46 @@ impl Storage {
       Ok(Self {
         store: Arc::new(LocalFileSystem::new_with_prefix(&path)?),
         signer: None,
+        prefix: None,
       })
     } else if spec.starts_with("s3://") {
       let url = url::Url::parse(spec).with_context(|| format!("storage {spec}"))?;
       let bucket = url
         .host_str()
         .with_context(|| format!("storage {spec} names no bucket"))?;
-      Self::s3(AmazonS3Builder::from_env().with_bucket_name(bucket))
+      let prefix = Some(url.path().trim_matches('/'))
+        .filter(|prefix| !prefix.is_empty())
+        .map(Path::parse)
+        .transpose()
+        .with_context(|| format!("storage {spec}"))?;
+      Self::s3(AmazonS3Builder::from_env().with_bucket_name(bucket), prefix)
     } else if spec == "memory://" {
       // Gone with the process: for tests that look at what was stored.
       Ok(Self {
         store: Arc::new(object_store::memory::InMemory::new()),
         signer: None,
+        prefix: None,
       })
     } else {
       bail!("unsupported storage {spec}: use file://, s3:// or memory://");
     }
   }
 
-  fn s3(builder: AmazonS3Builder) -> anyhow::Result<Self> {
+  fn s3(builder: AmazonS3Builder, prefix: Option<Path>) -> anyhow::Result<Self> {
     let s3 = Arc::new(bucket_in_host(builder)?.build()?);
     Ok(Self {
       store: s3.clone(),
       signer: Some(s3),
+      prefix,
+    })
+  }
+
+  /// Where `key` is in the store: under the bucket's prefix, if it has one.
+  fn path(&self, key: &str) -> anyhow::Result<Path> {
+    let key = Path::parse(key)?;
+    Ok(match &self.prefix {
+      Some(prefix) => prefix.parts().chain(key.parts()).collect(),
+      None => key,
     })
   }
 
@@ -87,7 +106,7 @@ impl Storage {
     let options =
       SignedUrlOptions::default().with_signed_header(http::header::CONTENT_TYPE, HeaderValue::from_str(content_type)?);
     let url = signer
-      .signed_url_opts(Method::PUT, &Path::parse(key)?, expires_in, &options)
+      .signed_url_opts(Method::PUT, &self.path(key)?, expires_in, &options)
       .await?;
     Ok(Some(PresignedUpload {
       url: url.to_string(),
@@ -101,7 +120,7 @@ impl Storage {
   pub fn writer(&self, key: &str) -> anyhow::Result<BufWriter> {
     Ok(BufWriter::with_capacity(
       self.store.clone(),
-      Path::parse(key)?,
+      self.path(key)?,
       WRITE_BUFFER,
     ))
   }
@@ -159,15 +178,12 @@ impl Storage {
   }
 
   pub async fn put(&self, key: &str, bytes: bytes::Bytes) -> anyhow::Result<()> {
-    self
-      .store
-      .put(&Path::parse(key)?, PutPayload::from_bytes(bytes))
-      .await?;
+    self.store.put(&self.path(key)?, PutPayload::from_bytes(bytes)).await?;
     Ok(())
   }
 
   pub async fn get(&self, key: &str) -> anyhow::Result<object_store::GetResult> {
-    Ok(self.store.get(&Path::parse(key)?).await?)
+    Ok(self.store.get(&self.path(key)?).await?)
   }
 
   /// `range` of the object, streamed; the whole object when `None`.
@@ -180,15 +196,15 @@ impl Storage {
       range: range.map(object_store::GetRange::Bounded),
       ..object_store::GetOptions::default()
     };
-    Ok(self.store.get_opts(&Path::parse(key)?, options).await?)
+    Ok(self.store.get_opts(&self.path(key)?, options).await?)
   }
 
   pub async fn get_range(&self, key: &str, range: std::ops::Range<u64>) -> anyhow::Result<bytes::Bytes> {
-    Ok(self.store.get_range(&Path::parse(key)?, range).await?)
+    Ok(self.store.get_range(&self.path(key)?, range).await?)
   }
 
   pub async fn size(&self, key: &str) -> anyhow::Result<u64> {
-    Ok(self.store.head(&Path::parse(key)?).await?.size)
+    Ok(self.store.head(&self.path(key)?).await?.size)
   }
 
   /// One entry of a zip object, read with ranged gets: the end of central
@@ -216,27 +232,35 @@ impl Storage {
   }
 
   pub async fn delete(&self, key: &str) -> anyhow::Result<()> {
-    self.store.delete(&Path::parse(key)?).await?;
+    self.store.delete(&self.path(key)?).await?;
     Ok(())
   }
 
   /// Every key stored under `prefix`.
   pub async fn list(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
     use futures::TryStreamExt;
-    let prefix = Path::parse(prefix)?;
+    let locations: Vec<Path> = self
+      .store
+      .list(Some(&self.path(prefix)?))
+      .map_ok(|meta| meta.location)
+      .try_collect()
+      .await?;
     Ok(
-      self
-        .store
-        .list(Some(&prefix))
-        .map_ok(|meta| meta.location.to_string())
-        .try_collect()
-        .await?,
+      locations
+        .into_iter()
+        .map(|location| match &self.prefix {
+          Some(prefix) => location
+            .prefix_match(prefix)
+            .map_or_else(|| location.to_string(), |rest| rest.collect::<Path>().to_string()),
+          None => location.to_string(),
+        })
+        .collect(),
     )
   }
 
   pub async fn delete_prefix(&self, prefix: &str) -> anyhow::Result<()> {
     use futures::{StreamExt, TryStreamExt};
-    let prefix = Path::parse(prefix)?;
+    let prefix = self.path(prefix)?;
     let locations = self.store.list(Some(&prefix)).map_ok(|meta| meta.location).boxed();
     self.store.delete_stream(locations).try_collect::<Vec<_>>().await?;
     Ok(())
@@ -313,6 +337,7 @@ mod tests {
         .with_region("eu-west-1")
         .with_access_key_id("AKIDEXAMPLE")
         .with_secret_access_key("secret"),
+      None,
     )
     .unwrap();
     let upload = storage
@@ -339,6 +364,7 @@ mod tests {
         .with_region("fsn1")
         .with_access_key_id("AKIDEXAMPLE")
         .with_secret_access_key("secret"),
+      None,
     )
     .unwrap();
     let upload = storage
@@ -379,6 +405,84 @@ mod tests {
     let url = presigned_url(AmazonS3Builder::new().with_endpoint("http://storage:9000")).await;
     assert_eq!(url.host_str(), Some("storage"), "{url}");
     assert_eq!(url.path(), "/artifacts/orgs/a/trials/b/trace.zip", "{url}");
+  }
+
+  #[test]
+  fn an_s3_url_names_the_bucket_and_the_prefix_keys_live_under() {
+    let storage = Storage::from_url("s3://artifacts/prod/eu/").unwrap();
+    assert_eq!(storage.prefix, Some(Path::from("prod/eu")));
+    let storage = Storage::from_url("s3://artifacts").unwrap();
+    assert_eq!(storage.prefix, None);
+  }
+
+  #[tokio::test]
+  async fn keys_live_under_the_prefix_and_leave_the_rest_of_the_bucket_alone() {
+    use tokio::io::AsyncWriteExt as _;
+    let bucket: Arc<dyn ObjectStore> = Arc::new(object_store::memory::InMemory::new());
+    let storage = Storage {
+      store: bucket.clone(),
+      signer: None,
+      prefix: Some(Path::from("artifacts")),
+    };
+    bucket
+      .put(
+        &Path::from("orgs/a/neighbour.txt"),
+        PutPayload::from_static(b"not ours"),
+      )
+      .await
+      .unwrap();
+    storage
+      .put("orgs/a/trials/b/trace.zip", bytes::Bytes::from_static(b"trace"))
+      .await
+      .unwrap();
+    let mut writer = storage.writer("orgs/a/trials/b/video.webm").unwrap();
+    writer.put(bytes::Bytes::from_static(b"video")).await.unwrap();
+    writer.shutdown().await.unwrap();
+
+    assert!(
+      bucket
+        .head(&Path::from("artifacts/orgs/a/trials/b/trace.zip"))
+        .await
+        .is_ok()
+    );
+    assert!(
+      bucket
+        .head(&Path::from("artifacts/orgs/a/trials/b/video.webm"))
+        .await
+        .is_ok()
+    );
+    let mut listed = storage.list("orgs/a/").await.unwrap();
+    listed.sort();
+    assert_eq!(listed, ["orgs/a/trials/b/trace.zip", "orgs/a/trials/b/video.webm"]);
+    assert_eq!(storage.size("orgs/a/trials/b/trace.zip").await.unwrap(), 5);
+
+    storage.delete_prefix("orgs/a/").await.unwrap();
+    assert_eq!(storage.list("orgs/a/").await.unwrap(), Vec::<String>::new());
+    assert!(
+      bucket.head(&Path::from("orgs/a/neighbour.txt")).await.is_ok(),
+      "a key outside the prefix stays"
+    );
+  }
+
+  #[tokio::test]
+  async fn a_presigned_upload_goes_under_the_prefix() {
+    let storage = Storage::s3(
+      AmazonS3Builder::new()
+        .with_endpoint("http://storage:9000")
+        .with_bucket_name("artifacts")
+        .with_region("us-east-1")
+        .with_access_key_id("AKIDEXAMPLE")
+        .with_secret_access_key("secret"),
+      Some(Path::from("prod")),
+    )
+    .unwrap();
+    let upload = storage
+      .presign_put("orgs/a/trials/b/trace.zip", "application/zip", Duration::from_mins(15))
+      .await
+      .unwrap()
+      .unwrap();
+    let url = url::Url::parse(&upload.url).unwrap();
+    assert_eq!(url.path(), "/artifacts/prod/orgs/a/trials/b/trace.zip", "{url}");
   }
 
   #[tokio::test]
