@@ -22,7 +22,7 @@ use crate::crypto::{burn_password_check, hash_password, hash_token, new_token, v
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path, Query};
 use crate::limiter::{self, Quota};
-use crate::mail::Mail;
+use crate::mail::{self, Mail};
 use crate::state::AppState;
 
 const MIN_PASSWORD: usize = 10;
@@ -439,11 +439,11 @@ async fn signup(
     )
     .await?;
   }
+  if !verified {
+    send_verification(&state, &mut tx, user_id, &email).await?;
+  }
   tx.commit().await?;
 
-  if !verified {
-    send_verification(&state, user_id, &email).await?;
-  }
   let token = start_session(
     &state,
     user_id,
@@ -776,7 +776,12 @@ async fn change_password(
   Ok(StatusCode::NO_CONTENT)
 }
 
-async fn issue_email_token(state: &AppState, user_id: Uuid, purpose: &str, hours: f64) -> ApiResult<String> {
+async fn issue_email_token(
+  conn: &mut sqlx::PgConnection,
+  user_id: Uuid,
+  purpose: &str,
+  hours: f64,
+) -> ApiResult<String> {
   let token = new_token("fce");
   sqlx::query!(
     "INSERT INTO email_tokens (user_id, purpose, token_hash, expires_at) VALUES ($1, $2, $3, now() + make_interval(hours => $4::float8::int))",
@@ -785,24 +790,34 @@ async fn issue_email_token(state: &AppState, user_id: Uuid, purpose: &str, hours
     hash_token(&token),
     hours,
   )
-  .execute(&state.db)
+  .execute(&mut *conn)
   .await?;
   Ok(token)
 }
 
-async fn send_verification(state: &AppState, user_id: Uuid, email: &str) -> ApiResult<()> {
-  let token = issue_email_token(state, user_id, "verify", 48.0).await?;
+/// Issues a verification link and queues the email carrying it, both in
+/// the caller's transaction.
+async fn send_verification(
+  state: &AppState,
+  conn: &mut sqlx::PgConnection,
+  user_id: Uuid,
+  email: &str,
+) -> ApiResult<()> {
+  let token = issue_email_token(conn, user_id, "verify", 48.0).await?;
   let link = state.config.link(&format!("/verify-email?token={token}"));
-  state
-    .mailer
-    .send(Mail {
+  mail::queue(
+    &mut *conn,
+    &state.crypto,
+    mail::Kind::Verify,
+    &Mail {
       to: email.to_owned(),
       subject: "Confirm your email for ferricheck".to_owned(),
       text: format!("Confirm your email address by opening this link:\n\n{link}\n\nIt expires in 48 hours."),
       html: None,
-    })
-    .await
-    .map_err(ApiError::Internal)
+    },
+  )
+  .await
+  .map_err(ApiError::Internal)
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -857,7 +872,9 @@ async fn resend_verification(State(state): State<AppState>, auth: Auth) -> ApiRe
   .fetch_one(&state.db)
   .await?;
   if row.email_verified_at.is_none() {
-    send_verification(&state, user_id, &row.email).await?;
+    let mut tx = state.db.begin().await?;
+    send_verification(&state, &mut tx, user_id, &row.email).await?;
+    tx.commit().await?;
   }
   Ok(StatusCode::NO_CONTENT)
 }
@@ -887,9 +904,10 @@ async fn forgot_password(
     .fetch_optional(&state.db)
     .await?
   {
-    let token = issue_email_token(&state, user, "reset", 1.0).await?;
+    let mut tx = state.db.begin().await?;
+    let token = issue_email_token(&mut tx, user, "reset", 1.0).await?;
     audit::write(
-      &state.db,
+      &mut *tx,
       Scope::MemberOrgs(user),
       person(user, "password", &client),
       "auth.password_reset_requested",
@@ -898,16 +916,20 @@ async fn forgot_password(
     )
     .await?;
     let link = state.config.link(&format!("/reset-password?token={token}"));
-    state
-      .mailer
-      .send(Mail {
+    mail::queue(
+      &mut *tx,
+      &state.crypto,
+      mail::Kind::Reset,
+      &Mail {
         to: email,
         subject: "Reset your ferricheck password".to_owned(),
         text: format!("Choose a new password here:\n\n{link}\n\nThe link expires in an hour. If you did not ask for this, ignore it."),
         html: None,
-      })
-      .await
-      .map_err(ApiError::Internal)?;
+      },
+    )
+    .await
+    .map_err(ApiError::Internal)?;
+    tx.commit().await?;
   }
   Ok(StatusCode::NO_CONTENT)
 }

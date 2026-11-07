@@ -1,7 +1,14 @@
+use std::time::Duration;
+
 use anyhow::Context;
 use lettre::message::header::{HeaderName, HeaderValue};
 use lettre::message::{Mailbox, MultiPart};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
+use sqlx::Postgres;
+use uuid::Uuid;
+
+use crate::crypto::{Crypto, Purpose};
+use crate::state::AppState;
 
 #[derive(Clone)]
 pub struct Mailer {
@@ -15,7 +22,7 @@ impl std::fmt::Debug for Mailer {
   }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Mail {
   pub to: String,
   pub subject: String,
@@ -84,4 +91,175 @@ impl Mailer {
     transport.send(message).await?;
     Ok(())
   }
+}
+
+/// What a queued message is, which says how long it is worth sending.
+#[derive(Debug, Clone, Copy)]
+pub enum Kind {
+  /// Its link works for 48 hours.
+  Verify,
+  /// Its link works for 7 days.
+  Invitation,
+  /// Its link works for an hour.
+  Reset,
+  /// Last week's numbers, stale after a day.
+  Digest,
+}
+
+impl Kind {
+  const fn as_str(self) -> &'static str {
+    match self {
+      Self::Verify => "verify",
+      Self::Invitation => "invitation",
+      Self::Reset => "reset",
+      Self::Digest => "digest",
+    }
+  }
+
+  const fn lifetime(self) -> Duration {
+    match self {
+      Self::Verify => Duration::from_hours(48),
+      Self::Invitation => Duration::from_hours(7 * 24),
+      Self::Reset => Duration::from_hours(1),
+      Self::Digest => Duration::from_hours(24),
+    }
+  }
+}
+
+/// Queues `mail` in the caller's transaction, so it goes out only if that
+/// commits and is retried until its link expires, whatever the SMTP server
+/// does meanwhile.
+pub async fn queue<'e, E>(executor: E, crypto: &Crypto, kind: Kind, mail: &Mail) -> anyhow::Result<()>
+where
+  E: sqlx::Executor<'e, Database = Postgres>,
+{
+  let sealed = crypto.seal_json(Purpose::Mail, mail)?;
+  sqlx::query!(
+    "INSERT INTO mail_outbox (kind, recipient, message, expires_at)
+     VALUES ($1, $2, $3, now() + make_interval(secs => $4))",
+    kind.as_str(),
+    mail.to,
+    sealed,
+    kind.lifetime().as_secs_f64(),
+  )
+  .execute(executor)
+  .await?;
+  Ok(())
+}
+
+const BATCH: i64 = 20;
+
+/// Sends queued mail. Every replica runs the loop; each claims its rows
+/// with `FOR UPDATE SKIP LOCKED`.
+pub async fn run_outbox(state: AppState) {
+  let mut tick = tokio::time::interval(Duration::from_secs(1));
+  tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+  loop {
+    tick.tick().await;
+    loop {
+      match deliver_due(&state).await {
+        Ok(count) if i64::try_from(count) == Ok(BATCH) => {},
+        Ok(_) => break,
+        Err(error) => {
+          tracing::error!(error = %format!("{error:#}"), "the mail outbox failed");
+          break;
+        },
+      }
+    }
+  }
+}
+
+struct Claimed {
+  id: Uuid,
+  kind: String,
+  recipient: String,
+  message: Option<Vec<u8>>,
+  attempts: i32,
+  expired: bool,
+}
+
+/// Sends the mail that is due, returning how many messages it claimed.
+pub async fn deliver_due(state: &AppState) -> anyhow::Result<usize> {
+  // Claiming pushes next_attempt_at out, which is the lease: a replica that
+  // dies mid-send leaves the row to be retried after it.
+  let claimed = sqlx::query_as!(
+    Claimed,
+    r#"UPDATE mail_outbox SET next_attempt_at = now() + interval '2 minutes', attempts = attempts + 1
+       WHERE id IN (
+         SELECT id FROM mail_outbox WHERE status = 'pending' AND next_attempt_at <= now()
+         ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED
+       )
+       RETURNING id, kind, recipient, message, attempts, expires_at <= now() AS "expired!""#,
+    BATCH,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let count = claimed.len();
+  for row in claimed {
+    let outcome = if row.expired {
+      Err(anyhow::anyhow!("expired before it could be sent"))
+    } else {
+      match row
+        .message
+        .as_deref()
+        .map(|sealed| state.crypto.open_json::<Mail>(Purpose::Mail, sealed))
+      {
+        Some(Ok(mail)) => state.mailer.send(mail).await,
+        Some(Err(error)) => Err(error.context("opening the queued message")),
+        None => Err(anyhow::anyhow!("the queued message is gone")),
+      }
+    };
+    settle(state, &row, outcome).await?;
+  }
+  Ok(count)
+}
+
+async fn settle(state: &AppState, row: &Claimed, outcome: anyhow::Result<()>) -> sqlx::Result<()> {
+  match outcome {
+    Ok(()) => {
+      sqlx::query!(
+        "UPDATE mail_outbox SET status = 'sent', message = NULL, sent_at = now(), last_error = NULL WHERE id = $1",
+        row.id
+      )
+      .execute(&state.db)
+      .await?;
+    },
+    Err(error) => {
+      let message: String = format!("{error:#}").chars().take(500).collect();
+      // Doubling waits from 15 seconds, at most 10 minutes apart, until the
+      // message's link would no longer work.
+      let wait = 15_i32.saturating_mul(1 << (row.attempts - 1).clamp(0, 6)).min(600);
+      let expired = sqlx::query_scalar!(
+        r#"UPDATE mail_outbox
+           SET last_error = $2,
+               status = CASE WHEN now() + make_interval(secs => $3) >= expires_at THEN 'expired' ELSE 'pending' END,
+               message = CASE WHEN now() + make_interval(secs => $3) >= expires_at THEN NULL ELSE message END,
+               next_attempt_at = now() + make_interval(secs => $3)
+           WHERE id = $1
+           RETURNING status = 'expired' AS "expired!""#,
+        row.id,
+        message,
+        f64::from(wait),
+      )
+      .fetch_one(&state.db)
+      .await?;
+      if expired {
+        tracing::error!(
+          kind = row.kind,
+          to = row.recipient,
+          error = message,
+          "an email expired unsent"
+        );
+      } else {
+        tracing::warn!(
+          kind = row.kind,
+          to = row.recipient,
+          attempt = row.attempts,
+          error = message,
+          "an email could not be sent yet"
+        );
+      }
+    },
+  }
+  Ok(())
 }

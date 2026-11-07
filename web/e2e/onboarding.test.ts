@@ -119,9 +119,16 @@ test("inviting from the guide ticks the project, and the invitee joins it withou
   await dialog.getByRole("button", { name: "Send invitation" }).click();
   await expect(page.getByText(`Invitation sent to ${email}`)).toBeVisible();
 
-  const messages = (await (await page.request.get(`${mailUrl}/messages?to=${email}`)).json()) as { text: string }[];
-  expect(messages.at(-1)!.text).toContain("Salama invited you to join Invite step");
-  expect(messages.at(-1)!.text).toContain(`as a member, with access to the ${FIRST_PROJECT.name} project.`);
+  // The email goes out from the outbox a moment after the invitation is made.
+  let text = "";
+  await expect
+    .poll(async () => {
+      const messages = (await (await page.request.get(`${mailUrl}/messages?to=${email}`)).json()) as { text: string }[];
+      text = messages.at(-1)?.text ?? "";
+      return text;
+    })
+    .toContain("Salama invited you to join Invite step");
+  expect(text).toContain(`as a member, with access to the ${FIRST_PROJECT.name} project.`);
 
   await open(page, `/${org}/${FIRST_PROJECT.slug}`);
   await expect(page.getByRole("heading", { level: 3, name: "Invite your team" })).toBeVisible();

@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE mail_outbox\n           SET last_error = $2,\n               status = CASE WHEN now() + make_interval(secs => $3) >= expires_at THEN 'expired' ELSE 'pending' END,\n               message = CASE WHEN now() + make_interval(secs => $3) >= expires_at THEN NULL ELSE message END,\n               next_attempt_at = now() + make_interval(secs => $3)\n           WHERE id = $1\n           RETURNING status = 'expired' AS \"expired!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "expired!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "19043a8c5effd829c743f5af64bd57281d3c248166de4d7b4a003cb48c695d9c"
+}

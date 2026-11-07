@@ -877,11 +877,12 @@ async fn invite(
   )
   .fetch_one(&mut *tx)
   .await?;
-  tx.commit().await?;
   let link = state.config.link(&format!("/invite?token={token}"));
-  state
-    .mailer
-    .send(Mail {
+  crate::mail::queue(
+    &mut *tx,
+    &state.crypto,
+    crate::mail::Kind::Invitation,
+    &Mail {
       to: email,
       subject: format!("You are invited to {} on ferricheck", names.organization),
       text: invitation_text(
@@ -892,9 +893,11 @@ async fn invite(
         &link,
       ),
       html: None,
-    })
-    .await
-    .map_err(ApiError::Internal)?;
+    },
+  )
+  .await
+  .map_err(ApiError::Internal)?;
+  tx.commit().await?;
   Ok((StatusCode::CREATED, Json(invitation)))
 }
 

@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT message AS \"message!\" FROM mail_outbox",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "message!",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "mail_outbox",
+            "name": "message"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "fced87c9100ee12ff8352673ee844069dd7bfd619afb87d498e87f9f6150ac2a"
+}

@@ -63,6 +63,7 @@ pub enum Purpose {
   StatusWebhookSecret,
   StatusSubscriberToken,
   RecordedSecret,
+  Mail,
 }
 
 impl Purpose {
@@ -86,6 +87,7 @@ impl Purpose {
       Self::StatusWebhookSecret => "status_webhook_secret",
       Self::StatusSubscriberToken => "status_subscriber_token",
       Self::RecordedSecret => "recorded_secret",
+      Self::Mail => "mail",
     }
   }
 }

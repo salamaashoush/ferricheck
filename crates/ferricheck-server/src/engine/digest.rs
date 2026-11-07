@@ -73,11 +73,8 @@ pub async fn send_due(state: &AppState) -> anyhow::Result<usize> {
         text: text.clone(),
         html: None,
       };
-      if let Err(error) = state.mailer.send(mail).await {
-        tracing::warn!(error = %format!("{error:#}"), "digest email failed");
-      } else {
-        sent += 1;
-      }
+      crate::mail::queue(&state.db, &state.crypto, crate::mail::Kind::Digest, &mail).await?;
+      sent += 1;
     }
   }
   Ok(sent)
