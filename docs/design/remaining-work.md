@@ -174,6 +174,53 @@ under `docs/design/`:
     release of its own version after checking its checksum; `release.yml`
     builds macOS and Linux on arm64 and amd64 for a version tag.
 
+- First deployment prepared (2026-11-07), proven on Lima VMs of Ubuntu
+  24.04 arm64 (the CAX image) against stand-ins for Let's Encrypt (Pebble),
+  the SMTP provider (a relay requiring STARTTLS and auth on 587), the
+  Storage Box (SFTP-only on port 23), healthchecks.io (its own image) and
+  ghcr.io (a registry); the runbook is Deploy on Hetzner in the
+  self-hosting docs:
+  - `deploy/hetzner`: cloud-init for a control plane host and a runner
+    host (users, SSH hardening, ufw, Docker with live-restore, chrony,
+    unattended upgrades with a 04:30 reboot, swap, the metadata service
+    closed to containers), Hetzner Cloud Firewall rules, and
+    `ferricheck-host` (install a deploy bundle, up, a rolling `upgrade` that
+    also rolls back and rolls settings, backups, restores). A fresh VM
+    provisioned from the user data alone, twice.
+  - Backups: pgBackRest archiving WAL every minute and a daily full backup
+    (14 days of PITR), restic for a nightly dump and the artifact store,
+    both encrypted on the host (the Storage Box held only `Salted__` files),
+    each job pinging healthchecks.io and `/fail` on failure. Drill: the
+    control plane VM deleted, a new one made from the user data and the two
+    env files, `restore-db` to a moment between two changes (Postgres
+    stopped before the later commit, through migrations applied after the
+    base backup), `restore-files`; the organization, its checks, a sealed
+    secret (a check sending it passed), runs and a screenshot (same
+    SHA-256) came back, and heartbeats resumed.
+  - Upgrades: main to the branch build, the branch build back to the one
+    before and forward again, each under a probe of the public URL five
+    times a second: 0 errors once Caddy held requests for the restarting
+    web app and reloaded its Caddyfile in place (5 502s and 10 seconds of
+    refused connections before).
+  - TLS from Pebble for the domain and, on demand, for a verified status
+    page domain (CNAME checked through `FERRICHECK_DNS_RESOLVER`); an
+    unverified name got none.
+  - The dead-man's switch: `FERRICHECK_OPERATOR_HEARTBEAT_URL`, pinged
+    through the alert outbox when a scheduled run of the operator's
+    organization passes. Stopping the runner took the stand-in switch down
+    after its period and grace; starting it brought it back.
+  - Bugs fixed, each with a regression test or drill and a negative
+    control: the compose stack refused to start before a runner existed
+    (`DOCKER_GID`); the control plane saw the web app's address for every
+    client, sharing one sign-in limit across the internet; runners and
+    tunnel agents elsewhere (every private location) were redirected to
+    the sign-in page by the web app, in compose and the Helm Ingress; a
+    release refused a schema a later one migrated, so no rollback or
+    mid-rollout restart was possible; sign-up, invitation and reset emails
+    were lost when SMTP was down (now an outbox retrying until links
+    expire, with a platform alert); the images were amd64 only; the Intel
+    macOS release job asked for a retired runner label.
+
 ## Decisions waiting on the owner
 
 - **Behaviour changes from the security fixes**, each the safer default:
@@ -205,11 +252,11 @@ under `docs/design/`:
 2. **Load proof.** `just load sessions --sessions 200` on runner hosts with
    room (a `cdp` session costs about 365 MiB; 40 were measured), and the soak
    tests on the final build.
-3. **First deployment.** The cheapest reliable setup: one Hetzner ARM server
-   running the production compose file, off-machine backups to a Storage Box,
-   an SMTP provider on port 587 (Hetzner blocks 25), Cloudflare DNS in front,
-   and an external dead-man's switch watching ferricheck itself. Runners in
-   two more regions once customers depend on it.
+3. **First deployment.** Prepared and drilled (Landed); the owner follows
+   Deploy on Hetzner: accounts, secrets, two servers, DNS, backups, the
+   runner, the dead-man's switch. It needs the first release's images on
+   ghcr.io for both architectures. Runners in two more regions once
+   customers depend on it, from the same runner user data.
 
 ## Security hardening left
 
@@ -240,9 +287,18 @@ From the production foundations work, checked only partly on a laptop:
 - gVisor and Kata runtime classes (the local cluster used `runc`).
 - KEDA scaling and the ServiceMonitor and PrometheusRule resources (validated
   with kubeconform, never installed).
-- A real ACME certificate for a verified status page domain.
-- The images workflow, which runs only on a tag.
+- A real ACME certificate for a verified status page domain (proven
+  against Pebble only).
+- The images workflow, which runs only on a tag, now with a native arm64
+  job and a manifest of both architectures (actionlint only).
 - An amd64 build (the local Linux build was arm64).
+- What only the real deployment shows: Hetzner's datasource handing the
+  user data over (the drill seeded the same file through NoCloud), the
+  `ubuntu-24.04` image name for Arm, the Storage Box's own SFTP on port 23
+  with pgBackRest's libssh2 and its host key fingerprint, Let's Encrypt's
+  HTTP-01/TLS-ALPN against the real DNS, the SMTP provider's acceptance and
+  SPF/DKIM alignment, healthchecks.io's alert reaching the owner, and
+  memory under real load on a CAX11 runner.
 
 ## Later
 
@@ -275,6 +331,12 @@ From the production foundations work, checked only partly on a laptop:
   country.
 
 ## Known issues
+
+- `ferridriver-types` reads files outside its crate (`include_str!` of
+  `packages/ferridriver-test/*.d.ts` and the device descriptors), so
+  `cargo vendor` and a crates.io package of it fail to build; git
+  dependencies work because the whole repository is checked out. The
+  local image builds replaced the git source with a bare clone instead.
 
 - ferridriver's MCP `run_script` (CDP): `page.url()` keeps the last full
   navigation's URL after `history.pushState`, so `waitForURL` on a client
