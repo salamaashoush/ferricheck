@@ -7,9 +7,10 @@ item names where the gap lives so it can be picked up cold.
 ## State
 
 - ferricheck `main` is local only: nothing has been pushed since 2026-10-23,
-  so CI has never run on any of the work below. Every gate passes locally:
-  `just check`, the Rust suite (776 tests), the server e2e (42) and
-  conformance (6), the web gates, and the web e2e (154 specs).
+  so CI has never run on any of the work below. Locally `just check`, the
+  web gates and the web e2e (192 specs) pass; the Rust suite runs 826
+  tests, server e2e (53) and conformance (6) among them, and all pass but
+  `a_recording_follows_its_tabs` (Known issues).
 - ferridriver `main` is ahead of origin by the commits listed under Landed
   (from 164c2cb7 to adb6aace); origin is at 60d7649a, whose CI was red on
   three test fixtures that are fixed locally.
@@ -199,7 +200,8 @@ under `docs/design/`:
 1. **The first release tag.** `release.yml` has built nothing yet: only a
    pushed `v0.1.0` proves the Linux and Intel macOS builds on GitHub's
    runners, the upload, and `/install.sh` against real assets (proven
-   locally against a stand-in release with a macOS arm64 build).
+   locally against a stand-in release with the macOS arm64 build, and the
+   Linux arm64 musl build in Alpine).
 2. **Load proof.** `just load sessions --sessions 200` on runner hosts with
    room (a `cdp` session costs about 365 MiB; 40 were measured), and the soak
    tests on the final build.
@@ -280,6 +282,11 @@ From the production foundations work, checked only partly on a laptop:
   the default 30 s. Repro: `goto` any page, `pushState` to `/pushed`,
   `page.url()`, then `waitForURL(/pushed/, { timeout: 2000 })`. The web
   e2e specs' URL assertions pass, so it may be the MCP binding only.
+- `crates/ferricheck-server/tests/e2e.rs` `a_recording_follows_its_tabs`
+  fails most runs on 3aaae25 (one pass in three) and later: the recorded
+  spec clicks the link that opens a tab without `waitForEvent('popup')`,
+  then uses `page1` without declaring it, so the spec the recording saves
+  does not run. Why the recorder misses the popup is not known yet.
 
 - `crates/ferricheck/tests/run.rs` `suites_run_on_the_grid_through_the_cli`
   can exceed the `--timeout 120` it gives the CLI when the whole suite runs
