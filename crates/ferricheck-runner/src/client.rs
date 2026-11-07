@@ -248,7 +248,7 @@ impl ControlPlane {
     if let Some(presigned) = &target.presigned {
       // A runner that cannot reach the store, behind a proxy that allows
       // only the control plane, still gets its artifact through.
-      match self.put_presigned(presigned, path).await {
+      match self.put_presigned(presigned, path, size).await {
         Ok(()) => return Ok(target.artifact),
         Err(error) => {
           tracing::warn!(%job, file = name, error = %format!("{error:#}"), "direct upload failed; going through the control plane");
@@ -258,12 +258,15 @@ impl ControlPlane {
     self.stream(job, name, content_type, path, size).await
   }
 
-  async fn put_presigned(&self, presigned: &PresignedUpload, path: &Path) -> anyhow::Result<()> {
+  /// S3 refuses a PUT without its length (411), and a streamed body would
+  /// otherwise go chunked, so the file's size is sent with it.
+  async fn put_presigned(&self, presigned: &PresignedUpload, path: &Path, size: u64) -> anyhow::Result<()> {
     let file = tokio::fs::File::open(path).await?;
     let mut request = self
       .store
       .put(&presigned.url)
       .timeout(UPLOAD_TIMEOUT)
+      .header(CONTENT_LENGTH, size)
       .body(reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file)));
     for (name, value) in &presigned.headers {
       request = request.header(name, value);
@@ -585,4 +588,52 @@ async fn refusal(response: reqwest::Response) -> String {
   body["error"]["message"]
     .as_str()
     .map_or_else(|| status.to_string(), str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// A bucket that takes a presigned PUT as S3 does: with its length, or
+  /// not at all (411), never chunked.
+  async fn bucket() -> (String, Arc<parking_lot::Mutex<Option<Vec<u8>>>>) {
+    use axum::http::StatusCode;
+    let stored = Arc::new(parking_lot::Mutex::new(None));
+    let kept = stored.clone();
+    let app = axum::Router::new().fallback(move |request: axum::extract::Request| {
+      let kept = kept.clone();
+      async move {
+        if !request.headers().contains_key(CONTENT_LENGTH) {
+          return StatusCode::LENGTH_REQUIRED;
+        }
+        let body = axum::body::to_bytes(request.into_body(), usize::MAX).await.unwrap();
+        *kept.lock() = Some(body.to_vec());
+        StatusCode::OK
+      }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (
+      format!("http://{address}/artifacts/trace.zip?X-Amz-Signature=x"),
+      stored,
+    )
+  }
+
+  #[tokio::test]
+  async fn a_presigned_upload_carries_its_length() {
+    let (url, stored) = bucket().await;
+    let plane = ControlPlane::new("http://127.0.0.1:1".parse().unwrap(), "token", &[]).unwrap();
+    let file = std::env::temp_dir().join(format!("ferricheck-presigned-{}", Uuid::now_v7()));
+    let bytes = vec![7_u8; 300 * 1024];
+    tokio::fs::write(&file, &bytes).await.unwrap();
+    let presigned = PresignedUpload {
+      url,
+      headers: vec![("content-type".to_owned(), "application/zip".to_owned())],
+    };
+    let result = plane.put_presigned(&presigned, &file, bytes.len() as u64).await;
+    tokio::fs::remove_file(&file).await.ok();
+    result.unwrap();
+    assert_eq!(stored.lock().as_deref(), Some(bytes.as_slice()));
+  }
 }
