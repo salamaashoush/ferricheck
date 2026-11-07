@@ -6,7 +6,14 @@
 # Two control plane replicas behind Caddy, the web app, Postgres, and
 # RustFS for artifacts; runner.yaml adds a runner, on this host or another.
 # Caddy terminates TLS for FERRICHECK_DOMAIN and, on demand, for each status
-# page custom domain ferricheck says is verified. Deploying, Docker Compose
+# page custom domain ferricheck says is verified.
+#
+# Each service has a memory ceiling, for when something runs away, not a
+# measure of what it uses: idle the stack takes under 700 MiB, and the
+# ceilings together come to under 5 GiB. When the host runs short anyway,
+# oom_score_adj decides who goes first: background jobs (500), then the
+# web app and the replicas, and Postgres (-900) last, since everything
+# else waits on it and it is the slowest to come back. Deploying, Docker Compose
 # (web/src/docs/content/self-hosting/deploying.md) walks through it.
 
 x-image: &image ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION:?set FERRICHECK_VERSION}
@@ -47,6 +54,12 @@ x-control-plane: &control-plane
     FERRICHECK_TRUST_PROXY: "true"
     FERRICHECK_RUNNER_IMAGE: ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION}
     ANTHROPIC_API_KEY:
+  # 90 to 120 MiB idle and under a burst of browser checks and a suite;
+  # 190 MiB in a 30-minute tunnel load test (Capacity).
+  deploy:
+    resources:
+      limits:
+        memory: 1g
   healthcheck:
     test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/readyz"]
     interval: 10s
@@ -65,6 +78,16 @@ services:
     # Each replica holds a pool of its own (FERRICHECK_DATABASE_POOL).
     command: ["postgres", "-c", "max_connections=200"]
     volumes: ["postgres:/var/lib/postgresql"]
+    # Parallel queries share memory through /dev/shm, 64 MB by default.
+    shm_size: 256m
+    stop_grace_period: 60s
+    # 300 to 440 MiB measured, with 128 MB of shared buffers; the ceiling
+    # leaves room for its cache, sorts and the backups that run inside it.
+    oom_score_adj: -900
+    deploy:
+      resources:
+        limits:
+          memory: 2g
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ferricheck"]
       interval: 2s
@@ -81,6 +104,10 @@ services:
       RUSTFS_SECRET_KEY: ${STORAGE_PASSWORD:-}
       RUSTFS_ADDRESS: 0.0.0.0:9000
     volumes: ["storage:/data"]
+    deploy:
+      resources:
+        limits:
+          memory: 1g
 
   storage-bucket:
     image: amazon/aws-cli:latest
@@ -98,6 +125,10 @@ services:
   migrate:
     image: *image
     command: ["migrate"]
+    deploy:
+      resources:
+        limits:
+          memory: 512m
     depends_on:
       postgres:
         condition: service_healthy
@@ -130,6 +161,12 @@ services:
       # Caddy's internal listener, which balances the replicas.
       FERRICHECK_API_URL: http://caddy:8080
       FERRICHECK_PUBLIC_URL: ${FERRICHECK_PUBLIC_URL:-https://${FERRICHECK_DOMAIN}}
+    # 50 to 75 MiB measured.
+    oom_score_adj: 200
+    deploy:
+      resources:
+        limits:
+          memory: 512m
 
   caddy:
     image: caddy:${CADDY_VERSION:-2.11.9}
@@ -142,6 +179,13 @@ services:
       FERRICHECK_DOMAIN: ${FERRICHECK_DOMAIN:?set FERRICHECK_DOMAIN}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
       CADDY_GLOBAL_OPTIONS: ${CADDY_GLOBAL_OPTIONS:-}
+    # 70 MiB idle, 270 MiB while artifacts streamed through it; every
+    # request comes through it, so it goes just before Postgres.
+    oom_score_adj: -500
+    deploy:
+      resources:
+        limits:
+          memory: 512m
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

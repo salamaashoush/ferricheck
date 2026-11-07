@@ -331,7 +331,7 @@ SETTINGS
     [ -z "$entry" ] || hosts+=(--add-host "$entry")
   done < <(compose config --format json | jq -r '.services["controlplane-1"].extra_hosts // [] | .[]')
   docker run --rm -i --network ferricheck_default "${hosts[@]}" --env-file "$settings" \
-    --memory 512m --oom-score-adj 500 -v "$DUMPS:$DUMPS" "$RCLONE_IMAGE" "$@" || status=$?
+    --memory 512m --cpus 1 --oom-score-adj 500 -v "$DUMPS:$DUMPS" "$RCLONE_IMAGE" "$@" || status=$?
   rm -f "$settings"
   return "$status"
 }
@@ -392,6 +392,19 @@ EOF
   fi
 }
 
+# pg_dump in a container of its own rather than Postgres's: a dump that
+# runs away is capped there and is the first the kernel stops, never
+# Postgres. The password goes in a file only root reads.
+pg_dump_() {
+  local settings status=0
+  settings=$(mktemp /run/ferricheck-dump.XXXXXX)
+  printf 'PGPASSWORD=%s\n' "$(env_get "$ETC/ferricheck.env" POSTGRES_PASSWORD)" >"$settings"
+  docker run --rm --network ferricheck_default --env-file "$settings" --memory 1g --cpus 1 --oom-score-adj 500 \
+    ferricheck-postgres:18 pg_dump -h postgres -U ferricheck --format=custom ferricheck || status=$?
+  rm -f "$settings"
+  return "$status"
+}
+
 # Access, the repositories, then a first base backup.
 cmd_backup_init() {
   need_root backup init
@@ -428,7 +441,7 @@ cmd_backup() {
         ;;
       wal) pgbackrest check ;;
       dump)
-        compose exec -T postgres pg_dump -U ferricheck --format=custom ferricheck >"$DUMPS/ferricheck.dump.part"
+        pg_dump_ >"$DUMPS/ferricheck.dump.part"
         mv "$DUMPS/ferricheck.dump.part" "$DUMPS/ferricheck.dump"
         restic_ backup --tag dump --host ferricheck "$DUMPS"
         restic_ forget --tag dump --host ferricheck --keep-daily 14 --keep-weekly 8 --keep-monthly 12 --prune

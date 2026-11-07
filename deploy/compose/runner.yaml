@@ -42,3 +42,12 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /var/lib/ferricheck-runner:/var/lib/ferricheck-runner
+    # 80 MiB idle and 200 MiB holding two browser jobs and their uploads.
+    # The jobs' own containers are capped at FERRICHECK_SANDBOX_MEMORY_MB
+    # each and are the first the kernel stops; the runner, holding them
+    # all, is among the last.
+    oom_score_adj: -500
+    deploy:
+      resources:
+        limits:
+          memory: 512m
