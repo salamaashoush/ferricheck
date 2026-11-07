@@ -2,7 +2,11 @@ name: Images
 
 # The three images a deployment runs (deploy/compose, deploy/helm): the
 # control plane and runner, the web app, and the job image sandboxed runners
-# start one container of per job. Published for a version tag only.
+# start one container of per job. Published for a version tag only, for
+# linux/amd64 and linux/arm64 (Hetzner's CAX servers, AWS Graviton): each
+# architecture is built on a runner of its own, since compiling Rust under
+# emulation takes hours, and its images are pushed by digest; the last job
+# names both digests under the version's tag.
 on:
   push:
     tags: ["v*"]
@@ -16,23 +20,30 @@ permissions:
   contents: read
   packages: write
 
+env:
+  REGISTRY: ghcr.io/${{ github.repository_owner }}
+
 jobs:
-  images:
-    runs-on: ubuntu-latest
+  build:
+    strategy:
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+            arch: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
-    env:
-      REGISTRY: ghcr.io/${{ github.repository_owner }}
     steps:
       - name: Free the runner's disk
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           sudo docker image prune --all --force
       - uses: actions/checkout@v4
-      - name: The version
-        id: version
-        env:
-          INPUT: ${{ inputs.version }}
-        run: echo "version=${INPUT:-${GITHUB_REF_NAME#v}}" >> "$GITHUB_OUTPUT"
+      # The arm64 runner's image carries no Rust of its own.
+      - uses: dtolnay/rust-toolchain@stable
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -47,22 +58,69 @@ jobs:
           cargo install --locked --profile release-fast --root "$RUNNER_TEMP/tools" \
             --git https://github.com/salamaashoush/ferridriver --rev "$rev" ferridriver-cli
           mkdir -p "$RUNNER_TEMP/ferridriver" && cp "$RUNNER_TEMP/tools/bin/ferridriver" "$RUNNER_TEMP/ferridriver/"
-      - uses: docker/build-push-action@v6
+      - id: ferricheck
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile
+          platforms: ${{ matrix.platform }}
           build-contexts: ferridriver=${{ runner.temp }}/ferridriver
-          push: true
-          tags: ${{ env.REGISTRY }}/ferricheck:${{ steps.version.outputs.version }}
-      - uses: docker/build-push-action@v6
+          outputs: type=image,name=${{ env.REGISTRY }}/ferricheck,push-by-digest=true,name-canonical=true,push=true
+      - id: job
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile.sandbox
+          platforms: ${{ matrix.platform }}
           build-contexts: ferridriver=${{ runner.temp }}/ferridriver
-          push: true
-          tags: ${{ env.REGISTRY }}/ferricheck-job:${{ steps.version.outputs.version }}
-      - uses: docker/build-push-action@v6
+          outputs: type=image,name=${{ env.REGISTRY }}/ferricheck-job,push-by-digest=true,name-canonical=true,push=true
+      - id: web
+        uses: docker/build-push-action@v6
         with:
           context: web
-          push: true
-          tags: ${{ env.REGISTRY }}/ferricheck-web:${{ steps.version.outputs.version }}
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.REGISTRY }}/ferricheck-web,push-by-digest=true,name-canonical=true,push=true
+      - name: The digests
+        env:
+          FERRICHECK: ${{ steps.ferricheck.outputs.digest }}
+          JOB: ${{ steps.job.outputs.digest }}
+          WEB: ${{ steps.web.outputs.digest }}
+        run: |
+          mkdir -p digests
+          echo "$FERRICHECK" > digests/ferricheck
+          echo "$JOB" > digests/ferricheck-job
+          echo "$WEB" > digests/ferricheck-web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.arch }}
+          path: digests
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digests-*
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: The version
+        id: version
+        env:
+          INPUT: ${{ inputs.version }}
+        run: echo "version=${INPUT:-${GITHUB_REF_NAME#v}}" >> "$GITHUB_OUTPUT"
+      - name: One tag naming both architectures, per image
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          for image in ferricheck ferricheck-job ferricheck-web; do
+            docker buildx imagetools create -t "$REGISTRY/$image:$VERSION" \
+              "$REGISTRY/$image@$(cat digests-amd64/$image)" "$REGISTRY/$image@$(cat digests-arm64/$image)"
+            docker buildx imagetools inspect "$REGISTRY/$image:$VERSION"
+          done
