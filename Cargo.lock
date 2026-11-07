@@ -1523,7 +1523,7 @@ dependencies = [
 [[package]]
 name = "ferridriver-perf"
 version = "0.5.0"
-source = "git+https://github.com/salamaashoush/ferridriver?rev=5e80d0948c3a325e4e6e8713dfb03ccee162089e#5e80d0948c3a325e4e6e8713dfb03ccee162089e"
+source = "git+https://github.com/salamaashoush/ferridriver?rev=5db3f5373033575ea5ce7cba32333add08309dce#5db3f5373033575ea5ce7cba32333add08309dce"
 dependencies = [
  "regex",
  "rustc-hash",
@@ -1535,7 +1535,7 @@ dependencies = [
 [[package]]
 name = "ferridriver-trace"
 version = "0.5.0"
-source = "git+https://github.com/salamaashoush/ferridriver?rev=5e80d0948c3a325e4e6e8713dfb03ccee162089e#5e80d0948c3a325e4e6e8713dfb03ccee162089e"
+source = "git+https://github.com/salamaashoush/ferridriver?rev=5db3f5373033575ea5ce7cba32333add08309dce#5db3f5373033575ea5ce7cba32333add08309dce"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -1546,12 +1546,12 @@ dependencies = [
 [[package]]
 name = "ferridriver-types"
 version = "0.5.0"
-source = "git+https://github.com/salamaashoush/ferridriver?rev=5e80d0948c3a325e4e6e8713dfb03ccee162089e#5e80d0948c3a325e4e6e8713dfb03ccee162089e"
+source = "git+https://github.com/salamaashoush/ferridriver?rev=5db3f5373033575ea5ce7cba32333add08309dce#5db3f5373033575ea5ce7cba32333add08309dce"
 
 [[package]]
 name = "ferridriver-viewer"
 version = "0.5.0"
-source = "git+https://github.com/salamaashoush/ferridriver?rev=5e80d0948c3a325e4e6e8713dfb03ccee162089e#5e80d0948c3a325e4e6e8713dfb03ccee162089e"
+source = "git+https://github.com/salamaashoush/ferridriver?rev=5db3f5373033575ea5ce7cba32333add08309dce#5db3f5373033575ea5ce7cba32333add08309dce"
 dependencies = [
  "bytes",
  "ferridriver-trace",
