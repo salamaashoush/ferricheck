@@ -34,8 +34,9 @@ keys), `FERRICHECK_RUNNER_NAME`, `FERRICHECK_RUNNER_WORK_DIR`,
 `FERRICHECK_RUNNER_CONCURRENCY`, `FERRICHECK_RUNNER_BROWSERS`,
 `FERRICHECK_RUNNER_LABELS`, `FERRICHECK_ALLOW_PRIVATE_TARGETS`,
 `FERRICHECK_EGRESS_PROXY`, `FERRICHECK_CA_FILE`,
-`FERRICHECK_RUNNER_LISTEN` and the `FERRICHECK_SANDBOX*` settings; see the
-private location guide, the runners section, Sandboxes and public pools,
+`FERRICHECK_RUNNER_LISTEN`, `FERRICHECK_SESSION_BROWSER_ARGS` and the
+`FERRICHECK_SANDBOX*` settings; see the private location guide, the
+runners section, Sandboxes and public pools, Browser sessions' browsers,
 and the security notes below. Tunnel agents take `FERRICHECK_URL`,
 `FERRICHECK_TUNNEL_KEY`, `FERRICHECK_TUNNEL_NAME`,
 `FERRICHECK_TUNNEL_CONNECTIONS`, `FERRICHECK_TUNNEL_ALLOW`,

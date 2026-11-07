@@ -608,6 +608,7 @@ async fn runs_carry_traces_and_provenance_and_the_runner_reports_health(pool: Pg
       listen: Some(listen),
       labels: Vec::new(),
       egress_proxy: false,
+      sessions: ferricheck_runner::session::SessionConfig::default(),
       sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
     },
     shutdown.clone(),

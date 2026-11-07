@@ -160,6 +160,7 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -442,6 +443,7 @@ async fn browser_checks_run_through_ferridriver(_: PgPoolOptions, connect: PgCon
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -731,6 +733,7 @@ async fn plain_scripts_run_as_checks_with_the_check_api(_: PgPoolOptions, connec
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -1000,6 +1003,7 @@ async fn browser_checks_run_on_a_throttled_network(_: PgPoolOptions, connect: Pg
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -1087,6 +1091,7 @@ async fn browser_checks_carry_the_trace_to_their_trace_hosts(_: PgPoolOptions, c
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -1192,6 +1197,7 @@ async fn browser_checks_record_each_test_and_its_attempts(_: PgPoolOptions, conn
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -1379,6 +1385,7 @@ async fn drafts_explore_write_and_try_a_check(_: PgPoolOptions, connect: PgConne
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -1486,6 +1493,7 @@ async fn performance_checks_measure_web_vitals(_: PgPoolOptions, connect: PgConn
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -1604,6 +1612,7 @@ async fn accessibility_checks_judge_axe_violations(_: PgPoolOptions, connect: Pg
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -2117,6 +2126,7 @@ async fn multistep_and_ssl_checks_run_on_a_runner(_: PgPoolOptions, connect: PgC
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -2265,6 +2275,7 @@ async fn variables_reach_checks_in_clear_while_secrets_stay_redacted(_: PgPoolOp
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -2608,6 +2619,7 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -2877,6 +2889,7 @@ async fn a_viewer_s_input_reaches_the_page_while_its_frames_back_up(_: PgPoolOpt
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -3126,6 +3139,53 @@ fn framed_page(other: SocketAddr) -> String {
   )
 }
 
+/// The frames of [`framed_page`] and where each shows its dropdown on the
+/// page: 35 by 115 (inside a 5 pixel border) and 30 by 230.
+const FRAMES: [(&str, f64, f64); 2] = [("same", 35.0, 115.0), ("cross", 30.0, 230.0)];
+
+/// Presses the dropdown in the frame `name` of [`framed_page`] in the live
+/// view until its options are offered where the page shows it, then
+/// chooses the last, which the frame tells the page.
+async fn picks_in_frame(viewer: &mut Viewer, (name, x, y): (&str, f64, f64), case: &str) {
+  viewer.picker = Value::Null;
+  // The frame's document may still be loading when the page is.
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+  loop {
+    viewer.click(x + 20.0, y + 15.0).await;
+    let offered = tokio::time::timeout(
+      Duration::from_secs(2),
+      viewer.until("the dropdown's options", |viewer| viewer.picker["options"].is_array()),
+    )
+    .await;
+    if offered.is_ok() {
+      break;
+    }
+    assert!(
+      tokio::time::Instant::now() < deadline,
+      "the {name} frame's dropdown was not offered ({case})"
+    );
+  }
+  let labels: Vec<&str> = viewer.picker["options"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|option| option["label"].as_str().unwrap())
+    .collect();
+  assert_eq!(labels, ["Small", "Medium", "Large"], "{name}");
+  assert_eq!(
+    (viewer.picker["x"].as_f64(), viewer.picker["y"].as_f64()),
+    (Some(x), Some(y)),
+    "the {name} frame's dropdown, where the page shows it: {}",
+    viewer.picker
+  );
+  assert_eq!(viewer.picker["width"], 150.0, "{}", viewer.picker);
+  viewer.send(json!({ "type": "pick", "index": 2 })).await;
+  let chosen = format!("{name} Large");
+  viewer
+    .until("the option chosen in the frame", |viewer| viewer.tab(&chosen).is_some())
+    .await;
+}
+
 /// A dropdown inside a frame is offered as one on the page is, where the
 /// frame shows it, and choosing an option chooses it in the frame: in a
 /// live view and in a recording, whose steps select it in the frame.
@@ -3174,46 +3234,8 @@ async fn a_dropdown_in_a_frame_is_offered_in_the_live_view(_: PgPoolOptions, con
       viewer.until("the page", |viewer| viewer.tab("framed").is_some()).await;
       let taken = app.post(&format!("{sessions}/{id}/control"), &cookie, json!({})).await;
       assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
-      // The frames' dropdowns sit at 35 by 115 (inside a 5 pixel border)
-      // and 30 by 230 on the page.
-      for (name, x, y) in [("same", 35.0, 115.0), ("cross", 30.0, 230.0)] {
-        viewer.picker = Value::Null;
-        // The frame's document may still be loading when the page is.
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-        loop {
-          viewer.click(x + 20.0, y + 15.0).await;
-          let offered = tokio::time::timeout(
-            Duration::from_secs(2),
-            viewer.until("the dropdown's options", |viewer| viewer.picker["options"].is_array()),
-          )
-          .await;
-          if offered.is_ok() {
-            break;
-          }
-          assert!(
-            tokio::time::Instant::now() < deadline,
-            "the {name} frame's dropdown was not offered (recorder {recorder})"
-          );
-        }
-        let labels: Vec<&str> = viewer.picker["options"]
-          .as_array()
-          .unwrap()
-          .iter()
-          .map(|option| option["label"].as_str().unwrap())
-          .collect();
-        assert_eq!(labels, ["Small", "Medium", "Large"], "{name}");
-        assert_eq!(
-          (viewer.picker["x"].as_f64(), viewer.picker["y"].as_f64()),
-          (Some(x), Some(y)),
-          "the {name} frame's dropdown, where the page shows it: {}",
-          viewer.picker
-        );
-        assert_eq!(viewer.picker["width"], 150.0, "{}", viewer.picker);
-        viewer.send(json!({ "type": "pick", "index": 2 })).await;
-        let chosen = format!("{name} Large");
-        viewer
-          .until("the option chosen in the frame", |viewer| viewer.tab(&chosen).is_some())
-          .await;
+      for frame in FRAMES {
+        picks_in_frame(&mut viewer, frame, &format!("recorder {recorder}")).await;
       }
       if recorder {
         viewer
@@ -3230,6 +3252,142 @@ async fn a_dropdown_in_a_frame_is_offered_in_the_live_view(_: PgPoolOptions, con
       let ended = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
       assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
     }
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+/// A runner whose session browsers isolate sites, as desktop Chrome does,
+/// runs the cross-site frame in a process of its own, a target of its own
+/// apart from the page's; its dropdown is still offered where the page
+/// shows it and chosen in the frame, in a live view and in a recording.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_dropdown_in_a_frame_of_another_process_is_offered_in_the_live_view(
+  _: PgPoolOptions,
+  connect: PgConnectOptions,
+) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let other = serve(Router::new().route(
+      "/cross",
+      get(|| async { axum::response::Html(framed_dropdown("cross")) }),
+    ))
+    .await;
+    let page = framed_page(other);
+    let site = serve(
+      Router::new()
+        .route("/", get(move || async move { axum::response::Html(page) }))
+        .route("/same", get(|| async { axum::response::Html(framed_dropdown("same")) })),
+    )
+    .await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = session_runner_with(
+      plane,
+      token,
+      &shutdown,
+      ferricheck_runner::session::SessionConfig {
+        browser_args: vec!["--site-per-process".into()],
+      },
+    );
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
+    let (id, cdp) = live_cdp(
+      &app,
+      plane,
+      &org,
+      &cookie,
+      json!({ "locationId": location, "kind": "cdp", "url": format!("http://{site}/"),
+              "viewport": { "width": 800, "height": 600 } }),
+    )
+    .await;
+
+    let mut client = cdp_client(&cdp).await;
+    // The frame becomes a target of its own once it starts loading.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let mut asked = 0;
+    let frames = loop {
+      asked += 1;
+      let targets = cdp_call(&mut client, asked, "Target.getTargets").await;
+      let frames: Vec<Value> = targets["targetInfos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|target| target["type"] == "iframe")
+        .cloned()
+        .collect();
+      if !frames.is_empty() {
+        break frames;
+      }
+      assert!(
+        tokio::time::Instant::now() < deadline,
+        "no frame runs apart from the page: {targets}"
+      );
+      tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    let urls: Vec<&str> = frames.iter().map(|frame| frame["url"].as_str().unwrap()).collect();
+    assert_eq!(
+      urls,
+      [format!("http://localhost:{}/cross", other.port())],
+      "only the other site's frame runs apart from the page"
+    );
+
+    let mut viewer = Viewer::open(
+      plane,
+      &format!("{sessions}/{id}/socket?view=800x600"),
+      &cookie,
+      common::ORIGIN,
+    )
+    .await;
+    viewer.until("the page", |viewer| viewer.tab("framed").is_some()).await;
+    let taken = app.post(&format!("{sessions}/{id}/control"), &cookie, json!({})).await;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    for frame in FRAMES {
+      picks_in_frame(&mut viewer, frame, "site isolation").await;
+    }
+    let ended = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
+
+    // A recording on the same runner records each choice in its frame.
+    let created = app
+      .post(
+        &sessions,
+        &cookie,
+        json!({ "locationId": location, "url": format!("http://{site}/"), "recorder": true,
+                "viewport": { "width": 800, "height": 600 } }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let id = created.body["id"].as_str().unwrap().to_owned();
+    let mut viewer = Viewer::open(
+      plane,
+      &format!("{sessions}/{id}/socket?view=800x600"),
+      &cookie,
+      common::ORIGIN,
+    )
+    .await;
+    viewer.until("the page", |viewer| viewer.tab("framed").is_some()).await;
+    let taken = app.post(&format!("{sessions}/{id}/control"), &cookie, json!({})).await;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    for frame in FRAMES {
+      picks_in_frame(&mut viewer, frame, "recording with site isolation").await;
+    }
+    viewer
+      .until("both choices recorded in their frames", |viewer| {
+        viewer
+          .codes()
+          .iter()
+          .filter(|code| code.contains("contentFrame()") && code.contains("selectOption('Large')"))
+          .count()
+          == 2
+      })
+      .await;
+    let ended = app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
     shutdown.cancel();
     runner.await.unwrap().unwrap();
   })
@@ -3806,6 +3964,7 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -3928,6 +4087,7 @@ async fn a_running_check_stops_as_soon_as_it_is_taken_away(_: PgPoolOptions, con
         listen: None,
         labels: vec!["region:eu".to_owned()],
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -4078,6 +4238,35 @@ async fn cdp_client(url: &str) -> tokio_tungstenite::WebSocketStream<reqwest::Up
     .unwrap()
 }
 
+/// The browser's answer to `method`, asked as `id` over a CDP client's
+/// socket; events in between are passed over.
+async fn cdp_call(socket: &mut tokio_tungstenite::WebSocketStream<reqwest::Upgraded>, id: u64, method: &str) -> Value {
+  use futures::{SinkExt as _, StreamExt as _};
+  use tokio_tungstenite::tungstenite::Message;
+  socket
+    .send(Message::Text(json!({ "id": id, "method": method }).to_string().into()))
+    .await
+    .unwrap();
+  let answered = tokio::time::timeout(Duration::from_secs(10), async {
+    loop {
+      match socket.next().await {
+        Some(Ok(Message::Text(text))) => {
+          let message: Value = serde_json::from_str(&text).unwrap();
+          if message["id"] == id {
+            return message;
+          }
+        },
+        Some(Ok(_)) => {},
+        other => panic!("the CDP socket ended waiting for {method}: {other:?}"),
+      }
+    }
+  })
+  .await
+  .unwrap_or_else(|_| panic!("the browser did not answer {method}"));
+  assert!(answered.get("error").is_none(), "{method}: {answered}");
+  answered["result"].clone()
+}
+
 /// Waits for the server to close a client's socket.
 async fn closed(socket: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>, what: &str) {
   use futures::StreamExt as _;
@@ -4203,6 +4392,7 @@ async fn sessions_relay_cdp_and_mcp_across_replicas(_: PgPoolOptions, connect: P
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -4432,6 +4622,7 @@ async fn sessions_end_when_unused_or_at_their_limit(_: PgPoolOptions, connect: P
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -4531,6 +4722,7 @@ async fn a_session_outlives_its_tunnel_s_agent_going(_: PgPoolOptions, connect: 
         listen: None,
         labels: Vec::new(),
         egress_proxy: true,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -4740,6 +4932,7 @@ async fn browser_checks_reach_private_hosts_only_through_their_tunnel(_: PgPoolO
         listen: None,
         labels: Vec::new(),
         egress_proxy: true,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -4877,6 +5070,7 @@ async fn a_check_through_a_tunnel_with_no_agent_is_not_judged(_: PgPoolOptions, 
         listen: None,
         labels: Vec::new(),
         egress_proxy: true,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -5118,6 +5312,7 @@ async fn sessions_reach_private_hosts_through_their_tunnel(_: PgPoolOptions, con
         listen: None,
         labels: Vec::new(),
         egress_proxy: true,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -5523,6 +5718,7 @@ async fn sandboxed_pool(
     listen: None,
     labels: Vec::new(),
     egress_proxy: false,
+    sessions: ferricheck_runner::session::SessionConfig::default(),
     sandbox: sandboxed(grace),
   };
   let shutdown = shutdown.clone();
@@ -6013,6 +6209,7 @@ fn visual_runner(
       listen: None,
       labels: Vec::new(),
       egress_proxy: false,
+      sessions: ferricheck_runner::session::SessionConfig::default(),
       sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
     },
     shutdown.clone(),
@@ -6477,6 +6674,7 @@ async fn monitors_keep_their_schedule_while_the_browser_slot_is_busy(_: PgPoolOp
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -6637,6 +6835,7 @@ async fn no_browser_outlives_its_session(_: PgPoolOptions, connect: PgConnectOpt
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -6756,6 +6955,7 @@ fn labelled_runner(
       listen: None,
       labels: labels.iter().map(|label| (*label).to_owned()).collect(),
       egress_proxy: false,
+      sessions: ferricheck_runner::session::SessionConfig::default(),
       sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
     },
     shutdown,
@@ -6882,6 +7082,7 @@ async fn every_runner_process_with_a_key_is_a_runner_of_its_own(_: PgPoolOptions
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -7164,6 +7365,7 @@ async fn an_archived_projects_checks_do_not_run(_: PgPoolOptions, connect: PgCon
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
@@ -7213,6 +7415,21 @@ fn session_runner(
   token: String,
   shutdown: &CancellationToken,
 ) -> tokio::task::JoinHandle<anyhow::Result<()>> {
+  session_runner_with(
+    plane,
+    token,
+    shutdown,
+    ferricheck_runner::session::SessionConfig::default(),
+  )
+}
+
+/// A session runner that starts its sessions' browsers as `sessions` says.
+fn session_runner_with(
+  plane: SocketAddr,
+  token: String,
+  shutdown: &CancellationToken,
+  sessions: ferricheck_runner::session::SessionConfig,
+) -> tokio::task::JoinHandle<anyhow::Result<()>> {
   tokio::spawn(ferricheck_runner::run(
     RunnerConfig {
       url: format!("http://{plane}").parse().unwrap(),
@@ -7228,6 +7445,7 @@ fn session_runner(
       listen: None,
       labels: Vec::new(),
       egress_proxy: false,
+      sessions,
       sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
     },
     shutdown.clone(),

@@ -124,6 +124,9 @@ pub struct RunnerConfig {
   pub egress_proxy: bool,
 
   #[command(flatten)]
+  pub sessions: session::SessionConfig,
+
+  #[command(flatten)]
   pub sandbox: sandbox::SandboxConfig,
 }
 
@@ -403,6 +406,7 @@ fn hostname() -> String {
 
 async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
   let labels = labels(&config.labels)?;
+  let session_switches = session::operator_switches(&config.sessions.browser_args)?;
   let work_dir = config
     .work_dir
     .clone()
@@ -464,6 +468,7 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
       work_dir: work_dir.clone(),
       egress: None,
       sandbox: None,
+      session_switches: session_switches.into(),
     },
     slots,
     browsers,

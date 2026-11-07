@@ -79,6 +79,8 @@ enum Command {
     /// organizations its operator trusts.
     #[command(flatten)]
     sandbox: ferricheck_runner::sandbox::SandboxConfig,
+    #[command(flatten)]
+    sessions: ferricheck_runner::session::SessionConfig,
   },
   /// Run checks for a location, taking work from the control plane.
   Runner {
@@ -300,6 +302,7 @@ async fn serve(
   embedded_runner: bool,
   ferridriver: std::path::PathBuf,
   sandbox: ferricheck_runner::sandbox::SandboxConfig,
+  sessions: ferricheck_runner::session::SessionConfig,
 ) -> anyhow::Result<Value> {
   server.sandbox_image.clone_from(&sandbox.image);
   server.runs_jobs = embedded_runner && sandbox.runtime.is_none();
@@ -327,6 +330,7 @@ async fn serve(
       listen: None,
       labels: Vec::new(),
       egress_proxy: false,
+      sessions,
       sandbox,
     };
     let shutdown = CancellationToken::new();
@@ -357,7 +361,8 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
       embedded_runner,
       ferridriver,
       sandbox,
-    } => serve(server, embedded_runner, ferridriver, sandbox).await,
+      sessions,
+    } => serve(server, embedded_runner, ferridriver, sandbox, sessions).await,
     Command::Runner { runner } => {
       let shutdown = CancellationToken::new();
       let signal = shutdown.clone();

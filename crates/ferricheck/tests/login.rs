@@ -496,6 +496,7 @@ async fn an_agent_signed_in_runs_local_specs_and_reads_what_failed(_: PgPoolOpti
       listen: None,
       labels: Vec::new(),
       egress_proxy: false,
+      sessions: ferricheck_runner::session::SessionConfig::default(),
       sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
     },
     shutdown.clone(),

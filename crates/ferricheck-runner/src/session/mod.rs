@@ -43,6 +43,7 @@ use uuid::Uuid;
 use crate::client::ControlPlane;
 use crate::exec::Context;
 use crate::exec::browser::allowed_target;
+pub(crate) use served::operator_switches;
 
 /// The file in a session's registry naming the runner process that opened
 /// it.
@@ -57,6 +58,25 @@ const STREAM_QUEUE: usize = 256;
 const DEADLINE_TICK: Duration = Duration::from_secs(5);
 /// How far the idle deadline moves before the control plane hears of it.
 const DEADLINE_SLACK: Duration = Duration::from_secs(5);
+
+/// How the runner starts every session's browser.
+#[derive(Debug, Clone, Default, clap::Args)]
+pub struct SessionConfig {
+  /// Chromium switches every browser session's browser starts with,
+  /// comma-separated: `--site-per-process` runs each site in a process of
+  /// its own, as desktop Chrome does. No other switch is accepted, so none
+  /// can undo the browser's containment; any other stops the runner at
+  /// start. A draft's look at a page is a session and gets them; browser
+  /// checks and suites do not.
+  #[arg(
+    long = "session-browser-args",
+    value_name = "SWITCH",
+    env = "FERRICHECK_SESSION_BROWSER_ARGS",
+    value_delimiter = ',',
+    allow_hyphen_values = true
+  )]
+  pub browser_args: Vec<String>,
+}
 
 /// Hosts `task` and reports how it ended.
 pub async fn host(ctx: &Context, plane: &ControlPlane, job: Uuid, task: &SessionTask) {

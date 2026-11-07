@@ -358,6 +358,31 @@ kind = "http"
 config = { url = "https://intranet.corp.example.com/health", tls = { caBundle = "{{CORP_CA}}", clientCert = "{{CLIENT_CERT}}", clientKey = "{{CLIENT_KEY}}" } }
 ```
 
+## Browser sessions' browsers
+
+`FERRICHECK_SESSION_BROWSER_ARGS` (`--session-browser-args`) starts every
+browser session's browser with extra Chromium switches, comma separated:
+
+```bash
+FERRICHECK_SESSION_BROWSER_ARGS=--site-per-process ferricheck runner
+```
+
+- `--site-per-process` runs each site in a process of its own, as desktop
+  Chrome does; a session's headless Chromium otherwise keeps a frame from
+  another site in the page's process. Set it to watch and record pages as
+  people's Chrome runs them. The live view offers a dropdown in such a
+  frame as it does any other.
+- It is the only switch accepted; any other stops the runner at start.
+  Switches such as `--no-sandbox`, `--remote-debugging-port` or
+  `--proxy-server` would undo Chromium's sandbox, the session's DevTools
+  token or the egress proxy, and Chromium has too many switches to refuse
+  the harmful ones by name.
+- The switches apply to sessions, a draft's look at a page included, and
+  not to browser checks or suites: a check's result must not depend on
+  which of a location's runners ran it, and its browser may be Firefox or
+  WebKit.
+- `serve --embedded-runner` takes the same setting.
+
 ## When a location loses its runners
 
 A private location whose runners have all been silent for its alert delay

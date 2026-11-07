@@ -350,6 +350,7 @@ mod tests {
       work_dir: std::env::temp_dir(),
       egress: None,
       sandbox: None,
+      session_switches: std::sync::Arc::default(),
     }
   }
 

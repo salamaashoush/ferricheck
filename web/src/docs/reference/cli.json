@@ -761,6 +761,19 @@
           "short": null,
           "value": "USER",
           "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_SESSION_BROWSER_ARGS",
+          "help": "Chromium switches every browser session's browser starts with, comma-separated: `--site-per-process` runs each site in a process of its own, as desktop Chrome does. No other switch is accepted, so none can undo the browser's containment; any other stops the runner at start. A draft's look at a page is a session and gets them; browser checks and suites do not.",
+          "long": "session-browser-args",
+          "name": "--session-browser-args",
+          "positional": false,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "SWITCH",
+          "values": []
         }
       ],
       "examples": [],
@@ -942,6 +955,19 @@
           "required": false,
           "short": null,
           "value": null,
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_SESSION_BROWSER_ARGS",
+          "help": "Chromium switches every browser session's browser starts with, comma-separated: `--site-per-process` runs each site in a process of its own, as desktop Chrome does. No other switch is accepted, so none can undo the browser's containment; any other stops the runner at start. A draft's look at a page is a session and gets them; browser checks and suites do not.",
+          "long": "session-browser-args",
+          "name": "--session-browser-args",
+          "positional": false,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "SWITCH",
           "values": []
         },
         {

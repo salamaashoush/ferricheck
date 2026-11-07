@@ -112,9 +112,39 @@ fn mcp_endpoint(line: &str) -> Option<String> {
   url.ends_with("/mcp").then_some(url)
 }
 
+/// The Chromium switches an operator may give every session's browser. A
+/// switch outside the list could undo what the runner sets up for a
+/// session (its `DevTools` endpoint and token, its egress proxy, the
+/// device's window and agent) or a protection a page is held to
+/// (Chromium's sandbox, the same-origin policy), and Chromium has too many
+/// switches to list the harmful ones instead.
+const OPERATOR_SWITCHES: [&str; 1] = ["--site-per-process"];
+
+/// The operator's switches for every session's browser, checked against
+/// [`OPERATOR_SWITCHES`], without repeats.
+pub(crate) fn operator_switches(given: &[String]) -> anyhow::Result<Vec<String>> {
+  let mut switches: Vec<String> = Vec::new();
+  for switch in given
+    .iter()
+    .map(|switch| switch.trim())
+    .filter(|switch| !switch.is_empty())
+  {
+    if !OPERATOR_SWITCHES.contains(&switch) {
+      anyhow::bail!(
+        "{switch} is not a switch session browsers may be given; the ones they may are {}",
+        OPERATOR_SWITCHES.join(", ")
+      );
+    }
+    if !switches.iter().any(|kept| kept == switch) {
+      switches.push(switch.to_owned());
+    }
+  }
+  Ok(switches)
+}
+
 /// The Chromium switches the session's browser starts with: the device's
-/// window and user agent.
-fn browser_switches(task: &SessionTask) -> Vec<String> {
+/// window and user agent, then the operator's.
+fn browser_switches(task: &SessionTask, operator: &[String]) -> Vec<String> {
   let mut switches = Vec::new();
   if let Some(viewport) = task.viewport {
     switches.push(format!("--arg=--window-size={},{}", viewport.width, viewport.height));
@@ -131,6 +161,7 @@ fn browser_switches(task: &SessionTask) -> Vec<String> {
   {
     switches.push(format!("--arg=--force-device-scale-factor={}", screen.scale_factor));
   }
+  switches.extend(operator.iter().map(|switch| format!("--arg={switch}")));
   switches
 }
 
@@ -177,7 +208,7 @@ impl Served {
       "--port",
       "0",
     ]);
-    serve.args(browser_switches(task));
+    serve.args(browser_switches(task, &ctx.session_switches));
     self.ties.extend(serve.tie()?);
     // Every context leaves through the job's proxy, loopback included, and
     // `browser serve` answers its challenges for every client. The variable
@@ -348,14 +379,43 @@ mod tests {
       }),
       ..task
     };
-    let switches = browser_switches(&task);
+    let switches = browser_switches(&task, &["--site-per-process".into()]);
     assert_eq!(
       switches,
       [
         "--arg=--window-size=390,844",
         "--arg=--user-agent=Mozilla/5.0 (iPhone)",
-        "--arg=--force-device-scale-factor=3"
+        "--arg=--force-device-scale-factor=3",
+        "--arg=--site-per-process"
       ]
+    );
+  }
+
+  #[test]
+  fn an_operator_gives_session_browsers_only_switches_that_keep_them_contained() {
+    let given = |switches: &[&str]| operator_switches(&switches.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+    assert_eq!(
+      given(&[" --site-per-process", "", "--site-per-process"]).unwrap(),
+      ["--site-per-process"]
+    );
+    for refused in [
+      "--no-sandbox",
+      "--remote-debugging-port=9222",
+      "--remote-debugging-address=0.0.0.0",
+      "--disable-web-security",
+      "--proxy-server=direct://",
+      "--host-resolver-rules=MAP * 127.0.0.1",
+      "--user-agent=Other",
+      "--site-per-process=0",
+      "-site-per-process",
+      "https://example.com",
+    ] {
+      assert!(given(&[refused]).is_err(), "{refused} was accepted");
+    }
+    let error = given(&["--no-sandbox"]).unwrap_err().to_string();
+    assert!(
+      error.contains("--no-sandbox") && error.contains("--site-per-process"),
+      "{error}"
     );
   }
 }

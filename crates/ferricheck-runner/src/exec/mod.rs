@@ -160,6 +160,8 @@ pub struct Context {
   /// The job's sandbox, when ferridriver runs in one rather than as a
   /// child of the runner's.
   pub sandbox: Option<std::sync::Arc<crate::sandbox::Container>>,
+  /// The operator's Chromium switches for every session's browser.
+  pub session_switches: std::sync::Arc<[String]>,
 }
 
 impl Context {

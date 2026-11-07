@@ -1195,7 +1195,10 @@ and for ending by label.
 against `FERRICHECK_ALLOW_PRIVATE_TARGETS` and starts the browser with the
 environment a browser check gets (nothing of the runner's beyond what the
 browser needs). Every kind runs `ferridriver browser serve` on loopback
-behind a random token. A `cdp` session hands clients that endpoint; an
+behind a random token, with the device's window and agent and the
+operator's `FERRICHECK_SESSION_BROWSER_ARGS`, which accepts only
+`--site-per-process`: any other switch could undo the browser's sandbox,
+its token or the egress proxy. A `cdp` session hands clients that endpoint; an
 `mcp` session adds `ferridriver mcp --transport http --connect` to it behind
 a token of its own; a recording adds a ferridriver session host connected
 to the same browser, whose recorder writes the steps and through which the

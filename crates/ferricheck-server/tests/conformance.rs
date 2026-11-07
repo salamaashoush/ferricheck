@@ -223,6 +223,7 @@ impl Stack {
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
         sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
