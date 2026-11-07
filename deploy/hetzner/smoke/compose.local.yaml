@@ -1,0 +1,30 @@
+# smoke.sh puts this in /etc/ferricheck/compose.local.yaml: the stand-ins'
+# names, which this host publishes, the certificate authority that signed
+# them, and private addresses allowed for the heartbeat's stand-in.
+x-trust: &trust
+  SSL_CERT_FILE: /etc/ferricheck-smoke/ca.pem
+x-trust-volume: &trust-volume /etc/ferricheck/smoke-ca.pem:/etc/ferricheck-smoke/ca.pem:ro
+x-hosts: &hosts
+  - storagebox.test:host-gateway
+  - mail.test:host-gateway
+  - hc.test:host-gateway
+  # Only the bucket's virtual-hosted name resolves, so a request in the
+  # path style, to objectstorage.test itself, finds no host.
+  - ferricheck-artifacts.objectstorage.test:host-gateway
+  - offsite.test:host-gateway
+
+services:
+  postgres:
+    extra_hosts: *hosts
+  controlplane-1:
+    extra_hosts: *hosts
+    environment:
+      <<: *trust
+      FERRICHECK_ALLOW_PRIVATE_EGRESS: "true"
+    volumes: [*trust-volume]
+  controlplane-2:
+    extra_hosts: *hosts
+    environment:
+      <<: *trust
+      FERRICHECK_ALLOW_PRIVATE_EGRESS: "true"
+    volumes: [*trust-volume]

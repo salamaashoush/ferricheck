@@ -1,0 +1,12 @@
+Port 22
+HostKey /etc/ssh/keys/ssh_host_ed25519_key
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+AuthorizedKeysFile /etc/ssh/authorized/%u
+Subsystem sftp internal-sftp
+Match User u123456
+  ChrootDirectory /box
+  ForceCommand internal-sftp -d /home
+  AllowTcpForwarding no
+  X11Forwarding no

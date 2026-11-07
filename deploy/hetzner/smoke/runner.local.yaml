@@ -1,0 +1,14 @@
+# smoke.sh starts the runner with deploy/compose/runner.yaml and this: the
+# public URL is this host, its certificate signed by the smoke's authority,
+# and the address it resolves to private; the bucket its artifacts go
+# straight to is on this host too.
+services:
+  runner:
+    extra_hosts:
+      - ferricheck.test:host-gateway
+      - ferricheck-artifacts.objectstorage.test:host-gateway
+    environment:
+      FERRICHECK_CA_FILE: /etc/ferricheck-smoke/ca.pem
+      FERRICHECK_ALLOW_PRIVATE_TARGETS: "true"
+    volumes:
+      - /etc/ferricheck/smoke-ca.pem:/etc/ferricheck-smoke/ca.pem:ro

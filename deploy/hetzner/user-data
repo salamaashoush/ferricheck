@@ -26,7 +26,7 @@ bundle() {
   # What runs on a host; the provisioning files stay here.
   git -C "$repo" archive --format=tar \
     --add-virtual-file="VERSION:$(git -C "$repo" describe --tags --always "$rev")" \
-    "$rev:deploy" compose hetzner ':!hetzner/cloud-init.yaml' ':!hetzner/user-data' ':!hetzner/firewall-*.json' ':!hetzner/deploy' ':!hetzner/*.op.example' \
+    "$rev:deploy" compose hetzner ':!hetzner/cloud-init.yaml' ':!hetzner/user-data' ':!hetzner/firewall-*.json' ':!hetzner/smoke.sh' ':!hetzner/smoke' ':!hetzner/deploy' ':!hetzner/*.op.example' \
     | gzip -9n
 }
 

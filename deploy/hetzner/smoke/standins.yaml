@@ -1,0 +1,68 @@
+# What a Hetzner deployment reaches outside itself, for smoke.sh: the image
+# registry, the Storage Box (SFTP only), Hetzner Object Storage and the
+# offsite bucket (MinIO, one server for both), the SMTP provider
+# (submission on 587 requiring STARTTLS and a login), and healthchecks.io
+# (a recorder of the pings it is sent). The services reach them as the
+# internet, through ports published on this host.
+name: ferricheck-smoke
+
+services:
+  registry:
+    image: registry:3
+    ports: ["127.0.0.1:5000:5000"]
+
+  storagebox:
+    build: ./sftp
+    ports: ["2223:22"]
+    volumes:
+      - ${SMOKE_WORK:?}/storagebox-keys:/etc/ssh/authorized
+
+  # Virtual-hosted names under objectstorage.test, as Hetzner's
+  # <bucket>.<location>.your-objectstorage.com, and SigV4 region fsn1.
+  s3:
+    image: cgr.dev/chainguard/minio@sha256:3b6e40c30ecd5cea627e382ff0b82ca841f58c52294578787043ee80c8ef7c82
+    command: ["server", "/data", "--address", ":9000"]
+    environment:
+      MINIO_ROOT_USER: smoke-root
+      MINIO_ROOT_PASSWORD: smoke-root-password
+      MINIO_DOMAIN: objectstorage.test
+      MINIO_REGION: fsn1
+    ports: ["9000:9000"]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 2s
+      retries: 30
+
+  s3-setup:
+    profiles: [setup]
+    image: cgr.dev/chainguard/minio@sha256:3b6e40c30ecd5cea627e382ff0b82ca841f58c52294578787043ee80c8ef7c82
+    entrypoint: ["sh", "/setup/s3-setup.sh"]
+    environment:
+      MINIO_ROOT_USER: smoke-root
+      MINIO_ROOT_PASSWORD: smoke-root-password
+    volumes:
+      - ./s3-setup.sh:/setup/s3-setup.sh:ro
+      - ./artifacts-policy.json:/setup/artifacts-policy.json:ro
+      - ./offsite-policy.json:/setup/offsite-policy.json:ro
+    depends_on:
+      s3:
+        condition: service_healthy
+
+  mail:
+    image: axllent/mailpit:v1.33.0
+    environment:
+      MP_SMTP_BIND_ADDR: 0.0.0.0:587
+      MP_SMTP_TLS_CERT: /certs/mail.pem
+      MP_SMTP_TLS_KEY: /certs/mail.key
+      MP_SMTP_REQUIRE_STARTTLS: "true"
+      MP_SMTP_AUTH: "relay-user:relay-pass/with+chars"
+    ports: ["587:587", "127.0.0.1:8025:8025"]
+    volumes:
+      - ${SMOKE_WORK:?}/ca:/certs:ro
+
+  healthchecks:
+    image: python:3.13-alpine
+    command: ["python", "-u", "/recorder.py"]
+    ports: ["8000:8000"]
+    volumes:
+      - ./recorder.py:/recorder.py:ro
