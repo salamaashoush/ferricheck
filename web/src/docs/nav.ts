@@ -26,12 +26,12 @@ export const DOCS = [
       { slug: "checks", title: "Checks" },
       { slug: "browser-checks", title: "Browser checks" },
       { slug: "recording-and-ai", title: "Recording and AI drafts" },
-      { slug: "variables", title: "Variables, secrets and environments" },
+      { slug: "variables", title: "Variables and environments" },
       { slug: "private-locations", title: "Private locations" },
       { slug: "tunnels", title: "Tunnels" },
       { slug: "browser-sessions", title: "Browser sessions" },
       { slug: "visual-testing", title: "Visual testing" },
-      { slug: "unjudged-runs", title: "Runs ferricheck could not judge" },
+      { slug: "unjudged-runs", title: "Runs not judged" },
     ],
   },
   {
@@ -52,7 +52,7 @@ export const DOCS = [
     title: "Automate",
     pages: [
       { slug: "monitoring-as-code", title: "Monitoring as code" },
-      { slug: "testing-checks", title: "Testing checks before deploying" },
+      { slug: "testing-checks", title: "Testing before deploying" },
       { slug: "checks-in-ci", title: "Checks in CI" },
       { slug: "test-suites", title: "Test suites in CI" },
       { slug: "ci-without-api-keys", title: "CI without API keys" },

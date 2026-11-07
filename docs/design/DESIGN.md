@@ -1163,13 +1163,17 @@ own content.
   logo, "ferricheck" and "Docs" in `muted-foreground`; then Search docs
   (⌘K, Ctrl K or `/`) where the app has Find; then every group of
   `docs/nav.ts` under a `type-label` `faint` label with its pages, the
-  current one `accent` and `aria-current`. Below `md` it is a sheet. The
+  current one `accent` and `aria-current`. A page's title is its sidebar
+  label, on one 36px row: it fits the sidebar whole, at the current
+  page's 500 weight too, or it is shortened, never truncated or wrapped.
+  Below `md` it is a sheet. The
   top bar has the trail (Docs, group, page), then a ghost Theme icon
   button (kept in the browser, since a reader has no account) and "Open
   ferricheck" as the `sm` primary.
 - `DocsArticle` renders into `Page`, so the content box is the app's. The
   article and, from `xl`, a 200px "On this page" `SectionIndex` at the
-  box's end edge, 48px apart. PageHeader with the page's title, its summary
+  box's end edge, 48px apart. No two of its entries read alike, the API
+  reference's operation groups after its prose sections included. PageHeader with the page's title, its summary
   as the description and Copy page (outline) with an overflow holding View
   as Markdown. Previous and Next close the article as two bordered links.
 - Prose (paragraphs, lists, headings, quotes) keeps 72ch; code blocks,

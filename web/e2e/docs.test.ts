@@ -131,6 +131,40 @@ test("the trail, the sidebar and the H1 agree on every page", async ({ page }) =
   }
 });
 
+test("no page's On this page index names two sections alike", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  for (const path of PATHS) {
+    await open(page, path);
+    const labels = (await page.evaluate(() =>
+      [...document.querySelectorAll('nav[aria-label="On this page"] a')].map((link) => link.textContent!.trim()),
+    )) as string[];
+    const repeated = labels.filter((label, at) => labels.indexOf(label) !== at);
+    expect(repeated, `${path}: ${labels.join(", ")}`).toEqual([]);
+  }
+});
+
+test("at 1280px every docs sidebar label fits, the current page's included", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const cut = new Set<string>();
+  for (const path of PATHS) {
+    await open(page, path);
+    const labels = (await page.evaluate(() =>
+      [...document.querySelectorAll('[data-sidebar="sidebar"] a[data-sidebar="menu-button"] > span:last-child')].map(
+        (label) => ({
+          text: label.textContent!,
+          current: label.parentElement!.getAttribute("aria-current") === "page",
+          cut: label.scrollWidth > label.clientWidth,
+        }),
+      ),
+    )) as { text: string; current: boolean; cut: boolean }[];
+    expect(labels.length, path).toBe(docsEntries().length);
+    for (const label of labels.filter((label) => label.cut)) {
+      cut.add(label.current ? `${label.text} (current)` : label.text);
+    }
+  }
+  expect([...cut]).toEqual([]);
+});
+
 for (const width of [1280, 2560]) {
   for (const scheme of ["light", "dark"] as const) {
     test(`at ${width}px in ${scheme} every docs page fills the box, prose keeps 72ch and the index sits at the end`, async ({
@@ -308,7 +342,7 @@ test("the product links into the docs, and Find searches them", async ({ page })
   await open(page, `/${org}/web/variables`);
   await page.getByRole("link", { name: "How values are read" }).click();
   await expect(page).toHaveURL(/\/docs\/monitor\/variables$/);
-  await expect(page.getByRole("heading", { level: 1, name: "Variables, secrets and environments" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Variables and environments" })).toBeVisible();
 
   await open(page, `/${org}/web`);
   await page.keyboard.press("ControlOrMeta+k");

@@ -24,7 +24,7 @@ The check form's **Run test** (or Cmd+Enter in the script editor) runs the defin
 
 ## Scheduling and locations
 
-A check runs every interval at each of its locations in turn (round robin) or at all of them at once (parallel). Its first run starts as soon as it is saved. A run a location could not judge, because the location lost its runner or the browser failed to start, is retried elsewhere and never counts against the check; see [Runs ferricheck could not judge](/docs/monitor/unjudged-runs).
+A check runs every interval at each of its locations in turn (round robin) or at all of them at once (parallel). Its first run starts as soon as it is saved. A run a location could not judge, because the location lost its runner or the browser failed to start, is retried elsewhere and never counts against the check; see [Runs not judged](/docs/monitor/unjudged-runs).
 
 ## Passing, degraded and failing
 

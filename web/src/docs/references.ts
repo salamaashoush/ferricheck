@@ -58,7 +58,7 @@ export function prose(text: string | null | undefined): string {
 }
 
 const TAG_TITLES: Record<string, string> = {
-  auth: "Authentication",
+  auth: "Accounts and sign-in",
   organizations: "Organizations",
   projects: "Projects",
   checks: "Checks",
