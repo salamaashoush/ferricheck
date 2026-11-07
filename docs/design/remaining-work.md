@@ -221,6 +221,21 @@ under `docs/design/`:
     expire, with a platform alert); the images were amd64 only; the Intel
     macOS release job asked for a retired runner label.
 
+- Frames of another process in sessions, and the docs' labels
+  (2026-11-07), each with a regression test and a negative control:
+  - `FERRICHECK_SESSION_BROWSER_ARGS` starts every session's browser with
+    operator switches, refusing all but `--site-per-process` at start, so
+    none can undo the sandbox, the DevTools token or the egress proxy;
+    checks and suites do not get them. An e2e test proves the cross-site
+    frame is a target of its own (`Target.getTargets`), then picks its
+    dropdown in a live view and a recording. It fails without the switch
+    and with the live view's path into another process cut.
+  - The API reference's rail named two sections Authentication; the
+    operation group is now Accounts and sign-in. Three sidebar titles
+    were cut at 1280 (two only as the current page): now Variables and
+    environments, Runs not judged and Testing before deploying. Specs
+    hold every rail free of repeats and every sidebar label whole.
+
 ## Decisions waiting on the owner
 
 - **Behaviour changes from the security fixes**, each the safer default:
@@ -360,13 +375,6 @@ From the production foundations work, checked only partly on a laptop:
   full four-project run on main and passes alone.
 - Replays kept before 2026-11-05 name a redirect's hops with one id, so
   their network tab warns about duplicate keys until they expire.
-- The live view's path for a dropdown in an out-of-process frame is
-  checked against Chromium directly, not end to end: served browsers are
-  the headless shell, which keeps frames in process, and a session has no
-  way to start its browser with `--site-per-process`. Design: a runner
-  option for served browsers' extra arguments, then an e2e test like
-  `a_dropdown_s_options_are_offered_in_the_live_view` with a cross-site
-  frame.
 - Something emptied 33 cached suite trees under the runner's default work
   directory (`$TMPDIR/ferricheck-runner/suites/trees`) in one second during
   a full local test run, leaving their folders and markers, along with
