@@ -3,12 +3,11 @@
 #   cp .env.example .env    # then fill it in
 #   docker compose up -d
 #
-# Two control plane replicas behind Caddy, the web app, a runner that runs
-# every browser job in a container of its own, Postgres, and RustFS for
-# artifacts. Caddy terminates TLS for FERRICHECK_DOMAIN and, on demand, for
-# each status page custom domain ferricheck says is verified. Deploying,
-# Docker Compose (web/src/docs/content/self-hosting/deploying.md) walks
-# through it.
+# Two control plane replicas behind Caddy, the web app, Postgres, and
+# RustFS for artifacts; runner.yaml adds a runner, on this host or another.
+# Caddy terminates TLS for FERRICHECK_DOMAIN and, on demand, for each status
+# page custom domain ferricheck says is verified. Deploying, Docker Compose
+# (web/src/docs/content/self-hosting/deploying.md) walks through it.
 
 x-image: &image ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION:?set FERRICHECK_VERSION}
 
@@ -140,39 +139,6 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
-
-  # The work directory is a host path, shared at the same path with every
-  # job's container, which the host's Docker daemon makes; it must be
-  # writable by the runner's user.
-  runner-dir:
-    image: alpine:3
-    command: ["sh", "-c", "mkdir -p /var/lib/ferricheck-runner && chown 10001:10001 /var/lib/ferricheck-runner"]
-    volumes: ["/var/lib/ferricheck-runner:/var/lib/ferricheck-runner"]
-    profiles: ["runner"]
-
-  runner:
-    image: *image
-    command: ["runner"]
-    restart: unless-stopped
-    depends_on:
-      runner-dir:
-        condition: service_completed_successfully
-      controlplane-1:
-        condition: service_healthy
-    # The Docker socket is root on this host: on a public pool, run runners
-    # on hosts of their own (web/src/docs/content/self-hosting/runners.md, Sandboxes and public pools).
-    group_add: ["${DOCKER_GID:?set DOCKER_GID to the group owning /var/run/docker.sock}"]
-    environment:
-      FERRICHECK_URL: http://caddy:8080
-      FERRICHECK_LOCATION_KEY: ${FERRICHECK_LOCATION_KEY:-}
-      FERRICHECK_RUNNER_WORK_DIR: /var/lib/ferricheck-runner
-      FERRICHECK_RUNNER_LISTEN: 0.0.0.0:9465
-      FERRICHECK_SANDBOX: docker
-      FERRICHECK_SANDBOX_IMAGE: ${FERRICHECK_JOB_IMAGE:-ghcr.io/salamaashoush/ferricheck-job}:${FERRICHECK_VERSION}
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - /var/lib/ferricheck-runner:/var/lib/ferricheck-runner
-    profiles: ["runner"]
 
 volumes:
   postgres:

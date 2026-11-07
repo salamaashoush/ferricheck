@@ -23,8 +23,9 @@ fat LTO needs.
 ## Docker Compose
 
 `deploy/compose` runs the whole stack on one Docker host: two control plane
-replicas, the web app, Postgres, RustFS for artifacts, Caddy in front, and a
-runner with the Docker sandbox.
+replicas, the web app, Postgres, RustFS for artifacts and Caddy in front
+(`compose.yaml`), and a runner with the Docker sandbox (`runner.yaml`), on
+the same host or another.
 
 ```bash
 cd deploy/compose
@@ -45,12 +46,13 @@ docker compose up -d
 - The first account to sign up is staff. Add a location, create a key on its
   Keys tab, put it in `FERRICHECK_LOCATION_KEY` with `DOCKER_GID` (the group
   owning `/var/run/docker.sock`), and start the runner:
-  `docker compose --profile runner up -d runner`. Its work directory is
-  `/var/lib/ferricheck-runner` on the host, shared at the same path with
-  each job's container.
+  `docker compose -f compose.yaml -f runner.yaml up -d runner`. Its work
+  directory is `/var/lib/ferricheck-runner` on the host, shared at the same
+  path with each job's container.
 - The runner reaches the Docker socket, which is root on the host. A public
-  pool's runners belong on hosts of their own, with the same runner service
-  and a `FERRICHECK_URL` pointing at the public URL.
+  pool's runners belong on hosts of their own: copy `runner.yaml` there with
+  the same settings and `FERRICHECK_URL` set to the public URL, and run
+  `docker compose -f runner.yaml up -d`.
 
 ## Kubernetes
 

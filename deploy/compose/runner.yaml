@@ -1,0 +1,41 @@
+# A runner that runs every browser job in a container of its own, through
+# the host's Docker. Beside the stack on one host:
+#
+#   docker compose -f compose.yaml -f runner.yaml up -d runner
+#
+# or alone on a host of its own, with FERRICHECK_URL the public URL:
+#
+#   docker compose -f runner.yaml up -d
+#
+# The Docker socket is root on its host: a public pool's runners belong on
+# hosts of their own (web/src/docs/content/self-hosting/runners.md,
+# Sandboxes and public pools).
+
+services:
+  # The work directory is a host path, shared at the same path with every
+  # job's container, which the host's Docker daemon makes; it must be
+  # writable by the runner's user.
+  runner-dir:
+    image: alpine:3
+    command: ["sh", "-c", "mkdir -p /var/lib/ferricheck-runner && chown 10001:10001 /var/lib/ferricheck-runner"]
+    volumes: ["/var/lib/ferricheck-runner:/var/lib/ferricheck-runner"]
+
+  runner:
+    image: ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION:?set FERRICHECK_VERSION}
+    command: ["runner"]
+    restart: unless-stopped
+    depends_on:
+      runner-dir:
+        condition: service_completed_successfully
+    group_add: ["${DOCKER_GID:?set DOCKER_GID to the group owning /var/run/docker.sock}"]
+    environment:
+      # Caddy's internal listener beside the stack; the public URL elsewhere.
+      FERRICHECK_URL: ${FERRICHECK_URL:-http://caddy:8080}
+      FERRICHECK_LOCATION_KEY: ${FERRICHECK_LOCATION_KEY:?set FERRICHECK_LOCATION_KEY to a key from the location's Keys tab}
+      FERRICHECK_RUNNER_WORK_DIR: /var/lib/ferricheck-runner
+      FERRICHECK_RUNNER_LISTEN: 0.0.0.0:9465
+      FERRICHECK_SANDBOX: docker
+      FERRICHECK_SANDBOX_IMAGE: ${FERRICHECK_JOB_IMAGE:-ghcr.io/salamaashoush/ferricheck-job}:${FERRICHECK_VERSION}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/ferricheck-runner:/var/lib/ferricheck-runner

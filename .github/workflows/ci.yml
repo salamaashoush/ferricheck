@@ -176,12 +176,20 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/rules" -w /rules --entrypoint promtool prom/prometheus:latest check rules prometheus-rules.yaml
           docker run --rm -v "$PWD:/rules" -w /rules --entrypoint promtool prom/prometheus:latest test rules prometheus-rules.test.yaml
-      - name: The compose file with its example settings
+      # The stack starts before any location exists, so before a runner's
+      # key and socket group are known; the runner's file needs both.
+      - name: The compose files with their example settings
         working-directory: deploy/compose
         run: |
           cp .env.example .env
-          sed -i 's/^FERRICHECK_SECRET_KEY=$/FERRICHECK_SECRET_KEY=x/; s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=x/; s/^STORAGE_PASSWORD=$/STORAGE_PASSWORD=x/; s/^DOCKER_GID=$/DOCKER_GID=999/' .env
-          docker compose --profile runner config --quiet
+          sed -i 's/^FERRICHECK_SECRET_KEY=$/FERRICHECK_SECRET_KEY=x/; s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=x/; s/^STORAGE_PASSWORD=$/STORAGE_PASSWORD=x/' .env
+          docker compose config --quiet
+          if docker compose -f compose.yaml -f runner.yaml config --quiet 2>/dev/null; then
+            echo "runner.yaml must refuse to start without DOCKER_GID"; exit 1
+          fi
+          sed -i 's/^DOCKER_GID=$/DOCKER_GID=999/; s/^FERRICHECK_LOCATION_KEY=$/FERRICHECK_LOCATION_KEY=x/' .env
+          docker compose -f compose.yaml -f runner.yaml config --quiet
+          FERRICHECK_URL=https://ferricheck.example.com docker compose -f runner.yaml config --quiet
 
   web:
     runs-on: ubuntu-latest
