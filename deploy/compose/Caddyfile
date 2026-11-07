@@ -8,18 +8,33 @@
 	on_demand_tls {
 		ask http://web:3000/api/v1/public/domains/check
 	}
+	# The internal listener hears the web app, which passes on the
+	# X-Forwarded-For a public site below set; its first entry is the client.
+	servers :8080 {
+		trusted_proxies static private_ranges
+		client_ip_headers X-Forwarded-For
+	}
+}
+
+# The client's address as this proxy saw it, and nothing a client sent: the
+# control plane takes the last X-Forwarded-For entry as the client
+# (FERRICHECK_TRUST_PROXY), so every hop must keep it the only one.
+(to-web) {
+	reverse_proxy web:3000 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 {$FERRICHECK_DOMAIN} {
 	encode zstd gzip
-	reverse_proxy web:3000
+	import to-web
 }
 
 https:// {
 	tls {
 		on_demand
 	}
-	reverse_proxy web:3000
+	import to-web
 }
 
 # The control plane replicas, for the web app and the runner; not published.
@@ -28,5 +43,6 @@ http://:8080 {
 		health_uri /readyz
 		health_interval 5s
 		lb_try_duration 10s
+		header_up X-Forwarded-For {client_ip}
 	}
 }
