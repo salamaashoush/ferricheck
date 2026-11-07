@@ -22,6 +22,9 @@
 (to-web) {
 	reverse_proxy web:3000 {
 		header_up X-Forwarded-For {client_ip}
+		# The one web app restarting for an upgrade holds requests for the
+		# second it takes rather than answering them 502.
+		lb_try_duration 10s
 	}
 }
 
