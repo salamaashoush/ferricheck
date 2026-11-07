@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use ferricheck_core::protocol::PresignedUpload;
-use object_store::aws::AmazonS3Builder;
+use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey};
 use object_store::buffered::BufWriter;
 use object_store::local::LocalFileSystem;
 use object_store::path::Path;
@@ -47,7 +47,11 @@ impl Storage {
         signer: None,
       })
     } else if spec.starts_with("s3://") {
-      Self::s3(AmazonS3Builder::from_env().with_url(spec))
+      let url = url::Url::parse(spec).with_context(|| format!("storage {spec}"))?;
+      let bucket = url
+        .host_str()
+        .with_context(|| format!("storage {spec} names no bucket"))?;
+      Self::s3(AmazonS3Builder::from_env().with_bucket_name(bucket))
     } else if spec == "memory://" {
       // Gone with the process: for tests that look at what was stored.
       Ok(Self {
@@ -60,7 +64,7 @@ impl Storage {
   }
 
   fn s3(builder: AmazonS3Builder) -> anyhow::Result<Self> {
-    let s3 = Arc::new(builder.build()?);
+    let s3 = Arc::new(bucket_in_host(builder)?.build()?);
     Ok(Self {
       store: s3.clone(),
       signer: Some(s3),
@@ -239,6 +243,43 @@ impl Storage {
   }
 }
 
+/// With virtual-hosted requests the store sends every request to its
+/// endpoint as given, so that endpoint must already name the bucket.
+/// Providers document the endpoint without it (Hetzner's
+/// `https://fsn1.your-objectstorage.com`), which would send the bucket's
+/// requests, and the runners' presigned uploads, to the bare host. Such an
+/// endpoint gets the bucket in front of its host.
+fn bucket_in_host(builder: AmazonS3Builder) -> anyhow::Result<AmazonS3Builder> {
+  let virtual_hosted = builder
+    .get_config_value(&AmazonS3ConfigKey::VirtualHostedStyleRequest)
+    .is_some_and(|value| value.eq_ignore_ascii_case("true"));
+  let Some(bucket) = builder
+    .get_config_value(&AmazonS3ConfigKey::Bucket)
+    .filter(|_| virtual_hosted)
+  else {
+    return Ok(builder);
+  };
+  // The S3-specific endpoint wins over the general one, as in the store.
+  for key in [AmazonS3ConfigKey::S3Endpoint, AmazonS3ConfigKey::Endpoint] {
+    let Some(endpoint) = builder.get_config_value(&key) else {
+      continue;
+    };
+    let mut url = url::Url::parse(&endpoint).with_context(|| format!("the storage endpoint {endpoint}"))?;
+    let host = url
+      .host_str()
+      .with_context(|| format!("the storage endpoint {endpoint} names no host"))?
+      .to_owned();
+    if host.starts_with(&format!("{bucket}.")) {
+      return Ok(builder);
+    }
+    url
+      .set_host(Some(&format!("{bucket}.{host}")))
+      .with_context(|| format!("the storage endpoint {endpoint}"))?;
+    return Ok(builder.with_config(key, url.as_str().trim_end_matches('/')));
+  }
+  Ok(builder)
+}
+
 /// Names a runner may give an artifact: no separators, no traversal.
 #[must_use]
 pub fn valid_artifact_name(name: &str) -> bool {
@@ -288,6 +329,56 @@ mod tests {
       upload.headers,
       [("content-type".to_owned(), "application/zip".to_owned())]
     );
+  }
+
+  /// The presigned upload a store configured as `builder` hands a runner.
+  async fn presigned_url(builder: AmazonS3Builder) -> url::Url {
+    let storage = Storage::s3(
+      builder
+        .with_bucket_name("artifacts")
+        .with_region("fsn1")
+        .with_access_key_id("AKIDEXAMPLE")
+        .with_secret_access_key("secret"),
+    )
+    .unwrap();
+    let upload = storage
+      .presign_put("orgs/a/trials/b/trace.zip", "application/zip", Duration::from_mins(15))
+      .await
+      .unwrap()
+      .unwrap();
+    url::Url::parse(&upload.url).unwrap()
+  }
+
+  #[tokio::test]
+  async fn a_virtual_hosted_store_puts_the_bucket_in_its_endpoints_host() {
+    let url = presigned_url(
+      AmazonS3Builder::new()
+        .with_endpoint("https://fsn1.your-objectstorage.com")
+        .with_virtual_hosted_style_request(true),
+    )
+    .await;
+    assert_eq!(url.host_str(), Some("artifacts.fsn1.your-objectstorage.com"), "{url}");
+    assert_eq!(url.path(), "/orgs/a/trials/b/trace.zip", "{url}");
+  }
+
+  #[tokio::test]
+  async fn an_endpoint_naming_the_bucket_is_kept() {
+    let url = presigned_url(
+      AmazonS3Builder::new()
+        .with_endpoint("http://artifacts.objectstorage.test:9000")
+        .with_virtual_hosted_style_request(true),
+    )
+    .await;
+    assert_eq!(url.host_str(), Some("artifacts.objectstorage.test"), "{url}");
+    assert_eq!(url.port(), Some(9000));
+    assert_eq!(url.path(), "/orgs/a/trials/b/trace.zip", "{url}");
+  }
+
+  #[tokio::test]
+  async fn a_path_style_store_keeps_the_bucket_in_the_path() {
+    let url = presigned_url(AmazonS3Builder::new().with_endpoint("http://storage:9000")).await;
+    assert_eq!(url.host_str(), Some("storage"), "{url}");
+    assert_eq!(url.path(), "/artifacts/orgs/a/trials/b/trace.zip", "{url}");
   }
 
   #[tokio::test]
