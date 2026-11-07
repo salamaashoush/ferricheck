@@ -1,0 +1,45 @@
+#!/bin/bash
+# Prints the cloud-init user data that makes a fresh Hetzner Cloud server a
+# ferricheck host of one role, carrying the deploy files of this checkout's
+# HEAD (deploy/compose and deploy/hetzner):
+#
+#   deploy/hetzner/user-data controlplane ~/.ssh/id_ed25519.pub > controlplane.yaml
+#   deploy/hetzner/user-data runner ~/.ssh/id_ed25519.pub > runner.yaml
+#
+# `deploy/hetzner/user-data bundle` prints the deploy files alone, which
+# `ferricheck-host install -` puts in place on a running host.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(git -C "$here" rev-parse --show-toplevel)
+
+die() { echo "user-data: $*" >&2; exit 1; }
+
+bundle() {
+  git -C "$repo" diff --quiet HEAD -- deploy/compose deploy/hetzner \
+    || die "deploy/ has uncommitted changes; the bundle is made from HEAD, so commit them first"
+  # What runs on a host; the provisioning files stay here.
+  git -C "$repo" archive --format=tar \
+    --add-virtual-file="VERSION:$(git -C "$repo" describe --tags --always)" \
+    HEAD:deploy compose hetzner ':!hetzner/cloud-init.yaml' ':!hetzner/user-data' ':!hetzner/firewall-*.json' \
+    | gzip -9n
+}
+
+role=${1:-}
+case "$role" in
+  bundle) bundle; exit 0 ;;
+  controlplane | runner) ;;
+  *) die "usage: user-data <controlplane|runner> <ssh public key file> | user-data bundle" ;;
+esac
+key_file=${2:?usage: user-data <controlplane|runner> <ssh public key file>}
+key=$(head -n 1 "$key_file")
+case "$key" in
+  ssh-ed25519\ * | ecdsa-sha2-*\ * | ssh-rsa\ *) ;;
+  *) die "$key_file does not hold an OpenSSH public key" ;;
+esac
+
+rendered=$(sed -e "s|@ROLE@|$role|" -e "s|@SSH_KEY@|$key|" -e "s|@BUNDLE@|$(bundle | base64 | tr -d '\n')|" "$here/cloud-init.yaml")
+# Hetzner takes at most 32 KiB of user data.
+size=$(printf '%s\n' "$rendered" | wc -c | tr -d ' ')
+[ "$size" -le 32768 ] || die "the user data is $size bytes, over Hetzner's 32 KiB"
+printf '%s\n' "$rendered"

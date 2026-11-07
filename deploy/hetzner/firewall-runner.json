@@ -1,0 +1,21 @@
+[
+  {
+    "direction": "in",
+    "protocol": "tcp",
+    "source_ips": [
+      "0.0.0.0/0",
+      "::/0"
+    ],
+    "description": "SSH, keys only",
+    "port": "22"
+  },
+  {
+    "direction": "in",
+    "protocol": "icmp",
+    "source_ips": [
+      "0.0.0.0/0",
+      "::/0"
+    ],
+    "description": "ping and path MTU discovery"
+  }
+]

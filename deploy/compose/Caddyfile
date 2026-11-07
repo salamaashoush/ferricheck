@@ -1,5 +1,8 @@
 {
 	email {$ACME_EMAIL}
+	# Global options of the operator's own, such as
+	# `acme_ca https://acme-staging-v02.api.letsencrypt.org/directory`.
+	{$CADDY_GLOBAL_OPTIONS}
 	# A certificate for a status page's custom domain is requested only once
 	# ferricheck says the domain is verified for a published page.
 	on_demand_tls {

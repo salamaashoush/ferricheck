@@ -126,7 +126,7 @@ services:
       FERRICHECK_PUBLIC_URL: ${FERRICHECK_PUBLIC_URL:-https://${FERRICHECK_DOMAIN}}
 
   caddy:
-    image: caddy:2
+    image: caddy:${CADDY_VERSION:-2.11.9}
     restart: unless-stopped
     ports:
       - "${HTTP_PORT:-80}:80"
@@ -135,6 +135,7 @@ services:
     environment:
       FERRICHECK_DOMAIN: ${FERRICHECK_DOMAIN:?set FERRICHECK_DOMAIN}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
+      CADDY_GLOBAL_OPTIONS: ${CADDY_GLOBAL_OPTIONS:-}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

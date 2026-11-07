@@ -1,0 +1,15 @@
+[Unit]
+Description=ferricheck (deploy/hetzner)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/ferricheck/ferricheck.env
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/ferricheck-host up
+TimeoutStartSec=20min
+
+[Install]
+WantedBy=multi-user.target

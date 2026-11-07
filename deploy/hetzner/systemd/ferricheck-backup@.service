@@ -1,0 +1,11 @@
+[Unit]
+Description=ferricheck backup: %i
+Requires=docker.service
+After=ferricheck.service
+ConditionPathExists=/etc/ferricheck/backup/known_hosts
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ferricheck-host backup %i
+Nice=10
+IOSchedulingClass=idle

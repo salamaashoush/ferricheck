@@ -1,0 +1,11 @@
+[Unit]
+Description=ferricheck backup: that WAL reaches the archive
+
+[Timer]
+OnCalendar=*:0/15
+RandomizedDelaySec=1min
+Persistent=true
+Unit=ferricheck-backup@wal.service
+
+[Install]
+WantedBy=timers.target

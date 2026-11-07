@@ -1,0 +1,11 @@
+[Unit]
+Description=ferricheck backup: a full base backup of Postgres
+
+[Timer]
+OnCalendar=*-*-* 02:10:00 UTC
+RandomizedDelaySec=5min
+Persistent=true
+Unit=ferricheck-backup@base.service
+
+[Install]
+WantedBy=timers.target

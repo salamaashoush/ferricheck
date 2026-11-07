@@ -35,6 +35,9 @@ services:
       FERRICHECK_RUNNER_WORK_DIR: /var/lib/ferricheck-runner
       FERRICHECK_RUNNER_LISTEN: 0.0.0.0:9465
       FERRICHECK_SANDBOX: docker
+      # Set to fit the host's memory: browsers at once, and each one's cap.
+      FERRICHECK_RUNNER_BROWSERS:
+      FERRICHECK_SANDBOX_MEMORY_MB:
       FERRICHECK_SANDBOX_IMAGE: ${FERRICHECK_JOB_IMAGE:-ghcr.io/salamaashoush/ferricheck-job}:${FERRICHECK_VERSION}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

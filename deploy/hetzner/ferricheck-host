@@ -1,0 +1,399 @@
+#!/bin/bash
+# Runs ferricheck on a Hetzner Cloud server made by deploy/hetzner/cloud-init.yaml:
+# the compose stack, its upgrades, its backups to a Storage Box and their
+# restore. The role (controlplane or runner) is in /etc/ferricheck/role.
+# Run as root; `ferricheck-host help` lists the commands.
+set -euo pipefail
+
+readonly ETC=/etc/ferricheck
+readonly ROOT=/opt/ferricheck
+readonly CURRENT=$ROOT/current
+readonly BACKUP_KEYS=$ETC/backup
+readonly DUMPS=/var/backups/ferricheck
+readonly STANZA=ferricheck
+
+log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
+die() { log "error: $*"; exit 1; }
+
+role() { cat "$ETC/role"; }
+
+need_root() { [ "$(id -u)" = 0 ] || die "run as root (sudo ferricheck-host $*)"; }
+
+# A KEY=value line of an env file, without quotes.
+env_get() {
+  local file=$1 key=$2
+  sed -n "s/^$key=//p" "$file" | tail -n 1 | sed 's/^"\(.*\)"$/\1/; s/^'"'"'\(.*\)'"'"'$/\1/'
+}
+
+env_set() {
+  local file=$1 key=$2 value=$3
+  if grep -q "^$key=" "$file"; then
+    sed -i "s|^$key=.*|$key=$value|" "$file"
+  else
+    printf '%s=%s\n' "$key" "$value" >>"$file"
+  fi
+}
+
+compose() {
+  # The release's own directory rather than the link to it: a container
+  # mounting a file from it (Caddy's Caddyfile) is made again when a new
+  # bundle changes the path, where the link would keep it on the old file.
+  local release
+  release=$(readlink -f "$CURRENT")
+  local args=(--project-name ferricheck --project-directory "$release/compose"
+    --env-file "$ETC/ferricheck.env" --env-file "$ETC/host.env")
+  case "$(role)" in
+    controlplane)
+      args+=(--env-file "$ETC/backup.env" -f "$release/compose/compose.yaml" -f "$release/hetzner/compose.hetzner.yaml")
+      ;;
+    runner) args+=(-f "$release/compose/runner.yaml") ;;
+    *) die "unknown role $(role)" ;;
+  esac
+  # The operator's own additions, which a new bundle leaves alone.
+  [ ! -f "$ETC/compose.local.yaml" ] || args+=(-f "$ETC/compose.local.yaml")
+  docker compose "${args[@]}" "$@"
+}
+
+container_health() {
+  local id
+  id=$(compose ps -q "$1")
+  [ -n "$id" ] || { echo missing; return; }
+  docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id"
+}
+
+wait_healthy() {
+  local service=$1 deadline=$((SECONDS + ${2:-300})) state
+  while :; do
+    state=$(container_health "$service")
+    case "$state" in
+      healthy | running) log "$service is $state"; return 0 ;;
+    esac
+    [ "$SECONDS" -lt "$deadline" ] || die "$service is $state after waiting"
+    sleep 2
+  done
+}
+
+# Caddy takes the Caddyfile in place, finishing what it serves.
+reload_caddy() {
+  compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+}
+
+# The public URL answers through Caddy, the web app and both replicas.
+check_public() {
+  local domain
+  domain=$(env_get "$ETC/ferricheck.env" FERRICHECK_DOMAIN)
+  curl -fsS -o /dev/null --retry 10 --retry-delay 3 --retry-all-errors \
+    --resolve "$domain:443:127.0.0.1" "https://$domain/api/v1/auth/providers" \
+    && log "https://$domain answers"
+}
+
+cmd_install() {
+  need_root install
+  local bundle=${1:?usage: ferricheck-host install <bundle.tar.gz|->} staging release
+  staging=$(mktemp -d "$ROOT/.staging.XXXXXX")
+  if [ "$bundle" = - ]; then tar --no-same-owner -xzf - -C "$staging"; else tar --no-same-owner -xzf "$bundle" -C "$staging"; fi
+  release=$ROOT/releases/$(cat "$staging/VERSION")
+  rm -rf "$release"
+  mkdir -p "$ROOT/releases"
+  mv "$staging" "$release"
+  ln -sfn "$release" "$ROOT/current.new" && mv -T "$ROOT/current.new" "$CURRENT"
+  ln -sfn "$CURRENT/hetzner/ferricheck-host" /usr/local/sbin/ferricheck-host
+  # The rest is the new release's to do, not this script's.
+  exec "$CURRENT/hetzner/ferricheck-host" activate
+}
+
+# Puts the current release's settings, Caddyfile and units in place.
+cmd_activate() {
+  need_root activate
+  install -d -m 700 "$ETC"
+  printf 'DOCKER_GID=%s\n' "$(stat -c %g /var/run/docker.sock)" >"$ETC/host.env"
+  if [ "$(role)" = controlplane ]; then
+    install -d -m 755 "$ETC/caddy"
+    install -m 644 "$CURRENT/compose/Caddyfile" "$ETC/caddy/Caddyfile.new"
+    mv "$ETC/caddy/Caddyfile.new" "$ETC/caddy/Caddyfile"
+  fi
+  chmod 600 "$ETC/host.env"
+
+  install -m 644 "$CURRENT"/hetzner/systemd/ferricheck.service /etc/systemd/system/
+  if [ "$(role)" = controlplane ]; then
+    install -d -m 700 "$DUMPS"
+    install -m 644 "$CURRENT"/hetzner/systemd/ferricheck-backup@.service \
+      "$CURRENT"/hetzner/systemd/ferricheck-backup-*.timer /etc/systemd/system/
+  fi
+  systemctl daemon-reload
+  systemctl enable ferricheck.service
+  if [ "$(role)" = controlplane ]; then
+    systemctl enable ferricheck-backup-{base,wal,dump,files,check}.timer
+  fi
+  # Releases older than the five newest go; the current one always stays.
+  local keep
+  keep=$(readlink -f "$CURRENT")
+  find "$ROOT/releases" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' | sort -rn | tail -n +6 | cut -d' ' -f2- \
+    | while read -r old; do [ "$old" = "$keep" ] || rm -rf "$old"; done
+  log "installed $(cat "$CURRENT/VERSION") as $(role)"
+}
+
+cmd_up() {
+  need_root up
+  [ -f "$ETC/ferricheck.env" ] || die "$ETC/ferricheck.env is missing (Deploy on Hetzner, Secrets)"
+  compose pull --quiet --ignore-buildable
+  compose build --quiet
+  if [ "$(role)" = controlplane ]; then
+    compose up -d --remove-orphans --wait --wait-timeout 300
+    reload_caddy
+    check_public
+  else
+    compose up -d --remove-orphans runner
+    wait_healthy runner
+  fi
+}
+
+# Pulls a release, migrates, then replaces one replica at a time so the
+# other keeps serving. Migrations only expand, so the release before runs
+# on the new schema while this lasts, and runs again on it after a rollback.
+cmd_upgrade() {
+  need_root upgrade
+  local version=${1:-} previous
+  previous=$(env_get "$ETC/ferricheck.env" FERRICHECK_VERSION)
+  # Without a version, the one running again: a changed setting rolls out
+  # one replica at a time.
+  version=${version:-$previous}
+  log "upgrading $previous to $version"
+  FERRICHECK_VERSION=$version compose pull --quiet --ignore-buildable
+  if [ "$(role)" = runner ]; then
+    env_set "$ETC/ferricheck.env" FERRICHECK_VERSION "$version"
+    printf '%s\n' "$previous" >"$ETC/previous-version"
+    compose up -d runner
+    wait_healthy runner
+    log "runner now on $version"
+    return
+  fi
+  FERRICHECK_VERSION=$version compose run --rm --no-deps migrate
+  env_set "$ETC/ferricheck.env" FERRICHECK_VERSION "$version"
+  printf '%s\n' "$previous" >"$ETC/previous-version"
+  for replica in controlplane-1 controlplane-2; do
+    compose up -d --no-deps "$replica"
+    wait_healthy "$replica"
+  done
+  compose up -d --no-deps web
+  wait_healthy web
+  compose build --quiet --pull postgres
+  compose up -d --remove-orphans --wait --wait-timeout 300
+  reload_caddy
+  check_public
+  log "now on $version; \`ferricheck-host upgrade $previous\` goes back"
+}
+
+ping_hc() {
+  local job=$1 suffix=${2:-} body=${3:-/dev/null} url
+  url=$(env_get "$ETC/backup.env" HC_PING_URL)
+  [ -n "$url" ] || return 0
+  curl -fsS -m 10 --retry 3 -o /dev/null --data-binary @"$body" "$url/ferricheck-$job$suffix?create=1" \
+    || log "could not ping $url for $job"
+}
+
+pgbackrest() {
+  compose exec -T -u postgres postgres pgbackrest --stanza="$STANZA" "$@"
+}
+
+restic_() {
+  RESTIC_PASSWORD=$(env_get "$ETC/backup.env" RESTIC_PASSWORD) \
+    restic --repo sftp:storagebox:/home/restic -o sftp.args="-F $BACKUP_KEYS/ssh_config" "$@"
+}
+
+# The SSH key and settings both pgBackRest (in the Postgres container, as
+# its postgres user) and restic (here) reach the Storage Box with. A new
+# host makes a key of its own, which the Storage Box must be given.
+backup_access() {
+  [ "$(role)" = controlplane ] || die "backups run on the control plane host"
+  local host port user fingerprints
+  host=$(env_get "$ETC/backup.env" STORAGEBOX_HOST)
+  port=$(env_get "$ETC/backup.env" STORAGEBOX_PORT)
+  port=${port:-23}
+  user=$(env_get "$ETC/backup.env" STORAGEBOX_USER)
+  if [ -z "$host" ] || [ -z "$user" ]; then
+    die "STORAGEBOX_HOST and STORAGEBOX_USER are unset in $ETC/backup.env"
+  fi
+  install -d -m 755 "$BACKUP_KEYS"
+  if [ ! -f "$BACKUP_KEYS/storagebox_ed25519" ]; then
+    ssh-keygen -q -t ed25519 -N '' -C "ferricheck@$(hostname)" -f "$BACKUP_KEYS/storagebox_ed25519"
+  fi
+  # 999 is the postgres user of the Postgres image.
+  chown 999:999 "$BACKUP_KEYS/storagebox_ed25519" "$BACKUP_KEYS/storagebox_ed25519.pub"
+  chmod 600 "$BACKUP_KEYS/storagebox_ed25519"
+  cat >"$BACKUP_KEYS/ssh_config" <<EOF
+Host storagebox
+  HostName $host
+  Port $port
+  User $user
+  IdentityFile $BACKUP_KEYS/storagebox_ed25519
+  IdentitiesOnly yes
+  UserKnownHostsFile $BACKUP_KEYS/known_hosts
+  StrictHostKeyChecking yes
+  ServerAliveInterval 60
+  ServerAliveCountMax 10
+EOF
+  if [ ! -s "$BACKUP_KEYS/known_hosts" ]; then
+    ssh-keyscan -p "$port" -t ed25519 "$host" >"$BACKUP_KEYS/known_hosts.new" 2>/dev/null
+    fingerprints=$(ssh-keygen -lf "$BACKUP_KEYS/known_hosts.new")
+    [ -n "$fingerprints" ] || die "$host:$port did not answer with an ed25519 host key"
+    confirm "The Storage Box's host key is $fingerprints; it must match the fingerprint Hetzner publishes for Storage Boxes."
+    mv "$BACKUP_KEYS/known_hosts.new" "$BACKUP_KEYS/known_hosts"
+  fi
+  chmod 644 "$BACKUP_KEYS/known_hosts"
+  if ! sftp -F "$BACKUP_KEYS/ssh_config" -b - storagebox <<<'ls' >/dev/null 2>&1; then
+    cat >&2 <<EOF
+The Storage Box does not take this host's key yet. Install it, typing the
+Storage Box's password when asked, then run this again:
+
+  cat $BACKUP_KEYS/storagebox_ed25519.pub | ssh -p $port $user@$host install-ssh-key
+EOF
+    exit 1
+  fi
+}
+
+# Access, the repositories, then a first base backup.
+cmd_backup_init() {
+  need_root backup init
+  backup_access
+  sftp -F "$BACKUP_KEYS/ssh_config" -b - storagebox <<<'-mkdir /home/pgbackrest' >/dev/null 2>&1
+  pgbackrest stanza-create
+  restic_ cat config >/dev/null 2>&1 || restic_ init
+  pgbackrest check
+  cmd_backup base
+  log "backups are set up; the timers run them from now on"
+}
+
+cmd_backup() {
+  need_root backup
+  [ "$(role)" = controlplane ] || die "backups run on the control plane host"
+  local job=${1:?usage: ferricheck-host backup <init|base|wal|dump|files|check>} out status=0
+  if [ "$job" = init ]; then
+    cmd_backup_init
+    return
+  fi
+  out=$(mktemp)
+  # One job at a time: restic holds a lock on its repository, and a base
+  # backup and a check would compete for the Storage Box's connections.
+  exec 9>/run/ferricheck-backup.lock
+  flock 9
+  ping_hc "backup-$job" /start
+  set +e
+  (
+    set -e
+    case "$job" in
+      base)
+        pgbackrest --type=full backup
+        pgbackrest info
+        ;;
+      wal) pgbackrest check ;;
+      dump)
+        compose exec -T postgres pg_dump -U ferricheck --format=custom ferricheck >"$DUMPS/ferricheck.dump.part"
+        mv "$DUMPS/ferricheck.dump.part" "$DUMPS/ferricheck.dump"
+        restic_ backup --tag dump --host ferricheck "$DUMPS"
+        restic_ forget --tag dump --host ferricheck --keep-daily 14 --keep-weekly 8 --keep-monthly 12 --prune
+        ;;
+      files)
+        restic_ backup --tag files --host ferricheck "$(docker volume inspect -f '{{.Mountpoint}}' ferricheck_storage)"
+        restic_ forget --tag files --host ferricheck --keep-daily 14 --keep-weekly 8 --keep-monthly 12 --prune
+        ;;
+      check)
+        pgbackrest verify
+        restic_ check --read-data-subset=10%
+        ;;
+      *) die "unknown backup job $job" ;;
+    esac
+  ) >"$out" 2>&1
+  status=$?
+  set -e
+  cat "$out" >&2
+  if [ "$status" = 0 ]; then ping_hc "backup-$job" "" "$out"; else ping_hc "backup-$job" /fail "$out"; fi
+  rm -f "$out"
+  return "$status"
+}
+
+confirm() {
+  [ "${YES:-}" = 1 ] && return 0
+  read -r -p "$1 Type yes: " answer
+  [ "$answer" = yes ] || die "stopped"
+}
+
+# Replaces the database with the backup as it was at a time (UTC, such as
+# "2026-11-07 14:30:00+00"), or at the newest point the archive reaches.
+cmd_restore_db() {
+  need_root restore-db
+  local target=${1:-latest} args=()
+  [ "$target" = latest ] || args=(--type=time "--target=$target" --target-action=promote)
+  backup_access
+  confirm "This deletes the database on this host and restores it from the Storage Box ($target)."
+  compose stop controlplane-1 controlplane-2 web
+  compose rm -fs postgres
+  docker volume rm -f ferricheck_postgres
+  compose run --rm --no-deps -u postgres --entrypoint bash postgres -c \
+    "mkdir -p \"\$PGDATA\" && chmod 700 \"\$PGDATA\" && pgbackrest --stanza=$STANZA restore \"\$@\"" restore "${args[@]}"
+  compose up -d --no-deps --wait postgres
+  until [ "$(compose exec -T postgres psql -U ferricheck -tAc 'SELECT pg_is_in_recovery()')" = f ]; do sleep 2; done
+  log "database restored to $target and promoted"
+  compose up -d --wait --wait-timeout 300
+  # A restore starts a new timeline; a fresh base backup starts the next
+  # recovery window from it.
+  cmd_backup base
+}
+
+# Replaces the artifact store's files with a restic snapshot (the newest
+# by default).
+cmd_restore_files() {
+  need_root restore-files
+  local snapshot=${1:-latest} mountpoint
+  backup_access
+  confirm "This replaces the artifact store's files on this host with snapshot $snapshot."
+  # Made first on a new host, so its volume exists to restore into.
+  compose up -d --no-deps storage
+  compose stop storage
+  mountpoint=$(docker volume inspect -f '{{.Mountpoint}}' ferricheck_storage)
+  find "$mountpoint" -mindepth 1 -delete
+  restic_ restore "$snapshot" --tag files --host ferricheck --target /
+  compose up -d --no-deps --wait storage
+  log "artifact store restored from $snapshot"
+}
+
+cmd_status() {
+  compose ps
+  if [ "$(role)" = controlplane ] && [ -f "$BACKUP_KEYS/ssh_config" ]; then
+    pgbackrest info
+    restic_ snapshots --compact
+  fi
+}
+
+usage() {
+  cat <<'EOF'
+ferricheck-host install <bundle.tar.gz|->   put a deploy bundle in place and enable the units
+ferricheck-host up                          pull, build and start the stack
+ferricheck-host upgrade [version]           migrate and replace the replicas one at a time
+ferricheck-host compose <args>              docker compose on this host's project
+ferricheck-host backup <job>                init, base, wal, dump, files or check
+ferricheck-host restore-db [time|latest]    restore Postgres from the Storage Box
+ferricheck-host restore-files [snapshot]    restore the artifact store from the Storage Box
+ferricheck-host status                      the stack, the base backups and the snapshots
+EOF
+}
+
+main() {
+  local command=${1:-help}
+  shift || true
+  case "$command" in
+    install) cmd_install "$@" ;;
+    activate) cmd_activate ;;
+    up) cmd_up ;;
+    upgrade) cmd_upgrade "$@" ;;
+    compose) compose "$@" ;;
+    backup) cmd_backup "$@" ;;
+    restore-db) cmd_restore_db "$@" ;;
+    restore-files) cmd_restore_files "$@" ;;
+    status) cmd_status ;;
+    help | -h | --help) usage ;;
+    *) usage; exit 2 ;;
+  esac
+}
+
+main "$@"

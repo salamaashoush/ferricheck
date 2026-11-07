@@ -1,0 +1,68 @@
+# deploy/compose/compose.yaml on a Hetzner host (deploy/hetzner): Postgres
+# archiving continuously to the Storage Box over SFTP with pgBackRest,
+# encrypted before it leaves the host, and Caddy reading its configuration
+# from a directory ferricheck-host keeps current. ferricheck-host passes
+# /etc/ferricheck/backup.env, which holds the Storage Box's address and the
+# encryption passphrase.
+services:
+  # A new bundle's Caddyfile is reloaded in place, so a release that changes
+  # it drops no connection; a file mounted from the release would make
+  # Caddy start again.
+  caddy:
+    volumes: !override
+      - /etc/ferricheck/caddy:/etc/caddy:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+  postgres:
+    image: ferricheck-postgres:18
+    build: ../hetzner/postgres
+    # The base file's settings, and archiving: a segment at least every
+    # minute, so a restore loses at most the last one.
+    command:
+      - postgres
+      - -c
+      - max_connections=200
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=pgbackrest --stanza=ferricheck archive-push %p
+      - -c
+      - archive_timeout=60
+      - -c
+      - wal_compression=zstd
+    environment:
+      PGBACKREST_PG1_PATH: /var/lib/postgresql/18/docker
+      PGBACKREST_PG1_USER: ferricheck
+      PGBACKREST_PG1_DATABASE: ferricheck
+      PGBACKREST_REPO1_TYPE: sftp
+      PGBACKREST_REPO1_PATH: /home/pgbackrest
+      PGBACKREST_REPO1_SFTP_HOST: ${STORAGEBOX_HOST:?set STORAGEBOX_HOST in /etc/ferricheck/backup.env}
+      PGBACKREST_REPO1_SFTP_HOST_PORT: ${STORAGEBOX_PORT:-23}
+      PGBACKREST_REPO1_SFTP_HOST_USER: ${STORAGEBOX_USER:?set STORAGEBOX_USER in /etc/ferricheck/backup.env}
+      PGBACKREST_REPO1_SFTP_PRIVATE_KEY_FILE: /etc/ferricheck/backup/storagebox_ed25519
+      PGBACKREST_REPO1_SFTP_PUBLIC_KEY_FILE: /etc/ferricheck/backup/storagebox_ed25519.pub
+      PGBACKREST_REPO1_SFTP_KNOWN_HOST: /etc/ferricheck/backup/known_hosts
+      PGBACKREST_REPO1_SFTP_HOST_KEY_HASH_TYPE: sha256
+      PGBACKREST_REPO1_CIPHER_TYPE: aes-256-cbc
+      PGBACKREST_REPO1_CIPHER_PASS: ${PGBACKREST_REPO1_CIPHER_PASS:?set PGBACKREST_REPO1_CIPHER_PASS in /etc/ferricheck/backup.env}
+      # Daily full backups kept 14 days, and the WAL to replay onto them:
+      # any moment of the last two weeks can be restored.
+      PGBACKREST_REPO1_RETENTION_FULL_TYPE: time
+      PGBACKREST_REPO1_RETENTION_FULL: "14"
+      PGBACKREST_COMPRESS_TYPE: zst
+      PGBACKREST_PROCESS_MAX: "2"
+      # archive_command returns once a segment is queued here; a while
+      # without the Storage Box queues up to 4 GiB, then drops segments
+      # rather than fill the disk Postgres needs.
+      PGBACKREST_ARCHIVE_ASYNC: "y"
+      PGBACKREST_SPOOL_PATH: /var/spool/pgbackrest
+      PGBACKREST_ARCHIVE_PUSH_QUEUE_MAX: 4GiB
+      PGBACKREST_LOG_LEVEL_CONSOLE: warn
+      PGBACKREST_LOG_LEVEL_FILE: info
+    volumes:
+      - pgbackrest-spool:/var/spool/pgbackrest
+      - /etc/ferricheck/backup:/etc/ferricheck/backup:ro
+
+volumes:
+  pgbackrest-spool:

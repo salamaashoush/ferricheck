@@ -1,0 +1,11 @@
+[Unit]
+Description=ferricheck backup: a logical dump of Postgres
+
+[Timer]
+OnCalendar=*-*-* 03:10:00 UTC
+RandomizedDelaySec=5min
+Persistent=true
+Unit=ferricheck-backup@dump.service
+
+[Install]
+WantedBy=timers.target

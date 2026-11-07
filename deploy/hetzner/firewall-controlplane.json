@@ -1,0 +1,51 @@
+[
+  {
+    "direction": "in",
+    "protocol": "tcp",
+    "source_ips": [
+      "0.0.0.0/0",
+      "::/0"
+    ],
+    "description": "SSH, keys only",
+    "port": "22"
+  },
+  {
+    "direction": "in",
+    "protocol": "icmp",
+    "source_ips": [
+      "0.0.0.0/0",
+      "::/0"
+    ],
+    "description": "ping and path MTU discovery"
+  },
+  {
+    "direction": "in",
+    "protocol": "tcp",
+    "source_ips": [
+      "0.0.0.0/0",
+      "::/0"
+    ],
+    "description": "HTTP, for ACME challenges and the redirect to HTTPS",
+    "port": "80"
+  },
+  {
+    "direction": "in",
+    "protocol": "tcp",
+    "source_ips": [
+      "0.0.0.0/0",
+      "::/0"
+    ],
+    "description": "HTTPS",
+    "port": "443"
+  },
+  {
+    "direction": "in",
+    "protocol": "udp",
+    "source_ips": [
+      "0.0.0.0/0",
+      "::/0"
+    ],
+    "description": "HTTP/3",
+    "port": "443"
+  }
+]

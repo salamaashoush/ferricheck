@@ -1,0 +1,118 @@
+#cloud-config
+# A fresh Hetzner Cloud server (Ubuntu 24.04) made into a ferricheck host:
+# deploy/hetzner/user-data fills in the role, the operator's SSH key and the
+# deploy bundle. No secret goes in here: the metadata service hands user
+# data to any process on the server.
+
+timezone: Etc/UTC
+disable_root: true
+ssh_pwauth: false
+groups: [docker]
+users:
+  - name: ops
+    gecos: ferricheck operator
+    groups: [sudo, docker]
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys: ["@SSH_KEY@"]
+
+package_update: true
+package_upgrade: true
+apt:
+  sources:
+    docker.list:
+      source: "deb [signed-by=$KEY_FILE] https://download.docker.com/linux/ubuntu $RELEASE stable"
+      keyid: 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+  - chrony
+  - ufw
+  - unattended-upgrades
+  - restic
+
+# Browsers and Postgres take memory in bursts; a little swap turns an
+# out-of-memory kill into a slow minute.
+swap:
+  filename: /swapfile
+  size: 2G
+  maxsize: 2G
+
+write_files:
+  - path: /etc/ferricheck/role
+    permissions: "0600"
+    content: "@ROLE@\n"
+  - path: /var/lib/ferricheck/bundle.tar.gz
+    permissions: "0600"
+    encoding: b64
+    content: "@BUNDLE@"
+  - path: /etc/ssh/sshd_config.d/10-ferricheck.conf
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      X11Forwarding no
+      AllowAgentForwarding no
+      MaxAuthTries 3
+  - path: /etc/sysctl.d/90-ferricheck.conf
+    content: |
+      vm.swappiness = 10
+      net.core.somaxconn = 4096
+  - path: /etc/chrony/sources.d/hetzner.sources
+    content: |
+      server ntp1.hetzner.de iburst
+      server ntp2.hetzner.com iburst
+      server ntp3.hetzner.net iburst
+  - path: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+  # Security updates, and Docker's own releases, every night; a kernel
+  # update reboots at 04:30 UTC, after the backups, and the stack comes
+  # back on its own.
+  - path: /etc/apt/apt.conf.d/52ferricheck-unattended-upgrades
+    content: |
+      Unattended-Upgrade::Origins-Pattern {
+        "origin=Docker,label=Docker CE";
+      };
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "04:30";
+      Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+      Unattended-Upgrade::Remove-Unused-Dependencies "true";
+  # live-restore keeps containers running while Docker itself upgrades.
+  - path: /etc/docker/daemon.json
+    content: |
+      {
+        "log-driver": "local",
+        "log-opts": { "max-size": "20m", "max-file": "5" },
+        "live-restore": true
+      }
+  # Containers have no business with the metadata service, which serves
+  # this file to whoever asks.
+  - path: /etc/systemd/system/docker.service.d/10-ferricheck.conf
+    content: |
+      [Service]
+      ExecStartPost=/bin/sh -c 'iptables -C DOCKER-USER -d 169.254.169.254 -j REJECT 2>/dev/null || iptables -I DOCKER-USER -d 169.254.169.254 -j REJECT'
+
+runcmd:
+  - [chmod, "700", /etc/ferricheck]
+  - [systemctl, daemon-reload]
+  - [systemctl, restart, docker]
+  - [systemctl, restart, chrony]
+  - [sysctl, --system]
+  - [systemctl, try-reload-or-restart, ssh]
+  - [ufw, default, deny, incoming]
+  - [ufw, default, allow, outgoing]
+  - [ufw, allow, OpenSSH]
+  - [sh, -c, 'if [ "$(cat /etc/ferricheck/role)" = controlplane ]; then ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 443/udp; fi']
+  - [ufw, --force, enable]
+  - [sh, -c, 'mkdir -p /opt/ferricheck && tar --no-same-owner -xzf /var/lib/ferricheck/bundle.tar.gz -C /tmp hetzner/ferricheck-host && /tmp/hetzner/ferricheck-host install /var/lib/ferricheck/bundle.tar.gz && rm -rf /tmp/hetzner']
+
+power_state:
+  mode: reboot
+  message: rebooting for the kernel the first upgrade installed
+  condition: test -f /var/run/reboot-required
