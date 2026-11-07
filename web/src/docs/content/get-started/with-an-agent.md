@@ -63,5 +63,5 @@ The agent calls `list_locations` to pick where the check runs, `test_check` and 
 
 - **Scopes.** The consent screen ticks what the client asked for, within what your role allows; untick anything it should not have. A tool the agent was not granted is not offered to it at all.
 - **Confirmation.** Changes that delete checks or touch many at once answer with a plan and wait for a confirmation the agent must ask you for.
-- **Your organization's policy.** Admins can turn agents off, cap their scopes or allow only some clients, under **Settings**, then **Connected agents**. A change applies to agents already connected.
-- **Disconnecting.** Your own agents are listed in your account, under **Connected agents**, with Disconnect beside each.
+- **Your organization's policy.** Admins can turn agents off, cap their scopes or allow only some clients, under {% app path="/[org]/settings/agents" %}Settings, then Connected agents{% /app %}. A change applies to agents already connected.
+- **Disconnecting.** Your own agents are listed in {% app path="/account/agents" %}your account, under Connected agents{% /app %}, with Disconnect beside each.

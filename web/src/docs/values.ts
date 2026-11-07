@@ -23,5 +23,7 @@ export const FENCE_LANGUAGES: Record<string, string> = {
   js: "javascript",
   javascript: "javascript",
   html: "html",
+  // Shown plain: no highlighter of ours reads them.
+  sql: "text",
   text: "text",
 };

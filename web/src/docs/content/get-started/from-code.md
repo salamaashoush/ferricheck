@@ -51,4 +51,4 @@ The dry run prints what would change. The deploy creates the check, and its firs
 
 ## From CI
 
-In a CI job, the CLI reads `FERRICHECK_URL`, `FERRICHECK_ORG` and `FERRICHECK_API_KEY`, or, on GitHub Actions, GitLab CI or Buildkite, exchanges the job's OIDC id token under one of the project's trust policies so no key sits in CI. A project's **Set up CI** page, under **Suites**, writes the job for each provider.
+In a CI job, the CLI reads `FERRICHECK_URL`, `FERRICHECK_ORG` and `FERRICHECK_API_KEY`, or, on GitHub Actions, GitLab CI or Buildkite, exchanges the job's OIDC id token under one of the project's trust policies so no key sits in CI. A project's {% app path="/[org]/[project]/suites/setup" %}Set up CI{% /app %} page writes the job for each provider.

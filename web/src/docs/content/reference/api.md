@@ -17,7 +17,7 @@ curl {% var "origin" /%}/api/v1/orgs/{% var "org" /%}/projects \
   -H "Authorization: Bearer $FERRICHECK_API_KEY"
 ```
 
-An organization's admins create keys under **Settings**, then **API keys**. A key holds a role, project memberships, or scopes, and each operation below names the scope it needs; a request outside the key's scopes answers 403 with the code `insufficient_scope`. Writing implies reading the same thing.
+An organization's admins create keys under {% app path="/[org]/settings/api-keys" %}Settings, then API keys{% /app %}. A key holds a role, project memberships, or scopes, and each operation below names the scope it needs; a request outside the key's scopes answers 403 with the code `insufficient_scope`. Writing implies reading the same thing.
 
 ## Errors
 

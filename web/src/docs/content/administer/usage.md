@@ -1,0 +1,22 @@
+---
+summary: What counts against a plan and where to see it.
+---
+
+Usage, in the sidebar, shows this month's metered work and each project's
+share (`GET /api/v1/orgs/{org}/usage/metered?from=YYYY-MM-DD&to=YYYY-MM-DD`
+and `/usage/projects`; inside a project, `.../projects/{project}/usage`);
+Settings, Billing shows the plan and its limits:
+
+- Worker time on ferricheck's locations, by kind of work and browser: from
+  the moment a runner started a job to its end. When a runner is lost and
+  the job is handed out again, only the delivery that ran it counts, and
+  work the platform lost or could not run is listed apart and never billed.
+- On your own locations, the most jobs that ran at once in any hour and
+  the average held over the period.
+- Runs and test results recorded, and the most browser sessions open at
+  once against the plan's limit.
+
+Usage is counted within a minute of a job ending; concurrency and results
+are written when each hour closes, five minutes after it ends, by
+whichever replica gets to it. Usage is kept 400 days, also for locations
+since deleted.

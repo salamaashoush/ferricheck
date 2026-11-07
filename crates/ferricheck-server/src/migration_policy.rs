@@ -1,4 +1,4 @@
-//! Migrations expand, then contract a release later (docs/OPERATING.md,
+//! Migrations expand, then contract a release later (web/src/docs/content/self-hosting/upgrading.md,
 //! Upgrading the control plane). During a rolling deploy the replicas of
 //! the release before run on the migrated schema, so a migration may add
 //! but not take away or reshape what they read and write. One that must

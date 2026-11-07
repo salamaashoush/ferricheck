@@ -1,0 +1,33 @@
+---
+summary: The nine kinds of check, how a check is scheduled and judged, and how to try one before saving it.
+---
+
+A check is one thing to watch and how: its kind and target, what it asserts, how often it runs and from which locations. Make one with **New check** in a project, from code with a `ferricheck.toml`, or through the API or an agent.
+
+## Kinds
+
+| Kind            | What it checks                                                                                                                                |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| HTTP            | One request: status, headers, body and timing assertions, following redirects.                                                                |
+| Multistep API   | Requests in order, each able to read values from the answers before it.                                                                       |
+| Heartbeat       | That a job you run pings ferricheck on time: `/ping/<token>` when it succeeds, `/ping/<token>/fail` when it knows it failed.                  |
+| Browser         | A journey in a real browser, written as a ferridriver script, recorded, or drafted by AI; see [Browser checks](/docs/monitor/browser-checks). |
+| Performance     | A page load's Core Web Vitals and timings, with budgets.                                                                                      |
+| Accessibility   | An axe audit of a page, failing on more violations of each impact than you allow (by default, any critical or serious one).                   |
+| TCP             | That a port accepts a connection, and how fast.                                                                                               |
+| DNS             | What a name resolves to, for a record type, from the location's resolver or a nameserver you name.                                            |
+| SSL certificate | A certificate's validity, its chain and how long until it expires.                                                                            |
+
+## Try it before you save it
+
+The check form's **Run test** (or Cmd+Enter in the script editor) runs the definition once at the locations you pick, without saving anything, and shows the result beside the form: the request and response, or for a browser, the steps, screenshots and the network log. From code, `ferricheck test` does the same for a file; through MCP, `test_check` and `wait_for_job`.
+
+## Scheduling and locations
+
+A check runs every interval at each of its locations in turn (round robin) or at all of them at once (parallel). Its first run starts as soon as it is saved. A run a location could not judge, because the location lost its runner or the browser failed to start, is retried elsewhere and never counts against the check; see [Runs ferricheck could not judge](/docs/monitor/unjudged-runs).
+
+## Passing, degraded and failing
+
+A run passes when every assertion holds. It is degraded when it passes but takes longer than the check's degraded threshold. A failed attempt can be retried, after a delay and optionally from another location, before the run counts as failed.
+
+A check opens an incident after its failure threshold of consecutive failed runs, at as many locations as its location quorum asks, and resolves it after its recovery threshold of passes. Muting a check keeps it running and recording but tells no one.

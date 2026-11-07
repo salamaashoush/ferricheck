@@ -41,6 +41,24 @@ export const config: Config = {
       render: "Tab",
       attributes: { label: { type: String, required: true } },
     },
+    app: {
+      render: "AppLink",
+      description: "A link into the product, its organization and project the reader's: /[org]/[project]/checks/new.",
+      attributes: { path: { type: String, required: true } },
+      validate(node: Node) {
+        const path = String(node.attributes.path);
+        const bad = !path.startsWith("/") || /\[(?!org\]|project\])[^\]]*\]/.test(path);
+        return bad
+          ? [
+              {
+                id: "app-path",
+                level: "critical",
+                message: `${path} is not a path of the app; use [org] and [project]`,
+              },
+            ]
+          : [];
+      },
+    },
     var: {
       render: "Var",
       selfClosing: true,

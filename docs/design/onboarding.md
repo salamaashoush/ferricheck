@@ -733,6 +733,19 @@ with the full gate.
   CI's jobs, Connect an agent's CLI tab and the docs install it; jobs
   install ferridriver with its own installer. Homebrew is later.
 
+- **Phase 5.** The user sections of `OPERATING.md` became guides under
+  Monitor, Respond, Automate and Administer, its operator sections the
+  Self-hosting group, and `scripting.md` the Browser checks guide; both
+  files are gone, so the docs content is the one source and every
+  comment, chart value and compose file that named a section now names
+  its page. Checks, Recording and AI drafts, Alerts, Incidents,
+  Maintenance windows, Reports and Members and roles were written new.
+  The build checked every command line and flag the moved text names
+  against the CLI and found none stale. `DocsLink` (typed by `nav.ts`)
+  links section pages, Set up CI, API keys and Connect an agent to their
+  guides; `{% app %}` and `/go/to` link the guides into the product,
+  checked against the route tree; Find searches the docs.
+
 ## Questions for the owner
 
 1. **How is the CLI installed?** Nothing outside this repository can get

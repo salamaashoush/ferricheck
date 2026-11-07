@@ -1,6 +1,7 @@
 import { createContext, useContext, useState } from "react";
 import type { ReactNode } from "react";
 import { CodeBlock } from "#/components/app/code-block";
+import { DocsLink } from "#/components/app/docs-link";
 import { Modal } from "#/components/app/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
 
@@ -89,7 +90,13 @@ export function ConnectAgentDialog({ open, onOpenChange }: { open: boolean; onOp
       onOpenChange={onOpenChange}
       size="lg"
       title="Connect an agent"
-      description="Give a coding agent ferricheck's tools. It acts as you, with the scopes you pick when it signs in, and appears under Connected agents in your account."
+      description={
+        <>
+          Give a coding agent ferricheck&rsquo;s tools. It acts as you, with the scopes you pick when it signs in, and
+          appears under Connected agents in your account.{" "}
+          <DocsLink to="/docs/get-started/with-an-agent">Quickstart with an agent</DocsLink>.
+        </>
+      }
     >
       <Tabs defaultValue={all[0]!.key}>
         <TabsList variant="line" className="-mx-1">

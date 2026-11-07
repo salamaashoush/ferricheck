@@ -2,8 +2,8 @@
 # exports the same readings, taken from the database at each scrape, so the
 # rules take the max across replicas. The Helm chart ships them as a
 # PrometheusRule (monitoring.prometheusRule.enabled); outside Kubernetes,
-# load this file into Prometheus as it is. docs/OPERATING.md, Watching
-# ferricheck itself.
+# load this file into Prometheus as it is. Watching ferricheck itself:
+# web/src/docs/content/self-hosting/monitoring-ferricheck.md.
 groups:
   - name: ferricheck.recording
     rules:

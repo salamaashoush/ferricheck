@@ -51,7 +51,7 @@ under `docs/design/`:
   backup/restore, disaster recovery, upgrade and key rotation runbooks,
   platform alerts with Prometheus rules and a Grafana dashboard, public pools
   requiring a sandbox, `/metrics` off unless a token or bind is set
-  (`OPERATING.md`).
+  (the self-hosting docs, `web/src/docs/content/self-hosting/`).
 - ferridriver follow-ups: CI fixtures fixed (a fake server answering before
   the request, a timing test measuring one run, cookie tests not waiting for
   WebKit's asynchronous write); every browser resolved from ferridriver's own
@@ -149,6 +149,30 @@ under `docs/design/`:
   runner was still detecting browsers; a short session's replay losing its
   first navigation and frame.
 
+- Onboarding and documentation (2026-11-07, `onboarding.md`):
+  - Sign-up makes an account; one onboarding screen makes the
+    organization with its first project in one request. Until its first
+    run an empty project's overview is a setup guide of five steps, each
+    done because the thing exists whoever made it, dismissed per person
+    and reopened from Find; MCP reads it with `get_project_setup`.
+  - Invitations name their address, inviter and projects; an invitee
+    signs up without retyping the address and lands in the one project
+    they were invited to. Organization slugs no longer take a page of
+    the web app (`/device` was the device sign-in page for an
+    organization named Device).
+  - `/docs` in the web app: Get started, Monitor, Respond, Automate,
+    Administer, Reference and Self-hosting, from Markdoc content validated
+    at build against the CLI, the MCP tools, the API and the route tree;
+    search, Markdown twins and `llms.txt`; the CLI, API, MCP and
+    `ferricheck.toml` references generated from the binary and the OpenAPI
+    document, which now titles every operation and names its scope.
+    `docs/OPERATING.md` and `docs/scripting.md` moved into it.
+  - `/api/docs`, blank behind the web app's CSP, redirects to the API
+    reference; Scalar is gone.
+  - The CLI: `ferricheck init`; every server's `/install.sh` installs the
+    release of its own version after checking its checksum; `release.yml`
+    builds macOS and Linux on arm64 and amd64 for a version tag.
+
 ## Decisions waiting on the owner
 
 - **Behaviour changes from the security fixes**, each the safer default:
@@ -172,9 +196,10 @@ under `docs/design/`:
 
 ## Next, in order
 
-1. **Onboarding and customer documentation.** A first-run flow (create a
-   project, write the first check, invite people, connect CI or an agent) and
-   a public documentation site: guides, the CLI and API reference, MCP setup.
+1. **The first release tag.** `release.yml` has built nothing yet: only a
+   pushed `v0.1.0` proves the Linux and Intel macOS builds on GitHub's
+   runners, the upload, and `/install.sh` against real assets (proven
+   locally against a stand-in release with a macOS arm64 build).
 2. **Load proof.** `just load sessions --sessions 200` on runner hosts with
    room (a `cdp` session costs about 365 MiB; 40 were measured), and the soak
    tests on the final build.
@@ -219,6 +244,11 @@ From the production foundations work, checked only partly on a laptop:
 
 ## Later
 
+- **Distribution.** A Homebrew tap for the CLI, fed by the same release
+  assets; ferridriver for CI jobs comes from its own installer until then.
+- **Docs.** A chart of `check.metric` history (the API has it, the check
+  page does not); per-section guides deeper than one page where readers
+  ask for them; the docs' own example values picked from a switcher.
 - **Features.** Secrets resolved on a private location's own runner, for a
   store no tunnel reaches. AI drafts of status updates and postmortems. SMS
   and voice paging through a metered provider. A warm-floor schedule editor
@@ -243,6 +273,13 @@ From the production foundations work, checked only partly on a laptop:
   country.
 
 ## Known issues
+
+- ferridriver's MCP `run_script` (CDP): `page.url()` keeps the last full
+  navigation's URL after `history.pushState`, so `waitForURL` on a client
+  side route never matches; and `waitForURL(re, { timeout: 2000 })` waits
+  the default 30 s. Repro: `goto` any page, `pushState` to `/pushed`,
+  `page.url()`, then `waitForURL(/pushed/, { timeout: 2000 })`. The web
+  e2e specs' URL assertions pass, so it may be the MCP binding only.
 
 - `crates/ferricheck/tests/run.rs` `suites_run_on_the_grid_through_the_cli`
   can exceed the `--timeout 120` it gives the CLI when the whole suite runs

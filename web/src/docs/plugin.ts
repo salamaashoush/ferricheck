@@ -9,7 +9,7 @@ import { buildReferences } from "./references";
 import type { References } from "./references";
 import { docsEntries } from "./nav";
 import type { DocsEntry } from "./nav";
-import { CONNECTION_ENV, SEARCH_OPTIONS, isTag, sentinel, textOf } from "./shared";
+import { CONNECTION_ENV, SEARCH_OPTIONS, appHref, isTag, sentinel, textOf } from "./shared";
 import type { DocsPage, DocsSummary, Heading, SearchDocument } from "./shared";
 
 const INDEX = "virtual:docs";
@@ -20,6 +20,7 @@ const GENERATED = "virtual:docs/generated/";
 /** A page compiled from its file, with where each problem in it is. */
 type Compiled = DocsPage & {
   file: string;
+  apps: { path: string; line?: number }[];
   links: { href: string; line?: number }[];
   code: { text: string; line?: number }[];
   sections: SearchDocument[];
@@ -112,6 +113,16 @@ function markdownOf(ast: Node, entry: DocsEntry, summary: string): string {
         return [new Ast.Node("text", { content: sentinel(String(node.attributes.primary)) })];
       case "callout":
         return [new Ast.Node("blockquote", {}, node.children)];
+      case "app":
+        return [
+          new Ast.Node(
+            "link",
+            { href: `${sentinel("origin")}${appHref(String(node.attributes.path))}` },
+            node.children.flatMap((child) =>
+              child.type === "paragraph" || child.type === "inline" ? child.children : [child],
+            ),
+          ),
+        ];
       case "tabs":
         return node.children;
       case "tab": {
@@ -194,6 +205,21 @@ function checkCode(page: Compiled, references: References): string[] {
   return problems;
 }
 
+function appsOf(ast: Node): { path: string; line?: number }[] {
+  const apps: { path: string; line?: number }[] = [];
+  for (const node of ast.walk()) {
+    if (node.type === "tag" && node.tag === "app")
+      apps.push({ path: String(node.attributes.path), line: node.lines[0] });
+  }
+  return apps;
+}
+
+/** Every page path of the app, as the route tree names them (`/$org/$project/checks/new`). */
+function appRoutes(web: string): Set<string> {
+  const tree = readFileSync(path.join(web, "src/routeTree.gen.ts"), "utf8");
+  return new Set([...tree.matchAll(/fullPath: '([^']+)'/g)].map((match) => match[1]!.replace(/\/$/, "") || "/"));
+}
+
 function linksOf(ast: Node): { href: string; line?: number }[] {
   const links: { href: string; line?: number }[] = [];
   for (const node of ast.walk()) {
@@ -217,6 +243,10 @@ function compile(root: string, entry: DocsEntry): Compiled {
   if (problems.length > 0) throw new DocsError(problems.map((error) => describe(file, error)).join("\n"));
   const tree = Markdoc.transform(ast, config);
   const headings = headingsOf(tree);
+  // Read before the Markdown copy is made, which rewrites the tree in place.
+  const links = linksOf(ast);
+  const apps = appsOf(ast);
+  const code = codeOf(ast);
   return {
     file,
     path: entry.path,
@@ -226,8 +256,9 @@ function compile(root: string, entry: DocsEntry): Compiled {
     headings,
     tree,
     markdown: markdownOf(ast, entry, fields.summary),
-    links: linksOf(ast),
-    code: codeOf(ast),
+    links,
+    apps,
+    code,
     sections: sectionsOf(tree, entry, fields.summary),
   };
 }
@@ -277,8 +308,17 @@ export function buildDocs(root: string, web: string): { pages: Compiled[]; refer
   }
   for (const group of new Set(references.api.map((op) => op.tag))) anchors.get("/docs/api")?.add(group);
   for (const file of FILES) anchors.set(file, new Set());
+  const routes = appRoutes(web);
   for (const page of pages) {
     problems.push(...checkCode(page, references));
+    for (const app of page.apps) {
+      const route = app.path.split(/[?#]/)[0]!.replaceAll("[org]", "$org").replaceAll("[project]", "$project");
+      if (!routes.has(route.replace(/\/$/, "") || "/")) {
+        problems.push(
+          `${app.line === undefined ? page.file : `${page.file}:${app.line + 1}`}: ${app.path} is no page of the app`,
+        );
+      }
+    }
     for (const link of page.links) {
       const at = link.line === undefined ? page.file : `${page.file}:${link.line + 1}`;
       if (/^(https?:|mailto:)/.test(link.href)) continue;

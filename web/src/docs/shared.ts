@@ -143,3 +143,8 @@ export const CONNECTION_ENV = [
   "FERRICHECK_OIDC_AUDIENCE",
   "FERRICHECK_TRUST_POLICY",
 ];
+
+/** Where a link into the product goes: `/go/to`, which fills in the reader's organization and project. */
+export function appHref(path: string): string {
+  return `/go/to?path=${encodeURIComponent(path)}`;
+}

@@ -1,0 +1,159 @@
+---
+summary: Run ferricheck with Docker Compose or Kubernetes, with sandboxed runners.
+---
+
+Three images make a deployment, each built by `.github/workflows/images.yml`
+for a version tag: `ferricheck` (the control plane, runners and tunnel
+agents; it carries ferridriver, Chromium, axe-core, `docker` and
+`kubectl`), `ferricheck-web`, and `ferricheck-job`, the job image a
+sandboxed runner starts one container or pod of per browser job. Built by
+hand:
+
+```bash
+docker build -t registry.example.com/ferricheck:0.1.0 .
+docker build -t registry.example.com/ferricheck-web:0.1.0 web
+docker build -f Dockerfile.sandbox -t registry.example.com/ferricheck-job:0.1.0 .
+```
+
+Both Rust images take `--build-context ferridriver=<dir holding ferridriver>`
+in place of compiling ferridriver, and the control plane image takes
+`--build-arg PROFILE=release-fast` (thin LTO) on a machine without the memory
+fat LTO needs.
+
+## Docker Compose
+
+`deploy/compose` runs the whole stack on one Docker host: two control plane
+replicas, the web app, Postgres, RustFS for artifacts, Caddy in front, and a
+runner with the Docker sandbox.
+
+```bash
+cd deploy/compose
+cp .env.example .env     # the version, the domain, three secrets, SMTP
+docker compose up -d
+```
+
+- `migrate` applies the schema and the data migrations once and exits; the
+  replicas start after it. Each replica is a service of its own so it can
+  name itself in `FERRICHECK_INTERNAL_URL`, which the other relays browser
+  sessions to.
+- Caddy serves `FERRICHECK_DOMAIN` with a certificate from Let's Encrypt and
+  every other name on demand, asking
+  `/api/v1/public/domains/check` first, so a status page's custom domain gets
+  a certificate on its first visit once it is verified, and no other name
+  does. It also balances the replicas on an internal port (8080) for the web
+  app and the runner, which nothing outside reaches.
+- The first account to sign up is staff. Add a location, create a key on its
+  Keys tab, put it in `FERRICHECK_LOCATION_KEY` with `DOCKER_GID` (the group
+  owning `/var/run/docker.sock`), and start the runner:
+  `docker compose --profile runner up -d runner`. Its work directory is
+  `/var/lib/ferricheck-runner` on the host, shared at the same path with
+  each job's container.
+- The runner reaches the Docker socket, which is root on the host. A public
+  pool's runners belong on hosts of their own, with the same runner service
+  and a `FERRICHECK_URL` pointing at the public URL.
+
+## Kubernetes
+
+`deploy/helm/ferricheck` is the chart. The values file documents every
+setting; a minimal install with a Secret of your own:
+
+```bash
+kubectl create secret generic ferricheck-keys \
+  --from-literal=secret-key="$(openssl rand -base64 32)" \
+  --from-literal=database-url=postgres://ferricheck:...@postgres:5432/ferricheck \
+  --from-literal=aws-access-key-id=... --from-literal=aws-secret-access-key=...
+helm install ferricheck deploy/helm/ferricheck \
+  --set secrets.existingSecret=ferricheck-keys \
+  --set publicUrl=https://ferricheck.example.com \
+  --set storage.url=s3://ferricheck-artifacts/prod
+```
+
+- **Control plane**: a Deployment (two replicas by default, a
+  PodDisruptionBudget keeping one, readiness on `/readyz`). Each pod's
+  `FERRICHECK_INTERNAL_URL` is its own pod address, which a headless
+  Service also lists for scraping: a Deployment's pods have no stable name,
+  and the relay needs the address only while the pod holding the session
+  lives.
+- **Migrations**: a Job before every install and upgrade
+  (`helm.sh/hook: pre-install,pre-upgrade`). The rollout starts only once it
+  has succeeded, and old and new replicas run side by side on the migrated
+  schema (Upgrading the control plane).
+- **Secrets**: the operator key, `FERRICHECK_SECRET_KEYS_PREVIOUS` during a
+  rotation, the database URL and the storage, SMTP and AI credentials. Give
+  `secrets.existingSecret` in production; a Secret the chart makes is kept
+  when the release is uninstalled, since the operator key opens every
+  secret in the database.
+- **Web**: a Deployment with its Service and an optional Ingress. Status
+  page custom domains need a proxy that issues certificates on demand
+  (Caddy, as in the compose file); an Ingress serves only the names it
+  lists.
+- **Runners** (`runner.enabled`): a Deployment joining the location whose
+  key `runner.locationKeySecret` holds. With `runner.autoscaling.enabled`,
+  KEDA scales it on `max(ferricheck_pool_desired_workers{pool_slug=...})`
+  from Prometheus, one replica per desired worker, from zero.
+- **Tunnel agent** (`tunnel.enabled`): `ferricheck tunnel` with the key in
+  `tunnel.keySecret`, ready once the control plane accepts its sockets.
+- **Monitoring**: each control plane pod serves `/metrics` on port 9464
+  (`FERRICHECK_METRICS_BIND`), not on the API's port, and
+  `monitoring.serviceMonitor` scrapes it and every runner; `monitoring.prometheusRule` and
+  `monitoring.grafanaDashboard` install the rules and dashboard (Watching
+  ferricheck itself), and `operatorOrg` names the organization that hears
+  the platform's alerts.
+
+## Sandboxed runners on Kubernetes
+
+With `runner.sandbox.enabled` (the default), a runner makes a pod for each
+browser job through `kubectl` (`FERRICHECK_SANDBOX=kubernetes`), the
+Kubernetes form of the Docker sandbox:
+
+- **Isolation**: the pod runs in `runner.sandbox.runtimeClassName`, gVisor
+  (`runsc`) or Kata Containers, which is the boundary between the job and the
+  node. The runner will not start without one. `createRuntimeClass` makes the
+  class when the nodes have the handler but the cluster has no class for it.
+  The pod has the Docker sandbox's settings otherwise: non-root, every
+  capability dropped, no privilege escalation, a read-only root, the
+  runtime's seccomp profile (`FERRICHECK_SANDBOX_SECCOMP` names a profile
+  under the kubelet's seccomp directory instead), no service account token,
+  no service links and no DNS.
+- **Network**: a pod has an interface, so the chart's NetworkPolicy shuts it
+  in: no connection of its own, and only the runner's, on port 7070. The
+  runner opens that connection and sends the pod's token first; the bridge
+  inside takes it as the pipe the Docker sandbox's bridge has on its
+  standard streams, and every connection the job makes goes over it to the
+  job's egress proxy in the runner. A runner checks the policy is there and
+  admits nothing else (`FERRICHECK_SANDBOX_NETWORK_POLICY`) before it makes
+  any pod, and the token keeps other pods off a bridge where the cluster's
+  network does not enforce policies. Use a CNI that does (Cilium, Calico);
+  the token alone leaves a pod's own egress open.
+- **The work directory**: each runner pod keeps its work in
+  `runner.workRoot/<pod>` on its node (a host path), and its job pods run on
+  the same node with their job's directories mounted from it at the same
+  path, as the Docker sandbox shares them. A job pod that cannot be
+  scheduled there fails at once as not run, and goes to another runner.
+- **Limits**: requests and limits of `runner.sandbox.cpus` and
+  `memoryMb` (Guaranteed, so never evicted first), an ephemeral storage
+  limit and a scratch `emptyDir` of `diskMb`, `/dev/shm` in memory, and
+  `activeDeadlineSeconds` at the job's limit plus the grace. Kubernetes has
+  no per-pod process limit; set the kubelet's `podPidsLimit` on runner
+  nodes.
+- **A namespace of their own**: job pods run in `runner.sandbox.namespace`
+  (`<release>-sandbox` by default, made by the chart unless
+  `createNamespace` is false), and only there may the runner's service
+  account create, read, delete and exec into pods and read the network
+  policy. It holds no Role in the release's namespace, so a runner that is
+  taken over reaches no control plane pod or secret. The chart refuses to
+  render with the sandbox namespace set to the release's own. The namespace
+  is labelled for Pod Security: `warn` and `audit` at `restricted`,
+  `enforce` at `privileged`, because a job pod mounts its directories from
+  the node and both `baseline` and `restricted` refuse host paths. An
+  operator who makes the namespace sets the same labels.
+- **Leftovers**: a runner starting again deletes the pods its pod's last
+  run left. Job pods carry no owner reference to the runner's pod, which a
+  namespace apart would make the garbage collector treat as gone, so the
+  pods of a runner pod that was deleted stop at their deadline
+  (`activeDeadlineSeconds`) and stay until removed:
+  `kubectl delete pods -n <sandbox namespace> --field-selector status.phase!=Running`.
+  The pod's bridge ends when the runner's connection does, and the job's
+  container with it.
+- The image is the kubelet's to pull; the first job on a node waits for it,
+  so pin it by digest and pre-pull it on runner nodes.

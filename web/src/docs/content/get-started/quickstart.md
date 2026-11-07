@@ -22,11 +22,11 @@ A run that fails says why in one sentence: the connection was refused, the statu
 
 When a check keeps failing, ferricheck opens an incident. Until you route alerts anywhere else, every incident is emailed to the organization's owners and admins, which includes you.
 
-To send them to Slack, Microsoft Teams, Discord, PagerDuty, a webhook or another email address, add a channel under **Alerts**, then a route saying which incidents go there.
+To send them to Slack, Microsoft Teams, Discord, PagerDuty, a webhook or another email address, add a channel under {% app path="/[org]/alerts/channels" %}Alerts, then Channels{% /app %}, then a route saying which incidents go there.
 
 ## Bring your team
 
-Under **Settings**, then **Members**, invite people by email with a role: owners and admins manage the organization, members work in projects, viewers read, and guests reach only the projects they are given. An invitation can add the person to projects at once.
+Under {% app path="/[org]/settings/members" %}Settings, then Members{% /app %}, invite people by email with a role: owners and admins manage the organization, members work in projects, viewers read, and guests reach only the projects they are given. An invitation can add the person to projects at once.
 
 ## Next
 

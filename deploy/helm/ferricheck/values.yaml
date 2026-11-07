@@ -23,7 +23,7 @@ publicUrl: https://ferricheck.example.com
 secrets:
   existingSecret: ""
   # 32 random bytes, base64 (openssl rand -base64 32). Losing it loses every
-  # secret. docs/OPERATING.md, Operator key rotation.
+  # secret. web/src/docs/content/self-hosting/key-rotation.md.
   secretKey: ""
   # Earlier operator keys, comma separated, kept while a rotation runs.
   secretKeysPrevious: ""
@@ -79,7 +79,7 @@ controlPlane:
 
 migrations:
   # A Job before each install and upgrade. Migrations follow expand then
-  # contract (docs/OPERATING.md, Upgrading the control plane), so the
+  # contract (web/src/docs/content/self-hosting/upgrading.md), so the
   # replicas still running the previous release keep working against the
   # new schema while the rollout replaces them.
   enabled: true

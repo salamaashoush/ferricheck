@@ -1,4 +1,5 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
+import { DocsLink } from "#/components/app/docs-link";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { KeyRound, Plus, Trash2 } from "lucide-react";
@@ -312,7 +313,7 @@ function ApiKeys() {
             <Link to="/docs/api" className="text-link hover:underline">
               API reference
             </Link>
-            .
+            , and <DocsLink to="/docs/administer/api-keys">what each scope allows</DocsLink>.
           </>
         }
       />

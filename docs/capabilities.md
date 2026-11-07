@@ -44,7 +44,7 @@ covered by `web/e2e/browser-options.test.ts` and `web/e2e/video.test.ts`.
 | Completion of the check API and a plain script's globals | the editor | `GET /api/v1/editor/types` | none | `api.rs` `the_editor_knows_the_globals_of_each_script_style`, `web/e2e/plain-scripts.test.ts` |
 
 New checks, recordings and AI drafts are plain scripts; a check saved with
-no `style` is a test file. `docs/scripting.md` has the reasons, the check
+no `style` is a test file. `web/src/docs/content/monitor/browser-checks.md` has the reasons, the check
 API and how it compares with Catchpoint's.
 
 ## Browsers and emulation

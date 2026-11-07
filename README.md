@@ -10,7 +10,8 @@ path.
 - `crates/`: the Rust control plane (axum, Postgres) and runner.
 - `web/`: the web app (TanStack Start, shadcn/ui).
 - `docs/ARCHITECTURE.md`: how the pieces fit and what keeps them fast.
-- `docs/OPERATING.md`: running it, monitoring as code, CI and agents.
+- `web/src/docs/content/`: the documentation the web app serves at `/docs`:
+  guides, monitoring as code, CI, agents and self-hosting.
 
 ## Run it locally
 

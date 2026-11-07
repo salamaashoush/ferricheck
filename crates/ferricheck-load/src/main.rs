@@ -2,7 +2,7 @@
 //! replicas on one database, real `ferricheck runner` processes and a real
 //! tunnel agent, driven over the public API and the CLI as customers drive
 //! them. Each scenario signs up an organization of its own, prints what it
-//! measured and adds it to a JSON report. `docs/OPERATING.md` (Capacity)
+//! measured and adds it to a JSON report. `web/src/docs/content/self-hosting/capacity.md`
 //! records the numbers and how to reproduce them.
 
 mod api;

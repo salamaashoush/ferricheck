@@ -1,0 +1,187 @@
+---
+summary: Remote browsers on a location's runners, for people, CI and agents, with replays and recordings.
+---
+
+A session is a headless Chromium kept on one of the organization's runners
+for someone elsewhere to drive. It offers one endpoint, its kind:
+
+- `ferridriver`: the live view in the web app, and with the recorder on, a
+  recording (below).
+- `cdp`: a Chrome DevTools Protocol WebSocket for Playwright-compatible
+  clients, `ferridriver test --connect` and agent frameworks.
+- `mcp`: ferridriver's MCP server for that browser, over streamable HTTP.
+
+Each session holds one of the runner's browser slots
+(`FERRICHECK_RUNNER_BROWSERS`) while it is open. It is wanted now or not at
+all: a request is answered `429` with `Retry-After` when the organization has
+as many sessions open as its plan allows (5 on Free, 20 on Team, 200 on
+Enterprise; the code is `quota_exceeded`), or when no runner at the location
+has a browser free within five seconds (`no_capacity`). One a runner does not
+start within 30 seconds ends as `no_runner`. Nothing waits in the queue for
+minutes.
+
+A session ends when it is ended (`POST .../sessions/{id}/end`, End session
+on its page, `end_session`, or `ferricheck session end`), after its idle
+timeout with no client connected and nothing sent to it
+(`FERRICHECK_RECORDING_IDLE_SECONDS`, 300, unless it asks for another, which
+must be under its time limit), or at its time limit (an hour by default, at
+most 1, 4 or 12 hours by plan; recordings
+`FERRICHECK_RECORDING_MAX_MINUTES`). A connected CDP client keeps it from
+going idle; `POST .../sessions/{id}/keepalive` (Keep alive) does too,
+between connections, and `POST .../sessions/{id}/extend` (Extend) raises the
+time limit within the plan's. Labels given at open (`--label ci_run=1234`,
+`labels` in the API) let a CI run find its sessions
+(`GET .../sessions?label=ci_run=1234`) and end them together
+(`POST .../sessions/end`, `ferricheck session end --all --label
+ci_run=1234`); that ends only the caller's own. Ended sessions, their
+replays with them, are deleted after 30 days.
+
+The Sessions page lists open and recent sessions with who started them and
+with what (a person, an API key, or an agent and its MCP client), filtered
+by status, kind, location, label and Started by me. Anyone in the project
+can open one and watch its live view, which follows the page opened last.
+One person controls it at a time: whoever started it, or a project admin,
+takes control, and an admin can take it from someone else. Control is let
+go 30 seconds after its holder closes the page. CDP and MCP clients are not
+arbitrated. Whoever started it and the project's admins can also extend it,
+mint a connect URL and end it, and with the right to edit the project's
+values, save its sign-in as a browser file. The audit log records
+`session.created`, `session.control_taken`, `session.extended`,
+`session.connect_url`, `session.state_saved`, `session.ended` and
+`session.cancelled` (`recording.created`, `recording.stopped` and
+`recording.cancelled` for recordings), and each session's own timeline,
+on its page and at `GET .../sessions/{id}/timeline`, records who took
+control from whom.
+
+## Replays
+
+Every session keeps a replay unless it was opened with `record: false`
+(`--no-record`) or the organization turned off "Keep replays of browser
+sessions" in its data controls: frames of the page at most every 500 ms and
+after input, the pages each tab visited, the console and the network
+without bodies. URLs, console text and header values are redacted as a
+check's are: the values of a browser file the session started from and
+credential headers. The frames stop at the plan's video size (50, 200 or
+500 MB), which a page changing continuously reaches in about 5, 20 or 50
+minutes, and the replay says it was cut short. They are served at
+`GET .../sessions/{id}/replay`, `.../console`, `.../network` and
+`.../timeline` and stored under the session's prefix in the artifact
+store, deleted with it.
+
+## Starting signed in
+
+A session given a browser file (`browserFile`, `--browser-file`, Start
+signed in) starts with that storage state's cookies and local storage.
+Save sign-in as browser file on a live session's page, or
+`POST .../sessions/{id}/state` with a name, reads the browser's storage
+state back and keeps it sealed as the project's browser file, for checks
+and later sessions to start from.
+
+## Connecting
+
+The endpoints are `/api/v1/orgs/{org}/projects/{project}/sessions/{id}/cdp` (a WebSocket) and
+`.../mcp`. Each takes an API key or an MCP client's OAuth access token with
+`sessions:run` as `Authorization: Bearer`, or the token of a connect URL. A
+connect URL is minted when a `cdp` or `mcp` session is created and on
+`POST .../sessions/{id}/connect`: it names the endpoint through the web app
+(`wss://{public URL}/sockets/sessions/{org}/{project}/{id}/cdp?token=fcb_...`, or
+`https://{public URL}/api/v1/orgs/{org}/projects/{project}/sessions/{id}/mcp?token=fcb_...`),
+for tools that cannot send a header, such as `connectOverCDP` or a
+ferridriver `connectUrl`.
+
+- A connect URL opens that one session's one endpoint, for an hour or less
+  (`ttlSeconds`), and never past the latest the session can run to. Its token is kept by its
+  hash. It is a credential in a URL: keep query strings out of the access
+  logs of whatever sits in front of the web app.
+- A session not started yet is waited for, up to a minute, so a client may
+  dial the URL as soon as the session is created.
+- The runner serves every session's browser with `ferridriver browser
+  serve` and, for `mcp`, `ferridriver mcp --transport http`, both on
+  loopback behind tokens of their own; nothing on the runner listens beyond loopback. Each client is
+  a stream on the runner's socket to the control plane, flow controlled on
+  its own: a slow client slows only its own stream and nothing queues
+  without bound (the web app's relay lets go of a CDP client more than
+  16 MiB behind).
+- MCP requests carry only `content-type`, `accept`, `mcp-session-id`,
+  `mcp-protocol-version` and `last-event-id` to the session's server; the
+  caller's credentials stay with the control plane.
+
+## Remote browsers for CI
+
+A suite can run where CI does and take its browser from a location, for
+browsers or networks the CI machine lacks:
+
+```bash
+ferricheck session open --kind cdp --location eu-west > session.url &
+until [ -s session.url ]; do sleep 1; done
+ferridriver test --connect "$(head -1 session.url)"
+kill %1
+```
+
+`session open` prints the connect URL as soon as the browser is ready, keeps
+the session from going idle while it runs, and ends it when it is stopped.
+When no runner has a browser free it waits as the `429` says and asks again,
+with the same `Idempotency-Key`, until `--timeout`. With `--detach` it
+prints and exits (`--output json` gives the session and its URL), and
+`ferricheck session end <id>` ends it; `--label ci_run=$CI_RUN` on open and
+`ferricheck session end --all --label ci_run=$CI_RUN` at the end of the job
+clean up whatever the run left open. The key needs
+`sessions:run`. In a ferridriver config, name an instance with the URL as
+its `connectUrl`. Every ferridriver worker opens its own connection and each
+test still gets a fresh context; the browser is shared by the suite, so
+`ferricheck run` remains the faster path for large suites.
+
+## Agents
+
+The MCP tools `create_session`, `list_sessions`, `get_session`,
+`connect_session`, `extend_session` and `end_session` open a browser and
+hand the agent its connect URL, which it then uses directly: a CDP library,
+or ferridriver's MCP tools on the session's `mcp` endpoint. An agent's OAuth
+access token is accepted at the session endpoints as well as at `/mcp`.
+People can watch what the agent does on the session's page. When the agent
+needs a person (a one-time code, a CAPTCHA), `request_human` shows its
+instructions on the page with Done and Give up and waits, five minutes by
+default and at most fifteen, for the answer; whoever may drive the session
+answers.
+
+## Recording browser checks
+
+A recording is a session with ferridriver's recorder on (`recorder:
+true`): the person who starts it is given control, drives the page in the
+web app, and every click, entry and assertion becomes a step of a browser
+check, on the session's Steps tab and in its `recording.spec` once it ends.
+Record a journey, on New check or the project's overview, opens New session
+with the Recording preset; `GET .../sessions?recorder=true` lists them.
+
+- A device sets the viewport and user agent while recording; its touch
+  input and pixel ratio apply when the saved check runs.
+
+## Operating sessions
+
+- The runner opens a WebSocket to `{FERRICHECK_URL}/runner/v1/sessions/{job}/socket`,
+  through `HTTPS_PROXY` when one is set. Whatever sits in front of the web app and the control
+  plane must pass WebSocket upgrades on that path, on `/sockets/...` and on
+  the endpoints above, and keep an idle connection open for more than 20
+  seconds; each side pings every 20.
+- With more than one replica, set `FERRICHECK_INTERNAL_URL` on each to an
+  address the other replicas reach it at directly, not through the load
+  balancer: a client that lands on another replica than the runner's is
+  relayed over `/internal/v1/sessions/{id}/...`. Those requests carry a
+  token sealed with `FERRICHECK_SECRET_KEY`, good for one session and one
+  purpose, but the path need not be public, so route it only between
+  replicas. A replica without the address cannot relay, and the client is
+  told so.
+- The starting URL is held to `FERRICHECK_ALLOW_PRIVATE_TARGETS` like a
+  check's. Once the browser is open, whoever drives it can go wherever the
+  runner's network reaches, as a browser check's script can, unless the
+  runner has `FERRICHECK_EGRESS_PROXY` set or the session goes through a
+  tunnel, whose allowlist then decides.
+- What is typed into a session reaches the page as typed, passwords
+  included, and a recording keeps it in the spec. Replace such values with
+  `process.env.NAME` and a secret before saving the check, and do not type
+  secrets into a session others can watch.
+- A runner killed mid-session takes its browser and MCP server with it:
+  each is watched by a small shell process reading a pipe the runner holds,
+  which ends it when the pipe closes. The control plane ends the session
+  (`runner_lost`) once the runner stops calling in. A sandboxed session's
+  container already ends with the runner.

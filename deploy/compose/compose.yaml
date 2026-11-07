@@ -6,8 +6,9 @@
 # Two control plane replicas behind Caddy, the web app, a runner that runs
 # every browser job in a container of its own, Postgres, and RustFS for
 # artifacts. Caddy terminates TLS for FERRICHECK_DOMAIN and, on demand, for
-# each status page custom domain ferricheck says is verified. docs/OPERATING.md (Deploying
-# with Docker Compose) walks through it.
+# each status page custom domain ferricheck says is verified. Deploying,
+# Docker Compose (web/src/docs/content/self-hosting/deploying.md) walks
+# through it.
 
 x-image: &image ${FERRICHECK_IMAGE:-ghcr.io/salamaashoush/ferricheck}:${FERRICHECK_VERSION:?set FERRICHECK_VERSION}
 
@@ -159,7 +160,7 @@ services:
       controlplane-1:
         condition: service_healthy
     # The Docker socket is root on this host: on a public pool, run runners
-    # on hosts of their own (docs/OPERATING.md, Sandboxes and public pools).
+    # on hosts of their own (web/src/docs/content/self-hosting/runners.md, Sandboxes and public pools).
     group_add: ["${DOCKER_GID:?set DOCKER_GID to the group owning /var/run/docker.sock}"]
     environment:
       FERRICHECK_URL: http://caddy:8080

@@ -277,3 +277,44 @@ test("the account menu opens the documentation", async ({ page }) => {
   await expect(page).toHaveURL(/\/docs$/);
   await expect(page.getByRole("heading", { level: 1, name: "Docs" })).toBeVisible();
 });
+
+test("a docs link into the product lands in the reader's own organization and project", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const org = await signUp(page, "Docs links");
+  await open(page, `/${org}/web/checks`);
+  await open(page, "/docs/get-started/from-code");
+  await page.getByRole("link", { name: "Set up CI" }).click();
+  await expect(page).toHaveURL(new RegExp(`/${org}/web/suites/setup$`));
+  await expect(page.getByRole("heading", { level: 1, name: "Set up CI" })).toBeVisible();
+
+  // Signed out, sign-in comes first and the link is followed after it.
+  const context = await browser.newContext({ baseURL });
+  const reader = await context.newPage();
+  await open(reader, "/docs/get-started/quickstart");
+  await reader.getByRole("link", { name: "Settings, then Members" }).click();
+  await expect(reader).toHaveURL(/\/login\?redirect=/);
+  await context.close();
+
+  const markdown = await (await page.request.get("/docs/get-started/from-code.md")).text();
+  const origin = new URL(page.url()).origin;
+  expect(markdown).toContain(`(${origin}/go/to?path=%2F%5Borg%5D%2F%5Bproject%5D%2Fsuites%2Fsetup)`);
+});
+
+test("the product links into the docs, and Find searches them", async ({ page }) => {
+  const org = await signUp(page, "Docs from app");
+  await open(page, `/${org}/web/variables`);
+  await page.getByRole("link", { name: "How values are read" }).click();
+  await expect(page).toHaveURL(/\/docs\/monitor\/variables$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Variables, secrets and environments" })).toBeVisible();
+
+  await open(page, `/${org}/web`);
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByRole("combobox").fill("trust policy");
+  const hit = page.getByRole("group", { name: "Documentation" }).getByRole("option").first();
+  await expect(hit).toBeVisible();
+  await hit.click();
+  await expect(page).toHaveURL(/\/docs\//);
+});

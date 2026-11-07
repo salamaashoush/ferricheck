@@ -54,6 +54,7 @@ import { Route as AppAccountIndexRouteImport } from './routes/_app/account/index
 import { Route as AppAccountAgentsRouteImport } from './routes/_app/account/agents'
 import { Route as AppAccountPagingRouteImport } from './routes/_app/account/paging'
 import { Route as AppAccountSecurityRouteImport } from './routes/_app/account/security'
+import { Route as AppGoToRouteImport } from './routes/_app/go/to'
 import { Route as AppOnboardingIndexRouteImport } from './routes/_app/onboarding/index'
 import { Route as AuthLoginMfaRouteImport } from './routes/_auth/login_.mfa'
 import { Route as AuthRespondTokenRouteImport } from './routes/_auth/respond.$token'
@@ -481,6 +482,11 @@ const AppAccountSecurityRoute = AppAccountSecurityRouteImport.update({
   id: '/security',
   path: '/security',
   getParentRoute: () => AppAccountRouteRoute,
+} as any)
+const AppGoToRoute = AppGoToRouteImport.update({
+  id: '/go/to',
+  path: '/go/to',
+  getParentRoute: () => AppRoute,
 } as any)
 const AppOnboardingIndexRoute = AppOnboardingIndexRouteImport.update({
   id: '/onboarding/',
@@ -1691,6 +1697,7 @@ export interface FileRoutesByFullPath {
   '/account/agents': typeof AppAccountAgentsRoute
   '/account/paging': typeof AppAccountPagingRoute
   '/account/security': typeof AppAccountSecurityRoute
+  '/go/to': typeof AppGoToRoute
   '/login/mfa': typeof AuthLoginMfaRoute
   '/respond/$token': typeof AuthRespondTokenRoute
   '/docs/cli/$': typeof DocsCliSplatRoute
@@ -1910,6 +1917,7 @@ export interface FileRoutesByTo {
   '/account/agents': typeof AppAccountAgentsRoute
   '/account/paging': typeof AppAccountPagingRoute
   '/account/security': typeof AppAccountSecurityRoute
+  '/go/to': typeof AppGoToRoute
   '/login/mfa': typeof AuthLoginMfaRoute
   '/respond/$token': typeof AuthRespondTokenRoute
   '/docs/cli/$': typeof DocsCliSplatRoute
@@ -2119,6 +2127,7 @@ export interface FileRoutesById {
   '/_app/account/agents': typeof AppAccountAgentsRoute
   '/_app/account/paging': typeof AppAccountPagingRoute
   '/_app/account/security': typeof AppAccountSecurityRoute
+  '/_app/go/to': typeof AppGoToRoute
   '/_auth/login_/mfa': typeof AuthLoginMfaRoute
   '/_auth/respond/$token': typeof AuthRespondTokenRoute
   '/docs/cli/$': typeof DocsCliSplatRoute
@@ -2370,6 +2379,7 @@ export interface FileRouteTypes {
     | '/account/agents'
     | '/account/paging'
     | '/account/security'
+    | '/go/to'
     | '/login/mfa'
     | '/respond/$token'
     | '/docs/cli/$'
@@ -2589,6 +2599,7 @@ export interface FileRouteTypes {
     | '/account/agents'
     | '/account/paging'
     | '/account/security'
+    | '/go/to'
     | '/login/mfa'
     | '/respond/$token'
     | '/docs/cli/$'
@@ -2797,6 +2808,7 @@ export interface FileRouteTypes {
     | '/_app/account/agents'
     | '/_app/account/paging'
     | '/_app/account/security'
+    | '/_app/go/to'
     | '/_auth/login_/mfa'
     | '/_auth/respond/$token'
     | '/docs/cli/$'
@@ -3333,6 +3345,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/account/security'
       preLoaderRoute: typeof AppAccountSecurityRouteImport
       parentRoute: typeof AppAccountRouteRoute
+    }
+    '/_app/go/to': {
+      id: '/_app/go/to'
+      path: '/go/to'
+      fullPath: '/go/to'
+      preLoaderRoute: typeof AppGoToRouteImport
+      parentRoute: typeof AppRoute
     }
     '/_app/onboarding/': {
       id: '/_app/onboarding/'
@@ -5923,6 +5942,7 @@ interface AppRouteChildren {
   AppOrgRoute: typeof AppOrgRouteWithChildren
   AppAuthorizeRoute: typeof AppAuthorizeRoute
   AppDeviceRoute: typeof AppDeviceRoute
+  AppGoToRoute: typeof AppGoToRoute
   AppOnboardingIndexRoute: typeof AppOnboardingIndexRoute
 }
 
@@ -5931,6 +5951,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppOrgRoute: AppOrgRouteWithChildren,
   AppAuthorizeRoute: AppAuthorizeRoute,
   AppDeviceRoute: AppDeviceRoute,
+  AppGoToRoute: AppGoToRoute,
   AppOnboardingIndexRoute: AppOnboardingIndexRoute,
 }
 

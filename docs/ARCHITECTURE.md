@@ -749,7 +749,7 @@ it). Its tests are the `tests` rows of its project and source.
 CI machine (`test --list --format json` or `bdd --list`, with only the
 suite's own config, as workers will run it) and refuses a listing with
 errors, such as undefined or ambiguous steps, before shipping anything. It
-then chooses the files the suite needs (`OPERATING.md` says which), hashes
+then chooses the files the suite needs (the test suites guide, `web/src/docs/content/automate/test-suites.md`, says which), hashes
 each with SHA-256, asks
 the project's `POST .../blobs/missing` which of those digests the project
 lacks, and uploads only those, many to a request, as a pack: a header line
@@ -901,7 +901,7 @@ body; a test file (`test`, and every check saved before styles) is
 `check.test.ts` under `testMatch`. Either way the runner writes the check
 API beside it as an extension (`ferricheck-core/src/check_api`), whose
 `check.metric` and `check.note` travel as annotations on the test's result
-and become the run's `metrics` and `notes`, redacted. See `scripting.md`.
+and become the run's `metrics` and `notes`, redacted. See `web/src/docs/content/monitor/browser-checks.md`.
 
 **Running.** The runner runs a check the way it runs a suite unit, sharing
 the code that follows ferridriver's stream, matches events to tests,

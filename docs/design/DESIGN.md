@@ -1188,6 +1188,13 @@ own content.
   `2xl` the pane follows the article. They have no "On this page" index.
   The trail goes below the reference: Docs / Reference / API / Checks /
   Create a check. An operation's meta row is its method and path in mono.
+- **Links between them.** The product links into the docs with
+  `DocsLink`, whose `to` is a path `docs/nav.ts` declares, so a page
+  removed fails the typecheck: once per surface, at the end of the
+  sentence it belongs to ("How values are read"), in `text-link`, never a
+  help icon. The docs link into the product with `{% app %}`, which goes
+  through `/go/to` to fill in the reader's last organization and project;
+  the build refuses a path no route of the app has.
 - Generated fields (options, parameters, schema properties, tool
   arguments) are one bordered list, a row each: the name in mono 500, its
   type and facts (`-f`, Required, Default, Env) in `faint` mono, then its

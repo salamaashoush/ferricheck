@@ -3,7 +3,7 @@ import { CircleAlert, Info } from "lucide-react";
 import { Children, Fragment, isValidElement } from "react";
 import type { ReactElement, ReactNode } from "react";
 import type { RenderableTreeNode } from "@markdoc/markdoc";
-import { isTag } from "#/docs/shared";
+import { appHref, isTag } from "#/docs/shared";
 import { cn } from "cn";
 import { CodeBlock } from "#/components/app/code-block";
 import type { CodeLanguage } from "#/components/app/code/languages";
@@ -175,6 +175,12 @@ function render(node: RenderableTreeNode, key: number | string): ReactNode {
         <DocLink key={key} href={String(attributes.href)}>
           {children}
         </DocLink>
+      );
+    case "AppLink":
+      return (
+        <a key={key} href={appHref(String(attributes.path))} className="text-link underline-offset-4 hover:underline">
+          {children}
+        </a>
       );
     case "Var":
       return <Var key={key} name={String(attributes.primary)} />;

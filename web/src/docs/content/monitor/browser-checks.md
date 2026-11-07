@@ -1,4 +1,6 @@
-# Scripting browser checks
+---
+summary: How a browser check runs, the two styles a script is written in, and the check API it can call.
+---
 
 A browser check's script is written in one of two styles, and every
 script, whichever its style, has the same `check` API in scope. This page
@@ -10,9 +12,9 @@ A **plain script** is the journey alone, as someone pastes it from a
 recorder, a colleague or another tool:
 
 ```ts
-await page.goto('https://shop.example.com/');
-await page.getByRole('link', { name: 'Sign in' }).click();
-await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+await page.goto("https://shop.example.com/");
+await page.getByRole("link", { name: "Sign in" }).click();
+await expect(page.getByRole("heading", { name: "Your account" })).toBeVisible();
 ```
 
 `page`, `context`, `browser`, `request`, `expect` and `test` are in scope,
@@ -24,11 +26,11 @@ groups calls under a name, with the group's timing.
 A **test file** is a ferridriver spec, unchanged from what Playwright runs:
 
 ```ts
-import { test, expect } from '@ferridriver/test';
+import { test, expect } from "@ferridriver/test";
 
-test('signs in', async ({ page }) => {
-  await page.goto('https://shop.example.com/');
-  await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+test("signs in", async ({ page }) => {
+  await page.goto("https://shop.example.com/");
+  await expect(page.getByRole("heading", { name: "Your account" })).toBeVisible();
 });
 ```
 
@@ -167,18 +169,18 @@ Catchpoint runs Playwright code as a plain script too, and adds a
 `Catchpoint` object of its own
 ([Playwright Scripting Guide](https://docs.catchpoint.com/docs/playwright-scripting-guide)).
 
-| Catchpoint | ferricheck | Notes |
-|---|---|---|
-| Plain top-level Playwright code | Plain script | Both run pasted code as is. ferricheck also runs test files, each test a result. |
-| `Catchpoint.username()` / `password()`, by credential name | `process.env.NAME` | Checked at save: an unknown name is refused, a secret is redacted from everything a run reports. |
-| `Catchpoint.startStep(name)` | `test.step(name, body)` | Catchpoint's steps are flat markers that also assign requests; ferricheck's are scoped blocks, nested if wanted, and every call is a step anyway. Requests are attributed to the step they happened in. |
-| `Catchpoint.setIndicator(token, number)` | `check.metric(name, number, { unit })` | Catchpoint's indicators are configured beforehand under Settings, Insight, by token; a metric needs no setup. |
-| `Catchpoint.setTracepoint(token, text)` | `check.note(name, text)` | The same difference. |
-| `Catchpoint.storeGlobalVariable(value, name)` | Not offered | State one check leaves for another couples them silently, and a run order nobody controls decides the result. A sign-in a check needs is a step of its own, or a project's storage state. |
-| `Catchpoint.uploadFile(input, file)` | Not offered | Project files today are storage states and HAR archives. |
-| Macros: `${random}`, `${time}`, `${locationname}`, `${randomlist(...)}` | JavaScript, and `check.run` | `Math.random()`, `Date`, and the run's facts. `{{NAME}}` placeholders fill context options. |
-| `setHeader` (transaction scripts), credentials per child host | `check.setHeaders(headers, { hosts })`, `config.context.extraHeaders` | Scoped to hosts so a token stays with its API. |
-| Not supported: `screenshot()`, `video()`, `routeFromHAR()`, `Browser`, `BrowserContext` | Supported | `context`, `browser`, `request`, `page.screenshot()`, `toHaveScreenshot`, a run's video, HAR replay and recording are all available. |
+| Catchpoint                                                                              | ferricheck                                                            | Notes                                                                                                                                                                                                   |
+| --------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plain top-level Playwright code                                                         | Plain script                                                          | Both run pasted code as is. ferricheck also runs test files, each test a result.                                                                                                                        |
+| `Catchpoint.username()` / `password()`, by credential name                              | `process.env.NAME`                                                    | Checked at save: an unknown name is refused, a secret is redacted from everything a run reports.                                                                                                        |
+| `Catchpoint.startStep(name)`                                                            | `test.step(name, body)`                                               | Catchpoint's steps are flat markers that also assign requests; ferricheck's are scoped blocks, nested if wanted, and every call is a step anyway. Requests are attributed to the step they happened in. |
+| `Catchpoint.setIndicator(token, number)`                                                | `check.metric(name, number, { unit })`                                | Catchpoint's indicators are configured beforehand under Settings, Insight, by token; a metric needs no setup.                                                                                           |
+| `Catchpoint.setTracepoint(token, text)`                                                 | `check.note(name, text)`                                              | The same difference.                                                                                                                                                                                    |
+| `Catchpoint.storeGlobalVariable(value, name)`                                           | Not offered                                                           | State one check leaves for another couples them silently, and a run order nobody controls decides the result. A sign-in a check needs is a step of its own, or a project's storage state.               |
+| `Catchpoint.uploadFile(input, file)`                                                    | Not offered                                                           | Project files today are storage states and HAR archives.                                                                                                                                                |
+| Macros: `${random}`, `${time}`, `${locationname}`, `${randomlist(...)}`                 | JavaScript, and `check.run`                                           | `Math.random()`, `Date`, and the run's facts. `{{NAME}}` placeholders fill context options.                                                                                                             |
+| `setHeader` (transaction scripts), credentials per child host                           | `check.setHeaders(headers, { hosts })`, `config.context.extraHeaders` | Scoped to hosts so a token stays with its API.                                                                                                                                                          |
+| Not supported: `screenshot()`, `video()`, `routeFromHAR()`, `Browser`, `BrowserContext` | Supported                                                             | `context`, `browser`, `request`, `page.screenshot()`, `toHaveScreenshot`, a run's video, HAR replay and recording are all available.                                                                    |
 
 ## Editing
 
@@ -189,8 +191,3 @@ declarations the control plane serves (`GET /api/v1/editor/types`): the
 globals are ferridriver's `@ferridriver/test/script.d.ts` and the check
 API; a test file's are the check API alone, since its fixtures arrive as
 the test function's argument.
-
-## Not yet
-
-- Metric history has an API and no chart: the check page that would show
-  it is being redesigned elsewhere, and the chart belongs to that design.

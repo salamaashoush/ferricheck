@@ -3,6 +3,7 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
 import { projectsQuery, suitesQuery, trustPoliciesQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
+import { DocsLink } from "#/components/app/docs-link";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { Page, PageHeader } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
@@ -114,7 +115,13 @@ function SetUpCi() {
     <Page>
       <PageHeader
         title="Set up CI"
-        description={`Run ${here?.name ?? "the project"}'s ferridriver suite from CI with ferricheck run. Its first run makes its suite here.`}
+        description={
+          <>
+            Run {here?.name ?? "the project"}&rsquo;s ferridriver suite from CI with ferricheck run. Its first run makes
+            its suite here. <DocsLink to="/docs/automate/ci-without-api-keys">CI without API keys</DocsLink> explains
+            trust policies.
+          </>
+        }
       />
       <div className="flex flex-col gap-6">
         <SettingsCard
