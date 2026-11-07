@@ -220,6 +220,34 @@ cmd_upgrade() {
   log "now on $version; \`ferricheck-host upgrade $previous\` goes back"
 }
 
+# Whether every image of a version is published for both architectures,
+# from the registry this host pulls from with its own login: a control
+# plane or a runner in another region never meets a release half there.
+cmd_published() {
+  need_root published
+  local version=${1:?usage: ferricheck-host published <version>} image ref platforms arch missing=()
+  local images=(
+    "$(env_get "$ETC/ferricheck.env" FERRICHECK_IMAGE 2>/dev/null || true)"
+    "$(env_get "$ETC/ferricheck.env" FERRICHECK_WEB_IMAGE 2>/dev/null || true)"
+    "$(env_get "$ETC/ferricheck.env" FERRICHECK_JOB_IMAGE 2>/dev/null || true)"
+  )
+  local defaults=(ghcr.io/salamaashoush/ferricheck ghcr.io/salamaashoush/ferricheck-web ghcr.io/salamaashoush/ferricheck-job)
+  local i
+  for i in 0 1 2; do
+    ref="${images[$i]:-${defaults[$i]}}:$version"
+    platforms=$(docker buildx imagetools inspect --raw "$ref" 2>/dev/null \
+      | jq -r '[.manifests[]?.platform | select(.os == "linux") | .architecture] | join(" ")') || platforms=
+    for arch in amd64 arm64; do
+      case " $platforms " in *" $arch "*) ;; *) missing+=("$ref for linux/$arch") ;; esac
+    done
+  done
+  if [ "${#missing[@]}" -gt 0 ]; then
+    printf '  %s\n' "${missing[@]}" >&2
+    die "$version is not published, or this host cannot read the registry; CI publishes a commit's images once every check on it passed"
+  fi
+  log "$version is published for linux/amd64 and linux/arm64"
+}
+
 ping_hc() {
   local job=$1 suffix=${2:-} body=${3:-/dev/null} url
   url=$(env_get "$ETC/backup.env" HC_PING_URL)
@@ -509,6 +537,7 @@ usage() {
 ferricheck-host install <bundle.tar.gz|->   put a deploy bundle in place and enable the units
 ferricheck-host up                          pull, build and start the stack
 ferricheck-host upgrade [version]           migrate and replace the replicas one at a time
+ferricheck-host published <version>         whether every image of a version is in the registry
 ferricheck-host compose <args>              docker compose on this host's project
 ferricheck-host backup <job>                init, base, wal, dump, offsite or check
 ferricheck-host restore-db [time|latest]    restore Postgres from the Storage Box
@@ -526,6 +555,7 @@ main() {
     activate) cmd_activate ;;
     up) cmd_up ;;
     upgrade) cmd_upgrade "$@" ;;
+    published) cmd_published "$@" ;;
     compose) compose "$@" ;;
     backup) cmd_backup "$@" ;;
     restore-db) cmd_restore_db "$@" ;;
