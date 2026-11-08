@@ -13,7 +13,7 @@
 #   docker buildx build -f Dockerfile.sandbox --build-context ferridriver=<dir holding ferridriver> .
 
 # Pinned to the commit the runner image and the trace crates use.
-ARG FERRIDRIVER_REV=5db3f5373033575ea5ce7cba32333add08309dce
+ARG FERRIDRIVER_REV=6d63c264b530193f10baef74b7abf4af1c8a1fa9
 FROM ghcr.io/salamaashoush/ferridriver-cli:${FERRIDRIVER_REV} AS ferridriver
 
 # Only the two crates the bridge is made of: the workspace's other members
