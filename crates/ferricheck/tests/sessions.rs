@@ -265,12 +265,18 @@ async fn session_open_waits_for_room_and_end_ends_by_label() {
   assert_ne!(code, 0, "ending everything names a label: {stderr}");
 }
 
+/// Whether `pid` runs. A zombie has exited, but `kill -0` answers for it
+/// until something reaps it, and an orphan can wait long for that: in a
+/// container whose first process is not an init, forever.
 fn running(pid: u32) -> bool {
-  std::process::Command::new("kill")
-    .args(["-0", &pid.to_string()])
-    .stderr(std::process::Stdio::null())
-    .status()
-    .is_ok_and(|status| status.success())
+  std::process::Command::new("ps")
+    .args(["-o", "stat=", "-p", &pid.to_string()])
+    .output()
+    .is_ok_and(|output| {
+      let state = String::from_utf8_lossy(&output.stdout);
+      let state = state.trim();
+      !state.is_empty() && !state.starts_with('Z')
+    })
 }
 
 /// `pid` and every process under it.
