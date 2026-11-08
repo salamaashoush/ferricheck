@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET status = CASE WHEN kind = 'run' THEN 'done' ELSE 'cancelled' END,\n                       payload = payload - $2::text\n       WHERE id IN (\n         SELECT j.id FROM jobs j\n         WHERE j.status = 'queued' AND j.scheduled_at < now() - make_interval(secs => $1)\n           AND (NOT location_grants(j.location_id, j.project_id)\n                OR (EXISTS (SELECT 1 FROM runners r\n                            WHERE r.location_id = j.location_id AND r.revoked_at IS NULL AND r.capabilities IS NOT NULL)\n                    AND NOT EXISTS (\n                      SELECT 1 FROM runners r\n                      WHERE r.location_id = j.location_id AND r.revoked_at IS NULL\n                        AND r.capabilities IS NOT NULL\n                        AND job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels,\n                                     j.isolation, true))\n                    AND NOT EXISTS (SELECT 1 FROM runners r WHERE r.location_id = j.location_id\n                                      AND r.revoked_at IS NULL\n                                      AND r.capabilities_changed_at > now() - make_interval(secs => $1))))\n         FOR UPDATE OF j SKIP LOCKED\n       )\n       RETURNING id, org_id, project_id, kind, check_id, location_id, trigger, attempt, delivery, retry_of,\n                 judged_location_id, draft_id, browser_session_id, suite_unit_id, browser, labels, isolation,\n                 location_grants(location_id, project_id) AS \"granted!\",\n                 (SELECT l.name FROM locations l WHERE l.id = jobs.location_id) AS \"location_name!\",\n                 (SELECT p.name FROM projects p WHERE p.id = jobs.project_id) AS \"project_name!\"",
+  "query": "UPDATE jobs SET status = CASE WHEN kind = 'run' THEN 'done' ELSE 'cancelled' END,\n                       payload = payload - $2::text\n       WHERE id IN (\n         SELECT j.id FROM jobs j\n         WHERE j.status = 'queued' AND j.scheduled_at < now() - make_interval(secs => $1)\n           AND (NOT location_grants(j.location_id, j.project_id)\n                OR (EXISTS (SELECT 1 FROM runners r\n                            WHERE r.location_id = j.location_id AND r.revoked_at IS NULL AND r.capabilities IS NOT NULL)\n                    AND NOT EXISTS (\n                      SELECT 1 FROM runners r\n                      WHERE r.location_id = j.location_id AND r.revoked_at IS NULL\n                        AND r.capabilities IS NOT NULL\n                        AND job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels,\n                                     j.isolation, true))\n                    AND NOT EXISTS (SELECT 1 FROM runners r WHERE r.location_id = j.location_id\n                                      AND r.revoked_at IS NULL\n                                      AND r.capabilities_changed_at > now() - make_interval(secs => $1))))\n         FOR UPDATE OF j SKIP LOCKED\n       )\n       RETURNING id, org_id, project_id, kind, check_id, location_id, trigger, attempt, delivery, retry_of,\n                 judged_location_id, draft_id, browser_session_id, suite_unit_id, browser, browsers, labels, isolation,\n                 location_grants(location_id, project_id) AS \"granted!\",\n                 (SELECT l.name FROM locations l WHERE l.id = jobs.location_id) AS \"location_name!\",\n                 (SELECT p.name FROM projects p WHERE p.id = jobs.project_id) AS \"project_name!\"",
   "describe": {
     "columns": [
       {
@@ -170,6 +170,17 @@
       },
       {
         "ordinal": 15,
+        "name": "browsers",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "browsers"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
         "name": "labels",
         "type_info": "TextArray",
         "origin": {
@@ -180,7 +191,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "isolation",
         "type_info": "Text",
         "origin": {
@@ -191,19 +202,19 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "granted!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 18,
+        "ordinal": 19,
         "name": "location_name!",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "project_name!",
         "type_info": "Text",
         "origin": "Expression"
@@ -233,10 +244,11 @@
       true,
       false,
       false,
+      false,
       null,
       null,
       null
     ]
   },
-  "hash": "48112baa767b53b932c7ba72269d2be137e722aeb74df9890c4af36d8c489de8"
+  "hash": "a1a436147fe8a72af096f6207a30528cbdf239a7116ef95f7c72c65d58a68cfd"
 }

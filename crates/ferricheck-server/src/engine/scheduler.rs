@@ -494,16 +494,28 @@ fn platform_error(error: String) -> RunReport {
   }
 }
 
-/// What a job needs that no runner at its location has, in words.
-fn unmet(browser: Option<&str>, labels: &[String], isolation: &str) -> String {
+/// What a job needs that no runner at its location has, in words. A check
+/// on several browsers needs one runner with all of them.
+fn unmet(browser: Option<&str>, browsers: &[String], labels: &[String], isolation: &str) -> String {
   let mut needs = Vec::new();
-  if let Some(browser) = browser {
-    let name = match browser {
+  let mut wanted: Vec<&str> = browser.into_iter().chain(browsers.iter().map(String::as_str)).collect();
+  wanted.sort_unstable_by_key(|name| ["chromium", "firefox", "webkit"].iter().position(|known| known == name));
+  wanted.dedup();
+  let names: Vec<&str> = wanted
+    .into_iter()
+    .map(|browser| match browser {
       "firefox" => "Firefox",
       "webkit" => "WebKit",
       _ => "Chromium",
+    })
+    .collect();
+  if let Some((last, rest)) = names.split_last() {
+    let list = if rest.is_empty() {
+      (*last).to_owned()
+    } else {
+      format!("{} and {last}", rest.join(", "))
     };
-    needs.push(format!("a runner with {name}"));
+    needs.push(format!("a runner with {list}"));
   }
   if !labels.is_empty() {
     needs.push(format!("the labels {}", labels.join(", ")));
@@ -524,7 +536,7 @@ fn unmet(browser: Option<&str>, labels: &[String], isolation: &str) -> String {
 /// project's work, or no runner there has what it needs.
 fn unrunnable_reason(job: &Stuck) -> String {
   if job.granted {
-    unmet(job.browser.as_deref(), &job.labels, &job.isolation)
+    unmet(job.browser.as_deref(), &job.browsers, &job.labels, &job.isolation)
   } else {
     format!(
       "{} is not granted to {}, so no runner there takes its work; an organization admin can grant it in the location's settings.",
@@ -549,6 +561,7 @@ struct Stuck {
   browser_session_id: Option<Uuid>,
   suite_unit_id: Option<Uuid>,
   browser: Option<String>,
+  browsers: Vec<String>,
   labels: Vec<String>,
   isolation: String,
   granted: bool,
@@ -590,7 +603,7 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
          FOR UPDATE OF j SKIP LOCKED
        )
        RETURNING id, org_id, project_id, kind, check_id, location_id, trigger, attempt, delivery, retry_of,
-                 judged_location_id, draft_id, browser_session_id, suite_unit_id, browser, labels, isolation,
+                 judged_location_id, draft_id, browser_session_id, suite_unit_id, browser, browsers, labels, isolation,
                  location_grants(location_id, project_id) AS "granted!",
                  (SELECT l.name FROM locations l WHERE l.id = jobs.location_id) AS "location_name!",
                  (SELECT p.name FROM projects p WHERE p.id = jobs.project_id) AS "project_name!""#,
@@ -667,4 +680,22 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
     .await?;
   }
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::unmet;
+
+  #[test]
+  fn a_job_on_several_browsers_names_every_one_a_runner_needs() {
+    let browsers = ["webkit", "chromium", "firefox"].map(String::from);
+    assert_eq!(
+      unmet(Some("chromium"), &browsers, &[], "process"),
+      "No runner at this location can run it: it needs a runner with Chromium, Firefox and WebKit, and none of the runners there has it."
+    );
+    assert_eq!(
+      unmet(Some("firefox"), &[], &["gpu".to_owned()], "sandbox"),
+      "No runner at this location can run it: it needs a runner with Firefox and the labels gpu and sandbox isolation, and none of the runners there has it."
+    );
+  }
 }
