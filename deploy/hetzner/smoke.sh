@@ -47,8 +47,24 @@ runner() {
     -f "$standins/runner.local.yaml" "$@"
 }
 
+# What a failed run leaves behind when SMOKE_EVIDENCE names a directory:
+# the checks' logs, every container's, the host's units and the kernel's
+# OOM kills and crashes, all gone once the stack is torn down.
+evidence() {
+  local dir=$1 container
+  mkdir -p "$dir/containers"
+  cp "$SMOKE_WORK"/check-*.log "$dir/" 2>/dev/null || true
+  for container in $(docker ps -a --format '{{.Names}}'); do
+    docker logs --timestamps "$container" >"$dir/containers/$container.log" 2>&1 || true
+  done
+  journalctl --no-pager -u 'ferricheck*' >"$dir/journal.log" 2>&1 || true
+  dmesg --ctime 2>/dev/null | grep -iE 'oom|killed process|segfault|traps:' >"$dir/kernel.log" || true
+  chmod -R a+rX "$dir"
+}
+
 cleanup() {
   local status=$?
+  [ "$status" = 0 ] || [ -z "${SMOKE_EVIDENCE:-}" ] || evidence "$SMOKE_EVIDENCE"
   if [ "${SMOKE_KEEP:-}" = 1 ]; then
     echo "SMOKE_KEEP=1: everything stays up; $SMOKE_WORK holds the work files"
     return "$status"
