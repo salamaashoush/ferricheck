@@ -65,7 +65,7 @@ release-cli target:
 # The job image sandboxed runners start a container of per job, which the
 # sandbox tests take as FERRICHECK_SANDBOX_IMAGE. Further arguments go to
 # the build: `--build-context ferridriver=<dir>` uses a ferridriver built
-# elsewhere instead of compiling one.
+# elsewhere instead of the one ferridriver's CI published for the pin.
 sandbox-image tag="ferricheck-job:dev" *args:
   docker buildx build --load -f Dockerfile.sandbox -t {{tag}} {{args}} .
 

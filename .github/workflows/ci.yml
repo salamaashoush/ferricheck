@@ -98,36 +98,31 @@ jobs:
       - name: The ferridriver revision the workspace pins
         id: ferridriver
         run: echo "rev=$(sed -n 's/^ferridriver-types = .*rev = "\([0-9a-f]\{40\}\)".*/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
-      - name: Cached ferridriver build
-        id: ferridriver-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/ferridriver
-          key: ferridriver-${{ runner.os }}-${{ runner.arch }}-${{ steps.ferridriver.outputs.rev }}-release-fast
-      # release-fast is ferridriver's thin-LTO profile, the one the images
-      # build; its fat-LTO release profile took 25 minutes here.
+      # ferridriver's CI publishes the Linux CLI of every commit on main as an
+      # image holding /ferridriver alone; the job image below takes the same.
       - name: ferridriver at the pinned revision
-        if: steps.ferridriver-cache.outputs.cache-hit != 'true'
-        # cargo install builds under /tmp by default, which the runner image
-        # caps by quota and this build has run past (Disk quota exceeded).
-        # The work directory's disk has the room; the build goes once
-        # installed.
+        env:
+          REV: ${{ steps.ferridriver.outputs.rev }}
         run: |
-          cargo install --locked --profile release-fast --root ~/.local/ferridriver \
-            --target-dir "$RUNNER_TEMP/ferridriver-build" \
-            --git https://github.com/salamaashoush/ferridriver --rev ${{ steps.ferridriver.outputs.rev }} ferridriver-cli
-          rm -rf "$RUNNER_TEMP/ferridriver-build"
+          image="ghcr.io/salamaashoush/ferridriver-cli:$REV"
+          platform="linux/$(dpkg --print-architecture)"
+          docker pull -q --platform "$platform" "$image" || {
+            echo "::error file=Cargo.toml::ferridriver has published no CLI for $REV; its Linux binaries workflow builds every commit on main, and any other run by hand with the SHA"
+            exit 1
+          }
+          mkdir -p ~/.local/ferridriver/bin
+          id=$(docker create --platform "$platform" "$image" ferridriver)
+          docker cp "$id:/ferridriver" ~/.local/ferridriver/bin/ferridriver
+          docker rm "$id"
+          ~/.local/ferridriver/bin/ferridriver --version
       - name: Chromium and ffmpeg for the browser tests
         run: |
           echo "$HOME/.local/ferridriver/bin" >> "$GITHUB_PATH"
           ~/.local/ferridriver/bin/ferridriver install --with-deps chromium
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - name: The job image for the sandbox tests, around the ferridriver just built
+      - name: The job image for the sandbox tests
         run: |
-          mkdir -p "$RUNNER_TEMP/ferridriver"
-          cp "$(command -v ferridriver)" "$RUNNER_TEMP/ferridriver/"
-          docker buildx build --load -f Dockerfile.sandbox \
-            --build-context ferridriver="$RUNNER_TEMP/ferridriver" -t ferricheck-job:ci .
+          docker buildx build --load -f Dockerfile.sandbox -t ferricheck-job:ci .
           echo "FERRICHECK_SANDBOX_IMAGE=ferricheck-job:ci" >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked
       - name: Disk left after the tests
@@ -216,8 +211,6 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/image-inputs
         id: inputs
-        with:
-          arch: amd64
       - uses: docker/setup-buildx-action@v3
       # The publish job's amd64 build, with its build arguments and caches,
       # so it reuses these layers rather than building them again.
@@ -225,7 +218,6 @@ jobs:
         with:
           context: .
           file: Dockerfile
-          build-contexts: ferridriver=${{ steps.inputs.outputs.ferridriver }}
           build-args: |
             FERRICHECK_BUILD_SHA=${{ github.sha }}
             FERRICHECK_CLI_RELEASE=${{ steps.inputs.outputs.cli-release }}
@@ -237,7 +229,6 @@ jobs:
         with:
           context: .
           file: Dockerfile.sandbox
-          build-contexts: ferridriver=${{ steps.inputs.outputs.ferridriver }}
           cache-from: type=gha,scope=ferricheck-job-amd64
           cache-to: type=gha,scope=ferricheck-job-amd64,mode=max
           load: true
@@ -250,7 +241,13 @@ jobs:
           load: true
           tags: ferricheck-web:ci
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends restic
-      - run: sudo deploy/hetzner/smoke.sh ci
+      - run: sudo SMOKE_EVIDENCE="$RUNNER_TEMP/smoke-evidence" deploy/hetzner/smoke.sh ci
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: smoke-evidence
+          path: ${{ runner.temp }}/smoke-evidence
+          retention-days: 7
 
   # Images of every commit on main whose checks all passed, tagged with its
   # SHA and `main`; a version tag publishes its own (images.yml).

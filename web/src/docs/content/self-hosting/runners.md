@@ -281,8 +281,9 @@ docker push registry.example.com/ferricheck-job:0.2.0
 docker buildx imagetools inspect registry.example.com/ferricheck-job:0.2.0   # its digest
 ```
 
-A ferridriver already built for the image's architecture replaces the stage
-that compiles one: `--build-context ferridriver=<dir holding ferridriver>`
+A ferridriver already built for the image's architecture replaces the one
+ferridriver's CI published for the pinned commit:
+`--build-context ferridriver=<dir holding ferridriver>`
 (`just sandbox-image` passes its arguments on). To update, build and push a
 new image, set `FERRICHECK_SANDBOX_IMAGE` to the new digest and restart the
 runners one at a time: a runner pulls a missing image before it takes work,

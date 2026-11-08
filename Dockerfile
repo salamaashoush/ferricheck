@@ -5,28 +5,36 @@
 
 # The runner drives `ferridriver test` and `ferridriver run` with options
 # (`--no-inherit`, `[scripting].allowEnv`) newer than the last crates.io
-# release, so it is built from a pinned commit. A ferridriver built
-# elsewhere (for the image's architecture and a glibc no newer than Ubuntu
-# 24.04's) replaces this stage: `--build-context ferridriver=<dir>`.
-FROM rust:1-bookworm AS ferridriver
+# release, so it comes from a pinned commit. ferridriver's CI publishes the
+# Linux CLI of each commit on main as an image holding /ferridriver alone.
+# One built elsewhere (for the image's architecture and a glibc no newer
+# than Ubuntu 24.04's) replaces it: `--build-context ferridriver=<dir>`.
 ARG FERRIDRIVER_REV=5db3f5373033575ea5ce7cba32333add08309dce
-# ferridriver's `release` profile (fat LTO, one codegen unit) needs more
-# memory than a typical builder has; `release-fast` is its thin-LTO profile.
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    cargo install --locked --profile release-fast --root /tools \
-      --git https://github.com/salamaashoush/ferridriver --rev "$FERRIDRIVER_REV" ferridriver-cli \
- && mv /tools/bin/ferridriver /ferridriver
+FROM ghcr.io/salamaashoush/ferridriver-cli:${FERRIDRIVER_REV} AS ferridriver
 
-FROM rust:1-bookworm AS build
+# The dependencies build in a layer of their own, from a recipe made of the
+# manifests alone, so a change to the workspace's code reuses it.
+FROM rust:1-bookworm AS chef
+RUN cargo install --locked cargo-chef --version 0.1.78
 WORKDIR /src
+
+FROM chef AS recipe
+COPY . .
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS build
 ENV SQLX_OFFLINE=true
 # `release-fast` (thin LTO) for a build machine without the memory fat LTO
 # takes, such as a laptop's VM.
 ARG PROFILE=release
+COPY --from=recipe /src/recipe.json recipe.json
+RUN cargo chef cook --locked --profile "$PROFILE" -p ferricheck --recipe-path recipe.json
 COPY . .
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
-    cargo build --locked --profile "$PROFILE" -p ferricheck && cp "target/$PROFILE/ferricheck" /ferricheck
+# The workspace's own build goes with the layer: kept, it would be a layer
+# cache entry the size of target/ for every commit.
+RUN cargo build --locked --profile "$PROFILE" -p ferricheck \
+ && cp "target/$PROFILE/ferricheck" /ferricheck \
+ && rm -rf target
 
 # Ubuntu 24.04 is the distribution ferridriver verifies Chromium's
 # libraries against; the bookworm-built binaries run on its newer glibc.

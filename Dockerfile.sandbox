@@ -6,18 +6,15 @@
 #
 #   docker build -f Dockerfile.sandbox -t registry.example.com/ferricheck-job:0.1.0 .
 #
-# A ferridriver built elsewhere (for this image's architecture and a glibc
-# no newer than Ubuntu 24.04's) replaces the stage that compiles one:
+# ferridriver comes from the image its CI publishes for each commit on
+# main. One built elsewhere (for this image's architecture and a glibc no
+# newer than Ubuntu 24.04's) replaces it:
 #
 #   docker buildx build -f Dockerfile.sandbox --build-context ferridriver=<dir holding ferridriver> .
 
 # Pinned to the commit the runner image and the trace crates use.
-FROM rust:1-bookworm AS ferridriver
 ARG FERRIDRIVER_REV=5db3f5373033575ea5ce7cba32333add08309dce
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    cargo install --locked --profile release-fast --root /tools \
-      --git https://github.com/salamaashoush/ferridriver --rev "$FERRIDRIVER_REV" ferridriver-cli \
- && mv /tools/bin/ferridriver /ferridriver
+FROM ghcr.io/salamaashoush/ferridriver-cli:${FERRIDRIVER_REV} AS ferridriver
 
 # Only the two crates the bridge is made of: the workspace's other members
 # pull in git dependencies this build has no use for. The lock file keeps

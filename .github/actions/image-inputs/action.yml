@@ -1,48 +1,17 @@
 name: Image inputs
 description: >-
-  What the images are built from besides the checkout: the ferridriver both
-  Rust images carry, built once per pinned revision and architecture on
-  Ubuntu 24.04 (the images' base, whose glibc it must not be newer than),
-  and the newest release the commit contains, whose CLI /install.sh
-  installs. Needs the checkout's tags (fetch-depth 0).
-inputs:
-  arch:
-    description: amd64 or arm64, the runner's own
-    required: true
+  What the images are built from besides the checkout and the ferridriver
+  image the Dockerfiles name: the newest release the commit contains, whose
+  CLI /install.sh installs. Needs the checkout's tags (fetch-depth 0).
 outputs:
-  ferridriver:
-    description: A directory holding the ferridriver binary
-    value: ${{ steps.out.outputs.ferridriver }}
   cli-release:
     description: The newest release tag reachable from the commit, without the v, or none
     value: ${{ steps.out.outputs.cli-release }}
 runs:
   using: composite
   steps:
-    - id: rev
-      shell: bash
-      run: echo "rev=$(sed -n 's/^ferridriver-types = .*rev = "\([0-9a-f]\{40\}\)".*/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
-    - id: cache
-      uses: actions/cache@v4
-      with:
-        path: ~/.local/ferridriver-image
-        key: ferridriver-image-ubuntu-24.04-${{ inputs.arch }}-${{ steps.rev.outputs.rev }}-release-fast
-    - if: steps.cache.outputs.cache-hit != 'true'
-      uses: dtolnay/rust-toolchain@stable
-    - if: steps.cache.outputs.cache-hit != 'true'
-      shell: bash
-      # Not under /tmp, where cargo install builds by default: the runner
-      # image caps it by quota, and this build has run past it.
-      run: |
-        cargo install --locked --profile release-fast --root ~/.local/ferridriver-image \
-          --target-dir "$RUNNER_TEMP/ferridriver-build" \
-          --git https://github.com/salamaashoush/ferridriver --rev ${{ steps.rev.outputs.rev }} ferridriver-cli
-        rm -rf "$RUNNER_TEMP/ferridriver-build"
     - id: out
       shell: bash
       run: |
-        mkdir -p "$RUNNER_TEMP/ferridriver"
-        cp ~/.local/ferridriver-image/bin/ferridriver "$RUNNER_TEMP/ferridriver/"
-        echo "ferridriver=$RUNNER_TEMP/ferridriver" >> "$GITHUB_OUTPUT"
         release=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)
         echo "cli-release=${release:-none}" | sed 's/=v/=/' >> "$GITHUB_OUTPUT"
