@@ -279,6 +279,28 @@ fn running(pid: u32) -> bool {
     })
 }
 
+/// What each of `pids` is doing, and on Linux every process still holding
+/// the pipe its standard input reads, whose other end the runner held.
+fn survivors(pids: &[u32]) -> String {
+  let script = r#"
+for pid in "$@"; do
+  ps -o pid=,ppid=,stat=,wchan:24=,args= -p "$pid" | cut -c1-200
+  pipe=$(readlink "/proc/$pid/fd/0" 2>/dev/null) || continue
+  case $pipe in pipe:*) ;; *) continue ;; esac
+  for fd in /proc/[0-9]*/fd/*; do
+    [ "$(readlink "$fd" 2>/dev/null)" = "$pipe" ] || continue
+    holder=${fd#/proc/}; holder=${holder%%/*}
+    [ "$holder" = "$pid" ] || echo "    $pipe is also open in $holder: $(ps -o args= -p "$holder" | cut -c1-120)"
+  done
+done"#;
+  std::process::Command::new("sh")
+    .args(["-c", script, "sh"])
+    .args(pids.iter().map(u32::to_string))
+    .output()
+    .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+    .unwrap_or_default()
+}
+
 /// `pid` and every process under it.
 fn tree(pid: u32) -> Vec<u32> {
   let mut all = vec![pid];
@@ -544,11 +566,10 @@ async fn no_browser_outlives_a_killed_runner(_: PgPoolOptions, connect: PgConnec
   stack.kill_runner().await;
   let gone = tokio::time::Instant::now() + Duration::from_secs(30);
   while processes.iter().any(|pid| running(*pid)) {
-    assert!(
-      tokio::time::Instant::now() < gone,
-      "{:?} outlived the runner",
-      processes.iter().filter(|pid| running(**pid)).collect::<Vec<_>>()
-    );
+    if tokio::time::Instant::now() >= gone {
+      let left: Vec<u32> = processes.iter().copied().filter(|pid| running(*pid)).collect();
+      panic!("{left:?} outlived the runner:\n{}", survivors(&left));
+    }
     tokio::time::sleep(Duration::from_millis(200)).await;
   }
   std::fs::remove_dir_all(&stack.scratch).ok();
