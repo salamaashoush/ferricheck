@@ -460,3 +460,10 @@ From the production foundations work, checked only partly on a laptop:
 - A ferridriver script that runs synchronously for a long time holds a
   runtime thread, and any task parked on that thread waits it out. The busy
   specs share a lock so they do not slow the rest of the suite.
+- ferridriver's CI ran its test jobs on 2026-11-08 for the first time in
+  weeks (a spell check had stopped them at the basics gate). Beyond the
+  napi force fill above, three Linux jobs failed: the Rust suite's
+  `a_session_host_leaves_the_pages_of_another_apps_context_alone`, and on
+  BiDi `page.url() reads a pushState the moment the evaluate that made it
+  returns` and `actions > script_press_options` (a timing bound). Not yet
+  reproduced locally.
