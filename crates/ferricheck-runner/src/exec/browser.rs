@@ -93,9 +93,13 @@ fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, lau
       browser["browser"] = json!(only.as_str());
       Vec::new()
     },
+    // Named through `use`, as Playwright's projects do: ferridriver reads a
+    // project's `browser` block field by field against its defaults, so one
+    // naming only the engine would also turn headless off, and a runner
+    // without a display then has no browser at all.
     several => several
       .iter()
-      .map(|name| json!({ "name": name.as_str(), "browser": { "browser": name.as_str() } }))
+      .map(|name| json!({ "name": name.as_str(), "use": { "browserName": name.as_str() } }))
       .collect(),
   };
   if !context.is_empty() {
@@ -1837,8 +1841,11 @@ mod tests {
     let projects = test["projects"].as_array().unwrap();
     let names: Vec<&str> = projects.iter().map(|p| p["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["chromium", "firefox", "webkit"]);
-    assert_eq!(projects[1]["browser"]["browser"], "firefox");
-    assert!(projects.iter().all(|project| project.get("use").is_none()));
+    assert_eq!(projects[1]["use"]["browserName"], "firefox");
+    assert!(
+      projects.iter().all(|project| project.get("browser").is_none()),
+      "a project browser block would turn headless off"
+    );
   }
 
   #[test]
