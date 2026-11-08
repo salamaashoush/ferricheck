@@ -41,7 +41,10 @@ x-control-plane: &control-plane
     AWS_REGION: ${AWS_REGION:-us-east-1}
     AWS_VIRTUAL_HOSTED_STYLE_REQUEST: ${AWS_VIRTUAL_HOSTED_STYLE_REQUEST:-false}
     AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-ferricheck}
-    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-${STORAGE_PASSWORD:?set STORAGE_PASSWORD, or AWS_SECRET_ACCESS_KEY for a bucket elsewhere}}
+    # Compose 2.36 and older check a nested required variable even when the
+    # outer one is set, so the password cannot be required here. Missing, it
+    # reaches the control plane as an empty secret, which it refuses at start.
+    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-${STORAGE_PASSWORD:-}}
     FERRICHECK_SMTP_URL:
     FERRICHECK_MAIL_FROM:
     FERRICHECK_SIGNUP: ${FERRICHECK_SIGNUP:-invite}

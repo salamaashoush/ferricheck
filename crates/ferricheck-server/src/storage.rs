@@ -73,6 +73,7 @@ impl Storage {
   }
 
   fn s3(builder: AmazonS3Builder, prefix: Option<Path>) -> anyhow::Result<Self> {
+    refuse_empty_credentials(&builder)?;
     let s3 = Arc::new(bucket_in_host(builder)?.build()?);
     Ok(Self {
       store: s3.clone(),
@@ -267,6 +268,24 @@ impl Storage {
   }
 }
 
+/// The store takes a key set to nothing as that key, so an empty secret
+/// (a compose file falling back to an unset password) builds cleanly and
+/// then fails every request on its signature. Unset, the store would look
+/// for the host's own credentials instead, which is what an empty value
+/// never means.
+fn refuse_empty_credentials(builder: &AmazonS3Builder) -> anyhow::Result<()> {
+  for (key, name) in [
+    (AmazonS3ConfigKey::AccessKeyId, "AWS_ACCESS_KEY_ID"),
+    (AmazonS3ConfigKey::SecretAccessKey, "AWS_SECRET_ACCESS_KEY"),
+    (AmazonS3ConfigKey::Token, "AWS_SESSION_TOKEN"),
+  ] {
+    if builder.get_config_value(&key).is_some_and(|value| value.is_empty()) {
+      bail!("{name} is set but empty: give the bucket's credentials, or unset it to use the host's own");
+    }
+  }
+  Ok(())
+}
+
 /// With virtual-hosted requests the store sends every request to its
 /// endpoint as given, so that endpoint must already name the bucket.
 /// Providers document the endpoint without it (Hetzner's
@@ -405,6 +424,32 @@ mod tests {
     let url = presigned_url(AmazonS3Builder::new().with_endpoint("http://storage:9000")).await;
     assert_eq!(url.host_str(), Some("storage"), "{url}");
     assert_eq!(url.path(), "/artifacts/orgs/a/trials/b/trace.zip", "{url}");
+  }
+
+  #[test]
+  fn an_empty_credential_is_refused_before_any_request() {
+    let bucket = || AmazonS3Builder::new().with_bucket_name("artifacts");
+    let err = Storage::s3(
+      bucket().with_access_key_id("ferricheck").with_secret_access_key(""),
+      None,
+    )
+    .unwrap_err();
+    assert!(
+      err.to_string().contains("AWS_SECRET_ACCESS_KEY is set but empty"),
+      "{err}"
+    );
+    let err = Storage::s3(bucket().with_access_key_id("").with_secret_access_key("secret"), None).unwrap_err();
+    assert!(err.to_string().contains("AWS_ACCESS_KEY_ID is set but empty"), "{err}");
+    let err = Storage::s3(
+      bucket()
+        .with_access_key_id("ferricheck")
+        .with_secret_access_key("secret")
+        .with_token(""),
+      None,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("AWS_SESSION_TOKEN is set but empty"), "{err}");
+    Storage::s3(bucket(), None).unwrap();
   }
 
   #[test]
