@@ -470,5 +470,9 @@ From the production foundations work, checked only partly on a laptop:
 - A ferridriver project whose `browser` block names only the engine runs
   headed: the block's fields are read against their defaults and
   `headless` defaults to false, so the merge turns the run's headless off.
-  ferricheck names a project's engine through `use.browserName` instead.
-  The fix is a project block whose `headless` is unset unless written.
+  ferricheck's projects set `headless` in the block themselves. The fix
+  is a project block whose `headless` is unset unless written.
+- ferridriver projects that differ only in `use.browserName` list one test
+  per project but run only the first project's: three projects naming
+  chromium, firefox and webkit that way ran one test, where `--list`
+  showed three.
