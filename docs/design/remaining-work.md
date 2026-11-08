@@ -467,3 +467,8 @@ From the production foundations work, checked only partly on a laptop:
   BiDi `page.url() reads a pushState the moment the evaluate that made it
   returns` and `actions > script_press_options` (a timing bound). Not yet
   reproduced locally.
+- A ferridriver project whose `browser` block names only the engine runs
+  headed: the block's fields are read against their defaults and
+  `headless` defaults to false, so the merge turns the run's headless off.
+  ferricheck names a project's engine through `use.browserName` instead.
+  The fix is a project block whose `headless` is unset unless written.
