@@ -377,6 +377,9 @@ check "backup init asks for the host's key, then sets up both repositories" back
 check "the dump goes to restic" ferricheck-host backup dump
 check "the dump and the artifacts go to the offsite bucket" ferricheck-host backup offsite
 check "WAL reaches the archive" ferricheck-host backup wal
+# Archiving failed until backup init, which must not have restarted Postgres.
+check "Postgres never restarted as after a crash" bash -c "
+  ! docker logs ferricheck-postgres-1 2>&1 | grep -E 'untracked child process|terminating any other active server processes'"
 check "every job pinged its check at start and end" bash -c "
   for job in base dump offsite wal; do
     docker logs ferricheck-smoke-healthchecks-1 2>&1 | grep -q \"/ping/smoke-key/ferricheck-backup-\$job/start\" &&

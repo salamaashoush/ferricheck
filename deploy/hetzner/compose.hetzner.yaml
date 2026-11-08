@@ -33,6 +33,12 @@ services:
   postgres:
     image: ferricheck-postgres:18
     build: ../hetzner/postgres
+    # pgBackRest's asynchronous archive-push leaves a worker running after the
+    # archive command returns. With Postgres as PID 1 the worker is its child,
+    # and one exiting with an error (no stanza before backup init, a Storage
+    # Box out of reach) made the postmaster end every connection and restart
+    # as after a crash. An init takes the workers instead.
+    init: true
     # The base file's settings, and archiving: a segment at least every
     # minute, so a restore loses at most the last one.
     command:
