@@ -115,10 +115,12 @@ jobs:
           docker cp "$id:/ferridriver" ~/.local/ferridriver/bin/ferridriver
           docker rm "$id"
           ~/.local/ferridriver/bin/ferridriver --version
-      - name: Chromium and ffmpeg for the browser tests
+      # Every browser a check can name: the conformance suite runs one check
+      # on all three.
+      - name: The browsers and ffmpeg for the browser tests
         run: |
           echo "$HOME/.local/ferridriver/bin" >> "$GITHUB_PATH"
-          ~/.local/ferridriver/bin/ferridriver install --with-deps chromium
+          ~/.local/ferridriver/bin/ferridriver install --with-deps chromium firefox webkit
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: The job image for the sandbox tests
         run: |
