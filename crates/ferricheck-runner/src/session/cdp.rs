@@ -201,7 +201,8 @@ struct Watched {
 const ACTIVITY_WORLD: &str = "live-view";
 const ACTIVITY_BINDING: &str = "liveViewActivity";
 /// Reports input that reached the page or any frame in it (a person's, an
-/// agent's, a test's) as `input`, at most every 250 ms, and the top
+/// agent's, a test's) as `input:<when>`, in milliseconds since the epoch,
+/// at most every 250 ms, and the top
 /// document's title as `title:<title>` whenever it changes: the browser reports a tab's new URL
 /// to every connection, but not its new title. Input dispatched over
 /// `DevTools` is trusted, as a person's is; a page's own synthetic events
@@ -214,7 +215,7 @@ const ACTIVITY_SCRIPT: &str = r"(() => {
     const now = performance.now();
     if (now - last < 250) return;
     last = now;
-    tell('input');
+    tell('input:' + Date.now());
   };
   for (const type of ['pointerdown', 'keydown', 'wheel', 'input'])
     addEventListener(type, report, { capture: true, passive: true });
@@ -297,6 +298,14 @@ struct Tab {
   context: String,
 }
 
+/// Milliseconds since the epoch, on the clock a page's `Date.now()` reads:
+/// the browser runs on this machine, in a sandbox too.
+fn now_ms() -> f64 {
+  std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .map_or(0.0, |since| since.as_secs_f64() * 1000.0)
+}
+
 /// The browser's tabs: in the order they opened, as viewers list them, and
 /// by the last time each was in use, which the live view follows.
 #[derive(Default)]
@@ -307,6 +316,10 @@ struct Tabs {
   /// The context of the session's own pages, which emulate its device. A
   /// client's own contexts bring their own emulation.
   own: Option<String>,
+  /// When a viewer last chose a tab, in milliseconds since the epoch. Input
+  /// a page saw before then is older than the choice: reported late, as a
+  /// busy browser does, it must not take the view back to that page.
+  chosen_at: f64,
 }
 
 impl Tabs {
@@ -364,6 +377,17 @@ impl Tabs {
 
   fn latest(&self) -> Option<String> {
     self.recent.last().cloned()
+  }
+
+  /// A viewer chose `target` now; whether it is a tab at all.
+  fn choose(&mut self, target: &str) -> bool {
+    self.chosen_at = now_ms();
+    self.used(target)
+  }
+
+  /// Whether input a page saw at `at` came after the last choice of a tab.
+  fn after_choice(&self, at: f64) -> bool {
+    at >= self.chosen_at
   }
 
   /// Whether `target` is one of the session's own pages.
@@ -621,7 +645,7 @@ pub(crate) async fn watch(
           },
           Some(Request::View(width, height)) => resize(&cdp, &watched, (width, height)).await,
           Some(Request::Select(page)) => {
-            if tabs.used(&page) {
+            if tabs.choose(&page) {
               follow(&cdp, &watched, &mut tabs, &page).await;
               report(&pages, &tabs, &watched);
             }
@@ -1131,7 +1155,10 @@ async fn on_event(cdp: &Cdp, watched: &Mutex<Watched>, tabs: &mut Tabs, event: &
         if let Some(tab) = tabs.get_mut(&target) {
           tab.title = title.chars().take(MAX_TITLE).collect();
         }
-      } else if tabs.used(&target) {
+      } else if let Some(at) = payload.strip_prefix("input:").and_then(|at| at.parse::<f64>().ok())
+        && tabs.after_choice(at)
+        && tabs.used(&target)
+      {
         follow(cdp, watched, tabs, &target).await;
       }
     },
@@ -1354,6 +1381,23 @@ async fn dispatch(cdp: &Cdp, session: &str, command: &RecorderCommand, keyboard:
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn input_from_before_a_tab_was_chosen_does_not_take_the_view_back() {
+    let mut tabs = Tabs::default();
+    for target in ["shop", "help"] {
+      tabs.add(target, &json!({ "url": format!("http://shop.test/{target}") }));
+    }
+    let help_clicked = now_ms();
+    std::thread::sleep(Duration::from_millis(5));
+    assert!(tabs.choose("shop"));
+    assert!(
+      !tabs.after_choice(help_clicked),
+      "a click on help reported after shop was chosen"
+    );
+    assert_eq!(tabs.latest().as_deref(), Some("shop"));
+    assert!(tabs.after_choice(now_ms()), "input after the choice");
+  }
 
   #[test]
   fn the_screencast_fits_the_largest_viewer_and_stops_when_nothing_needs_it() {
