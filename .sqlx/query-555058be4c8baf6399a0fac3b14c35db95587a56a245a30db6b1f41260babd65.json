@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT g.id, g.client_id, g.client_name, g.redirect_uri, g.device_name, g.resource, g.scopes, g.created_at,\n              g.last_used_at,\n              u.id AS user_id, u.name AS user_name, u.email::text AS \"user_email!\",\n              o.slug AS org_slug, o.name AS org_name, o.agents_allowed, o.agent_scopes, o.agent_clients_limited,\n              o.agent_client_hosts, o.agent_client_ids\n       FROM oauth_grants g JOIN users u ON u.id = g.user_id\n       JOIN organizations o ON o.id = g.org_id AND o.deletion_requested_at IS NULL\n       WHERE g.user_id = $1 AND g.revoked_at IS NULL\n       ORDER BY g.id DESC",
+  "query": "SELECT g.id, g.client_id, g.client_name, g.redirect_uri, g.device_name, g.resource, g.scopes, g.created_at,\n              g.last_used_at,\n              u.id AS user_id, u.name AS user_name, u.email::text AS \"user_email!\"\n       FROM oauth_grants g JOIN users u ON u.id = g.user_id\n       JOIN oauth_grant_orgs go ON go.grant_id = g.id AND go.org_id = $1\n       WHERE g.revoked_at IS NULL\n       ORDER BY g.id DESC",
   "describe": {
     "columns": [
       {
@@ -129,83 +129,6 @@
         "name": "user_email!",
         "type_info": "Text",
         "origin": "Expression"
-      },
-      {
-        "ordinal": 12,
-        "name": "org_slug",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "organizations",
-            "name": "slug"
-          }
-        }
-      },
-      {
-        "ordinal": 13,
-        "name": "org_name",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "organizations",
-            "name": "name"
-          }
-        }
-      },
-      {
-        "ordinal": 14,
-        "name": "agents_allowed",
-        "type_info": "Bool",
-        "origin": {
-          "Table": {
-            "table": "organizations",
-            "name": "agents_allowed"
-          }
-        }
-      },
-      {
-        "ordinal": 15,
-        "name": "agent_scopes",
-        "type_info": "TextArray",
-        "origin": {
-          "Table": {
-            "table": "organizations",
-            "name": "agent_scopes"
-          }
-        }
-      },
-      {
-        "ordinal": 16,
-        "name": "agent_clients_limited",
-        "type_info": "Bool",
-        "origin": {
-          "Table": {
-            "table": "organizations",
-            "name": "agent_clients_limited"
-          }
-        }
-      },
-      {
-        "ordinal": 17,
-        "name": "agent_client_hosts",
-        "type_info": "TextArray",
-        "origin": {
-          "Table": {
-            "table": "organizations",
-            "name": "agent_client_hosts"
-          }
-        }
-      },
-      {
-        "ordinal": 18,
-        "name": "agent_client_ids",
-        "type_info": "TextArray",
-        "origin": {
-          "Table": {
-            "table": "organizations",
-            "name": "agent_client_ids"
-          }
-        }
       }
     ],
     "parameters": {
@@ -225,15 +148,8 @@
       true,
       false,
       false,
-      null,
-      false,
-      false,
-      false,
-      true,
-      false,
-      false,
-      false
+      null
     ]
   },
-  "hash": "bd91d19716d86b787ef506d1174df69342ec2f6dd4e230aad6356ec11c65f86d"
+  "hash": "555058be4c8baf6399a0fac3b14c35db95587a56a245a30db6b1f41260babd65"
 }

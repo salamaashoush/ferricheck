@@ -24,6 +24,7 @@ use crate::crypto::hash_token;
 use crate::error::ApiError;
 use crate::federation::{CiProvider, Condition};
 use crate::limiter::{self, Quota};
+use crate::resource::{McpScope, Resource};
 use crate::scopes::{Need, Scope, Scopes};
 use crate::state::AppState;
 
@@ -86,21 +87,23 @@ pub enum Actor {
     federation: Option<Box<Federation>>,
   },
   /// An OAuth client a person authorized: an MCP client, or the CLI. It
-  /// acts as that person in the one organization they picked, with the
-  /// scopes they granted cut down to what their role there and the
-  /// organization's agent policy still allow.
+  /// acts as that person in each organization its grant names, with what
+  /// [`agent_standings`] resolves there at each request.
   Agent {
     grant_id: Uuid,
     user_id: Uuid,
-    org_id: Uuid,
-    /// The person's role, capped at what the scopes amount to.
-    role: Role,
+    /// What the access token carries: the scopes granted, or fewer when a
+    /// refresh narrowed them.
     scopes: Scopes,
-    /// The projects the person reaches, capped at what the scopes amount to.
-    reach: Reach,
+    client_id: String,
     /// The client's name as registered, which the audit log records as
     /// the MCP client.
     client: String,
+    /// The organization whose identity provider signed in the session that
+    /// consented.
+    sso_org: Option<Uuid>,
+    /// A second factor was presented in the session that consented.
+    second_factor: bool,
   },
 }
 
@@ -201,19 +204,22 @@ impl FromRequestParts<AppState> for Auth {
     let (actor, buckets) = if let Some(token) = bearer(parts) {
       if token.starts_with(AGENT_TOKEN_PREFIX) {
         // A token's audience is the resource its grant names (RFC 8707):
-        // an MCP token only on what `/mcp` forwards in-process and the
-        // session endpoints its tools hand the agent, an API token on the
-        // API but never through `/mcp`.
-        let mcp = state.config.mcp_resource();
-        let api = state.config.api_resource();
-        let audiences = if parts.extensions.get::<McpClient>().is_some() {
-          vec![mcp]
+        // an MCP token only on what the MCP endpoint it was issued for
+        // forwards in-process, and on the session endpoints its tools hand
+        // the agent; an API token on the API but never through MCP.
+        let issuer = state.config.issuer();
+        let audience = if parts.extensions.get::<McpClient>().is_some() {
+          let scope = parts.extensions.get::<McpEndpoint>().map(|endpoint| endpoint.0.clone());
+          Audience::Exact(Resource::Mcp(scope.unwrap_or_default()).identifier(&issuer))
         } else if parts.extensions.get::<AgentAudience>().is_some() {
-          vec![mcp, api]
+          Audience::AnyMcpOrApi {
+            mcp: Resource::Mcp(McpScope::default()).identifier(&issuer),
+            api: Resource::Api.identifier(&issuer),
+          }
         } else {
-          vec![api]
+          Audience::Exact(Resource::Api.identifier(&issuer))
         };
-        agent(state, token, &audiences).await?
+        agent(state, token, audience).await?
       } else {
         api_key(state, token).await?
       }
@@ -246,6 +252,10 @@ impl FromRequestParts<AppState> for Auth {
 /// enough for the web app, so a script riding a session cookie cannot
 /// starve the server.
 const SESSION_QUOTA: Quota = Quota::per_minute("user", 1200);
+
+/// An agent's budget before it names an organization, as generous as its
+/// person's; in each organization it is held to that plan's key budget too.
+const AGENT_QUOTA: Quota = Quota::per_minute("agent", 1200);
 
 pub(crate) fn bearer(parts: &Parts) -> Option<&str> {
   parts
@@ -327,17 +337,23 @@ pub enum Bearer {
   Refused(String),
 }
 
-/// Whether a bearer token could authenticate at all: an API key or an OAuth
-/// access token for this server's MCP endpoint, unexpired and unrevoked.
-/// The MCP endpoint challenges any other, so its client signs in again.
-pub async fn bearer_live(state: &AppState, token: &str) -> sqlx::Result<Bearer> {
+/// Whether a bearer token could authenticate at all: an API key, or an
+/// OAuth access token for `resource` (the MCP endpoint asking), unexpired,
+/// unrevoked, under a grant that still names an organization its person
+/// belongs to. The MCP endpoint challenges any other, so its client signs
+/// in again.
+pub async fn bearer_live(state: &AppState, token: &str, resource: &str) -> sqlx::Result<Bearer> {
   if token.starts_with(AGENT_TOKEN_PREFIX) {
     let grant = sqlx::query_scalar!(
       "SELECT g.id FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id
        WHERE t.token_hash = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()
-         AND g.revoked_at IS NULL AND g.resource = $2",
+         AND g.revoked_at IS NULL AND g.resource = $2
+         AND EXISTS (SELECT 1 FROM oauth_grant_orgs go
+                     JOIN organizations o ON o.id = go.org_id AND o.deletion_requested_at IS NULL
+                     JOIN memberships m ON m.org_id = go.org_id AND m.user_id = go.user_id AND m.suspended_at IS NULL
+                     WHERE go.grant_id = g.id)",
       hash_token(token),
-      state.config.mcp_resource(),
+      resource,
     )
     .fetch_optional(&state.db)
     .await?;
@@ -449,7 +465,9 @@ pub struct Minter {
 /// What `minter` holds in `project` of `org` now: its role there and what
 /// its credential may do. `None` once it holds nothing there: a person no
 /// longer an active member or no longer reaching the project, a key
-/// revoked, expired or taken off it, an agent whose grant was revoked.
+/// revoked, expired or taken off it, an agent whose grant was revoked or no
+/// longer names the organization, or whose organization's policy refuses
+/// it.
 pub async fn standing_now(
   state: &AppState,
   org: Uuid,
@@ -466,18 +484,7 @@ pub async fn standing_now(
     return Ok(None);
   };
   if let Some(grant) = minter.grant {
-    let live = sqlx::query_scalar!(
-      r#"SELECT EXISTS (SELECT 1 FROM oauth_grants WHERE id = $1 AND org_id = $2 AND user_id = $3
-                        AND revoked_at IS NULL) AS "live!""#,
-      grant,
-      org,
-      user
-    )
-    .fetch_one(&state.db)
-    .await?;
-    if !live {
-      return Ok(None);
-    }
+    return grant_now(state, org, project, user, grant).await;
   }
   let role = sqlx::query_scalar!(
     "SELECT m.role FROM memberships m JOIN organizations o ON o.id = m.org_id AND o.deletion_requested_at IS NULL
@@ -493,6 +500,46 @@ pub async fn standing_now(
   let role: Role = role.parse()?;
   let reach = access::person_reach(&state.db, org, user, role).await?;
   Ok(reach.role_in(project).map(|role| (role, Scopes::EVERYTHING)))
+}
+
+/// What an agent's grant holds in `project` of `org` now, as a request it
+/// made there would resolve it.
+async fn grant_now(
+  state: &AppState,
+  org: Uuid,
+  project: Uuid,
+  user: Uuid,
+  grant: Uuid,
+) -> Result<Option<(ProjectRole, Scopes)>, ApiError> {
+  let Some(row) = sqlx::query!(
+    "SELECT g.client_id, g.client_name, g.sso_org_id, g.second_factor, g.scopes, o.slug
+     FROM oauth_grants g JOIN organizations o ON o.id = $2
+     WHERE g.id = $1 AND g.user_id = $3 AND g.revoked_at IS NULL",
+    grant,
+    org,
+    user,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  else {
+    return Ok(None);
+  };
+  let actor = Actor::Agent {
+    grant_id: grant,
+    user_id: user,
+    scopes: Scopes::of(&parse_scopes(&row.scopes)?),
+    client_id: row.client_id,
+    client: row.client_name,
+    sso_org: row.sso_org_id,
+    second_factor: row.second_factor,
+  };
+  Ok(
+    agent_standings(state, &actor, Some(&row.slug))
+      .await?
+      .into_iter()
+      .find_map(|org| org.held.ok())
+      .and_then(|standing| standing.reach.role_in(project).map(|role| (role, standing.scopes))),
+  )
 }
 
 async fn key_actor(state: &AppState, row: KeyRow) -> Result<(Actor, Vec<(String, Quota)>), ApiError> {
@@ -609,41 +656,42 @@ fn federated(key: Uuid, org: Uuid, claims: serde_json::Value, policy: FederatedP
   })
 }
 
-/// An OAuth access token: live, issued for one of `audiences`, under a
-/// grant that still stands, for a person still an active
-/// member of the grant's organization. The organization's two-factor policy
-/// applies as it does to the person's own sessions, and its agent policy as
-/// it stands now: off or a client off its list refuses the token, and its
-/// scope cap narrows it like the person's role.
-async fn agent(state: &AppState, token: &str, audiences: &[String]) -> Result<(Actor, Vec<(String, Quota)>), ApiError> {
+/// The audience a request accepts OAuth access tokens for (RFC 8707).
+#[derive(Debug, Clone)]
+enum Audience {
+  /// One resource: the MCP endpoint a client connected to, or the API.
+  Exact(String),
+  /// Any of this server's MCP endpoints, or the API: the session endpoints
+  /// an MCP tool hands its agent.
+  AnyMcpOrApi { mcp: String, api: String },
+}
+
+/// An OAuth access token: live, issued for `audience`, under a grant that
+/// still stands and still names an organization its person belongs to.
+/// What it may do in each is resolved when a route names one
+/// ([`agent_standings`]).
+async fn agent(state: &AppState, token: &str, audience: Audience) -> Result<(Actor, Vec<(String, Quota)>), ApiError> {
+  let (exact, mcp_prefix) = match audience {
+    Audience::Exact(resource) => (vec![resource], None),
+    Audience::AnyMcpOrApi { mcp, api } => (vec![mcp.clone(), api], Some(format!("{mcp}/"))),
+  };
   let row = sqlx::query!(
-    r#"SELECT g.id, g.user_id, g.org_id, g.client_id, g.client_name, g.sso_org_id, g.second_factor, g.last_used_at,
-              t.scopes, o.name AS org_name, o.plan, o.require_mfa, o.agents_allowed, o.agent_scopes,
-              o.agent_clients_limited, o.agent_client_hosts, o.agent_client_ids, m.role
+    r#"SELECT g.id, g.user_id, g.client_id, g.client_name, g.sso_org_id, g.second_factor, g.last_used_at, t.scopes
        FROM oauth_tokens t
-       JOIN oauth_grants g ON g.id = t.grant_id AND g.revoked_at IS NULL AND g.resource = ANY($2)
-       JOIN organizations o ON o.id = g.org_id AND o.deletion_requested_at IS NULL
-       JOIN memberships m ON m.org_id = g.org_id AND m.user_id = g.user_id AND m.suspended_at IS NULL
-       WHERE t.token_hash = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()"#,
+       JOIN oauth_grants g ON g.id = t.grant_id AND g.revoked_at IS NULL
+         AND (g.resource = ANY($2) OR starts_with(g.resource, $3))
+       WHERE t.token_hash = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()
+         AND EXISTS (SELECT 1 FROM oauth_grant_orgs go
+                     JOIN organizations o ON o.id = go.org_id AND o.deletion_requested_at IS NULL
+                     JOIN memberships m ON m.org_id = go.org_id AND m.user_id = go.user_id AND m.suspended_at IS NULL
+                     WHERE go.grant_id = g.id)"#,
     hash_token(token),
-    audiences,
+    &exact,
+    mcp_prefix,
   )
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::Unauthenticated)?;
-  if row.require_mfa && !row.second_factor && row.sso_org_id != Some(row.org_id) {
-    return Err(ApiError::MfaRequired);
-  }
-  let policy = AgentPolicy::from_columns(
-    row.agents_allowed,
-    row.agent_scopes.as_deref(),
-    row.agent_clients_limited,
-    row.agent_client_hosts,
-    row.agent_client_ids,
-  );
-  if let Some(refusal) = policy.refusal(&row.org_name, &row.client_id, &row.client_name) {
-    return Err(ApiError::Denied(refusal));
-  }
   if row
     .last_used_at
     .is_none_or(|at| Utc::now() - at > chrono::Duration::minutes(5))
@@ -656,38 +704,146 @@ async fn agent(state: &AppState, token: &str, audiences: &[String]) -> Result<(A
         .await;
     });
   }
-  let member: Role = row.role.parse()?;
-  let reach = access::person_reach(&state.db, row.org_id, row.user_id, member).await?;
-  let granted = row
-    .scopes
-    .iter()
-    .map(|name| name.parse::<Scope>())
-    .collect::<Result<Vec<_>, _>>()?;
-  let scopes = Scopes::of(&granted)
-    .intersection(Scopes::for_role(access::highest(member, &reach)))
-    .intersection(policy.cap());
-  let limits = crate::plans::limits(&row.plan);
+  let carried = parse_scopes(&row.scopes)?;
   Ok((
     Actor::Agent {
       grant_id: row.id,
       user_id: row.user_id,
-      org_id: row.org_id,
-      role: lower(member, scopes.role()),
-      scopes,
-      reach: reach.capped(access::scope_cap(scopes)),
+      scopes: Scopes::of(&carried),
+      client_id: row.client_id,
       client: row.client_name,
+      sso_org: row.sso_org_id,
+      second_factor: row.second_factor,
     },
-    vec![
-      (
-        format!("agent:{}", row.id),
-        Quota::per_minute("key", limits.key_requests_per_minute),
-      ),
-      (
-        format!("org:{}", row.org_id),
-        Quota::per_minute("org", limits.org_requests_per_minute),
-      ),
-    ],
+    vec![(format!("agent:{}", row.id), AGENT_QUOTA)],
   ))
+}
+
+/// What an agent's grant holds in one organization now.
+#[derive(Debug, Clone)]
+pub struct AgentStanding {
+  pub org_id: Uuid,
+  pub slug: String,
+  pub name: String,
+  pub plan: String,
+  /// The person's role, capped at what the scopes amount to; a guest's for
+  /// a grant to one project, which reaches nothing else.
+  pub role: Role,
+  /// What the grant holds there, cut down to the token's, to what the
+  /// person's role allows and to the organization's agent policy.
+  pub scopes: Scopes,
+  /// The projects the person reaches, capped at what the scopes amount to;
+  /// the one project of a grant to one project.
+  pub reach: Reach,
+  pub project: Option<Uuid>,
+  pub members_create_projects: bool,
+}
+
+/// Why a grant holds nothing in one of its organizations now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentRefusal {
+  /// The organization requires a second factor the consenting session did
+  /// not present.
+  Mfa,
+  /// The organization's agent policy refuses the client, for this reason.
+  Policy(String),
+}
+
+impl From<AgentRefusal> for ApiError {
+  fn from(refusal: AgentRefusal) -> Self {
+    match refusal {
+      AgentRefusal::Mfa => Self::MfaRequired,
+      AgentRefusal::Policy(reason) => Self::Denied(reason),
+    }
+  }
+}
+
+/// One organization an agent's grant names, and what it holds there.
+#[derive(Debug, Clone)]
+pub struct AgentOrg {
+  pub org_id: Uuid,
+  pub slug: String,
+  pub name: String,
+  pub held: Result<AgentStanding, AgentRefusal>,
+}
+
+/// What `actor`'s grant holds in each organization it names, or in the one
+/// `slug` names, each as it stands now: the organization's two-factor
+/// policy applies as it does to the person's own sessions, its agent policy
+/// refuses or narrows, and the person's role bounds the scopes. An
+/// organization the person left, or one being deleted, is not listed.
+pub async fn agent_standings(state: &AppState, actor: &Actor, slug: Option<&str>) -> Result<Vec<AgentOrg>, ApiError> {
+  let Actor::Agent {
+    grant_id,
+    user_id,
+    scopes: carried,
+    client_id,
+    client,
+    sso_org,
+    second_factor,
+  } = actor
+  else {
+    return Ok(Vec::new());
+  };
+  let rows = sqlx::query!(
+    r#"SELECT o.id, o.slug, o.name, o.plan, o.require_mfa, o.members_create_projects, o.agents_allowed,
+              o.agent_scopes, o.agent_clients_limited, o.agent_client_hosts, o.agent_client_ids,
+              m.role, go.scopes, go.project_id
+       FROM oauth_grant_orgs go
+       JOIN organizations o ON o.id = go.org_id AND o.deletion_requested_at IS NULL
+       JOIN memberships m ON m.org_id = go.org_id AND m.user_id = go.user_id AND m.suspended_at IS NULL
+       WHERE go.grant_id = $1 AND ($2::text IS NULL OR o.slug = $2)
+       ORDER BY o.name"#,
+    grant_id,
+    slug,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let mut orgs = Vec::with_capacity(rows.len());
+  for row in rows {
+    let policy = AgentPolicy::from_columns(
+      row.agents_allowed,
+      row.agent_scopes.as_deref(),
+      row.agent_clients_limited,
+      row.agent_client_hosts,
+      row.agent_client_ids,
+    );
+    let held = if row.require_mfa && !*second_factor && *sso_org != Some(row.id) {
+      Err(AgentRefusal::Mfa)
+    } else if let Some(reason) = policy.refusal(&row.name, client_id, client) {
+      Err(AgentRefusal::Policy(reason))
+    } else {
+      let member: Role = row.role.parse()?;
+      let reach = access::person_reach(&state.db, row.id, *user_id, member).await?;
+      let scopes = carried
+        .intersection(Scopes::of(&parse_scopes(&row.scopes)?))
+        .intersection(Scopes::for_role(access::highest(member, &reach)))
+        .intersection(policy.cap());
+      let reach = reach.capped(access::scope_cap(scopes));
+      let (role, reach) = match row.project_id {
+        Some(project) => (Role::Guest, reach.narrowed_to(project)),
+        None => (lower(member, scopes.role()), reach),
+      };
+      Ok(AgentStanding {
+        org_id: row.id,
+        slug: row.slug.clone(),
+        name: row.name.clone(),
+        plan: row.plan,
+        role,
+        scopes,
+        reach,
+        project: row.project_id,
+        members_create_projects: row.members_create_projects,
+      })
+    };
+    orgs.push(AgentOrg {
+      org_id: row.id,
+      slug: row.slug,
+      name: row.name,
+      held,
+    });
+  }
+  Ok(orgs)
 }
 
 const fn lower(a: Role, b: Role) -> Role {
@@ -707,6 +863,8 @@ pub struct OrgAccess {
   /// What the credential may do: everything for a person in the browser.
   scopes: Scopes,
   members_create_projects: bool,
+  /// The one project a grant to one project's MCP endpoint reaches.
+  only_project: Option<Uuid>,
 }
 
 impl OrgAccess {
@@ -851,7 +1009,11 @@ impl OrgAccess {
         access::person_reach_among(&state.db, self.org_id, *user_id, self.role, access::Among::Deleted).await?
       },
     };
-    Ok(reach.capped(access::scope_cap(self.scopes)))
+    let reach = reach.capped(access::scope_cap(self.scopes));
+    Ok(match self.only_project {
+      Some(project) => reach.narrowed_to(project),
+      None => reach,
+    })
   }
 
   /// Resolves the caller's role and reach again, for a long-lived request
@@ -859,9 +1021,31 @@ impl OrgAccess {
   /// no longer authenticates is left as it was; whoever holds the request
   /// checks that separately.
   pub async fn refresh(&mut self, state: &AppState) -> Result<(), ApiError> {
+    if matches!(self.actor, Actor::Agent { .. }) {
+      let held = agent_standings(state, &self.actor, Some(&self.slug))
+        .await?
+        .into_iter()
+        .next()
+        .and_then(|org| org.held.ok());
+      if let Some(standing) = held {
+        self.role = standing.role;
+        self.scopes = standing.scopes;
+        self.reach = standing.reach;
+      } else {
+        // Taken off this organization, or refused by its policy: the
+        // stream shows nothing more until it ends.
+        self.role = Role::Guest;
+        self.scopes = Scopes::NOTHING;
+        self.reach = Reach::Only {
+          ids: Vec::new(),
+          roles: Vec::new(),
+        };
+      }
+      return Ok(());
+    }
     let person = match &self.actor {
-      Actor::User { user_id, .. } | Actor::Agent { user_id, .. } => Some(*user_id),
-      Actor::ApiKey { .. } => None,
+      Actor::User { user_id, .. } => Some(*user_id),
+      Actor::ApiKey { .. } | Actor::Agent { .. } => None,
     };
     match (&self.actor, person) {
       (
@@ -906,6 +1090,11 @@ impl FromRequestParts<AppState> for OrgAccess {
   type Rejection = ApiError;
 
   async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+    // A guard ahead of the handler resolves it too; once is enough, and
+    // only once against the organization's budgets.
+    if let Some(cached) = parts.extensions.get::<Self>() {
+      return Ok(cached.clone());
+    }
     let Auth(actor) = Auth::from_request_parts(parts, state).await?;
     let params = RawPathParams::from_request_parts(parts, state)
       .await
@@ -915,7 +1104,7 @@ impl FromRequestParts<AppState> for OrgAccess {
       .find(|(name, _)| *name == "org")
       .map(|(_, value)| value.to_owned())
       .ok_or_else(|| ApiError::BadRequest("missing organization".to_owned()))?;
-    let (org_id, role, reach, scopes, members_create_projects) = match &actor {
+    let (org_id, role, reach, scopes, members_create_projects, only_project) = match &actor {
       Actor::User { user_id, is_staff, .. } => {
         let row = sqlx::query!(
           r#"SELECT o.id, o.require_mfa, o.members_create_projects, m.role AS "role?"
@@ -943,16 +1132,16 @@ impl FromRequestParts<AppState> for OrgAccess {
             access::every(&state.db, row.id, ProjectRole::Viewer).await?,
           ),
         };
-        (row.id, role, reach, Scopes::EVERYTHING, row.members_create_projects)
+        (
+          row.id,
+          role,
+          reach,
+          Scopes::EVERYTHING,
+          row.members_create_projects,
+          None,
+        )
       },
       Actor::ApiKey {
-        org_id,
-        role,
-        scopes,
-        reach,
-        ..
-      }
-      | Actor::Agent {
         org_id,
         role,
         scopes,
@@ -961,14 +1150,15 @@ impl FromRequestParts<AppState> for OrgAccess {
       } => {
         let members_create_projects = own_org(state, &slug, *org_id).await?;
         route_scope(parts, *scopes)?;
-        (*org_id, *role, reach.clone(), *scopes, members_create_projects)
+        (*org_id, *role, reach.clone(), *scopes, members_create_projects, None)
       },
+      Actor::Agent { grant_id, .. } => agent_access(state, parts, &actor, *grant_id, &slug).await?,
     };
     let mut client = Client::of(parts, state);
     if let Actor::Agent { client: name, .. } = &actor {
       client.mcp = Some(McpClient(Some(name.clone())));
     }
-    Ok(Self {
+    let mut access = Self {
       org_id,
       slug,
       role,
@@ -977,7 +1167,34 @@ impl FromRequestParts<AppState> for OrgAccess {
       reach,
       scopes,
       members_create_projects,
-    })
+      only_project,
+    };
+    if let Some(McpEndpoint(scope)) = parts.extensions.get::<McpEndpoint>() {
+      access.confine(state, scope).await?;
+    }
+    parts.extensions.insert(access.clone());
+    Ok(access)
+  }
+}
+
+impl OrgAccess {
+  /// Holds a request an MCP endpoint narrowed below `/mcp` forwarded to
+  /// what its path names, whatever the credential: another organization is
+  /// not found, and under a project's endpoint the caller acts as a guest
+  /// given that project alone.
+  async fn confine(&mut self, state: &AppState, scope: &McpScope) -> Result<(), ApiError> {
+    if scope.org.as_ref().is_some_and(|org| *org != self.slug) {
+      return Err(ApiError::NotFound("organization"));
+    }
+    if let Some(named) = &scope.project {
+      let project = resolve_project(state, self.org_id, named)
+        .await?
+        .ok_or(ApiError::NotFound("project"))?;
+      self.role = Role::Guest;
+      self.reach = std::mem::replace(&mut self.reach, Reach::Every(ProjectRole::Viewer)).narrowed_to(project.id);
+      self.only_project = Some(project.id);
+    }
+    Ok(())
   }
 }
 
@@ -1217,9 +1434,54 @@ pub async fn resolve_project(state: &AppState, org: Uuid, named: &str) -> Result
   Ok(row)
 }
 
+/// What an agent's grant holds in the organization `slug` names, as
+/// [`OrgAccess`] keeps it, once the route's scope and the organization's
+/// budgets for it allow the request.
+async fn agent_access(
+  state: &AppState,
+  parts: &Parts,
+  actor: &Actor,
+  grant: Uuid,
+  slug: &str,
+) -> Result<(Uuid, Role, Reach, Scopes, bool, Option<Uuid>), ApiError> {
+  let org = agent_standings(state, actor, Some(slug))
+    .await?
+    .into_iter()
+    .next()
+    .ok_or(ApiError::NotFound("organization"))?;
+  let standing = org.held?;
+  route_scope(parts, standing.scopes)?;
+  let limits = crate::plans::limits(&standing.plan);
+  let decision = limiter::take(
+    &state.db,
+    &[
+      (
+        format!("agent:{grant}:{}", standing.org_id),
+        Quota::per_minute("key", limits.key_requests_per_minute),
+      ),
+      (
+        format!("org:{}", standing.org_id),
+        Quota::per_minute("org", limits.org_requests_per_minute),
+      ),
+    ],
+  )
+  .await?;
+  if !decision.allowed {
+    return Err(ApiError::RateLimited(decision.retry_after));
+  }
+  Ok((
+    standing.org_id,
+    standing.role,
+    standing.reach,
+    standing.scopes,
+    standing.members_create_projects,
+    standing.project,
+  ))
+}
+
 /// Whether members may create projects in the organization named by
-/// `slug`, when it is the one a key or an agent's grant belongs to; any
-/// other answers as not found.
+/// `slug`, when it is the one a key belongs to; any other answers as not
+/// found.
 async fn own_org(state: &AppState, slug: &str, org_id: Uuid) -> Result<bool, ApiError> {
   sqlx::query!(
     "SELECT id, members_create_projects FROM organizations WHERE slug = $1 AND deletion_requested_at IS NULL",
@@ -1250,6 +1512,13 @@ fn route_scope(parts: &Parts, scopes: Scopes) -> Result<(), ApiError> {
 /// claim one.
 #[derive(Debug, Clone)]
 pub struct McpClient(pub Option<String>);
+
+/// The MCP endpoint a request came in on: `/mcp`, or one organization's or
+/// project's below it. Set by the endpoint's middleware and carried onto
+/// what it forwards, so a token is accepted only by the endpoint it was
+/// issued for.
+#[derive(Debug, Clone, Default)]
+pub struct McpEndpoint(pub McpScope);
 
 /// Marks a route beside `/mcp` that an MCP client's access token reaches:
 /// a session's CDP and MCP endpoints, which the session tools hand an

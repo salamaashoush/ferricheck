@@ -12,9 +12,9 @@
 //! - Device authorization (RFC 8628) for clients with no browser at hand,
 //!   such as the CLI over SSH: the person types a user code in the web app
 //!   and answers the same consent screen, while the client polls.
-//! - Every grant is for one resource (RFC 8707): the MCP endpoint, whose
-//!   tokens only `/mcp` forwards, or the HTTP API, whose tokens `/mcp`
-//!   refuses. Access tokens last an hour; refresh tokens rotate on every
+//! - Every grant is for one resource (RFC 8707): an MCP endpoint (`/mcp`,
+//!   or one organization's or project's below it), whose tokens only that
+//!   endpoint forwards, or the HTTP API, whose tokens MCP refuses. Access tokens last an hour; refresh tokens rotate on every
 //!   use, and one presented twice revokes its grant, as does a code
 //!   presented twice.
 //! - Revocation (RFC 7009).
@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{RawQuery, Request, State};
+use axum::extract::{OriginalUri, RawQuery, Request, State};
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, LOCATION, PRAGMA, WWW_AUTHENTICATE};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
@@ -43,12 +43,13 @@ use uuid::Uuid;
 use crate::agent_policy;
 use crate::api::agents::{redirect_with, revoke_grant};
 use crate::api::audit;
-use crate::auth::{AGENT_TOKEN_PREFIX, Bearer, Client, McpClient};
+use crate::auth::{AGENT_TOKEN_PREFIX, Bearer, Client, McpClient, McpEndpoint};
 use crate::crypto::{hash_token, new_token};
 use crate::error::ApiError;
 use crate::extract::Json;
 use crate::limiter::{self, Quota};
 use crate::oauth_client::{self, AuthMethod, Kind, Metadata, Refusal};
+use crate::resource::{McpScope, Resource};
 use crate::scopes::{Scope, Scopes};
 use crate::state::AppState;
 
@@ -115,20 +116,21 @@ fn names(scopes: &[Scope]) -> Vec<&'static str> {
 }
 
 /// Protected resource metadata (RFC 9728) for each resource: `/mcp`, the
-/// default the MCP specification has a client fall back to, and `/api`.
+/// default the MCP specification has a client fall back to, one
+/// organization's or project's MCP endpoint below it, and `/api`.
 async fn resource_metadata(State(state): State<AppState>, resource: Option<axum::extract::Path<String>>) -> Response {
-  let (identifier, scopes, name) = match resource.as_ref().map(|path| path.0.trim_matches('/')) {
-    None | Some("mcp") => (
-      state.config.mcp_resource(),
-      names(&crate::mcp::offered_scopes()),
-      "ferricheck MCP",
-    ),
-    Some("api") => (state.config.api_resource(), names(&Scope::ALL), "ferricheck API"),
-    Some(_) => return StatusCode::NOT_FOUND.into_response(),
+  let issuer = state.config.issuer();
+  let path = resource.as_ref().map_or("mcp", |path| path.0.trim_matches('/'));
+  let Some(resource) = Resource::parse(&issuer, &format!("{issuer}/{path}")) else {
+    return StatusCode::NOT_FOUND.into_response();
+  };
+  let (scopes, name) = match &resource {
+    Resource::Mcp(_) => (names(&crate::mcp::offered_scopes()), "ferricheck MCP"),
+    Resource::Api => (names(&Scope::ALL), "ferricheck API"),
   };
   Json(json!({
-    "resource": identifier,
-    "authorization_servers": [state.config.issuer()],
+    "resource": resource.identifier(&issuer),
+    "authorization_servers": [issuer],
     "scopes_supported": scopes,
     "bearer_methods_supported": ["header"],
     "resource_name": name,
@@ -160,10 +162,20 @@ async fn server_metadata(State(state): State<AppState>) -> Json<Value> {
   }))
 }
 
-/// Answers `/mcp` requests that carry no usable token with the challenge
-/// that starts an MCP client's OAuth flow (RFC 9728 section 5.1), and lets
-/// the rest through to the endpoint, whose tools decide what each may do.
-pub async fn protect_mcp(State(state): State<AppState>, request: Request, next: Next) -> Response {
+/// Answers MCP requests that carry no usable token with the challenge that
+/// starts an MCP client's OAuth flow (RFC 9728 section 5.1), and lets the
+/// rest through to the endpoint, marked with the endpoint they came in on,
+/// whose tools decide what each may do.
+pub async fn protect_mcp(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
+  let path = request
+    .extensions()
+    .get::<OriginalUri>()
+    .map_or_else(|| request.uri().path().to_owned(), |uri| uri.path().to_owned());
+  let Some(scope) = path.strip_prefix("/mcp").and_then(McpScope::from_path) else {
+    return StatusCode::NOT_FOUND.into_response();
+  };
+  let resource = Resource::Mcp(scope.clone()).identifier(&state.config.issuer());
+  request.extensions_mut().insert(McpEndpoint(scope));
   let token = request
     .headers()
     .get(AUTHORIZATION)
@@ -173,7 +185,7 @@ pub async fn protect_mcp(State(state): State<AppState>, request: Request, next: 
   let refusal = match token {
     None => None,
     // A database hiccup is not a reason to send the client through sign-in.
-    Some(token) => match crate::auth::bearer_live(&state, token).await {
+    Some(token) => match crate::auth::bearer_live(&state, token, &resource).await {
       Ok(Bearer::Live) | Err(_) => return next.run(request).await,
       // Signing in again would change nothing until an admin does.
       Ok(Bearer::Refused(reason)) => {
@@ -183,10 +195,9 @@ pub async fn protect_mcp(State(state): State<AppState>, request: Request, next: 
         )
           .into_response();
       },
-      Ok(Bearer::Dead) => Some("the token is unknown, expired or revoked"),
+      Ok(Bearer::Dead) => Some("the token is unknown, expired or revoked, or was issued for another endpoint"),
     },
   };
-  let resource = state.config.mcp_resource();
   let mut challenge = format!(
     r#"Bearer resource_metadata="{}", scope="{}""#,
     well_known(&resource, "oauth-protected-resource"),
@@ -220,32 +231,17 @@ fn parameters(raw: &[u8]) -> Result<HashMap<String, String>, String> {
   Ok(map)
 }
 
-/// The same resource, ignoring what RFC 3986 lets differ: the case of the
-/// scheme and host, and a trailing slash.
-fn same_resource(given: &str, ours: &str) -> bool {
-  let canonical = |text: &str| {
-    url::Url::parse(text).ok().map(|url| {
-      let mut text = url.to_string();
-      if text.ends_with('/') {
-        text.pop();
-      }
-      text
-    })
-  };
-  canonical(given).is_some_and(|given| Some(given) == canonical(ours))
-}
-
 /// The resource a request names, as this server spells it: the MCP
 /// endpoint when it names none, as clients built before RFC 8707 do.
 fn resource_of(state: &AppState, given: Option<&str>) -> Option<String> {
-  let ours = [state.config.mcp_resource(), state.config.api_resource()];
+  let issuer = state.config.issuer();
   match given {
-    None => Some(ours[0].clone()),
-    Some(given) => ours.into_iter().find(|ours| same_resource(given, ours)),
+    None => Some(Resource::Mcp(McpScope::default()).identifier(&issuer)),
+    Some(given) => Resource::parse(&issuer, given).map(|resource| resource.identifier(&issuer)),
   }
 }
 
-const UNKNOWN_RESOURCE: &str = "tokens are issued only for this server's MCP endpoint and its API";
+const UNKNOWN_RESOURCE: &str = "tokens are issued only for this server's MCP endpoints and its API";
 
 /// A name a native client gives the machine it runs on, as the person's
 /// list of agents shows it: printable, and short.
@@ -1058,17 +1054,6 @@ pub async fn sweep(state: &AppState) -> sqlx::Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
-
-  #[test]
-  fn resources_compare_as_rfc_3986_allows() {
-    let ours = "https://ferricheck.example.com/mcp";
-    assert!(same_resource("https://ferricheck.example.com/mcp", ours));
-    assert!(same_resource("HTTPS://Ferricheck.Example.com/mcp/", ours));
-    assert!(!same_resource("https://ferricheck.example.com/", ours));
-    assert!(!same_resource("https://other.example.com/mcp", ours));
-    assert!(!same_resource("https://ferricheck.example.com/mcp#x", ours));
-    assert!(!same_resource("ferricheck.example.com/mcp", ours));
-  }
 
   #[test]
   fn well_known_urls_insert_the_path() {

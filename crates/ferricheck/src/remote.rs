@@ -195,7 +195,7 @@ impl Remote {
       (Some(_), _) => named()?,
       (None, _) => match &self.org {
         Some(org) if store.servers.contains_key(&credentials::server_key(&url)) => anyhow::bail!(
-          "not signed in to {org} on {url}: run `ferricheck login --url {url}` and pick {org}, or set FERRICHECK_API_KEY"
+          "not signed in to {org} on {url}: run `ferricheck login --url {url}` and tick {org}, or set FERRICHECK_API_KEY"
         ),
         _ => anyhow::bail!(
           "not signed in to {url}: run `ferricheck login`, set FERRICHECK_API_KEY, or run in a CI job that has an OIDC id token"
@@ -352,7 +352,7 @@ impl Remote {
       expires_at: now + body["expires_in"].as_i64().unwrap_or(3600),
       ..current
     };
-    store.put(&server, &target.org, renewed.clone());
+    store.renew(&server, &target.org, renewed.clone());
     store.save_to(&dir)?;
     let token = renewed.access_token.clone();
     *held = Some(renewed);

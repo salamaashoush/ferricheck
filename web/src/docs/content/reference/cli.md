@@ -6,7 +6,7 @@ summary: Every command of the ferricheck CLI, with its options and examples, rea
 
 ## Signing in
 
-On your own machine, sign in once in the browser. The login names this server and the organization you pick, so later commands need no flags:
+On your own machine, sign in once in the browser, ticking the organizations the login acts in. Commands act in the first unless `--org` names another, so they need no flags:
 
 ```shell
 ferricheck login --url {% var "origin" /%}

@@ -81,8 +81,10 @@ Users belong to organizations through memberships with a role (`owner`,
 `admin`, `member`, `viewer`, `guest`). A request is authenticated by a
 session cookie (browser), a bearer API key (CI, CLI, agents) or an OAuth
 access token a person granted a client: an MCP client's, accepted only
-through `/mcp`, or the CLI's, accepted only on the API. Each resolves to a
-principal with a role in one organization. Tokens are stored as
+through the MCP endpoint it was issued for, or the CLI's, accepted only on
+the API. A key resolves to a principal with a role in its organization; a
+person, in the browser or through an agent, to a role in the organization
+a route names. Tokens are stored as
 SHA-256 hashes, passwords as Argon2id. Cookie-authenticated writes must
 carry a matching `Origin`.
 
@@ -314,12 +316,18 @@ authorization server metadata (RFC 8414); the issuer is the public URL.
   by a migration with loopback redirects on any port (RFC 8252) and the
   device grant; the consent screen names the server itself as vouching
   for it.
-- **Resources.** Every grant is for one resource (RFC 8707): the MCP
-  endpoint (`{public}/mcp`, what a request naming none gets, as clients
-  built before RFC 8707 send) or the API (`{public}/api`). Each has its
-  protected resource metadata (RFC 9728, `/.well-known/oauth-protected-resource/mcp`
-  and `/api`). An MCP token is accepted only on requests `/mcp` forwards
-  in-process and the session endpoints its tools hand the agent; an API
+- **Resources.** Every grant is for one resource (RFC 8707,
+  `resource.rs`): an MCP endpoint, `{public}/mcp` (what a request naming
+  none gets, as clients built before RFC 8707 send), one organization's
+  `{public}/mcp/{org}` or one project's `{public}/mcp/{org}/{project}`, or
+  the API (`{public}/api`). Each has its protected resource metadata (RFC
+  9728, `/.well-known/oauth-protected-resource/mcp...` and `/api`), and
+  each MCP endpoint's challenge names its own, so a client connected to
+  `/mcp/acme` signs in for that resource. Giving each organization its own
+  URL is also what lets an MCP client that keys its servers by URL hold one
+  connection per organization. An MCP token is accepted only on requests
+  the endpoint it was issued for forwards in-process (`McpEndpoint`) and
+  the session endpoints its tools hand the agent; an API
   token on the API directly, and `/mcp` answers it with a 401 challenge as
   it would any token not issued for it. A token request naming another
   resource than its grant's is `invalid_target`, so neither kind can be
@@ -335,8 +343,15 @@ authorization server metadata (RFC 8414); the issuer is the public URL.
   back to the client as an OAuth error with `iss` (RFC 9207). Approving
   holds the session to the organization's two-factor and single sign-on
   policies and the scopes to what the person's role allows, then writes
-  the grant (`oauth_grants`, a connected agent), a one-minute single-use
-  code, the audit entry and an `agent.updated` event in one transaction.
+  the grant (`oauth_grants`, a connected agent), the organizations the
+  person ticked (`oauth_grant_orgs`, each with the scopes asked for cut
+  down to what their role there and its agent policy allow), a one-minute
+  single-use code, and in each organization the audit entry and an
+  `agent.updated` event, in one transaction. Scopes no ticked organization
+  lets the person grant are refused, as is an organization left holding
+  none. A request for `/mcp/{org}` is answered for that organization
+  alone, and `/mcp/{org}/{project}` for that project, which the person must
+  reach.
 - **Device authorization** (RFC 8628). `POST /api/v1/oauth/device`, for a
   client whose metadata allows the grant, parks a request under the
   SHA-256 of a device code and an eight-letter user code from RFC 8628's
@@ -356,21 +371,36 @@ authorization server metadata (RFC 8414); the issuer is the public URL.
   RFC 7009, a refresh token taking its grant with it.
 - **Access.** An access token is accepted only where its resource is, as
   above; a forwarded request is marked by an extension, never a header.
-  It resolves to `Actor::Agent`: the
-  person, in the grant's organization, with the granted scopes intersected
-  with what their role and project access allow at that moment, so
-  demotion narrows it and leaving the organization deletes the grant with
-  the membership. The audit log records the person, method `mcp`, and the
+  It resolves to `Actor::Agent`, the person and the grant; `OrgAccess`
+  resolves what it holds in the organization a route names
+  (`auth::agent_standings`): the token's scopes intersected with what the
+  grant holds there and with what the person's role, project access and
+  the organization's agent policy allow at that moment, held to its
+  two-factor policy, so demotion narrows it there alone. A grant to one
+  project acts as a guest given that project. An organization the grant
+  does not name is not found. Leaving an organization takes it off the
+  grant with the membership, and a trigger revokes a grant left in none,
+  whatever took its last (it locks the grant first, so two at once cannot
+  miss each other); an admin's Disconnect takes their organization off, a
+  person's own the whole grant. Each organization holds the agent to its
+  plan's per-key and per-organization budgets, charged once per request:
+  `OrgAccess` is resolved once and kept on the request. A request an MCP
+  endpoint below `/mcp` forwards is held to its path whatever the
+  credential: another organization is not found, and under
+  `/mcp/{org}/{project}` an API key too acts as a guest given that project
+  alone. A browser session's connect URL minted through a grant holds only
+  while the grant's standing there would allow it. The audit log records the person, method `mcp`, and the
   client's registered name rather than the name it reports.
 - **Agent policy.** An organization's admins decide whether agents may
   connect at all, the most scope one may hold, and which clients may
   connect, by a metadata document's host or a client id
-  (`agent_policy.rs`, columns on `organizations`). It is read in the same
-  query that loads a token and applied like the role: off or a client off
-  the list refuses the token (`/mcp` answers 403 with the reason, since
-  signing in again cannot help), and the cap is intersected with the
-  granted scopes and the role. The token endpoint refuses codes and
-  refreshes under a refusing policy, consent offers no more than the cap
+  (`agent_policy.rs`, columns on `organizations`). It is read with the
+  grant's standing in each organization and applied like the role: off or
+  a client off the list refuses the agent there, and the cap is
+  intersected with the granted scopes and the role. Where every
+  organization of a grant refuses it, the MCP endpoint answers 403 with
+  the reasons, since signing in again cannot help, and the token endpoint
+  refuses codes and refreshes; consent offers no more than the cap
   and explains a refusal, and an agent's event stream ends with it. Grants
   are kept, so undoing a change reopens them. Every change is audited
   (`agent.policy_updated`) and announced as `agent.updated`.

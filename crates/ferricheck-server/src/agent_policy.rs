@@ -114,31 +114,45 @@ where
   ))
 }
 
-/// Why the policy of a grant's organization refuses the grant now, for the
-/// token endpoint and the event stream; the request path reads the same
-/// columns in the query that loads the token.
+/// Why the policies of a grant's organizations refuse it now, when every
+/// one of them does, for the token endpoint, the MCP endpoint's challenge
+/// and the event stream. A grant one organization still lets in stands;
+/// each request is held to the policy of the organization it names.
 pub async fn grant_refusal<'e, E>(executor: E, grant: Uuid) -> sqlx::Result<Option<String>>
 where
   E: sqlx::Executor<'e, Database = Postgres>,
 {
-  let row = sqlx::query!(
+  let rows = sqlx::query!(
     "SELECT g.client_id, g.client_name, o.name, o.agents_allowed, o.agent_scopes, o.agent_clients_limited,
             o.agent_client_hosts, o.agent_client_ids
-     FROM oauth_grants g JOIN organizations o ON o.id = g.org_id WHERE g.id = $1",
+     FROM oauth_grants g JOIN oauth_grant_orgs go ON go.grant_id = g.id
+     JOIN organizations o ON o.id = go.org_id AND o.deletion_requested_at IS NULL
+     WHERE g.id = $1 ORDER BY o.name",
     grant
   )
-  .fetch_optional(executor)
+  .fetch_all(executor)
   .await?;
-  Ok(row.and_then(|row| {
-    AgentPolicy::from_columns(
+  if rows.is_empty() {
+    return Ok(Some(
+      "the grant names no organization any more; connect again".to_owned(),
+    ));
+  }
+  let mut refusals = Vec::with_capacity(rows.len());
+  for row in rows {
+    let refusal = AgentPolicy::from_columns(
       row.agents_allowed,
       row.agent_scopes.as_deref(),
       row.agent_clients_limited,
       row.agent_client_hosts,
       row.agent_client_ids,
     )
-    .refusal(&row.name, &row.client_id, &row.client_name)
-  }))
+    .refusal(&row.name, &row.client_id, &row.client_name);
+    match refusal {
+      Some(reason) => refusals.push(reason),
+      None => return Ok(None),
+    }
+  }
+  Ok(Some(refusals.join("; ")))
 }
 
 #[cfg(test)]

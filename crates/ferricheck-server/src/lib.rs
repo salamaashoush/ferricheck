@@ -27,6 +27,7 @@ pub mod oidc;
 pub mod oncall;
 pub mod plans;
 pub mod relay;
+pub mod resource;
 pub mod scopes;
 pub mod state;
 pub mod storage;

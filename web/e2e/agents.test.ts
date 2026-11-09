@@ -1,5 +1,5 @@
 import type { Page } from "@ferridriver/test";
-import { expect, open, signUp, sidebarOf, test } from "./support";
+import { createOrg, expect, open, signUp, sidebarOf, test } from "./support";
 
 // RFC 7636 appendix B's verifier and its S256 challenge.
 const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
@@ -57,6 +57,46 @@ test("the consent screen says what each scope lets the agent do", async ({ page 
   for (const scope of ["checks:read", "suites:run", "sessions:run"])
     await expect(page.getByRole("checkbox", { name: scope })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: "admin" })).not.toBeChecked();
+});
+
+test("an agent acts in each organization ticked, and none is ticked for a person in several", async ({ page }) => {
+  const first = await signUp(page, "First");
+  const second = await createOrg(page, "Second");
+  const firstName = ((await (await page.request.get(`/api/v1/orgs/${first}`)).json()) as { name: string }).name;
+
+  const clientId = await register(page, "Notes agent");
+  await startConsent(page, clientId, "checks:read");
+  await expect(page.getByRole("heading", { name: "Connect Notes agent to ferricheck?" })).toBeVisible();
+  const firstBox = page.getByRole("checkbox", { name: firstName });
+  const secondBox = page.getByRole("checkbox", { name: second.name });
+  await expect(firstBox).not.toBeChecked();
+  await expect(secondBox).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "Allow access" })).toBeDisabled();
+  await firstBox.click();
+  await secondBox.click();
+  await page.route(/^http:\/\/127\.0\.0\.1:7777\//, (route) =>
+    route.fulfill({ status: 200, contentType: "text/plain", body: "Signed in" }),
+  );
+  await page.getByRole("button", { name: "Allow access" }).click();
+  await expect.poll(() => page.url()).toMatch(/^http:\/\/127\.0\.0\.1:7777\/callback\?code=/);
+
+  await open(page, "/account/agents");
+  const row = page.getByRole("table", { name: "Connected agents" }).getByRole("row").filter({ hasText: "Notes agent" });
+  await expect(row).toContainText(firstName);
+  await expect(row).toContainText(second.name);
+  // An admin's list shows it in their organization alone.
+  await open(page, `/${second.slug}/settings/agents`);
+  const theirs = page
+    .getByRole("table", { name: "Connected agents" })
+    .getByRole("row")
+    .filter({ hasText: "Notes agent" });
+  await expect(theirs).toContainText("You");
+  await theirs.getByRole("button", { name: "Disconnect Notes agent" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Disconnect agent" }).click();
+  await expect(page.getByText("No agents connected")).toBeVisible();
+  await open(page, "/account/agents");
+  await expect(row).toContainText(firstName);
+  await expect(row).not.toContainText(second.name);
 });
 
 test("a person's account lists their agents in every organization, and disconnects them", async ({ page }) => {

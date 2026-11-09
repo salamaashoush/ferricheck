@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT slug FROM organizations WHERE id = $1",
+  "query": "SELECT slug, name FROM organizations WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -13,6 +13,17 @@
             "name": "slug"
           }
         }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "name"
+          }
+        }
       }
     ],
     "parameters": {
@@ -21,8 +32,9 @@
       ]
     },
     "nullable": [
+      false,
       false
     ]
   },
-  "hash": "8345d1ca1ded25a2f30d010a35a54f63d164e8fcfede56e2faf36f08d012886f"
+  "hash": "c49a668ac9c3b57715463270b2c5403a296b5fb56794147f26b499de3708854a"
 }

@@ -9,6 +9,13 @@
         "id": {
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -447,6 +454,13 @@
           "description": "The incident's id.",
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "owner_id": {
           "description": "The user id of someone who reaches the project.",
           "type": [
@@ -589,6 +603,13 @@
         "id": {
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -660,6 +681,13 @@
         "id": {
           "description": "The session's id.",
           "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
@@ -746,6 +774,13 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -2348,6 +2383,13 @@
             "null"
           ]
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -3933,6 +3975,13 @@
         "name": {
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -4082,6 +4131,13 @@
         "member": {
           "description": "Who goes on call: someone in the schedule's rotations, by name.",
           "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "schedule": {
           "description": "The schedule, by its name or id from `who_is_on_call`.",
@@ -4455,6 +4511,13 @@
         },
         "name": {
           "description": "What it is for, shown to people on the sessions page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
           "type": [
             "string",
             "null"
@@ -5148,6 +5211,13 @@
         "id": {
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -5185,6 +5255,13 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
@@ -5235,6 +5312,13 @@
         },
         "name": {
           "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project, by slug, from `list_projects`; leave out for one of the\norganization's own.",
@@ -6874,6 +6958,13 @@
             "null"
           ]
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -7017,6 +7108,13 @@
         "id": {
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -7086,6 +7184,13 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
@@ -7744,6 +7849,13 @@
         "id": {
           "description": "The session's id.",
           "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
@@ -8409,6 +8521,13 @@
         "id": {
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -8531,6 +8650,13 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
@@ -10281,6 +10407,13 @@
         "id": {
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -10443,6 +10576,13 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
@@ -10874,6 +11014,13 @@
         "id": {
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -11155,6 +11302,13 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
@@ -13356,6 +13510,13 @@
         "id": {
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -13597,6 +13758,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -13892,6 +14060,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -13966,6 +14141,13 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
@@ -16041,6 +16223,13 @@
         "id": {
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -16695,6 +16884,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "page": {
           "description": "The page's address (`acme-status` for /status/acme-status) or id, from\n`list_status_pages`.",
           "type": "string"
@@ -17199,6 +17395,13 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
@@ -17971,6 +18174,13 @@
         "id": {
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -18404,6 +18614,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -18553,6 +18770,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -18702,7 +18926,15 @@
     "destructive": false,
     "idempotent": false,
     "inputSchema": {
-      "properties": {},
+      "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "name": "list_channels",
@@ -18927,6 +19159,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -19014,6 +19253,13 @@
       "properties": {
         "channel": {
           "description": "Only this channel's, by its id from `list_channels`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
           "type": [
             "string",
             "null"
@@ -19185,6 +19431,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -19269,7 +19522,15 @@
     "destructive": false,
     "idempotent": false,
     "inputSchema": {
-      "properties": {},
+      "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "name": "list_escalation_policies",
@@ -19464,6 +19725,13 @@
           "default": false,
           "description": "Also list tests that failed and then passed on a retry.",
           "type": "boolean"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
@@ -19721,6 +19989,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "projects": {
           "default": [],
           "description": "Only these projects', by slug from `list_projects`; omit for all.",
@@ -19851,6 +20126,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -20104,6 +20386,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`: only the locations it may\npick for its checks, tests, suites and sessions. Without it, every\nlocation of the organization and the shared ones.",
           "type": [
@@ -20498,6 +20787,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -20626,6 +20922,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "projects": {
           "default": [],
           "description": "Only these projects', by slug from `list_projects`; omit for every\nproject the credentials reach.",
@@ -20874,11 +21177,150 @@
     "scope": "incidents:read"
   },
   {
-    "description": "The projects the credentials reach, each with its slug (which every project tool takes as `project`), the caller's role and rights there, and counts of its checks, failing checks, open incidents, environments and tunnels.",
+    "description": "The organizations the credentials reach, each with its slug (which every tool takes as `org` when there is more than one), the caller's role there, the scopes it holds, the projects it reaches, and why it holds nothing there if it does not.",
     "destructive": false,
     "idempotent": false,
     "inputSchema": {
-      "properties": {},
+      "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "list_organizations",
+    "outputSchema": {
+      "$defs": {
+        "ProjectGrant": {
+          "description": "A role in one project.",
+          "properties": {
+            "projectId": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "role": {
+              "$ref": "#/$defs/ProjectRole"
+            }
+          },
+          "required": [
+            "projectId",
+            "role"
+          ],
+          "type": "object"
+        },
+        "ProjectRole": {
+          "description": "A role in one project, ordered from most to least privileged.",
+          "enum": [
+            "admin",
+            "member",
+            "viewer"
+          ],
+          "type": "string"
+        },
+        "Scope": {
+          "enum": [
+            "checks:read",
+            "checks:write",
+            "runs:trigger",
+            "suites:run",
+            "sessions:run",
+            "incidents:read",
+            "incidents:write",
+            "alerting:read",
+            "alerting:write",
+            "status_pages:read",
+            "status_pages:write",
+            "secrets:write",
+            "tunnels:write",
+            "visual:approve",
+            "admin"
+          ],
+          "type": "string"
+        },
+        "WhoAmIOrg": {
+          "description": "One organization a key or an agent acts in.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "projects": {
+              "description": "The projects it reaches and its role in each; `null` when it reaches\nevery one as an admin.",
+              "items": {
+                "$ref": "#/$defs/ProjectGrant"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "refused": {
+              "description": "Why an agent holds nothing there now: the organization's two-factor\nor agent policy.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "role": {
+              "description": "The role handlers check; `null` where it holds nothing now.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "scopes": {
+              "description": "Every scope it holds there.",
+              "items": {
+                "$ref": "#/$defs/Scope"
+              },
+              "type": "array"
+            },
+            "slug": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "slug",
+            "name",
+            "scopes"
+          ],
+          "type": "object"
+        }
+      },
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/WhoAmIOrg"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "readOnly": true,
+    "route": "GET /api/v1/orgs/{org}",
+    "scope": null
+  },
+  {
+    "description": "The projects the credentials reach, each with its organization (`org`) and slug (which every project tool takes as `project`), the caller's role and rights there, and counts of its checks, failing checks, open incidents, environments and tunnels. Without `org`, every organization's.",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "name": "list_projects",
@@ -21182,6 +21624,13 @@
       "properties": {
         "label": {
           "description": "Only sessions carrying this label, `key=value`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
           "type": [
             "string",
             "null"
@@ -21859,7 +22308,15 @@
     "destructive": false,
     "idempotent": false,
     "inputSchema": {
-      "properties": {},
+      "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "name": "list_status_pages",
@@ -22030,6 +22487,13 @@
       "properties": {
         "branch": {
           "description": "Branches starting with this.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
           "type": [
             "string",
             "null"
@@ -22497,6 +22961,13 @@
             "null"
           ]
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -22687,6 +23158,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -22993,6 +23471,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -23296,6 +23781,13 @@
             "null"
           ]
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`: what its checks read, its\nown, its environments' and the organization's. Without it, the\norganization's own and every project's.",
           "type": [
@@ -23498,6 +23990,13 @@
       "properties": {
         "check_id": {
           "description": "A browser check's id: its recent screenshot changes, newest first.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
           "type": [
             "string",
             "null"
@@ -23863,6 +24362,13 @@
           "description": "Report what would move without moving it.",
           "type": "boolean"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -23982,6 +24488,13 @@
           "default": {},
           "description": "This project's environments by name, each to the target's it maps to,\nor null to run without one; unnamed ones map to the target's of the\nsame name.",
           "type": "object"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project the checks are in now, by slug, from `list_projects`.",
@@ -24119,6 +24632,13 @@
             "null"
           ]
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -24174,6 +24694,13 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -24254,6 +24781,13 @@
         },
         "note": {
           "description": "What is known so far, the first entry on the timeline.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
           "type": [
             "string",
             "null"
@@ -24699,6 +25233,13 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
@@ -26311,6 +26852,13 @@
             "null"
           ]
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "page": {
           "description": "The status page's address or id.",
           "type": "string"
@@ -26656,6 +27204,13 @@
             "null"
           ]
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "page": {
           "description": "The status page's address or id, from `list_status_pages`.",
           "type": "string"
@@ -26974,6 +27529,13 @@
             "null"
           ]
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -27067,6 +27629,13 @@
         },
         "note": {
           "description": "Added to the timeline.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
           "type": [
             "string",
             "null"
@@ -27501,6 +28070,13 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
@@ -29098,6 +29674,13 @@
           "description": "`approve` makes each screenshot the baseline for its branch; `reject`\nkeeps the baseline and marks the change as wrong.",
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -29157,6 +29740,13 @@
         },
         "idempotency_key": {
           "description": "Any unique string; send the same one when retrying a call that timed\nout, and the check is not run twice.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
           "type": [
             "string",
             "null"
@@ -29271,6 +29861,13 @@
         },
         "mode": {
           "description": "`test` for JS/TS specs (the default), `bdd` for Cucumber features.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
           "type": [
             "string",
             "null"
@@ -30071,6 +30668,13 @@
           "description": "`UPPER_SNAKE_CASE`.",
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`; leave out for a variable\nevery project reads.",
           "type": [
@@ -30334,6 +30938,13 @@
           "default": false,
           "description": "With `rerun_of`: only the tests without a final pass there.",
           "type": "boolean"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
@@ -32410,6 +33021,13 @@
           "description": "Where it runs: a location id from `list_locations`.",
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`; resolves `{{NAME}}`\nsecrets and variables as that project's checks would.",
           "type": "string"
@@ -32481,6 +33099,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
@@ -32608,6 +33233,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -32949,6 +33581,13 @@
           "description": "The route's id, from `list_alert_routes`.",
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "policy": {
           "description": "An escalation policy's name or id to start; give this or `channel`.",
           "type": [
@@ -33185,6 +33824,13 @@
           ]
         },
         "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
           "type": [
             "string",
             "null"
@@ -34876,6 +35522,13 @@
         "id": {
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "parent_id": {
           "description": "Attach it to this open incident (its id, from `list_incidents`, in\nany project): it stops paging and is told and written up as part of\nthat one.",
           "type": [
@@ -35346,6 +35999,13 @@
         "name": {
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -35492,6 +36152,13 @@
         "id": {
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -35623,6 +36290,13 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
@@ -37833,6 +38507,13 @@
         "id": {
           "type": "string"
         },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "description": "The project, by slug, from `list_projects`.",
           "type": "string"
@@ -38608,7 +39289,15 @@
     "destructive": false,
     "idempotent": false,
     "inputSchema": {
-      "properties": {},
+      "properties": {
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "name": "who_is_on_call",
@@ -38759,6 +39448,13 @@
         "id": {
           "description": "The incident's id.",
           "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project": {
           "description": "The project, by slug, from `list_projects`.",

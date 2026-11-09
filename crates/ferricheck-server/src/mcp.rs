@@ -4,6 +4,11 @@
 //! the OAuth access token a person granted it (`api/authorize.rs`), could
 //! do over HTTP, and nothing else.
 //!
+//! A person's grant may name several organizations, so every tool takes an
+//! `org`, needed when the credentials reach more than one. `/mcp/{org}` and
+//! `/mcp/{org}/{project}` serve the same tools narrowed to one organization,
+//! or one project, without the arguments they fix.
+//!
 //! It keeps no state between requests, so any replica answers any call: a
 //! client on a protocol older than 2026-07-28 still sends `initialize`, is
 //! answered without a session id, and its later calls need none. Results
@@ -37,6 +42,8 @@ use tokio::time::Instant;
 use tower::ServiceExt;
 
 use crate::api::wait::MAX_WAIT_SECONDS;
+use crate::auth::McpEndpoint;
+use crate::resource::McpScope;
 use crate::scopes::{Need, Scope, Scopes};
 
 #[derive(Clone)]
@@ -45,6 +52,102 @@ pub struct Mcp {
   /// The public URL artifact links start with.
   base: Arc<str>,
   tool_router: ToolRouter<Self>,
+}
+
+/// The organization a tool call names with its `org` argument, which every
+/// tool takes and [`Mcp::call_tool`] lifts off before the tool reads the
+/// rest.
+#[derive(Debug, Clone)]
+struct NamedOrg(Option<String>);
+
+const ORG_ARGUMENT: &str = "The organization, by slug, from `list_organizations`; needed when the \
+  connection reaches more than one.";
+
+/// The tools that take a `project`, which a project's endpoint fills in.
+static TAKE_PROJECT: LazyLock<Vec<String>> = LazyLock::new(|| {
+  Mcp::tool_router()
+    .list_all()
+    .into_iter()
+    .filter(|tool| {
+      tool
+        .input_schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .is_some_and(|properties| properties.contains_key("project"))
+    })
+    .map(|tool| tool.name.into_owned())
+    .collect()
+});
+
+/// The endpoint a request came in on: `/mcp`, or one narrowed below it.
+fn endpoint(parts: &http::request::Parts) -> McpEndpoint {
+  parts.extensions.get::<McpEndpoint>().cloned().unwrap_or_default()
+}
+
+/// Lifts `org` off a call's arguments and fills in the project an endpoint
+/// fixes, refusing an argument that names another.
+fn narrow(name: &str, arguments: &mut Option<JsonObject>, scope: &McpScope) -> Result<NamedOrg, Failure> {
+  let arguments = arguments.get_or_insert_with(JsonObject::new);
+  let named = match arguments.remove("org") {
+    None | Some(Value::Null) => None,
+    Some(Value::String(org)) => Some(org),
+    Some(_) => {
+      return Err(Failure {
+        field: Some("org".to_owned()),
+        ..Failure::new("invalid", "org is an organization's slug")
+      });
+    },
+  };
+  if let (Some(fixed), Some(named)) = (&scope.org, &named)
+    && fixed != named
+  {
+    return Err(Failure {
+      field: Some("org".to_owned()),
+      ..Failure::new("invalid", format!("this endpoint acts in {fixed} alone"))
+    });
+  }
+  if let Some(fixed) = &scope.project
+    && TAKE_PROJECT.iter().any(|tool| tool == name)
+  {
+    match arguments.get("project") {
+      None | Some(Value::Null) => {
+        arguments.insert("project".to_owned(), Value::String(fixed.clone()));
+      },
+      Some(Value::String(named)) if named == fixed => {},
+      Some(_) => {
+        return Err(Failure {
+          field: Some("project".to_owned()),
+          ..Failure::new("invalid", format!("this endpoint acts in the project {fixed} alone"))
+        });
+      },
+    }
+  }
+  Ok(NamedOrg(named))
+}
+
+/// A tool as an endpoint narrowed to `scope` lists it: with `org` unless
+/// the endpoint fixes the organization, without `project` where it fixes
+/// the project.
+fn scoped(mut tool: Tool, scope: &McpScope) -> Tool {
+  let mut schema = (*tool.input_schema).clone();
+  if let Some(Value::Object(properties)) = schema.get_mut("properties") {
+    if scope.org.is_none() {
+      properties.insert(
+        "org".to_owned(),
+        json!({ "type": ["string", "null"], "description": ORG_ARGUMENT }),
+      );
+    }
+    if scope.project.is_some() {
+      properties.remove("project");
+    }
+  }
+  if scope.project.is_some()
+    && let Some(Value::Array(required)) = schema.get_mut("required")
+  {
+    required.retain(|name| name != "project");
+  }
+  tool.input_schema = Arc::new(schema);
+  tool
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1424,6 +1527,7 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     Method::GET,
     "/api/v1/orgs/{org}/projects/{project}/batches/{id}",
   ),
+  ("list_organizations", Method::GET, "/api/v1/orgs/{org}"),
   ("list_projects", Method::GET, "/api/v1/orgs/{org}/projects"),
   ("get_project", Method::GET, "/api/v1/orgs/{org}/projects/{project}"),
   (
@@ -1709,6 +1813,7 @@ impl Mcp {
       .cloned()
       .unwrap_or(crate::auth::McpClient(None));
     request = request.extension(client);
+    request = request.extension(endpoint(parts));
     for name in [header::USER_AGENT, header::HeaderName::from_static("x-forwarded-for")] {
       if let Some(value) = parts.headers.get(&name) {
         request = request.header(name, value.clone());
@@ -1907,11 +2012,73 @@ impl Mcp {
     }
   }
 
-  /// The scopes of the API key or agent token the request carries.
+  /// The organizations the credentials reach, each with what they hold
+  /// there (`GET /whoami`), narrowed to the one the endpoint names.
+  async fn organizations(&self, parts: &http::request::Parts) -> Result<Vec<Value>, Failure> {
+    let who = self.call(parts, Method::GET, "/api/v1/whoami", None).await?;
+    let Value::Array(orgs) = who["organizations"].clone() else {
+      return Err(Failure::new(
+        "forbidden",
+        "the MCP endpoint takes an organization API key or an OAuth access token, not a session",
+      ));
+    };
+    Ok(match endpoint(parts).0.org {
+      Some(fixed) => orgs.into_iter().filter(|org| org["slug"] == fixed.as_str()).collect(),
+      None => orgs,
+    })
+  }
+
+  /// What the credentials may do in any organization the endpoint reaches,
+  /// which decides the tools listed; each call is held to its own. `None`
+  /// where they hold nothing in any of them, which lists no tool at all.
   async fn scopes(&self, parts: &http::request::Parts) -> Option<Scopes> {
-    let who = self.call(parts, Method::GET, "/api/v1/whoami", None).await.ok()?;
-    let scopes: Vec<Scope> = serde_json::from_value(who["scopes"].clone()).ok()?;
-    Some(Scopes::of(&scopes))
+    let orgs = self.organizations(parts).await.ok()?;
+    if orgs.iter().all(|org| !org["refused"].is_null()) {
+      return None;
+    }
+    let held: Vec<Scope> = orgs
+      .iter()
+      .flat_map(|org| serde_json::from_value::<Vec<Scope>>(org["scopes"].clone()).unwrap_or_default())
+      .collect();
+    Some(Scopes::of(&held))
+  }
+
+  /// The organization a tool acts in: the one the endpoint names, else the
+  /// one the call names, else the only one the credentials reach.
+  async fn org(&self, parts: &http::request::Parts) -> Result<String, Failure> {
+    if let Some(fixed) = endpoint(parts).0.org {
+      return Ok(fixed);
+    }
+    let named = parts.extensions.get::<NamedOrg>().and_then(|named| named.0.clone());
+    let slugs: Vec<String> = self
+      .organizations(parts)
+      .await?
+      .iter()
+      .filter_map(|org| org["slug"].as_str().map(str::to_owned))
+      .collect();
+    let org_failure = |code: &str, message: String| Failure {
+      field: Some("org".to_owned()),
+      ..Failure::new(code, message)
+    };
+    match (named, slugs.as_slice()) {
+      (Some(named), _) if slugs.contains(&named) => Ok(named),
+      (Some(named), _) => Err(org_failure(
+        "not_found",
+        format!(
+          "these credentials do not reach {named}; they reach {}",
+          slugs.join(", ")
+        ),
+      )),
+      (None, [only]) => Ok(only.clone()),
+      (None, []) => Err(Failure::new("forbidden", "these credentials reach no organization")),
+      (None, many) => Err(org_failure(
+        "invalid",
+        format!(
+          "these credentials reach several organizations ({}); name one as org",
+          many.join(", ")
+        ),
+      )),
+    }
   }
 
   /// The API path of `project`, a slug or an id, in the organization the
@@ -1941,7 +2108,6 @@ impl Mcp {
     }
   }
 
-  /// The organization an API key or agent token acts in.
   /// The API path of the organization's status page with this address or
   /// id, and the page.
   async fn status_page(&self, parts: &http::request::Parts, wanted: &str) -> Result<(String, Value), Failure> {
@@ -1995,16 +2161,6 @@ impl Mcp {
           })
       })
       .collect()
-  }
-
-  async fn org(&self, parts: &http::request::Parts) -> Result<String, Failure> {
-    let who = self.call(parts, Method::GET, "/api/v1/whoami", None).await?;
-    who["org"].as_str().map(str::to_owned).ok_or_else(|| {
-      Failure::new(
-        "forbidden",
-        "the MCP endpoint takes an organization API key or an OAuth access token, not a session",
-      )
-    })
   }
 
   /// Loads the check, applies `change` to its full input and stores it with
@@ -3374,18 +3530,49 @@ impl Mcp {
   }
 
   #[tool(
-    description = "The projects the credentials reach, each with its slug (which every project tool takes as `project`), the caller's role and rights there, and counts of its checks, failing checks, open incidents, environments and tunnels.",
+    description = "The organizations the credentials reach, each with its slug (which every tool takes as `org` when there is more than one), the caller's role there, the scopes it holds, the projects it reaches, and why it holds nothing there if it does not.",
+    output_schema = output_items("WhoAmIOrg"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_organizations(&self, Extension(parts): Extension<http::request::Parts>) -> CallToolResult {
+    plain(self.organizations(&parts).await.map(|orgs| items(Value::Array(orgs))))
+  }
+
+  #[tool(
+    description = "The projects the credentials reach, each with its organization (`org`) and slug (which every project tool takes as `project`), the caller's role and rights there, and counts of its checks, failing checks, open incidents, environments and tunnels. Without `org`, every organization's.",
     output_schema = output_items("Project"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
   async fn list_projects(&self, Extension(parts): Extension<http::request::Parts>) -> CallToolResult {
     plain(
       async {
-        let org = self.org(&parts).await?;
-        let projects = self
-          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/projects"), None)
-          .await?;
-        Ok(items(projects))
+        let named = endpoint(&parts).0.org.is_some()
+          || parts
+            .extensions
+            .get::<NamedOrg>()
+            .is_some_and(|named| named.0.is_some());
+        let orgs = if named {
+          vec![self.org(&parts).await?]
+        } else {
+          self
+            .organizations(&parts)
+            .await?
+            .iter()
+            .filter(|org| org["refused"].is_null())
+            .filter_map(|org| org["slug"].as_str().map(str::to_owned))
+            .collect()
+        };
+        let mut all = Vec::new();
+        for org in orgs {
+          let projects = self
+            .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/projects"), None)
+            .await?;
+          for mut project in projects.as_array().cloned().unwrap_or_default() {
+            project["org"] = Value::String(org.clone());
+            all.push(project);
+          }
+        }
+        Ok(items(Value::Array(all)))
       }
       .await,
     )
@@ -4472,8 +4659,15 @@ impl ServerHandler for Mcp {
     // what the request itself carries counts: without sessions there is no
     // handshake to fall back on, and rmcp's fallback names itself.
     let client = context.meta.client_info().map(|info| info.name);
+    let mut request = request;
     if let Some(parts) = context.extensions.get_mut::<http::request::Parts>() {
       parts.extensions.insert(crate::auth::McpClient(client));
+      match narrow(&request.name, &mut request.arguments, &endpoint(parts).0) {
+        Ok(named) => {
+          parts.extensions.insert(named);
+        },
+        Err(failure) => return Ok(CallToolResponse::Complete(plain(Err(failure)))),
+      }
     }
     let version = context.protocol_version();
     let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
@@ -4502,15 +4696,16 @@ impl ServerHandler for Mcp {
     _request: Option<rmcp::model::PaginatedRequestParams>,
     context: rmcp::service::RequestContext<rmcp::RoleServer>,
   ) -> Result<rmcp::model::ListToolsResult, ErrorData> {
-    let scopes = match context.extensions.get::<http::request::Parts>() {
-      Some(parts) => self.scopes(parts).await,
-      None => None,
+    let (scopes, scope) = match context.extensions.get::<http::request::Parts>() {
+      Some(parts) => (self.scopes(parts).await, endpoint(parts).0),
+      None => (None, McpScope::default()),
     };
     let tools = self
       .tool_router
       .list_all()
       .into_iter()
       .filter(|tool| scopes.is_some_and(|scopes| tool_allowed(&tool.name, scopes)))
+      .map(|tool| scoped(tool, &scope))
       .collect();
     Ok(rmcp::model::ListToolsResult::with_all_items(tools))
   }
@@ -4523,13 +4718,14 @@ impl ServerHandler for Mcp {
 }
 
 pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against websites and APIs, and test suites on \
-  its workers. First five minutes: list_projects for the project's slug; write a check, try it with test_check and \
+  its workers. First five minutes: list_organizations and list_projects for the slugs; write a check, try it with test_check and \
   wait_for_job, then create_check; run specs you wrote with run_suite_files (the files inline) and \
   wait_for_suite_run; read what failed with list_failing_tests, or get_run and diagnose_run for a check; fix and \
   run again; ship with deploy, dry_run first. With a shell, `ferricheck login` then `ferricheck run` runs a \
   suite from its directory, node_modules included. list_checks shows what \
   is failing; get_check and get_run give detail, and diagnose_run explains a failed run. Everything a project \
-  holds is reached through it: every such tool takes `project`, a slug from list_projects. Work an incident with \
+  holds is reached through it: every such tool takes `project`, a slug from list_projects. Every tool takes `org`, \
+  a slug from list_organizations, which it needs when the credentials reach more than one organization. Work an incident with \
   acknowledge_incident, comment_on_incident, update_incident and resolve_incident (not_an_incident for a false \
   alarm), or open one by hand with open_incident; when several are one outage, update_incident attaches each to \
   the one the team works (parent_id), which stops their paging. list_org_incidents reads every project's, and both lists take \
@@ -4554,13 +4750,18 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   is not done twice. A deploy that would delete checks answers with a plan and a confirmation token instead of \
   deleting them: show the plan to the user and pass the token back only once they approve. Artifacts are links to \
   fetch with the same credentials. Authenticate with an organization API key as a bearer token, or sign in over \
-  OAuth and pick an organization and scopes; only the tools those scopes allow are listed, and a tool refused for \
-  a scope names it.";
+  OAuth and pick the organizations and scopes; only the tools those scopes allow are listed, and a tool refused for \
+  a scope names it. /mcp/{org} and /mcp/{org}/{project} serve the same tools narrowed to one organization or one \
+  project.";
 
-/// Every tool as an agent lists it.
+/// Every tool as an agent connected to `/mcp` lists it.
 #[must_use]
 pub fn tools() -> Vec<Tool> {
-  Mcp::tool_router().list_all()
+  Mcp::tool_router()
+    .list_all()
+    .into_iter()
+    .map(|tool| scoped(tool, &McpScope::default()))
+    .collect()
 }
 
 /// The `/mcp` service over the given API router. `public_url` is where

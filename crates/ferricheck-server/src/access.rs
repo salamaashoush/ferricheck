@@ -139,6 +139,14 @@ impl Reach {
     }
   }
 
+  /// `project` alone, in the role held there; nothing when it is not
+  /// reached at all.
+  #[must_use]
+  pub fn narrowed_to(self, project: Uuid) -> Self {
+    let (ids, roles) = self.role_in(project).map(|role| (project, role)).into_iter().unzip();
+    Self::Only { ids, roles }
+  }
+
   fn of(org: Role, rows: impl IntoIterator<Item = (Uuid, DefaultAccess, Vec<Held>)>) -> Self {
     let mut reached: Vec<(Uuid, ProjectRole)> = rows
       .into_iter()

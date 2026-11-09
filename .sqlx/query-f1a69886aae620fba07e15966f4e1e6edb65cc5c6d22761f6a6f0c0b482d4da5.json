@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.id, o.slug, o.name, m.role, o.agents_allowed, o.agent_scopes, o.agent_clients_limited,\n              o.agent_client_hosts, o.agent_client_ids\n       FROM memberships m JOIN organizations o ON o.id = m.org_id AND o.deletion_requested_at IS NULL\n       WHERE m.user_id = $1 AND m.suspended_at IS NULL ORDER BY o.name",
+  "query": "SELECT o.id, o.slug, o.name, o.plan, o.require_mfa, o.members_create_projects, o.agents_allowed,\n              o.agent_scopes, o.agent_clients_limited, o.agent_client_hosts, o.agent_client_ids,\n              m.role, go.scopes, go.project_id\n       FROM oauth_grant_orgs go\n       JOIN organizations o ON o.id = go.org_id AND o.deletion_requested_at IS NULL\n       JOIN memberships m ON m.org_id = go.org_id AND m.user_id = go.user_id AND m.suspended_at IS NULL\n       WHERE go.grant_id = $1 AND ($2::text IS NULL OR o.slug = $2)\n       ORDER BY o.name",
   "describe": {
     "columns": [
       {
@@ -38,17 +38,39 @@
       },
       {
         "ordinal": 3,
-        "name": "role",
+        "name": "plan",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "memberships",
-            "name": "role"
+            "table": "organizations",
+            "name": "plan"
           }
         }
       },
       {
         "ordinal": 4,
+        "name": "require_mfa",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "require_mfa"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "members_create_projects",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "members_create_projects"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "agents_allowed",
         "type_info": "Bool",
         "origin": {
@@ -59,7 +81,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 7,
         "name": "agent_scopes",
         "type_info": "TextArray",
         "origin": {
@@ -70,7 +92,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 8,
         "name": "agent_clients_limited",
         "type_info": "Bool",
         "origin": {
@@ -81,7 +103,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 9,
         "name": "agent_client_hosts",
         "type_info": "TextArray",
         "origin": {
@@ -92,7 +114,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 10,
         "name": "agent_client_ids",
         "type_info": "TextArray",
         "origin": {
@@ -101,11 +123,45 @@
             "name": "agent_client_ids"
           }
         }
+      },
+      {
+        "ordinal": 11,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memberships",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "scopes",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "oauth_grant_orgs",
+            "name": "scopes"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "oauth_grant_orgs",
+            "name": "project_id"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "Text"
       ]
     },
     "nullable": [
@@ -114,11 +170,16 @@
       false,
       false,
       false,
+      false,
+      false,
       true,
       false,
       false,
-      false
+      false,
+      false,
+      false,
+      true
     ]
   },
-  "hash": "bfddc15cc7f2c4587e39f73a1495dddf9d3cc480e0a3b974692bef225dd23558"
+  "hash": "f1a69886aae620fba07e15966f4e1e6edb65cc5c6d22761f6a6f0c0b482d4da5"
 }

@@ -111,18 +111,18 @@ async fn still_allowed(state: &AppState, access: &OrgAccess) -> bool {
       .await
     },
     Actor::Agent { grant_id, .. } => {
-      let standing = sqlx::query_scalar!(
-        r#"SELECT EXISTS (SELECT 1 FROM oauth_grants g
-                          JOIN memberships m ON m.org_id = g.org_id AND m.user_id = g.user_id
-                          WHERE g.id = $1 AND g.revoked_at IS NULL AND m.suspended_at IS NULL) AS "e!""#,
+      let live = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM oauth_grants WHERE id = $1 AND revoked_at IS NULL) AS "e!""#,
         grant_id,
       )
       .fetch_one(&state.db)
       .await;
-      match standing {
-        Ok(true) => crate::agent_policy::grant_refusal(&state.db, *grant_id)
-          .await
-          .map(|refusal| refusal.is_none()),
+      match live {
+        Ok(true) => Ok(
+          crate::auth::agent_standings(state, &access.actor, Some(&access.slug))
+            .await
+            .map_or(true, |orgs| orgs.first().is_some_and(|org| org.held.is_ok())),
+        ),
         other => other,
       }
     },

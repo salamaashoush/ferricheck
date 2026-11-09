@@ -447,7 +447,7 @@ export interface paths {
         };
         /**
          * List your connected agents
-         * @description The person's own agents, in every organization they belong to.
+         * @description The person's own agents, each with every organization it acts in.
          */
         get: operations["agents_list_mine"];
         put?: never;
@@ -470,7 +470,7 @@ export interface paths {
         post?: never;
         /**
          * Disconnect one of your agents
-         * @description Disconnects one of the person's own agents, in whichever organization it acts.
+         * @description Disconnects one of the person's own agents, from every organization it acts in.
          */
         delete: operations["agents_revoke_mine"];
         options?: never;
@@ -815,7 +815,7 @@ export interface paths {
         put?: never;
         /**
          * Approve an authorization request
-         * @description Grants the client what the person picked, in one organization, and sends the browser back to it with a single-use code.
+         * @description Grants the client what the person picked, in the organizations they picked, and sends the browser back to it with a single-use code.
          */
         post: operations["agents_approve"];
         delete?: never;
@@ -917,7 +917,7 @@ export interface paths {
         };
         /**
          * List the organization's connected agents
-         * @description Every agent connected to the organization, whoever authorized it: the admin's view. A person's own agents, in every organization, are at `/me/agents`.
+         * @description Every agent connected to the organization, whoever authorized it: the admin's view, which shows each in this organization alone. A person's own agents, in every organization, are at `/me/agents`.
          */
         get: operations["agents_list"];
         put?: never;
@@ -939,8 +939,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Disconnect an agent
-         * @description Disconnects any member's agent at once: its tokens stop working on the next request.
+         * Disconnect an agent from the organization
+         * @description Takes the organization off any member's agent at once: its tokens stop working here on the next request. An agent left in no organization is disconnected altogether.
          */
         delete: operations["agents_revoke"];
         options?: never;
@@ -6074,7 +6074,7 @@ export interface paths {
         };
         /**
          * Get who the credentials are
-         * @description Who the credentials belong to; lets a tool holding only an API key or an agent's token find its organization and what it may do there.
+         * @description Who the credentials belong to; lets a tool holding only an API key or an agent's token find the organizations it acts in and what it may do in each.
          */
         get: operations["auth_whoami"];
         put?: never;
@@ -6203,9 +6203,16 @@ export interface components {
             /** @description Client ids: a registered client's, or the ferricheck CLI's. */
             ids: string[];
         };
+        /** @description One organization a connected agent acts in. */
         AgentOrganization: {
             slug: string;
             name: string;
+            /** @description What it was granted there. */
+            scopes: components["schemas"]["Scope"][];
+            /** @description The one project it reaches, for one project's MCP endpoint. */
+            project?: string | null;
+            /** @description Why the organization's agent policy stops it now, if it does. */
+            blocked?: string | null;
         };
         AgentPolicy: {
             /** @description Whether agents may connect at all. */
@@ -6366,8 +6373,15 @@ export interface components {
             extracted?: string[];
         };
         Approval: {
-            /** @description The organization's slug. */
-            org: string;
+            /**
+             * @description The organizations the agent acts in, by slug: at least one, and for
+             *     one organization's or project's endpoint that one alone.
+             */
+            orgs: string[];
+            /**
+             * @description What the agent may do; in each organization no more than the
+             *     person's role there and its agent policy allow.
+             */
             scopes: components["schemas"]["Scope"][];
         };
         Artifact: {
@@ -6481,10 +6495,15 @@ export interface components {
             /** @description The name the client gives the machine it runs on; its own claim. */
             deviceName?: string | null;
             resource: components["schemas"]["GrantResource"];
+            endpoint?: components["schemas"]["EndpointScope"] | null;
             /** @description What the client asked for. */
             scopes: components["schemas"]["Scope"][];
             /** Format: date-time */
             expiresAt: string;
+            /**
+             * @description The organizations the person may pick, each with what it lets them
+             *     grant.
+             */
             organizations: components["schemas"]["ConsentOrganization"][];
         };
         Automation: {
@@ -7643,14 +7662,20 @@ export interface components {
              */
             deviceName?: string | null;
             resource: components["schemas"]["GrantResource"];
+            endpoint?: components["schemas"]["EndpointScope"] | null;
+            /**
+             * @description What the person asked for; each organization holds no more than its
+             *     own `scopes`.
+             */
             scopes: components["schemas"]["Scope"][];
-            /** @description The organization it acts in. */
-            organization: components["schemas"]["AgentOrganization"];
+            /**
+             * @description The organizations it acts in: every one for its person, the one an
+             *     admin manages for them.
+             */
+            organizations: components["schemas"]["AgentOrganization"][];
             /** @description Who authorized it. */
             user: components["schemas"]["AgentUser"];
             mine: boolean;
-            /** @description Why the organization's agent policy stops it now, if it does. */
-            blocked?: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -8249,6 +8274,11 @@ export interface components {
         };
         EndedSessions: {
             ended: string[];
+        };
+        /** @description The organization, and project, an MCP endpoint below `/mcp` names. */
+        EndpointScope: {
+            org: string;
+            project?: string | null;
         };
         EnvOverride: {
             name: string;
@@ -15210,16 +15240,30 @@ export interface components {
             user?: components["schemas"]["WhoAmIUser"] | null;
             /** @description For an agent: its client's registered name. */
             client?: string | null;
-            /** @description For an API key or agent: the organization it acts in. */
-            org?: string | null;
-            role?: string | null;
-            /** @description For an API key or agent: every scope it holds. */
-            scopes?: components["schemas"]["Scope"][] | null;
             /**
-             * @description For an API key or agent: the projects it reaches and its role in
-             *     each; `null` when it reaches every one as an admin.
+             * @description For an API key or agent: the organizations it acts in, with what it
+             *     may do in each. A key acts in its own alone.
+             */
+            organizations?: components["schemas"]["WhoAmIOrg"][] | null;
+        };
+        /** @description One organization a key or an agent acts in. */
+        WhoAmIOrg: {
+            slug: string;
+            name: string;
+            /** @description The role handlers check; `null` where it holds nothing now. */
+            role?: string | null;
+            /** @description Every scope it holds there. */
+            scopes: components["schemas"]["Scope"][];
+            /**
+             * @description The projects it reaches and its role in each; `null` when it reaches
+             *     every one as an admin.
              */
             projects?: components["schemas"]["ProjectGrant"][] | null;
+            /**
+             * @description Why an agent holds nothing there now: the organization's two-factor
+             *     or agent policy.
+             */
+            refused?: string | null;
         };
         WhoAmIUser: {
             name: string;

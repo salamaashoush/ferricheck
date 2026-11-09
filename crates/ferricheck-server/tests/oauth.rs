@@ -172,7 +172,10 @@ async fn approve(app: &TestApp, cookie: &str, request: &str, org: &str, scopes: 
     Method::POST,
     &format!("/api/v1/oauth/requests/{request}/approve"),
     &[("cookie", cookie), ("origin", ORIGIN)],
-    Some(("application/json", json!({ "org": org, "scopes": scopes }).to_string())),
+    Some((
+      "application/json",
+      json!({ "orgs": [org], "scopes": scopes }).to_string(),
+    )),
   )
   .await
 }
@@ -240,6 +243,11 @@ async fn connect(app: &TestApp, cookie: &str, org: &str, scopes: &[&str]) -> Con
 }
 
 async fn mcp(app: &TestApp, token: &str, message: Value) -> Reply {
+  mcp_at(app, "/mcp", token, message).await
+}
+
+/// A message to the MCP endpoint at `path`: `/mcp`, or one narrowed below it.
+async fn mcp_at(app: &TestApp, path: &str, token: &str, message: Value) -> Reply {
   let mut headers = vec![
     ("host", "ferricheck.example.com".to_owned()),
     ("authorization", format!("Bearer {token}")),
@@ -252,11 +260,88 @@ async fn mcp(app: &TestApp, token: &str, message: Value) -> Reply {
   send(
     app,
     Method::POST,
-    "/mcp",
+    path,
     &headers,
     Some(("application/json", message.to_string())),
   )
   .await
+}
+
+async fn call_at(app: &TestApp, path: &str, token: &str, name: &str, arguments: Value) -> Reply {
+  mcp_at(
+    app,
+    path,
+    token,
+    json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": name, "arguments": arguments } }),
+  )
+  .await
+}
+
+/// The tools the endpoint at `path` lists, by name.
+async fn listed_at(app: &TestApp, path: &str, token: &str) -> Vec<Value> {
+  let listed = mcp_at(
+    app,
+    path,
+    token,
+    json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+  )
+  .await;
+  listed.body["result"]["tools"].as_array().cloned().unwrap_or_default()
+}
+
+/// A tool's answer: its structured content, or its error text.
+fn answered(reply: &Reply) -> (bool, Value) {
+  let result = &reply.body["result"];
+  let failed = result["isError"] == true;
+  let content = if failed {
+    Value::String(result["content"][0]["text"].as_str().unwrap_or_default().to_owned())
+  } else {
+    result["structuredContent"].clone()
+  };
+  (failed, content)
+}
+
+/// Approves `request` for these organizations.
+async fn approve_in(app: &TestApp, cookie: &str, request: &str, orgs: &[&str], scopes: &[&str]) -> Reply {
+  send(
+    app,
+    Method::POST,
+    &format!("/api/v1/oauth/requests/{request}/approve"),
+    &[("cookie", cookie), ("origin", ORIGIN)],
+    Some((
+      "application/json",
+      json!({ "orgs": orgs, "scopes": scopes }).to_string(),
+    )),
+  )
+  .await
+}
+
+/// Tokens for a client connected to `resource`, approved for `orgs`.
+async fn connect_to(app: &TestApp, cookie: &str, resource: &str, orgs: &[&str], scopes: &[&str]) -> String {
+  let client_id = register(app).await;
+  let landing = authorize(app, &client_id, &[("resource", Some(resource))])
+    .await
+    .location();
+  let request = query(&landing, "request").unwrap();
+  let approved = approve_in(app, cookie, &request, orgs, scopes).await;
+  assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+  let back = url::Url::parse(approved.body["redirectTo"].as_str().unwrap()).unwrap();
+  let code = query(&back, "code").unwrap();
+  let tokens = form(
+    app,
+    "/api/v1/oauth/token",
+    &[
+      ("grant_type", "authorization_code"),
+      ("client_id", &client_id),
+      ("code", &code),
+      ("code_verifier", VERIFIER),
+      ("redirect_uri", REDIRECT),
+      ("resource", resource),
+    ],
+  )
+  .await;
+  assert_eq!(tokens.status, StatusCode::OK, "{}", tokens.body);
+  tokens.body["access_token"].as_str().unwrap().to_owned()
 }
 
 async fn tools(app: &TestApp, token: &str) -> Vec<String> {
@@ -1165,7 +1250,7 @@ async fn consent_meets_the_organization_policies(pool: PgPool) {
     &[("cookie", &owner), ("origin", "https://evil.example.com")],
     Some((
       "application/json",
-      json!({ "org": org, "scopes": ["checks:read"] }).to_string(),
+      json!({ "orgs": [org], "scopes": ["checks:read"] }).to_string(),
     )),
   )
   .await;
@@ -1334,7 +1419,10 @@ async fn the_agent_policy_holds_at_consent_and_at_every_use(pool: PgPool) {
   let refreshed = refresh(&app, &agent.client_id, &agent.refresh, None).await;
   assert_eq!(refreshed.body["error"], "invalid_grant", "{}", refreshed.body);
   let mine = app.get("/api/v1/me/agents", &owner).await;
-  assert_eq!(mine.body[0]["blocked"], "Acme has turned off connected agents");
+  assert_eq!(
+    mine.body[0]["organizations"][0]["blocked"],
+    "Acme has turned off connected agents"
+  );
 
   // A list of clients: one off it stops, one on it works.
   let listed = set_policy(
@@ -1432,7 +1520,7 @@ async fn people_see_their_own_agents_in_every_organization(pool: PgPool) {
   assert_eq!(mine.len(), 2, "{mine:?}");
   let mut orgs: Vec<&str> = mine
     .iter()
-    .map(|a| a["organization"]["slug"].as_str().unwrap())
+    .map(|a| a["organizations"][0]["slug"].as_str().unwrap())
     .collect();
   orgs.sort_unstable();
   let mut expected = vec![org.as_str(), member_org.as_str()];
@@ -1441,9 +1529,9 @@ async fn people_see_their_own_agents_in_every_organization(pool: PgPool) {
   assert!(
     mine
       .iter()
-      .all(|agent| agent["mine"] == true && agent["blocked"].is_null())
+      .all(|agent| agent["mine"] == true && agent["organizations"][0]["blocked"].is_null())
   );
-  assert!(mine.iter().any(|agent| agent["organization"]["name"] == "Acme"));
+  assert!(mine.iter().any(|agent| agent["organizations"][0]["name"] == "Acme"));
 
   let owners = app.get("/api/v1/me/agents", &owner).await.body[0]["id"]
     .as_str()
@@ -1581,7 +1669,7 @@ async fn rmcp_client_connects_through_oauth(pool: PgPool) {
     &[("cookie", &owner), ("origin", &base)],
     Some((
       "application/json",
-      json!({ "org": org, "scopes": ["checks:read", "incidents:read"] }).to_string(),
+      json!({ "orgs": [org], "scopes": ["checks:read", "incidents:read"] }).to_string(),
     )),
   )
   .await;
@@ -1613,4 +1701,396 @@ async fn rmcp_client_connects_through_oauth(pool: PgPool) {
   let items = &projects.structured_content.unwrap()["items"];
   assert_eq!(items.as_array().unwrap().len(), 1);
   client.cancel().await.unwrap();
+}
+
+/// One grant acts in every organization its person picked, each holding no
+/// more than the person's role there allows. A tool names the organization
+/// when there is more than one, and an admin taking the agent off their
+/// organization leaves the others.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_agent_acts_in_each_organization_its_person_picked(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, acme) = app.signup("salama@example.com", "Acme").await;
+  let (viewer, _) = join(&app, &acme, "viewer@example.com", "viewer").await;
+  let own: String = sqlx::query_scalar(
+    "SELECT o.slug FROM organizations o JOIN memberships m ON m.org_id = o.id JOIN users u ON u.id = m.user_id
+     WHERE u.email = 'viewer@example.com' AND o.slug <> $1",
+  )
+  .bind(&acme)
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap();
+
+  let client_id = register(&app).await;
+  let request = request_id(&app, &client_id).await;
+  let consent = app.get(&format!("/api/v1/oauth/requests/{request}"), &viewer).await;
+  let offered: Vec<&str> = consent.body["organizations"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|org| org["slug"].as_str().unwrap())
+    .collect();
+  assert_eq!(offered.len(), 2, "{}", consent.body);
+  assert!(consent.body["endpoint"].is_null());
+  let none = approve_in(&app, &viewer, &request, &[], &["checks:read"]).await;
+  assert_eq!(none.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", none.body);
+  let approved = approve_in(
+    &app,
+    &viewer,
+    &request,
+    &[&acme, &own],
+    &["checks:read", "checks:write"],
+  )
+  .await;
+  assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+  let back = url::Url::parse(approved.body["redirectTo"].as_str().unwrap()).unwrap();
+  let tokens = redeem(&app, &client_id, &query(&back, "code").unwrap(), VERIFIER).await;
+  let token = tokens.body["access_token"].as_str().unwrap().to_owned();
+
+  let (failed, orgs) = answered(&call(&app, &token, "list_organizations", json!({})).await);
+  assert!(!failed, "{orgs}");
+  let held = |slug: &str| {
+    orgs["items"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .find(|org| org["slug"] == slug)
+      .unwrap_or_else(|| panic!("{slug} missing from {orgs}"))["scopes"]
+      .clone()
+  };
+  assert_eq!(
+    held(&acme),
+    json!(["checks:read"]),
+    "a viewer's agent holds a viewer's scopes"
+  );
+  assert!(held(&own).as_array().unwrap().contains(&json!("checks:write")));
+
+  let tools = listed_at(&app, "/mcp", &token).await;
+  let list_checks = tools.iter().find(|tool| tool["name"] == "list_checks").unwrap();
+  assert!(
+    list_checks["inputSchema"]["properties"]["org"].is_object(),
+    "{list_checks}"
+  );
+
+  let (failed, text) = answered(&call(&app, &token, "list_checks", json!({ "project": common::PROJECT })).await);
+  assert!(
+    failed && text.as_str().unwrap().contains("several organizations"),
+    "{text}"
+  );
+  for org in [&acme, &own] {
+    let (failed, listed) = answered(
+      &call(
+        &app,
+        &token,
+        "list_checks",
+        json!({ "org": org, "project": common::PROJECT }),
+      )
+      .await,
+    );
+    assert!(!failed, "{org}: {listed}");
+  }
+  let (failed, text) = answered(
+    &call(
+      &app,
+      &token,
+      "list_checks",
+      json!({ "org": "initech", "project": "web" }),
+    )
+    .await,
+  );
+  assert!(
+    failed && text.as_str().unwrap().contains("do not reach initech"),
+    "{text}"
+  );
+  let (_, projects) = answered(&call(&app, &token, "list_projects", json!({})).await);
+  let mut in_orgs: Vec<&str> = projects["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|project| project["org"].as_str().unwrap())
+    .collect();
+  in_orgs.sort_unstable();
+  let mut expected = vec![acme.as_str(), own.as_str()];
+  expected.sort_unstable();
+  assert_eq!(in_orgs, expected, "{projects}");
+
+  // Acme's admin sees the agent in Acme alone, and takes it off Acme.
+  let listed = app.get(&format!("/api/v1/orgs/{acme}/agents"), &owner).await;
+  let agent = listed.body.as_array().unwrap()[0].clone();
+  assert_eq!(agent["organizations"].as_array().unwrap().len(), 1, "{agent}");
+  assert_eq!(
+    agent["scopes"],
+    json!(["checks:read"]),
+    "an admin sees what it holds here, not what was granted elsewhere"
+  );
+  let grant = agent["id"].as_str().unwrap();
+  let removed = send(
+    &app,
+    Method::DELETE,
+    &format!("/api/v1/orgs/{acme}/agents/{grant}"),
+    &[("cookie", &owner), ("origin", ORIGIN)],
+    None,
+  )
+  .await;
+  assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+  let (failed, text) = answered(&call(&app, &token, "list_checks", json!({ "org": acme, "project": "web" })).await);
+  assert!(failed, "{text}");
+  let (failed, listed) = answered(&call(&app, &token, "list_checks", json!({ "project": common::PROJECT })).await);
+  assert!(!failed, "the one organization left needs no naming: {listed}");
+  let mine = app.get("/api/v1/me/agents", &viewer).await;
+  assert_eq!(
+    mine.body[0]["organizations"].as_array().unwrap().len(),
+    1,
+    "{}",
+    mine.body
+  );
+}
+
+/// `/mcp/{org}` and `/mcp/{org}/{project}` are resources of their own:
+/// consent picks that organization alone, their tokens work there alone,
+/// and their tools leave out the arguments they fix.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_endpoint_narrows_to_one_organization_or_project(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, acme) = app.signup("salama@example.com", "Acme").await;
+  let other = app
+    .post(
+      &format!("/api/v1/orgs/{acme}/projects"),
+      &owner,
+      json!({ "name": "Api", "defaultAccess": "member" }),
+    )
+    .await;
+  assert_eq!(other.status, StatusCode::CREATED, "{}", other.body);
+  let (_, globex) = app.signup("other@example.com", "Globex").await;
+  sqlx::query(
+    "INSERT INTO memberships (org_id, user_id, role)
+     SELECT o.id, u.id, 'member' FROM organizations o, users u WHERE o.slug = $1 AND u.email = 'salama@example.com'",
+  )
+  .bind(&globex)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+
+  let at_org = format!("/mcp/{acme}");
+  let challenged = send(
+    &app,
+    Method::POST,
+    &at_org,
+    &[],
+    Some(("application/json", "{}".to_owned())),
+  )
+  .await;
+  assert_eq!(challenged.status, StatusCode::UNAUTHORIZED);
+  let metadata = format!("/.well-known/oauth-protected-resource/mcp/{acme}");
+  assert!(
+    challenged.header(header::WWW_AUTHENTICATE).contains(&metadata),
+    "{}",
+    challenged.header(header::WWW_AUTHENTICATE)
+  );
+  let described = send(&app, Method::GET, &metadata, &[], None).await;
+  assert_eq!(described.body["resource"], format!("http://localhost:3000/mcp/{acme}"));
+  let shapeless = send(&app, Method::POST, "/mcp/Acme/x/y", &[], None).await;
+  assert_eq!(shapeless.status, StatusCode::NOT_FOUND);
+
+  let resource = format!("http://localhost:3000/mcp/{acme}");
+  let client_id = register(&app).await;
+  let landing = authorize(&app, &client_id, &[("resource", Some(&resource))])
+    .await
+    .location();
+  let request = query(&landing, "request").unwrap();
+  let consent = app.get(&format!("/api/v1/oauth/requests/{request}"), &owner).await;
+  assert_eq!(consent.body["endpoint"]["org"], acme.as_str(), "{}", consent.body);
+  assert_eq!(
+    consent.body["organizations"].as_array().unwrap().len(),
+    1,
+    "{}",
+    consent.body
+  );
+  let both = approve_in(&app, &owner, &request, &[&acme, &globex], &["checks:read"]).await;
+  assert_eq!(both.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", both.body);
+
+  let token = connect_to(&app, &owner, &resource, &[&acme], &["checks:read"]).await;
+  assert_eq!(
+    mcp(
+      &app,
+      &token,
+      json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" })
+    )
+    .await
+    .status,
+    StatusCode::UNAUTHORIZED,
+    "a token for one organization's endpoint is refused at /mcp"
+  );
+  let tools = listed_at(&app, &at_org, &token).await;
+  let list_checks = tools.iter().find(|tool| tool["name"] == "list_checks").unwrap();
+  assert!(
+    list_checks["inputSchema"]["properties"].get("org").is_none(),
+    "{list_checks}"
+  );
+  let (failed, listed) = answered(&call_at(&app, &at_org, &token, "list_checks", json!({ "project": "web" })).await);
+  assert!(!failed, "{listed}");
+  let (failed, text) = answered(
+    &call_at(
+      &app,
+      &at_org,
+      &token,
+      "list_checks",
+      json!({ "org": globex, "project": "web" }),
+    )
+    .await,
+  );
+  assert!(failed && text.as_str().unwrap().contains("alone"), "{text}");
+
+  let at_project = format!("/mcp/{acme}/{}", common::PROJECT);
+  let token = connect_to(
+    &app,
+    &owner,
+    &format!("http://localhost:3000{at_project}"),
+    &[&acme],
+    &["checks:read"],
+  )
+  .await;
+  let tools = listed_at(&app, &at_project, &token).await;
+  let list_checks = tools.iter().find(|tool| tool["name"] == "list_checks").unwrap();
+  assert!(
+    list_checks["inputSchema"]["properties"].get("project").is_none(),
+    "{list_checks}"
+  );
+  assert!(
+    !list_checks["inputSchema"]["required"]
+      .as_array()
+      .is_some_and(|required| required.contains(&json!("project"))),
+    "{list_checks}"
+  );
+  let (failed, listed) = answered(&call_at(&app, &at_project, &token, "list_checks", json!({})).await);
+  assert!(!failed, "{listed}");
+  let (_, projects) = answered(&call_at(&app, &at_project, &token, "list_projects", json!({})).await);
+  let slugs: Vec<&str> = projects["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|project| project["slug"].as_str().unwrap())
+    .collect();
+  assert_eq!(slugs, vec![common::PROJECT], "the grant reaches its project alone");
+  let (failed, text) = answered(&call_at(&app, &at_project, &token, "get_project", json!({ "project": "api" })).await);
+  assert!(failed && text.as_str().unwrap().contains("alone"), "{text}");
+
+  // A key reaching every project is held to the path's project there too,
+  // and to its organization.
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{acme}/api-keys"),
+      &owner,
+      json!({ "name": "everything", "role": "admin" }),
+    )
+    .await;
+  let key = key.body["token"].as_str().unwrap().to_owned();
+  let (_, projects) = answered(&call_at(&app, &at_project, &key, "list_projects", json!({})).await);
+  let slugs: Vec<&str> = projects["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|project| project["slug"].as_str().unwrap())
+    .collect();
+  assert_eq!(slugs, vec![common::PROJECT], "{projects}");
+  let (failed, _) = answered(&call_at(&app, &at_org, &key, "list_checks", json!({ "project": "api" })).await);
+  assert!(!failed, "the organization's endpoint reaches its other projects");
+  let at_globex = format!("/mcp/{globex}");
+  let (failed, text) = answered(&call_at(&app, &at_globex, &key, "list_projects", json!({})).await);
+  assert!(failed || text["items"].as_array().is_some_and(Vec::is_empty), "{text}");
+}
+
+/// While a rolling deploy runs the release before beside this one, each
+/// reads the grants the other writes, and a grant left in no organization,
+/// however it lost the last, is revoked with its tokens.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn grants_outlive_a_rolling_deploy_and_die_with_their_last_organization(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, acme) = app.signup("salama@example.com", "Acme").await;
+
+  let written = connect(&app, &owner, &acme, &["checks:read"]).await;
+  let column: Option<String> = sqlx::query_scalar(
+    "SELECT o.slug FROM oauth_grants g JOIN oauth_tokens t ON t.grant_id = g.id
+     LEFT JOIN organizations o ON o.id = g.org_id WHERE t.kind = 'refresh' AND t.token_hash = $1",
+  )
+  .bind(ferricheck_server::crypto::hash_token(&written.refresh))
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap();
+  assert_eq!(
+    column.as_deref(),
+    Some(acme.as_str()),
+    "the release before reads org_id"
+  );
+
+  let (member, _) = join(&app, &acme, "member@example.com", "member").await;
+  let before: Uuid = sqlx::query_scalar(
+    "INSERT INTO oauth_grants (org_id, user_id, client_id, client_name, redirect_uri, scopes, resource)
+     SELECT o.id, u.id, 'ferricheck-cli', 'ferricheck', 'http://127.0.0.1/callback', '{checks:read}',
+            'http://localhost:3000/api'
+     FROM organizations o, users u WHERE o.slug = $1 AND u.email = 'member@example.com' RETURNING id",
+  )
+  .bind(&acme)
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap();
+  let mine = app.get("/api/v1/me/agents", &member).await;
+  let listed = mine.body.as_array().unwrap();
+  assert_eq!(listed.len(), 1, "{}", mine.body);
+  assert_eq!(listed[0]["id"], before.to_string());
+  assert_eq!(listed[0]["organizations"][0]["slug"], acme.as_str(), "{}", mine.body);
+
+  sqlx::query(
+    "DELETE FROM memberships m USING users u WHERE m.user_id = u.id AND u.email = 'member@example.com'
+       AND m.org_id = (SELECT id FROM organizations WHERE slug = $1)",
+  )
+  .bind(&acme)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  let revoked: bool = sqlx::query_scalar("SELECT revoked_at IS NOT NULL FROM oauth_grants WHERE id = $1")
+    .bind(before)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert!(
+    revoked,
+    "a grant whose last organization went with a membership is revoked"
+  );
+}
+
+/// Leaving one organization takes it off the person's agents and leaves
+/// the rest of what they granted.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn leaving_an_organization_takes_it_off_the_grant(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (_, acme) = app.signup("salama@example.com", "Acme").await;
+  let (member, _) = join(&app, &acme, "member@example.com", "member").await;
+  let own: String = sqlx::query_scalar(
+    "SELECT o.slug FROM organizations o JOIN memberships m ON m.org_id = o.id JOIN users u ON u.id = m.user_id
+     WHERE u.email = 'member@example.com' AND o.slug <> $1",
+  )
+  .bind(&acme)
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap();
+  let token = connect_to(&app, &member, RESOURCE, &[&acme, &own], &["checks:read"]).await;
+  let left = send(
+    &app,
+    Method::POST,
+    &format!("/api/v1/orgs/{acme}/leave"),
+    &[("cookie", &member), ("origin", ORIGIN)],
+    None,
+  )
+  .await;
+  assert!(left.status.is_success(), "{}", left.body);
+  let (failed, orgs) = answered(&call(&app, &token, "list_organizations", json!({})).await);
+  assert!(!failed, "{orgs}");
+  let slugs: Vec<&str> = orgs["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|org| org["slug"].as_str().unwrap())
+    .collect();
+  assert_eq!(slugs, vec![own.as_str()]);
 }

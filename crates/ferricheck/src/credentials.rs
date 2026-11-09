@@ -1,6 +1,6 @@
-//! What `ferricheck login` keeps: for each control plane, the organizations
-//! signed in to there, each with an OAuth access token, the refresh token
-//! that renews it, and when it expires. One JSON file in the user's config
+//! What `ferricheck login` keeps: for each control plane, its logins, each
+//! acting in the organizations picked when signing in, with an OAuth access
+//! token, the refresh token that renews it, and when it expires. One JSON file in the user's config
 //! directory, readable by its owner only, written whole through a temporary
 //! file so a crash never leaves half of it. A lock file beside it keeps two
 //! commands from refreshing the same login at once: a refresh token works
@@ -17,10 +17,14 @@ use serde::{Deserialize, Serialize};
 const FILE: &str = "credentials.json";
 const LOCK: &str = "credentials.lock";
 
-/// One organization signed in to on one control plane.
+/// One sign-in to one control plane: one grant, acting in the
+/// organizations picked for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Login {
+  /// The organizations it acts in, by slug.
+  #[serde(default)]
+  pub orgs: Vec<String>,
   /// The resource the tokens are for (RFC 8707), named again on refresh.
   pub resource: String,
   pub client_id: String,
@@ -37,8 +41,31 @@ pub struct Login {
 pub struct Server {
   /// The organization commands act in when none is named.
   pub default: Option<String>,
-  #[serde(default)]
-  pub logins: BTreeMap<String, Login>,
+  /// No two name the same organization.
+  #[serde(default, deserialize_with = "filed_logins")]
+  pub logins: Vec<Login>,
+}
+
+/// The logins as filed now, or as a store written before a login could act
+/// in several organizations filed them: one per organization, keyed by its
+/// slug. Read either way, so signing in again or out still works.
+fn filed_logins<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Login>, D::Error> {
+  #[derive(Deserialize)]
+  #[serde(untagged)]
+  enum Filed {
+    Now(Vec<Login>),
+    PerOrganization(BTreeMap<String, Login>),
+  }
+  Ok(match Filed::deserialize(deserializer)? {
+    Filed::Now(logins) => logins,
+    Filed::PerOrganization(logins) => logins
+      .into_iter()
+      .map(|(org, mut login)| {
+        login.orgs = vec![org];
+        login
+      })
+      .collect(),
+  })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,30 +128,61 @@ impl Store {
     Ok(())
   }
 
-  /// The login for `server` and `org`, or the server's default organization.
+  /// The login for `server` acting in `org`, or in the server's default
+  /// organization.
   #[must_use]
   pub fn login(&self, server: &str, org: Option<&str>) -> Option<(String, &Login)> {
     let filed = self.servers.get(server)?;
     let org = org.map(str::to_owned).or_else(|| filed.default.clone())?;
-    filed.logins.get(&org).map(|login| (org, login))
+    let login = filed.logins.iter().find(|login| login.orgs.contains(&org))?;
+    Some((org, login))
   }
 
-  /// Files a login, making it the default for its server and the server the
-  /// default.
-  pub fn put(&mut self, server: &str, org: &str, login: Login) {
+  /// Files a login, which takes over the organizations it names from any
+  /// other; a login left with none is forgotten. The server's default
+  /// organization stays when the login names it, else becomes the login's
+  /// first, and the server becomes the default.
+  pub fn put(&mut self, server: &str, login: Login) {
     let filed = self.servers.entry(server.to_owned()).or_default();
-    filed.logins.insert(org.to_owned(), login);
-    filed.default = Some(org.to_owned());
+    for other in &mut filed.logins {
+      other.orgs.retain(|org| !login.orgs.contains(org));
+    }
+    filed.logins.retain(|other| !other.orgs.is_empty());
+    if !filed.default.as_ref().is_some_and(|org| login.orgs.contains(org)) {
+      filed.default = login.orgs.first().cloned();
+    }
+    filed.logins.push(login);
     self.default = Some(server.to_owned());
   }
 
-  /// Forgets a login; the server's default moves to another of its logins,
-  /// and a server left with none is forgotten too.
+  /// Replaces the login acting in `org` with its renewal.
+  pub fn renew(&mut self, server: &str, org: &str, renewed: Login) {
+    if let Some(login) = self.servers.get_mut(server).and_then(|filed| {
+      filed
+        .logins
+        .iter_mut()
+        .find(|login| login.orgs.iter().any(|named| named == org))
+    }) {
+      *login = renewed;
+    }
+  }
+
+  /// Forgets the login acting in `org`, with every organization it acts
+  /// in; the server's default moves to another login's, and a server left
+  /// with none is forgotten too.
   pub fn remove(&mut self, server: &str, org: &str) -> Option<Login> {
     let filed = self.servers.get_mut(server)?;
-    let removed = filed.logins.remove(org)?;
-    if filed.default.as_deref() == Some(org) {
-      filed.default = filed.logins.keys().next().cloned();
+    let at = filed
+      .logins
+      .iter()
+      .position(|login| login.orgs.iter().any(|named| named == org))?;
+    let removed = filed.logins.remove(at);
+    if filed
+      .default
+      .as_ref()
+      .is_some_and(|default| removed.orgs.contains(default))
+    {
+      filed.default = filed.logins.first().and_then(|login| login.orgs.first()).cloned();
     }
     if filed.logins.is_empty() {
       self.servers.remove(server);
@@ -188,8 +246,9 @@ fn private_file(path: &Path) -> anyhow::Result<File> {
 mod tests {
   use super::*;
 
-  fn login(user: &str) -> Login {
+  fn login(user: &str, orgs: &[&str]) -> Login {
     Login {
+      orgs: orgs.iter().map(|org| (*org).to_owned()).collect(),
       resource: "https://ferricheck.example.com/api".to_owned(),
       client_id: "ferricheck-cli".to_owned(),
       access_token: format!("fcoa_{user}"),
@@ -201,12 +260,11 @@ mod tests {
   }
 
   #[test]
-  fn logins_are_filed_per_server_and_organization() {
+  fn logins_are_filed_per_server_with_their_organizations() {
     let dir = std::env::temp_dir().join(format!("ferricheck-credentials-{}", uuid::Uuid::now_v7()));
     let mut store = Store::default();
-    store.put("https://a.example.com", "acme", login("salama"));
-    store.put("https://a.example.com", "globex", login("salama"));
-    store.put("https://b.example.com", "acme", login("other"));
+    store.put("https://a.example.com", login("salama", &["acme", "globex"]));
+    store.put("https://b.example.com", login("other", &["acme"]));
     store.save_to(&dir).unwrap();
     #[cfg(unix)]
     {
@@ -219,12 +277,86 @@ mod tests {
     let mut store = Store::load_from(&dir).unwrap();
     assert_eq!(store.default.as_deref(), Some("https://b.example.com"));
     let (org, found) = store.login("https://a.example.com", None).unwrap();
+    assert_eq!((org.as_str(), found.user.as_str()), ("acme", "salama@example.com"));
+    let (org, found) = store.login("https://a.example.com", Some("globex")).unwrap();
     assert_eq!((org.as_str(), found.user.as_str()), ("globex", "salama@example.com"));
     assert!(store.login("https://a.example.com", Some("initech")).is_none());
-    store.remove("https://a.example.com", "globex").unwrap();
-    assert_eq!(store.login("https://a.example.com", None).unwrap().0, "acme");
-    store.remove("https://b.example.com", "acme").unwrap();
-    assert_eq!(store.default.as_deref(), Some("https://a.example.com"));
+
+    store.put("https://a.example.com", login("second", &["globex", "initech"]));
+    assert_eq!(store.servers["https://a.example.com"].logins.len(), 2);
+    assert_eq!(
+      store.login("https://a.example.com", Some("globex")).unwrap().1.user,
+      "second@example.com"
+    );
+    assert_eq!(
+      store.login("https://a.example.com", Some("acme")).unwrap().1.user,
+      "salama@example.com"
+    );
+    assert_eq!(
+      store.login("https://a.example.com", None).unwrap().0,
+      "globex",
+      "the newest login acts by default"
+    );
+
+    store.remove("https://a.example.com", "acme").unwrap();
+    assert_eq!(store.login("https://a.example.com", None).unwrap().0, "globex");
+    store.remove("https://a.example.com", "initech").unwrap();
+    assert!(
+      store.login("https://a.example.com", Some("globex")).is_none(),
+      "a login leaves whole"
+    );
+    assert_eq!(store.default.as_deref(), Some("https://b.example.com"));
     std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  #[test]
+  fn a_store_filed_per_organization_still_reads() {
+    let dir = std::env::temp_dir().join(format!("ferricheck-credentials-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+      dir.join(FILE),
+      serde_json::json!({
+        "default": "https://a.example.com",
+        "servers": { "https://a.example.com": { "default": "globex", "logins": {
+          "acme": { "resource": "https://a.example.com/api", "clientId": "ferricheck-cli",
+                    "accessToken": "fcoa_one", "refreshToken": "fcor_one", "expiresAt": 0,
+                    "scopes": ["checks:read"], "user": "salama@example.com" },
+          "globex": { "resource": "https://a.example.com/api", "clientId": "ferricheck-cli",
+                      "accessToken": "fcoa_two", "refreshToken": "fcor_two", "expiresAt": 0,
+                      "scopes": ["checks:read"], "user": "salama@example.com" } } } }
+      })
+      .to_string(),
+    )
+    .unwrap();
+    let mut store = Store::load_from(&dir).unwrap();
+    let (org, login) = store.login("https://a.example.com", None).unwrap();
+    assert_eq!(
+      (org.as_str(), login.refresh_token.as_deref()),
+      ("globex", Some("fcor_two"))
+    );
+    assert_eq!(
+      store.login("https://a.example.com", Some("acme")).unwrap().1.orgs,
+      vec!["acme"]
+    );
+    let removed = store.remove("https://a.example.com", "acme").unwrap();
+    assert_eq!(
+      removed.refresh_token.as_deref(),
+      Some("fcor_one"),
+      "its grant can still be revoked"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  #[test]
+  fn a_renewal_replaces_the_login_in_place() {
+    let mut store = Store::default();
+    store.put("https://a.example.com", login("salama", &["acme", "globex"]));
+    let mut renewed = login("salama", &["acme", "globex"]);
+    renewed.access_token = "fcoa_renewed".to_owned();
+    store.renew("https://a.example.com", "globex", renewed);
+    let filed = &store.servers["https://a.example.com"];
+    assert_eq!(filed.logins.len(), 1);
+    assert_eq!(filed.logins[0].access_token, "fcoa_renewed");
+    assert_eq!(filed.default.as_deref(), Some("acme"));
   }
 }

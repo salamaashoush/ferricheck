@@ -1741,7 +1741,7 @@
         {
           "default": null,
           "env": "FERRICHECK_ORG",
-          "help": "The organization to sign out of; its server's default when left out.",
+          "help": "An organization of the login to end, which ends it in every organization it acts in; its server's default when left out.",
           "long": "org",
           "name": "--org",
           "positional": false,

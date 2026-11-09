@@ -3,11 +3,13 @@
 //!
 //! The authorization endpoint (`api/authorize.rs`) parks a checked request
 //! and sends the browser to the web app, which reads it here, lets the
-//! signed-in person pick an organization and scopes, and approves or denies
-//! it. Approval is held to the organization's two-factor and single sign-on
-//! policies as any session is, to what the person's role allows, and to the
-//! organization's agent policy (`agent_policy.rs`). Each grant, revocation
-//! and policy change is audited and announced to the web app.
+//! signed-in person pick the organizations and scopes, and approves or
+//! denies it. A request for one organization's or project's MCP endpoint
+//! is answered for that organization, or that project, alone. Approval is
+//! held, in each organization picked, to its two-factor and single sign-on
+//! policies as any session is, to what the person's role there allows, and
+//! to its agent policy (`agent_policy.rs`). Each grant, revocation and
+//! policy change is audited and announced in each organization it touches.
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -29,6 +31,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path};
 use crate::limiter::{self, Quota};
 use crate::oauth_client::{self, Kind};
+use crate::resource::{McpScope, Resource};
 use crate::scopes::{Scope, Scopes};
 use crate::state::AppState;
 
@@ -78,19 +81,27 @@ pub struct ConsentOrganization {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum GrantResource {
-  /// The MCP endpoint: only what `/mcp` forwards accepts its tokens.
+  /// An MCP endpoint: only what it forwards accepts its tokens.
   Mcp,
-  /// The HTTP API, as the CLI uses it; `/mcp` refuses its tokens.
+  /// The HTTP API, as the CLI uses it; MCP refuses its tokens.
   Api,
 }
 
-impl GrantResource {
-  fn of(state: &AppState, resource: &str) -> Self {
-    if resource == state.config.api_resource() {
-      Self::Api
-    } else {
-      Self::Mcp
-    }
+/// The organization, and project, an MCP endpoint below `/mcp` names.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EndpointScope {
+  pub org: String,
+  pub project: Option<String>,
+}
+
+fn resource_of(state: &AppState, resource: &str) -> (GrantResource, Option<EndpointScope>) {
+  match Resource::parse(&state.config.issuer(), resource) {
+    Some(Resource::Api) => (GrantResource::Api, None),
+    Some(Resource::Mcp(McpScope { org, project })) => {
+      (GrantResource::Mcp, org.map(|org| EndpointScope { org, project }))
+    },
+    None => (GrantResource::Mcp, None),
   }
 }
 
@@ -113,17 +124,25 @@ pub struct AuthorizationRequest {
   /// The name the client gives the machine it runs on; its own claim.
   pub device_name: Option<String>,
   pub resource: GrantResource,
+  /// For one organization's or project's MCP endpoint: the one it reaches,
+  /// which is the only organization the person can pick.
+  pub endpoint: Option<EndpointScope>,
   /// What the client asked for.
   pub scopes: Vec<Scope>,
   pub expires_at: DateTime<Utc>,
+  /// The organizations the person may pick, each with what it lets them
+  /// grant.
   pub organizations: Vec<ConsentOrganization>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Approval {
-  /// The organization's slug.
-  pub org: String,
+  /// The organizations the agent acts in, by slug: at least one, and for
+  /// one organization's or project's endpoint that one alone.
+  pub orgs: Vec<String>,
+  /// What the agent may do; in each organization no more than the
+  /// person's role there and its agent policy allow.
   pub scopes: Vec<Scope>,
 }
 
@@ -143,11 +162,18 @@ pub struct AgentUser {
   pub email: String,
 }
 
+/// One organization a connected agent acts in.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentOrganization {
   pub slug: String,
   pub name: String,
+  /// What it was granted there.
+  pub scopes: Vec<Scope>,
+  /// The one project it reaches, for one project's MCP endpoint.
+  pub project: Option<String>,
+  /// Why the organization's agent policy stops it now, if it does.
+  pub blocked: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -164,14 +190,17 @@ pub struct ConnectedAgent {
   /// host name; its own claim.
   pub device_name: Option<String>,
   pub resource: GrantResource,
+  /// The MCP endpoint below `/mcp` it was connected to, if one.
+  pub endpoint: Option<EndpointScope>,
+  /// What the person asked for, each organization holding no more than its
+  /// own `scopes`; in an organization's list, what it holds there.
   pub scopes: Vec<Scope>,
-  /// The organization it acts in.
-  pub organization: AgentOrganization,
+  /// The organizations it acts in: every one for its person, the one an
+  /// admin manages for them.
+  pub organizations: Vec<AgentOrganization>,
   /// Who authorized it.
   pub user: AgentUser,
   pub mine: bool,
-  /// Why the organization's agent policy stops it now, if it does.
-  pub blocked: Option<String>,
   pub created_at: DateTime<Utc>,
   pub last_used_at: Option<DateTime<Utc>>,
 }
@@ -188,6 +217,16 @@ async fn highest(state: &AppState, org: Uuid, user: Uuid, role: &str) -> ApiResu
   let role: Role = role.parse()?;
   let reach = crate::access::person_reach(&state.db, org, user, role).await?;
   Ok(crate::access::highest(role, &reach))
+}
+
+/// The project `named` in `org`, when the person reaches it.
+async fn reached_project(state: &AppState, org: Uuid, user: Uuid, role: &str, named: &str) -> ApiResult<Option<Uuid>> {
+  let Some(project) = crate::auth::resolve_project(state, org, named).await? else {
+    return Ok(None);
+  };
+  let role: Role = role.parse()?;
+  let reach = crate::access::person_reach(&state.db, org, user, role).await?;
+  Ok(reach.role_in(project.id).map(|_| project.id))
 }
 
 /// `uri` with `params` added to its query, as an authorization response
@@ -223,12 +262,15 @@ async fn request(
   .fetch_optional(&state.db)
   .await?
   .ok_or_else(|| ApiError::Gone(EXPIRED.to_owned()))?;
+  let (resource, endpoint) = resource_of(&state, &row.resource);
   let memberships = sqlx::query!(
     r#"SELECT o.id, o.slug, o.name, m.role, o.agents_allowed, o.agent_scopes, o.agent_clients_limited,
               o.agent_client_hosts, o.agent_client_ids
        FROM memberships m JOIN organizations o ON o.id = m.org_id AND o.deletion_requested_at IS NULL
-       WHERE m.user_id = $1 AND m.suspended_at IS NULL ORDER BY o.name"#,
-    user
+       WHERE m.user_id = $1 AND m.suspended_at IS NULL AND ($2::text IS NULL OR o.slug = $2)
+       ORDER BY o.name"#,
+    user,
+    endpoint.as_ref().map(|endpoint| endpoint.org.as_str()),
   )
   .fetch_all(&state.db)
   .await?;
@@ -242,8 +284,17 @@ async fn request(
       membership.agent_client_ids,
     );
     let role = highest(&state, membership.id, user, &membership.role).await?;
+    let mut blocked = policy.refusal(&membership.name, &row.client_id, &row.name);
+    if let Some(project) = endpoint.as_ref().and_then(|endpoint| endpoint.project.as_deref())
+      && blocked.is_none()
+      && reached_project(&state, membership.id, user, &membership.role, project)
+        .await?
+        .is_none()
+    {
+      blocked = Some(format!("you do not reach the project {project} in {}", membership.name));
+    }
     organizations.push(ConsentOrganization {
-      blocked: policy.refusal(&membership.name, &row.client_id, &row.name),
+      blocked,
       allowed: Scopes::for_role(role).intersection(policy.cap()).list(),
       slug: membership.slug,
       name: membership.name,
@@ -270,7 +321,8 @@ async fn request(
     redirect_uri: row.redirect_uri,
     user_code: row.user_code.map(|code| format!("{}-{}", &code[..4], &code[4..])),
     device_name: row.device_name,
-    resource: GrantResource::of(&state, &row.resource),
+    resource,
+    endpoint,
     scopes: if requested.is_empty() {
       crate::mcp::offered_scopes()
     } else {
@@ -281,11 +333,21 @@ async fn request(
   }))
 }
 
-/// A person allowed to grant an approval's scopes in its organization.
+/// What a person may grant an agent in one organization they picked.
+struct Picked {
+  org: Uuid,
+  /// The scopes asked for, cut down to what the person's role there and
+  /// its agent policy allow.
+  scopes: Vec<String>,
+  /// For one project's MCP endpoint, that project.
+  project: Option<Uuid>,
+}
+
+/// A person allowed to grant an approval in the organizations it picks.
 struct Consent {
   user: Uuid,
-  org: Uuid,
-  /// The organization, when its own identity provider signed the session in.
+  orgs: Vec<Picked>,
+  /// The organization whose identity provider signed the session in.
   sso_org: Option<Uuid>,
   /// A second factor was presented in the consenting session.
   second_factor: bool,
@@ -295,11 +357,14 @@ struct Consent {
 struct Requester {
   id: String,
   name: String,
+  endpoint: Option<EndpointScope>,
 }
 
-/// Holds an approval to the policies a session meets on its way into the
-/// organization (two-factor, single sign-on), and to what the person's
-/// role there allows, and to the organization's agent policy.
+/// Holds an approval, in each organization it picks, to the policies a
+/// session meets on its way into the organization (two-factor, single
+/// sign-on), to what the person's role there allows and to its agent
+/// policy. Scopes no organization picked lets the person grant are
+/// refused; the rest are granted in each organization as far as it allows.
 async fn consenting(state: &AppState, actor: &Actor, client: &Requester, body: &Approval) -> ApiResult<Consent> {
   let Actor::User {
     user_id,
@@ -311,19 +376,95 @@ async fn consenting(state: &AppState, actor: &Actor, client: &Requester, body: &
   else {
     return Err(ApiError::Forbidden("only a signed-in person can authorize an agent"));
   };
+  let mut picked: Vec<&str> = body.orgs.iter().map(String::as_str).collect();
+  picked.sort_unstable();
+  picked.dedup();
+  if picked.is_empty() {
+    return Err(ApiError::invalid("orgs", "pick at least one organization"));
+  }
+  if let Some(endpoint) = &client.endpoint
+    && picked != [endpoint.org.as_str()]
+  {
+    return Err(ApiError::invalid(
+      "orgs",
+      format!(
+        "this agent connected to {}'s endpoint, so it acts there alone",
+        endpoint.org
+      ),
+    ));
+  }
+  if body.scopes.is_empty() {
+    return Err(ApiError::invalid("scopes", "pick at least one scope"));
+  }
+  let asked = Scopes::of(&body.scopes);
+  let mut orgs = Vec::with_capacity(picked.len());
+  let mut by_role = Scopes::NOTHING;
+  let mut by_policy = Scopes::NOTHING;
+  let mut caps = Vec::new();
+  for slug in picked {
+    let one = picking(state, actor, client, body, slug).await?;
+    by_role = by_role.union(one.ceiling);
+    by_policy = by_policy.union(one.allowed);
+    caps.extend(one.cap);
+    orgs.push((one.name, one.picked));
+  }
+  if !by_role.contains(asked) {
+    return Err(ApiError::Forbidden(
+      "an agent cannot be granted more than your role allows",
+    ));
+  }
+  if !by_policy.contains(asked) {
+    return Err(ApiError::Denied(caps.join("; ")));
+  }
+  if let Some((name, _)) = orgs.iter().find(|(_, picked)| picked.scopes.is_empty()) {
+    return Err(ApiError::invalid(
+      "scopes",
+      format!("none of these scopes may be granted in {name}; leave it out or pick others"),
+    ));
+  }
+  Ok(Consent {
+    user: *user_id,
+    orgs: orgs.into_iter().map(|(_, picked)| picked).collect(),
+    sso_org: (*method == SessionMethod::Sso).then_some(*sso_org).flatten(),
+    second_factor: *second_factor,
+  })
+}
+
+/// One organization an approval picks, held to the policies a session
+/// meets on its way in and to its agent policy.
+struct PickedOrg {
+  name: String,
+  picked: Picked,
+  /// What the person's role there lets them grant.
+  ceiling: Scopes,
+  /// That, within the organization's agent policy.
+  allowed: Scopes,
+  /// The policy's cap, said for a refusal, when it sets one.
+  cap: Option<String>,
+}
+
+async fn picking(
+  state: &AppState,
+  actor: &Actor,
+  client: &Requester,
+  body: &Approval,
+  slug: &str,
+) -> ApiResult<PickedOrg> {
+  let Actor::User { user_id, method, .. } = actor else {
+    return Err(ApiError::Forbidden("only a signed-in person can authorize an agent"));
+  };
   let membership = sqlx::query!(
     r#"SELECT o.id, o.name, o.require_mfa, m.role, u.email::text AS "email!"
        FROM organizations o
        JOIN memberships m ON m.org_id = o.id AND m.user_id = $2 AND m.suspended_at IS NULL
        JOIN users u ON u.id = m.user_id
        WHERE o.slug = $1 AND o.deletion_requested_at IS NULL"#,
-    body.org,
+    slug,
     user_id,
   )
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("organization"))?;
-  let vouched = *method == SessionMethod::Sso && *sso_org == Some(membership.id);
   if membership.require_mfa && !actor.meets_mfa(membership.id) {
     return Err(ApiError::MfaRequired);
   }
@@ -334,18 +475,22 @@ async fn consenting(state: &AppState, actor: &Actor, client: &Requester, body: &
   if let Some(refusal) = policy.refusal(&membership.name, &client.id, &client.name) {
     return Err(ApiError::Denied(refusal));
   }
-  if body.scopes.is_empty() {
-    return Err(ApiError::invalid("scopes", "pick at least one scope"));
-  }
-  let asked = Scopes::of(&body.scopes);
+  let project = match client
+    .endpoint
+    .as_ref()
+    .and_then(|endpoint| endpoint.project.as_deref())
+  {
+    Some(named) => Some(
+      reached_project(state, membership.id, *user_id, &membership.role, named)
+        .await?
+        .ok_or(ApiError::NotFound("project"))?,
+    ),
+    None => None,
+  };
   let ceiling = Scopes::for_role(highest(state, membership.id, *user_id, &membership.role).await?);
-  if !ceiling.contains(asked) {
-    return Err(ApiError::Forbidden(
-      "an agent cannot be granted more than your role allows",
-    ));
-  }
-  if !policy.cap().contains(asked) {
-    return Err(ApiError::Denied(format!(
+  let allowed = ceiling.intersection(policy.cap());
+  let cap = (policy.cap() != Scopes::EVERYTHING).then(|| {
+    format!(
       "{} lets an agent hold at most {}",
       membership.name,
       policy
@@ -355,20 +500,33 @@ async fn consenting(state: &AppState, actor: &Actor, client: &Requester, body: &
         .map(|scope| scope.as_str())
         .collect::<Vec<_>>()
         .join(", ")
-    )));
-  }
-  Ok(Consent {
-    user: *user_id,
-    org: membership.id,
-    sso_org: vouched.then_some(membership.id),
-    second_factor: *second_factor,
+    )
+  });
+  let mut held: Vec<String> = body
+    .scopes
+    .iter()
+    .filter(|scope| allowed.contains(Scopes::of(&[**scope])))
+    .map(|scope| scope.as_str().to_owned())
+    .collect();
+  held.sort_unstable();
+  held.dedup();
+  Ok(PickedOrg {
+    name: membership.name,
+    picked: Picked {
+      org: membership.id,
+      scopes: held,
+      project,
+    },
+    ceiling,
+    allowed,
+    cap,
   })
 }
 
 /// Approve an authorization request.
 ///
-/// Grants the client what the person picked, in one organization, and
-/// sends the browser back to it with a single-use code.
+/// Grants the client what the person picked, in the organizations they
+/// picked, and sends the browser back to it with a single-use code.
 #[utoipa::path(post, path = "/api/v1/oauth/requests/{id}/approve", tag = "agents",
   params(("id" = Uuid, Path)), request_body = Approval, responses((status = 200, body = ConsentAnswer)))]
 async fn approve(
@@ -378,15 +536,19 @@ async fn approve(
   Path(id): Path<Uuid>,
   Json(body): Json<Approval>,
 ) -> ApiResult<Json<ConsentAnswer>> {
-  let requester = sqlx::query_as!(
-    Requester,
-    "SELECT c.id, c.name FROM oauth_requests r JOIN oauth_clients c ON c.id = r.client_id
+  let pending = sqlx::query!(
+    "SELECT c.id, c.name, r.resource FROM oauth_requests r JOIN oauth_clients c ON c.id = r.client_id
      WHERE r.id = $1 AND r.expires_at > now() AND r.grant_id IS NULL AND r.denied_at IS NULL",
     id
   )
   .fetch_optional(&state.db)
   .await?
   .ok_or_else(|| ApiError::Gone(EXPIRED.to_owned()))?;
+  let requester = Requester {
+    id: pending.id,
+    name: pending.name,
+    endpoint: resource_of(&state, &pending.resource).1,
+  };
   let consent = consenting(&state, &auth.0, &requester, &body).await?;
   let user_id = consent.user;
   let mut names: Vec<String> = body.scopes.iter().map(|scope| scope.as_str().to_owned()).collect();
@@ -404,11 +566,12 @@ async fn approve(
   let client_name = sqlx::query_scalar!("SELECT name FROM oauth_clients WHERE id = $1", pending.client_id)
     .fetch_one(&mut *tx)
     .await?;
+  // `org_id`, the first organization picked, is for the release before,
+  // which reads nothing else while a rolling deploy runs it beside this one.
   let grant = sqlx::query_scalar!(
-    "INSERT INTO oauth_grants (org_id, user_id, client_id, client_name, redirect_uri, scopes, resource, sso_org_id,
-                               device_name, second_factor)
+    "INSERT INTO oauth_grants (user_id, client_id, client_name, redirect_uri, scopes, resource, sso_org_id,
+                               device_name, second_factor, org_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
-    consent.org,
     user_id,
     pending.client_id,
     client_name,
@@ -418,39 +581,26 @@ async fn approve(
     consent.sso_org,
     pending.device_name,
     consent.second_factor,
+    consent.orgs.first().map(|picked| picked.org),
   )
   .fetch_one(&mut *tx)
   .await?;
+  let granted = Granted {
+    grant,
+    user: user_id,
+    client_id: &pending.client_id,
+    client_name: &client_name,
+    redirect_uri: pending.redirect_uri.as_deref(),
+    device_name: pending.device_name.as_deref(),
+    resource: &pending.resource,
+  };
+  record_orgs(&mut tx, &state, &client, &granted, &consent.orgs).await?;
   let code = answer_request(
     &mut tx,
     id,
     grant,
     pending.redirect_uri.as_deref(),
     pending.code_challenge.as_deref(),
-  )
-  .await?;
-  audit::write(
-    &mut *tx,
-    AuditScope::Org(consent.org),
-    crate::api::auth::person(user_id, "session", &client),
-    "agent.authorized",
-    grant,
-    json!({
-      "clientId": pending.client_id,
-      "clientName": client_name,
-      "scopes": names,
-      "redirectHost": pending.redirect_uri.as_deref().map(oauth_client::redirect_host),
-      "deviceName": pending.device_name,
-      "resource": GrantResource::of(&state, &pending.resource),
-    }),
-  )
-  .await?;
-  crate::events::publish(
-    &mut *tx,
-    consent.org,
-    None,
-    "agent.updated",
-    json!({ "grantId": grant }),
   )
   .await?;
   tx.commit().await?;
@@ -466,6 +616,70 @@ async fn approve(
   Ok(Json(ConsentAnswer {
     redirect_to: Some(redirect_with(&redirect_uri, &params)),
   }))
+}
+
+/// A grant just written, as each of its organizations records it.
+struct Granted<'a> {
+  grant: Uuid,
+  user: Uuid,
+  client_id: &'a str,
+  client_name: &'a str,
+  redirect_uri: Option<&'a str>,
+  device_name: Option<&'a str>,
+  resource: &'a str,
+}
+
+/// Names each organization picked on the grant, with what it holds there,
+/// audited and announced in each.
+async fn record_orgs(
+  tx: &mut Transaction<'_, Postgres>,
+  state: &AppState,
+  client: &Client,
+  granted: &Granted<'_>,
+  orgs: &[Picked],
+) -> ApiResult<()> {
+  let (resource, endpoint) = resource_of(state, granted.resource);
+  for picked in orgs {
+    // The row the release before's trigger made for the first organization
+    // takes what this one holds.
+    sqlx::query!(
+      "INSERT INTO oauth_grant_orgs (grant_id, org_id, user_id, project_id, scopes) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (grant_id, org_id) DO UPDATE SET project_id = EXCLUDED.project_id, scopes = EXCLUDED.scopes",
+      granted.grant,
+      picked.org,
+      granted.user,
+      picked.project,
+      &picked.scopes,
+    )
+    .execute(&mut **tx)
+    .await?;
+    audit::write(
+      &mut **tx,
+      AuditScope::Org(picked.org),
+      crate::api::auth::person(granted.user, "session", client),
+      "agent.authorized",
+      granted.grant,
+      json!({
+        "clientId": granted.client_id,
+        "clientName": granted.client_name,
+        "scopes": picked.scopes,
+        "redirectHost": granted.redirect_uri.map(oauth_client::redirect_host),
+        "deviceName": granted.device_name,
+        "resource": resource,
+        "endpoint": endpoint,
+      }),
+    )
+    .await?;
+    crate::events::publish(
+      &mut **tx,
+      picked.org,
+      None,
+      "agent.updated",
+      json!({ "grantId": granted.grant }),
+    )
+    .await?;
+  }
+  Ok(())
 }
 
 /// Answers an approved request: a redirect gets a single-use code now,
@@ -603,8 +817,15 @@ struct GrantRow {
   user_id: Uuid,
   user_name: String,
   user_email: String,
-  org_slug: String,
-  org_name: String,
+}
+
+/// One organization of a grant, as the lists show it.
+struct GrantOrgRow {
+  grant_id: Uuid,
+  slug: String,
+  name: String,
+  scopes: Vec<String>,
+  project: Option<String>,
   agents_allowed: bool,
   agent_scopes: Option<Vec<String>>,
   agent_clients_limited: bool,
@@ -612,72 +833,119 @@ struct GrantRow {
   agent_client_ids: Vec<String>,
 }
 
-impl GrantRow {
-  fn shown(self, state: &AppState, me: Option<Uuid>) -> ConnectedAgent {
-    let policy = AgentPolicy::from_columns(
-      self.agents_allowed,
-      self.agent_scopes.as_deref(),
-      self.agent_clients_limited,
-      self.agent_client_hosts,
-      self.agent_client_ids,
-    );
-    ConnectedAgent {
-      id: self.id,
-      blocked: policy.refusal(&self.org_name, &self.client_id, &self.client_name),
-      client_host: agent_policy::document_host(&self.client_id),
-      redirect_host: self.redirect_uri.as_deref().map(oauth_client::redirect_host),
-      device_name: self.device_name,
-      resource: GrantResource::of(state, &self.resource),
-      client_id: self.client_id,
-      client_name: self.client_name,
-      scopes: scopes_of(&self.scopes),
-      mine: me == Some(self.user_id),
-      organization: AgentOrganization {
-        slug: self.org_slug,
-        name: self.org_name,
-      },
-      user: AgentUser {
-        id: self.user_id,
-        name: self.user_name,
-        email: self.user_email,
-      },
-      created_at: self.created_at,
-      last_used_at: self.last_used_at,
-    }
-  }
+/// The grants as the lists show them, each with the organizations among
+/// `orgs` it acts in.
+fn shown(state: &AppState, grants: Vec<GrantRow>, orgs: &[GrantOrgRow], me: Option<Uuid>) -> Vec<ConnectedAgent> {
+  grants
+    .into_iter()
+    .map(|grant| {
+      let organizations = orgs
+        .iter()
+        .filter(|org| org.grant_id == grant.id)
+        .map(|org| AgentOrganization {
+          blocked: AgentPolicy::from_columns(
+            org.agents_allowed,
+            org.agent_scopes.as_deref(),
+            org.agent_clients_limited,
+            org.agent_client_hosts.clone(),
+            org.agent_client_ids.clone(),
+          )
+          .refusal(&org.name, &grant.client_id, &grant.client_name),
+          slug: org.slug.clone(),
+          name: org.name.clone(),
+          scopes: scopes_of(&org.scopes),
+          project: org.project.clone(),
+        })
+        .collect();
+      let (resource, endpoint) = resource_of(state, &grant.resource);
+      ConnectedAgent {
+        id: grant.id,
+        client_host: agent_policy::document_host(&grant.client_id),
+        redirect_host: grant.redirect_uri.as_deref().map(oauth_client::redirect_host),
+        device_name: grant.device_name,
+        resource,
+        endpoint,
+        client_id: grant.client_id,
+        client_name: grant.client_name,
+        scopes: scopes_of(&grant.scopes),
+        organizations,
+        mine: me == Some(grant.user_id),
+        user: AgentUser {
+          id: grant.user_id,
+          name: grant.user_name,
+          email: grant.user_email,
+        },
+        created_at: grant.created_at,
+        last_used_at: grant.last_used_at,
+      }
+    })
+    .collect()
+}
+
+/// The organizations of `grants`, or of them `org` alone.
+async fn grant_orgs(state: &AppState, grants: &[Uuid], org: Option<Uuid>) -> ApiResult<Vec<GrantOrgRow>> {
+  Ok(
+    sqlx::query_as!(
+      GrantOrgRow,
+      r#"SELECT go.grant_id, o.slug, o.name, go.scopes, p.slug AS "project?", o.agents_allowed, o.agent_scopes,
+                o.agent_clients_limited, o.agent_client_hosts, o.agent_client_ids
+         FROM oauth_grant_orgs go
+         JOIN organizations o ON o.id = go.org_id AND o.deletion_requested_at IS NULL
+         LEFT JOIN projects p ON p.id = go.project_id
+         WHERE go.grant_id = ANY($1) AND ($2::uuid IS NULL OR go.org_id = $2)
+         ORDER BY o.name"#,
+      grants,
+      org,
+    )
+    .fetch_all(&state.db)
+    .await?,
+  )
 }
 
 /// List the organization's connected agents.
 ///
 /// Every agent connected to the organization, whoever authorized it: the
-/// admin's view. A person's own agents, in every organization, are at
-/// `/me/agents`.
+/// admin's view, which shows each in this organization alone. A person's
+/// own agents, in every organization, are at `/me/agents`.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/agents", tag = "agents", params(("org" = String, Path)),
   responses((status = 200, body = Vec<ConnectedAgent>)))]
 async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<ConnectedAgent>>> {
   access.require(OrgAction::AgentsManage)?;
-  let rows = sqlx::query_as!(
+  let grants = sqlx::query_as!(
     GrantRow,
     r#"SELECT g.id, g.client_id, g.client_name, g.redirect_uri, g.device_name, g.resource, g.scopes, g.created_at,
               g.last_used_at,
-              u.id AS user_id, u.name AS user_name, u.email::text AS "user_email!",
-              o.slug AS org_slug, o.name AS org_name, o.agents_allowed, o.agent_scopes, o.agent_clients_limited,
-              o.agent_client_hosts, o.agent_client_ids
-       FROM oauth_grants g JOIN users u ON u.id = g.user_id JOIN organizations o ON o.id = g.org_id
-       WHERE g.org_id = $1 AND g.revoked_at IS NULL
+              u.id AS user_id, u.name AS user_name, u.email::text AS "user_email!"
+       FROM oauth_grants g JOIN users u ON u.id = g.user_id
+       JOIN oauth_grant_orgs go ON go.grant_id = g.id AND go.org_id = $1
+       WHERE g.revoked_at IS NULL
        ORDER BY g.id DESC"#,
     access.org_id,
   )
   .fetch_all(&state.db)
   .await?;
-  let me = access.actor.user_id();
-  Ok(Json(rows.into_iter().map(|row| row.shown(&state, me)).collect()))
+  let ids: Vec<Uuid> = grants.iter().map(|grant| grant.id).collect();
+  let orgs = grant_orgs(&state, &ids, Some(access.org_id)).await?;
+  // What the person granted elsewhere is theirs to see, not this admin's.
+  let agents = shown(&state, grants, &orgs, access.actor.user_id())
+    .into_iter()
+    .map(|mut agent| {
+      agent.scopes = agent
+        .organizations
+        .first()
+        .map(|org| org.scopes.clone())
+        .unwrap_or_default();
+      agent
+    })
+    .collect();
+  Ok(Json(agents))
 }
 
-/// Disconnect an agent.
+/// Disconnect an agent from the organization.
 ///
-/// Disconnects any member's agent at once: its tokens stop working on the
-/// next request.
+/// Takes the organization off any member's agent at once: its tokens stop
+/// working here on the next request. An agent left in no organization is
+/// disconnected altogether.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/agents/{id}", tag = "agents",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
 async fn revoke(
@@ -689,50 +957,50 @@ async fn revoke(
   access.require(OrgAction::AgentsManage)?;
   let mut tx = state.db.begin().await?;
   let found = sqlx::query_scalar!(
-    "SELECT id FROM oauth_grants WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL FOR UPDATE",
+    "SELECT g.id FROM oauth_grants g JOIN oauth_grant_orgs go ON go.grant_id = g.id AND go.org_id = $2
+     WHERE g.id = $1 AND g.revoked_at IS NULL FOR UPDATE OF g",
     id,
     access.org_id
   )
   .fetch_optional(&mut *tx)
   .await?;
-  if found.is_none() || !revoke_grant(&mut tx, id, audit::Actor::from(&access), "revoked").await? {
+  if found.is_none() {
     return Err(ApiError::NotFound("connected agent"));
   }
+  leave_org(&mut tx, id, access.org_id, audit::Actor::from(&access), "revoked").await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
 
 /// List your connected agents.
 ///
-/// The person's own agents, in every organization they belong to.
+/// The person's own agents, each with every organization it acts in.
 #[utoipa::path(get, path = "/api/v1/me/agents", tag = "agents",
   responses((status = 200, body = Vec<ConnectedAgent>)))]
 async fn list_mine(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Vec<ConnectedAgent>>> {
   let user = auth.user()?;
-  let rows = sqlx::query_as!(
+  let grants = sqlx::query_as!(
     GrantRow,
     r#"SELECT g.id, g.client_id, g.client_name, g.redirect_uri, g.device_name, g.resource, g.scopes, g.created_at,
               g.last_used_at,
-              u.id AS user_id, u.name AS user_name, u.email::text AS "user_email!",
-              o.slug AS org_slug, o.name AS org_name, o.agents_allowed, o.agent_scopes, o.agent_clients_limited,
-              o.agent_client_hosts, o.agent_client_ids
+              u.id AS user_id, u.name AS user_name, u.email::text AS "user_email!"
        FROM oauth_grants g JOIN users u ON u.id = g.user_id
-       JOIN organizations o ON o.id = g.org_id AND o.deletion_requested_at IS NULL
        WHERE g.user_id = $1 AND g.revoked_at IS NULL
+         AND EXISTS (SELECT 1 FROM oauth_grant_orgs go WHERE go.grant_id = g.id)
        ORDER BY g.id DESC"#,
     user,
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(
-    rows.into_iter().map(|row| row.shown(&state, Some(user))).collect(),
-  ))
+  let ids: Vec<Uuid> = grants.iter().map(|grant| grant.id).collect();
+  let orgs = grant_orgs(&state, &ids, None).await?;
+  Ok(Json(shown(&state, grants, &orgs, Some(user))))
 }
 
 /// Disconnect one of your agents.
 ///
-/// Disconnects one of the person's own agents, in whichever organization
-/// it acts.
+/// Disconnects one of the person's own agents, from every organization it
+/// acts in.
 #[utoipa::path(delete, path = "/api/v1/me/agents/{id}", tag = "agents",
   params(("id" = Uuid, Path)), responses((status = 204)))]
 async fn revoke_mine(
@@ -789,7 +1057,8 @@ async fn policy_view(state: &AppState, org: Uuid) -> ApiResult<AgentPolicyView> 
   let policy = agent_policy::load(&state.db, org).await?;
   let connected = sqlx::query!(
     r#"SELECT DISTINCT ON (c.id) c.id, c.name FROM oauth_clients c
-       WHERE c.kind = 'first_party' OR EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = c.id AND g.org_id = $1)
+       WHERE c.kind = 'first_party' OR EXISTS (SELECT 1 FROM oauth_grants g JOIN oauth_grant_orgs go ON go.grant_id = g.id
+                                               WHERE g.client_id = c.id AND go.org_id = $1)
        ORDER BY c.id"#,
     org
   )
@@ -926,8 +1195,9 @@ fn checked(mut policy: AgentPolicy) -> ApiResult<AgentPolicy> {
   Ok(policy)
 }
 
-/// Revokes a grant and every token issued under it, audited as `actor` did
-/// it for `reason`. False when it was already revoked.
+/// Revokes a grant and every token issued under it, audited in each of its
+/// organizations as `actor` did it for `reason`. False when it was already
+/// revoked.
 pub(crate) async fn revoke_grant(
   tx: &mut Transaction<'_, Postgres>,
   grant: Uuid,
@@ -936,7 +1206,7 @@ pub(crate) async fn revoke_grant(
 ) -> sqlx::Result<bool> {
   let Some(row) = sqlx::query!(
     "UPDATE oauth_grants SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL
-     RETURNING org_id, client_id, client_name",
+     RETURNING client_id, client_name",
     grant
   )
   .fetch_optional(&mut **tx)
@@ -950,22 +1220,58 @@ pub(crate) async fn revoke_grant(
   )
   .execute(&mut **tx)
   .await?;
+  let orgs = sqlx::query_scalar!("SELECT org_id FROM oauth_grant_orgs WHERE grant_id = $1", grant)
+    .fetch_all(&mut **tx)
+    .await?;
+  for org in orgs {
+    announce_revoked(tx, grant, org, actor, &row.client_id, &row.client_name, reason).await?;
+  }
+  Ok(true)
+}
+
+/// Takes `org` off a grant, audited as `actor` did it for `reason`; a
+/// grant left in no organization is revoked with its tokens by the table's
+/// trigger.
+pub(crate) async fn leave_org(
+  tx: &mut Transaction<'_, Postgres>,
+  grant: Uuid,
+  org: Uuid,
+  actor: audit::Actor<'_>,
+  reason: &str,
+) -> sqlx::Result<()> {
+  let removed = sqlx::query!(
+    "DELETE FROM oauth_grant_orgs go USING oauth_grants g
+     WHERE go.grant_id = $1 AND go.org_id = $2 AND g.id = go.grant_id RETURNING g.client_id, g.client_name",
+    grant,
+    org
+  )
+  .fetch_optional(&mut **tx)
+  .await?;
+  if let Some(removed) = removed {
+    announce_revoked(tx, grant, org, actor, &removed.client_id, &removed.client_name, reason).await?;
+    // The agent's own event stream reads its access again at once.
+    crate::events::publish(&mut **tx, org, None, "access.updated", json!({ "grantId": grant })).await?;
+  }
+  Ok(())
+}
+
+async fn announce_revoked(
+  tx: &mut Transaction<'_, Postgres>,
+  grant: Uuid,
+  org: Uuid,
+  actor: audit::Actor<'_>,
+  client_id: &str,
+  client_name: &str,
+  reason: &str,
+) -> sqlx::Result<()> {
   audit::write(
     &mut **tx,
-    AuditScope::Org(row.org_id),
+    AuditScope::Org(org),
     actor,
     "agent.revoked",
     grant,
-    json!({ "clientId": row.client_id, "clientName": row.client_name, "reason": reason }),
+    json!({ "clientId": client_id, "clientName": client_name, "reason": reason }),
   )
   .await?;
-  crate::events::publish(
-    &mut **tx,
-    row.org_id,
-    None,
-    "agent.updated",
-    json!({ "grantId": grant }),
-  )
-  .await?;
-  Ok(true)
+  crate::events::publish(&mut **tx, org, None, "agent.updated", json!({ "grantId": grant })).await
 }

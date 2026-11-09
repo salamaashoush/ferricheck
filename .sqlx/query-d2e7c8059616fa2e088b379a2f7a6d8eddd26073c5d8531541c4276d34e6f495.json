@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT g.client_id, g.client_name, o.name, o.agents_allowed, o.agent_scopes, o.agent_clients_limited,\n            o.agent_client_hosts, o.agent_client_ids\n     FROM oauth_grants g JOIN oauth_grant_orgs go ON go.grant_id = g.id\n     JOIN organizations o ON o.id = go.org_id AND o.deletion_requested_at IS NULL\n     WHERE g.id = $1 ORDER BY o.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "client_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oauth_grants",
+            "name": "client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "client_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oauth_grants",
+            "name": "client_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "agents_allowed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "agents_allowed"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "agent_scopes",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "agent_scopes"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "agent_clients_limited",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "agent_clients_limited"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "agent_client_hosts",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "agent_client_hosts"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "agent_client_ids",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "agent_client_ids"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d2e7c8059616fa2e088b379a2f7a6d8eddd26073c5d8531541c4276d34e6f495"
+}

@@ -1,21 +1,10 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE oauth_grants SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL\n     RETURNING org_id, client_id, client_name",
+  "query": "DELETE FROM oauth_grant_orgs go USING oauth_grants g\n     WHERE go.grant_id = $1 AND go.org_id = $2 AND g.id = go.grant_id RETURNING g.client_id, g.client_name",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "org_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "oauth_grants",
-            "name": "org_id"
-          }
-        }
-      },
-      {
-        "ordinal": 1,
         "name": "client_id",
         "type_info": "Text",
         "origin": {
@@ -26,7 +15,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 1,
         "name": "client_name",
         "type_info": "Text",
         "origin": {
@@ -39,14 +28,14 @@
     ],
     "parameters": {
       "Left": [
+        "Uuid",
         "Uuid"
       ]
     },
     "nullable": [
       false,
-      false,
       false
     ]
   },
-  "hash": "1475755ec6a12fe344a4e5cb3d3e20fa69ef84624d6ecf6e64936c5301e21bb5"
+  "hash": "e2563b751e2107ac3c209f557ad74d7128cf01761b16b47fd9965e262f7ddf12"
 }

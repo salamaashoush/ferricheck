@@ -1,0 +1,137 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT go.grant_id, o.slug, o.name, go.scopes, p.slug AS \"project?\", o.agents_allowed, o.agent_scopes,\n                o.agent_clients_limited, o.agent_client_hosts, o.agent_client_ids\n         FROM oauth_grant_orgs go\n         JOIN organizations o ON o.id = go.org_id AND o.deletion_requested_at IS NULL\n         LEFT JOIN projects p ON p.id = go.project_id\n         WHERE go.grant_id = ANY($1) AND ($2::uuid IS NULL OR go.org_id = $2)\n         ORDER BY o.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "grant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "oauth_grant_orgs",
+            "name": "grant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "scopes",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "oauth_grant_orgs",
+            "name": "scopes"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "project?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "agents_allowed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "agents_allowed"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "agent_scopes",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "agent_scopes"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "agent_clients_limited",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "agent_clients_limited"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "agent_client_hosts",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "agent_client_hosts"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "agent_client_ids",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "agent_client_ids"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "47ea14389598c49e82ed81d28758d2ffb6fa7033013f79e185e1f5d83153e7d1"
+}

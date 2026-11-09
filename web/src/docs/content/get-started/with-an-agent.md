@@ -6,7 +6,14 @@ ferricheck serves an MCP server at `/mcp`. An agent connected to it can list pro
 
 ## Connect your client
 
-Each client signs in the same way: it opens ferricheck in your browser, where you sign in, pick the organization and choose what the agent may do. The agent then acts as you, within those scopes and your role.
+Each client signs in the same way: it opens ferricheck in your browser, where you sign in, tick the organizations it may act in and choose what the agent may do. The agent then acts as you, within those scopes and your role in each organization. With more than one organization, the agent names the one it means on each call.
+
+To keep a connection to one organization, or one project, add its own address instead. Its tools then leave out what the address fixes:
+
+```text
+{% var "origin" /%}/mcp/<organization>
+{% var "origin" /%}/mcp/<organization>/<project>
+```
 
 {% tabs %}
 {% tab label="Claude Code" %}

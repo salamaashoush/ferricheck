@@ -80,6 +80,18 @@ export async function signUp(page: Page, org: string) {
   return slug;
 }
 
+/** Another organization for the signed-in person, deleted with the ones `signUp` made. */
+export async function createOrg(page: Page, name: string) {
+  const made = await page.request.post("/api/v1/orgs", {
+    data: { name: `${name} ${unique()}`, project: { name: FIRST_PROJECT.name, slug: FIRST_PROJECT.slug } },
+    headers: { origin: new URL(page.url()).origin },
+  });
+  expect(made.status(), await made.text()).toBe(201);
+  const org = (await made.json()) as { slug: string; name: string };
+  signedUp.push(org.slug);
+  return org;
+}
+
 /** The app's sidebar, the same at organization level and inside a project. */
 export const sidebarOf = (page: Page) => page.locator("[data-sidebar=sidebar]").first();
 

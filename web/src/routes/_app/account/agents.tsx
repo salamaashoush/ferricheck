@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { api, unwrap } from "#/api/client";
 import { myAgentsQuery } from "#/api/queries";
-import { ConnectedAgentsTable } from "#/components/app/connected-agents";
+import { ConnectedAgentsTable, blockedIn } from "#/components/app/connected-agents";
 import { useConnectAgent } from "#/components/app/connect-agent";
 import { PageHeader } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
@@ -25,12 +25,12 @@ function MyAgents() {
     invalidates: [myAgentsQuery.queryKey],
     inline: true,
   });
-  const blocked = agents.filter((agent) => agent.blocked).length;
+  const blocked = agents.filter((agent) => blockedIn(agent).length > 0).length;
   return (
     <>
       <PageHeader
         title="Connected agents"
-        description="Coding agents and the CLI you signed in, in every organization you belong to. Each acts as you, with the scopes you picked, never more than your role allows."
+        description="Coding agents and the CLI you signed in, with the organizations each acts in. Each acts as you, with the scopes you picked, never more than your role in each allows."
       />
       <SettingsCard
         title="Your agents"
@@ -44,7 +44,7 @@ function MyAgents() {
         }
         hint={
           agents.length > 0
-            ? `${agents.length} ${agents.length === 1 ? "agent" : "agents"}${blocked > 0 ? `, ${blocked} blocked by an organization's policy` : ""}`
+            ? `${agents.length} ${agents.length === 1 ? "agent" : "agents"}${blocked > 0 ? `, ${blocked} stopped by an organization's policy` : ""}`
             : undefined
         }
         list={

@@ -171,6 +171,7 @@ pub struct Scopes(u16);
 
 impl Scopes {
   pub const EVERYTHING: Self = Self(u16::MAX);
+  pub const NOTHING: Self = Self(0);
 
   #[must_use]
   pub fn of(scopes: &[Scope]) -> Self {
@@ -216,6 +217,12 @@ impl Scopes {
   #[must_use]
   pub const fn intersection(self, other: Self) -> Self {
     Self(self.0 & other.0)
+  }
+
+  /// What either set allows.
+  #[must_use]
+  pub const fn union(self, other: Self) -> Self {
+    Self(self.0 | other.0)
   }
 
   /// The role handlers check for a key holding these scopes. Channels,

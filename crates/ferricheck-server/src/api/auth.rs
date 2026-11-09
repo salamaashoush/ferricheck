@@ -55,14 +55,9 @@ pub struct WhoAmI {
   pub user: Option<WhoAmIUser>,
   /// For an agent: its client's registered name.
   pub client: Option<String>,
-  /// For an API key or agent: the organization it acts in.
-  pub org: Option<String>,
-  pub role: Option<String>,
-  /// For an API key or agent: every scope it holds.
-  pub scopes: Option<Vec<crate::scopes::Scope>>,
-  /// For an API key or agent: the projects it reaches and its role in
-  /// each; `null` when it reaches every one as an admin.
-  pub projects: Option<Vec<crate::api::projects::ProjectGrant>>,
+  /// For an API key or agent: the organizations it acts in, with what it
+  /// may do in each. A key acts in its own alone.
+  pub organizations: Option<Vec<WhoAmIOrg>>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -72,20 +67,31 @@ pub struct WhoAmIUser {
   pub email: String,
 }
 
+/// One organization a key or an agent acts in.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WhoAmIOrg {
+  pub slug: String,
+  pub name: String,
+  /// The role handlers check; `null` where it holds nothing now.
+  pub role: Option<String>,
+  /// Every scope it holds there.
+  pub scopes: Vec<crate::scopes::Scope>,
+  /// The projects it reaches and its role in each; `null` when it reaches
+  /// every one as an admin.
+  pub projects: Option<Vec<crate::api::projects::ProjectGrant>>,
+  /// Why an agent holds nothing there now: the organization's two-factor
+  /// or agent policy.
+  pub refused: Option<String>,
+}
+
 /// Get who the credentials are.
 ///
 /// Who the credentials belong to; lets a tool holding only an API key or an
-/// agent's token find its organization and what it may do there.
+/// agent's token find the organizations it acts in and what it may do in
+/// each.
 #[utoipa::path(get, path = "/api/v1/whoami", tag = "auth", responses((status = 200, body = WhoAmI)))]
 async fn whoami(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<WhoAmI>> {
-  let slug = |org_id: Uuid| {
-    let db = state.db.clone();
-    async move {
-      sqlx::query_scalar!("SELECT slug FROM organizations WHERE id = $1", org_id)
-        .fetch_one(&db)
-        .await
-    }
-  };
   let person = |user_id: Uuid| {
     let db = state.db.clone();
     async move {
@@ -98,15 +104,12 @@ async fn whoami(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Who
       .await
     }
   };
-  Ok(Json(match auth.0 {
+  Ok(Json(match &auth.0 {
     crate::auth::Actor::User { user_id, .. } => WhoAmI {
       kind: "user",
-      user: Some(person(user_id).await?),
+      user: Some(person(*user_id).await?),
       client: None,
-      org: None,
-      role: None,
-      scopes: None,
-      projects: None,
+      organizations: None,
     },
     crate::auth::Actor::ApiKey {
       org_id,
@@ -114,31 +117,54 @@ async fn whoami(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Who
       scopes,
       reach,
       ..
-    } => WhoAmI {
-      kind: "api_key",
-      user: None,
-      client: None,
-      org: Some(slug(org_id).await?),
-      role: Some(role.as_str().to_owned()),
-      scopes: Some(scopes.list()),
-      projects: grants(&reach),
+    } => {
+      let org = sqlx::query!("SELECT slug, name FROM organizations WHERE id = $1", org_id)
+        .fetch_one(&state.db)
+        .await?;
+      WhoAmI {
+        kind: "api_key",
+        user: None,
+        client: None,
+        organizations: Some(vec![WhoAmIOrg {
+          slug: org.slug,
+          name: org.name,
+          role: Some(role.as_str().to_owned()),
+          scopes: scopes.list(),
+          projects: grants(reach),
+          refused: None,
+        }]),
+      }
     },
-    crate::auth::Actor::Agent {
-      org_id,
-      user_id,
-      role,
-      scopes,
-      reach,
-      client,
-      ..
-    } => WhoAmI {
-      kind: "agent",
-      user: Some(person(user_id).await?),
-      client: Some(client),
-      org: Some(slug(org_id).await?),
-      role: Some(role.as_str().to_owned()),
-      scopes: Some(scopes.list()),
-      projects: grants(&reach),
+    crate::auth::Actor::Agent { user_id, client, .. } => {
+      let orgs = crate::auth::agent_standings(&state, &auth.0, None).await?;
+      WhoAmI {
+        kind: "agent",
+        user: Some(person(*user_id).await?),
+        client: Some(client.clone()),
+        organizations: Some(
+          orgs
+            .into_iter()
+            .map(|org| match org.held {
+              Ok(standing) => WhoAmIOrg {
+                slug: org.slug,
+                name: org.name,
+                role: Some(standing.role.as_str().to_owned()),
+                scopes: standing.scopes.list(),
+                projects: grants(&standing.reach),
+                refused: None,
+              },
+              Err(refusal) => WhoAmIOrg {
+                slug: org.slug,
+                name: org.name,
+                role: None,
+                scopes: Vec::new(),
+                projects: Some(Vec::new()),
+                refused: Some(ApiError::from(refusal).to_string()),
+              },
+            })
+            .collect(),
+        ),
+      }
     },
   }))
 }

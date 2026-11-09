@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO oauth_grant_orgs (grant_id, org_id, user_id, project_id, scopes) VALUES ($1, $2, $3, $4, $5)\n       ON CONFLICT (grant_id, org_id) DO UPDATE SET project_id = EXCLUDED.project_id, scopes = EXCLUDED.scopes",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "312ad38a2832aca8979766bd0b2657582423064114871e4474a012f7c7a8e1f4"
+}

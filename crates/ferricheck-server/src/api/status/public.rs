@@ -204,9 +204,16 @@ async fn member_of(state: &AppState, actor: &Actor, org: Uuid) -> ApiResult<bool
       .fetch_one(&state.db)
       .await?
     },
-    Actor::ApiKey { org_id, role, .. } | Actor::Agent { org_id, role, .. } => {
-      *org_id == org && *role != ferricheck_core::Role::Guest
-    },
+    Actor::ApiKey { org_id, role, .. } => *org_id == org && *role != ferricheck_core::Role::Guest,
+    Actor::Agent { .. } => crate::auth::agent_standings(state, actor, None)
+      .await?
+      .into_iter()
+      .any(|held| {
+        held.org_id == org
+          && held
+            .held
+            .is_ok_and(|standing| standing.role != ferricheck_core::Role::Guest)
+      }),
   })
 }
 

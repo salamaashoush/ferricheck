@@ -787,7 +787,7 @@
           "agents"
         ],
         "summary": "List your connected agents",
-        "description": "The person's own agents, in every organization they belong to.",
+        "description": "The person's own agents, each with every organization it acts in.",
         "operationId": "agents_list_mine",
         "responses": {
           "200": {
@@ -812,7 +812,7 @@
           "agents"
         ],
         "summary": "Disconnect one of your agents",
-        "description": "Disconnects one of the person's own agents, in whichever organization it acts.",
+        "description": "Disconnects one of the person's own agents, from every organization it acts in.",
         "operationId": "agents_revoke_mine",
         "parameters": [
           {
@@ -1313,7 +1313,7 @@
           "agents"
         ],
         "summary": "Approve an authorization request",
-        "description": "Grants the client what the person picked, in one organization, and sends the browser back to it with a single-use code.",
+        "description": "Grants the client what the person picked, in the organizations they picked, and sends the browser back to it with a single-use code.",
         "operationId": "agents_approve",
         "parameters": [
           {
@@ -1663,7 +1663,7 @@
           "agents"
         ],
         "summary": "List the organization's connected agents",
-        "description": "Every agent connected to the organization, whoever authorized it: the admin's view. A person's own agents, in every organization, are at `/me/agents`.",
+        "description": "Every agent connected to the organization, whoever authorized it: the admin's view, which shows each in this organization alone. A person's own agents, in every organization, are at `/me/agents`.",
         "operationId": "agents_list",
         "parameters": [
           {
@@ -1706,8 +1706,8 @@
         "tags": [
           "agents"
         ],
-        "summary": "Disconnect an agent",
-        "description": "Disconnects any member's agent at once: its tokens stop working on the next request.",
+        "summary": "Disconnect an agent from the organization",
+        "description": "Takes the organization off any member's agent at once: its tokens stop working here on the next request. An agent left in no organization is disconnected altogether.",
         "operationId": "agents_revoke",
         "parameters": [
           {
@@ -22631,7 +22631,7 @@
           "auth"
         ],
         "summary": "Get who the credentials are",
-        "description": "Who the credentials belong to; lets a tool holding only an API key or an agent's token find its organization and what it may do there.",
+        "description": "Who the credentials belong to; lets a tool holding only an API key or an agent's token find the organizations it acts in and what it may do in each.",
         "operationId": "auth_whoami",
         "responses": {
           "200": {
@@ -23041,9 +23041,11 @@
       },
       "AgentOrganization": {
         "type": "object",
+        "description": "One organization a connected agent acts in.",
         "required": [
           "slug",
-          "name"
+          "name",
+          "scopes"
         ],
         "properties": {
           "slug": {
@@ -23051,6 +23053,27 @@
           },
           "name": {
             "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            },
+            "description": "What it was granted there."
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The one project it reaches, for one project's MCP endpoint."
+          },
+          "blocked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the organization's agent policy stops it now, if it does."
           }
         }
       },
@@ -23526,19 +23549,23 @@
       "Approval": {
         "type": "object",
         "required": [
-          "org",
+          "orgs",
           "scopes"
         ],
         "properties": {
-          "org": {
-            "type": "string",
-            "description": "The organization's slug."
+          "orgs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The organizations the agent acts in, by slug: at least one, and for\none organization's or project's endpoint that one alone."
           },
           "scopes": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Scope"
-            }
+            },
+            "description": "What the agent may do; in each organization no more than the\nperson's role there and its agent policy allow."
           }
         }
       },
@@ -23876,6 +23903,17 @@
           "resource": {
             "$ref": "#/components/schemas/GrantResource"
           },
+          "endpoint": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EndpointScope",
+                "description": "For one organization's or project's MCP endpoint: the one it reaches,\nwhich is the only organization the person can pick."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "scopes": {
             "type": "array",
             "items": {
@@ -23891,7 +23929,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ConsentOrganization"
-            }
+            },
+            "description": "The organizations the person may pick, each with what it lets them\ngrant."
           }
         }
       },
@@ -27379,7 +27418,7 @@
           "clientName",
           "resource",
           "scopes",
-          "organization",
+          "organizations",
           "user",
           "mine",
           "createdAt"
@@ -27419,15 +27458,30 @@
           "resource": {
             "$ref": "#/components/schemas/GrantResource"
           },
+          "endpoint": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EndpointScope",
+                "description": "The MCP endpoint below `/mcp` it was connected to, if one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "scopes": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Scope"
-            }
+            },
+            "description": "What the person asked for; each organization holds no more than its\nown `scopes`."
           },
-          "organization": {
-            "$ref": "#/components/schemas/AgentOrganization",
-            "description": "The organization it acts in."
+          "organizations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentOrganization"
+            },
+            "description": "The organizations it acts in: every one for its person, the one an\nadmin manages for them."
           },
           "user": {
             "$ref": "#/components/schemas/AgentUser",
@@ -27435,13 +27489,6 @@
           },
           "mine": {
             "type": "boolean"
-          },
-          "blocked": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why the organization's agent policy stops it now, if it does."
           },
           "createdAt": {
             "type": "string",
@@ -29066,6 +29113,24 @@
               "type": "string",
               "format": "uuid"
             }
+          }
+        }
+      },
+      "EndpointScope": {
+        "type": "object",
+        "description": "The organization, and project, an MCP endpoint below `/mcp` names.",
+        "required": [
+          "org"
+        ],
+        "properties": {
+          "org": {
+            "type": "string"
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -47969,28 +48034,46 @@
             ],
             "description": "For an agent: its client's registered name."
           },
-          "org": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "For an API key or agent: the organization it acts in."
-          },
-          "role": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "scopes": {
+          "organizations": {
             "type": [
               "array",
               "null"
             ],
             "items": {
+              "$ref": "#/components/schemas/WhoAmIOrg"
+            },
+            "description": "For an API key or agent: the organizations it acts in, with what it\nmay do in each. A key acts in its own alone."
+          }
+        }
+      },
+      "WhoAmIOrg": {
+        "type": "object",
+        "description": "One organization a key or an agent acts in.",
+        "required": [
+          "slug",
+          "name",
+          "scopes"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The role handlers check; `null` where it holds nothing now."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
               "$ref": "#/components/schemas/Scope"
             },
-            "description": "For an API key or agent: every scope it holds."
+            "description": "Every scope it holds there."
           },
           "projects": {
             "type": [
@@ -48000,7 +48083,14 @@
             "items": {
               "$ref": "#/components/schemas/ProjectGrant"
             },
-            "description": "For an API key or agent: the projects it reaches and its role in\neach; `null` when it reaches every one as an admin."
+            "description": "The projects it reaches and its role in each; `null` when it reaches\nevery one as an admin."
+          },
+          "refused": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why an agent holds nothing there now: the organization's two-factor\nor agent policy."
           }
         }
       },

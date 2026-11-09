@@ -376,6 +376,13 @@ From the production foundations work, checked only partly on a laptop:
 
 ## Later
 
+- **Contract `oauth_grants.org_id`.** Migration 115 moved a grant's
+  organizations to `oauth_grant_orgs`; the column stays, nullable, written
+  with the first organization picked, and the `oauth_grants_org_column`
+  trigger maps the release before's grants onto the new table. Once no
+  replica of that release runs, drop the trigger, its function, the
+  column (its foreign key and the `oauth_grants_org` index with it) and
+  the write in `api/agents.rs` `approve`.
 - **Distribution.** A Homebrew tap for the CLI, fed by the same release
   assets; ferridriver for CI jobs comes from its own installer until then.
 - **Docs.** A chart of `check.metric` history (the API has it, the check

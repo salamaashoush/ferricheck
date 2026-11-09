@@ -2,8 +2,29 @@
 
 A connected agent is an OAuth grant: a person lets a client (an MCP client
 such as Claude Code, Cursor or VS Code, or the ferricheck CLI) act as them
-in one organization, with the scopes they pick, never more than their role
-and the organization's agent policy allow at each request.
+in the organizations they tick, with the scopes they pick, never more than
+their role and each organization's agent policy allow at each request.
+
+## Several organizations
+
+A person in several organizations connects an agent once and ticks each
+organization it may act in; none is ticked for them when there is more
+than one. Every MCP tool takes an `org`, which it needs when the grant
+names more than one, and `list_organizations` says which it reaches and
+what it holds in each. `/mcp/{org}` and `/mcp/{org}/{project}` are
+endpoints of their own (their own OAuth resource, so their own tokens):
+consent there is for that organization, or that project, alone, and their
+tools leave out the arguments they fix. A client that keys its servers by
+URL can so hold one connection per organization.
+
+How others do it: GitHub's MCP server and Sentry's take the organization
+on each tool call under one token across organizations, Supabase's takes a
+project id, Cloudflare's an account id; Sentry (`/mcp/{org}/{project}`),
+Vercel (`/{team}/{project}`) and Supabase (`?project_ref=`) narrow a
+connection by its URL and hide what it fixes. Linear's, Atlassian's and
+Notion's bind a connection to one workspace, which their users ask to
+lift. Unlike Sentry, whose path is a default a call may override, the path
+here is the token's audience and the grant names nothing else.
 
 ## Where things are
 

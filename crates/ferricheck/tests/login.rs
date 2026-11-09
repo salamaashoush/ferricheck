@@ -223,7 +223,7 @@ impl Stack {
     self
       .post(
         &format!("/api/v1/oauth/requests/{request}/approve"),
-        json!({ "org": self.org, "scopes": scopes }),
+        json!({ "orgs": [self.org], "scopes": scopes }),
       )
       .await
   }
@@ -296,7 +296,8 @@ async fn login_through_the_browser_then_refresh_and_logout(_: PgPoolOptions, con
 
   let stored = stack.stored();
   let key = stack.base.clone();
-  let filed = &stored["servers"][&key]["logins"][&stack.org];
+  let filed = &stored["servers"][&key]["logins"][0];
+  assert_eq!(filed["orgs"], json!([stack.org]));
   assert_eq!(stored["default"], key);
   assert_eq!(filed["user"], "salama@example.com");
   assert_eq!(filed["resource"], format!("{}/api", stack.base));
@@ -335,11 +336,11 @@ async fn login_through_the_browser_then_refresh_and_logout(_: PgPoolOptions, con
   // An access token about to expire is renewed, and the renewal stored.
   let mut store = stack.stored();
   let before = filed["accessToken"].as_str().unwrap().to_owned();
-  store["servers"][&key]["logins"][&stack.org]["expiresAt"] = json!(0);
+  store["servers"][&key]["logins"][0]["expiresAt"] = json!(0);
   std::fs::write(stack.config_dir.join("credentials.json"), store.to_string()).unwrap();
   let (code, listed, stderr) = stack.run(&["projects", "list"], &[]).await;
   assert_eq!(code, 0, "{listed}\n{stderr}");
-  let renewed = stack.stored()["servers"][&key]["logins"][&stack.org].clone();
+  let renewed = stack.stored()["servers"][&key]["logins"][0].clone();
   assert_ne!(renewed["accessToken"], before);
   assert!(renewed["expiresAt"].as_i64().unwrap() > 0);
 
@@ -426,7 +427,10 @@ async fn login_with_a_code_where_no_browser_opens(_: PgPoolOptions, connect: PgC
   assert!(ended.status.success(), "{}", String::from_utf8_lossy(&ended.stdout));
   let (code, who, _) = stack.run(&["whoami"], &[]).await;
   assert_eq!(code, 0, "{who}");
-  assert_eq!(who["data"]["whoami"]["scopes"], json!(["checks:read"]));
+  assert_eq!(
+    who["data"]["whoami"]["organizations"][0]["scopes"],
+    json!(["checks:read"])
+  );
   let reused = stack
     .post("/api/v1/oauth/device/lookup", json!({ "userCode": "BCDF-GHJK" }))
     .await;
@@ -544,7 +548,7 @@ async fn an_agent_signed_in_runs_local_specs_and_reads_what_failed(_: PgPoolOpti
 
   // What failed, read with the stored login as an agent's tools read it.
   let stored = stack.stored();
-  let token = stored["servers"][&stack.base]["logins"][&stack.org]["accessToken"]
+  let token = stored["servers"][&stack.base]["logins"][0]["accessToken"]
     .as_str()
     .unwrap()
     .to_owned();

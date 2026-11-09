@@ -882,9 +882,15 @@ async fn groups_and_keys_hold_memberships(pool: PgPool) {
   assert_eq!(edit(&ci, &alpha, &mine).await.status, StatusCode::OK);
   assert_eq!(edit(&ci, &beta, &theirs).await.status, StatusCode::NOT_FOUND);
   let who = app.get("/api/v1/whoami", &ci).await;
-  assert_eq!(who.body["projects"], json!([{ "projectId": alpha, "role": "member" }]));
+  assert_eq!(
+    who.body["organizations"][0]["projects"],
+    json!([{ "projectId": alpha, "role": "member" }])
+  );
   assert!(
-    who.body["scopes"].as_array().unwrap().contains(&json!("checks:write")),
+    who.body["organizations"][0]["scopes"]
+      .as_array()
+      .unwrap()
+      .contains(&json!("checks:write")),
     "a member's scopes, from its membership: {}",
     who.body
   );
@@ -1331,9 +1337,15 @@ async fn scoped_keys_reach_only_what_their_scopes_and_projects_allow(pool: PgPoo
     .await;
   assert_eq!(elsewhere.status, StatusCode::NOT_FOUND);
   let who = app.get("/api/v1/whoami", &alpha_only).await;
-  assert_eq!(who.body["projects"], json!([{ "projectId": alpha, "role": "member" }]));
+  assert_eq!(
+    who.body["organizations"][0]["projects"],
+    json!([{ "projectId": alpha, "role": "member" }])
+  );
   assert!(
-    who.body["scopes"].as_array().unwrap().contains(&json!("checks:read")),
+    who.body["organizations"][0]["scopes"]
+      .as_array()
+      .unwrap()
+      .contains(&json!("checks:read")),
     "implied"
   );
   // Its scopes still bound it inside its project.
@@ -1348,7 +1360,7 @@ async fn scoped_keys_reach_only_what_their_scopes_and_projects_allow(pool: PgPoo
   let legacy = legacy["token"].as_str().unwrap().to_owned();
   let who = app.get("/api/v1/whoami", &legacy).await;
   assert_eq!(
-    who.body["scopes"],
+    who.body["organizations"][0]["scopes"],
     json!(["checks:read", "incidents:read", "alerting:read", "status_pages:read"])
   );
   assert_eq!(
@@ -3187,6 +3199,7 @@ async fn mcp_hides_tools_a_key_cannot_call(pool: PgPool) {
       "list_follow_ups",
       "list_incidents",
       "list_org_incidents",
+      "list_organizations",
       "open_incident",
       "resolve_incident",
       "update_incident",
@@ -4875,10 +4888,13 @@ async fn changing_a_password_ends_other_sessions_and_agents(pool: PgPool) {
   let (_, headers, _) = login(&app, "salama@example.com").await;
   let other = cookie_of(&headers, "fc_session").unwrap();
   let grant: Uuid = sqlx::query_scalar(
-    "INSERT INTO oauth_grants (org_id, user_id, client_id, client_name, redirect_uri, scopes, resource)
-     SELECT o.id, u.id, 'ferricheck-cli', 'ferricheck', 'http://127.0.0.1/callback', '{checks:read}',
-            'http://localhost:3000/api'
-     FROM organizations o, users u WHERE o.slug = $1 AND u.email = 'salama@example.com' RETURNING id",
+    "WITH g AS (
+       INSERT INTO oauth_grants (user_id, client_id, client_name, redirect_uri, scopes, resource)
+       SELECT u.id, 'ferricheck-cli', 'ferricheck', 'http://127.0.0.1/callback', '{checks:read}',
+              'http://localhost:3000/api'
+       FROM users u WHERE u.email = 'salama@example.com' RETURNING id, user_id)
+     INSERT INTO oauth_grant_orgs (grant_id, org_id, user_id, scopes)
+     SELECT g.id, o.id, g.user_id, '{checks:read}' FROM g, organizations o WHERE o.slug = $1 RETURNING grant_id",
   )
   .bind(&org)
   .fetch_one(&app.state.db)

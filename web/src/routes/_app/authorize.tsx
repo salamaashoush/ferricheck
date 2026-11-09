@@ -13,8 +13,8 @@ import { KeyValue } from "#/components/app/key-value";
 import { ScopePicker } from "#/components/app/scope-picker";
 import { statusLabel } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
-import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+import { Checkbox } from "#/components/ui/checkbox";
+import { FieldDescription, FieldLegend, FieldSet } from "#/components/ui/field";
 import { Spinner } from "#/components/ui/spinner";
 
 export const Route = createFileRoute("/_app/authorize")({
@@ -24,7 +24,7 @@ export const Route = createFileRoute("/_app/authorize")({
 });
 
 /** Where an MCP client's sign-in lands: the person sees who is asking and
- * where the browser goes back to, picks an organization and scopes, and
+ * where the browser goes back to, picks the organizations and scopes, and
  * allows or denies it. */
 function Authorize() {
   const { request, error } = Route.useSearch();
@@ -60,11 +60,22 @@ function Consent({ id }: { id: string }) {
   return <ConsentForm request={request.data} />;
 }
 
+type ConsentOrganization = Schemas["ConsentOrganization"];
+
+const union = (orgs: ConsentOrganization[]) => [...new Set(orgs.flatMap((o) => o.allowed))];
+
 function ConsentForm({ request }: { request: Schemas["AuthorizationRequest"] }) {
-  const [org, setOrg] = useState((request.organizations.find((o) => !o.blocked) ?? request.organizations[0]).slug);
-  const chosen = request.organizations.find((o) => o.slug === org) ?? request.organizations[0];
+  const open = request.organizations.filter((o) => !o.blocked);
+  // Several organizations are never picked for the person; one is the
+  // obvious answer, and an endpoint narrowed to one leaves no choice.
+  const [picked, setPicked] = useState<string[]>(open.length === 1 ? [open[0].slug] : []);
+  const chosen = request.organizations.filter((o) => picked.includes(o.slug));
   const offered = (allowed: Scope[]) => request.scopes.filter((scope) => allowed.includes(scope));
-  const [scopes, setScopes] = useState<Scope[]>(offered(chosen.allowed));
+  const [scopes, setScopes] = useState<Scope[]>(offered(union(chosen.length > 0 ? chosen : open)));
+  const allowed = union(chosen.length > 0 ? chosen : open);
+  const capped = chosen
+    .map((o) => ({ org: o, held: scopes.filter((scope) => o.allowed.includes(scope)) }))
+    .filter(({ held }) => held.length < scopes.length);
   // A device authorization returns nowhere: the client is polling.
   const [answered, setAnswered] = useState<"allowed" | "denied" | null>(null);
   const leave = (answer: Schemas["ConsentAnswer"], outcome: "allowed" | "denied") => {
@@ -76,7 +87,7 @@ function ConsentForm({ request }: { request: Schemas["AuthorizationRequest"] }) 
       unwrap(
         api.POST("/api/v1/oauth/requests/{id}/approve", {
           params: { path: { id: request.id } },
-          body: { org: chosen.slug, scopes },
+          body: { orgs: picked, scopes },
         }),
       ),
     onSuccess: (answer) => leave(answer, "allowed"),
@@ -92,7 +103,7 @@ function ConsentForm({ request }: { request: Schemas["AuthorizationRequest"] }) 
     return (
       <AuthHeader
         title="Return to your terminal"
-        description={`${request.client.name}${where} is signed in to ${chosen.name}. You can close this tab.`}
+        description={`${request.client.name}${where} is signed in to ${chosen.map((o) => o.name).join(", ")}. You can close this tab.`}
       />
     );
   if (answered === "denied")
@@ -129,7 +140,14 @@ function ConsentForm({ request }: { request: Schemas["AuthorizationRequest"] }) 
       : []),
     {
       label: "Access to",
-      value: request.resource === "api" ? "ferricheck's API, as the CLI uses it" : "ferricheck's MCP endpoint",
+      value:
+        request.resource === "api"
+          ? "ferricheck's API, as the CLI uses it"
+          : request.endpoint?.project
+            ? `ferricheck's MCP endpoint for the project ${request.endpoint.project}`
+            : request.endpoint
+              ? `ferricheck's MCP endpoint for ${request.organizations[0]?.name ?? request.endpoint.org}`
+              : "ferricheck's MCP endpoint",
     },
     ...(request.redirectHost
       ? [{ label: "Returns to", value: <span className="font-mono type-meta">{request.redirectHost}</span> }]
@@ -142,7 +160,7 @@ function ConsentForm({ request }: { request: Schemas["AuthorizationRequest"] }) 
     <>
       <AuthHeader
         title={`Connect ${request.client.name} to ferricheck?`}
-        description="It will act as you in the organization you pick, with what you leave ticked, until you disconnect it from your account's Connected agents."
+        description="It will act as you in the organizations you tick, with what you leave ticked, until you disconnect it from your account's Connected agents."
       />
       <KeyValue items={items} />
       {request.userCode && (
@@ -160,55 +178,72 @@ function ConsentForm({ request }: { request: Schemas["AuthorizationRequest"] }) 
           {errorMessage(failure)}
         </InlineAlert>
       )}
-      <Field>
-        <FieldLabel htmlFor="organization">Organization</FieldLabel>
-        <Select
-          value={chosen.slug}
-          onValueChange={(slug) => {
-            setOrg(slug);
-            const next = request.organizations.find((o) => o.slug === slug);
-            if (next) setScopes(offered(next.allowed));
-          }}
-        >
-          <SelectTrigger id="organization" aria-label="Organization" className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {request.organizations.map((o) => (
-              <SelectItem key={o.slug} value={o.slug}>
-                {o.name}
-                {o.blocked && <span className="text-faint">Agents not allowed</span>}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <FieldDescription>You are {statusLabel(chosen.role).toLowerCase()} here.</FieldDescription>
-      </Field>
-      {chosen.blocked ? (
-        <InlineAlert tone="warn" title={`${request.client.name} cannot connect to ${chosen.name}`}>
-          {chosen.blocked}. An owner or admin of {chosen.name} changes this in its settings, under Connected agents.
-        </InlineAlert>
-      ) : (
+      <FieldSet>
+        <FieldLegend variant="label">{request.endpoint ? "Organization" : "Organizations"}</FieldLegend>
+        <div className="divide-y rounded-md border">
+          {request.organizations.map((o) => {
+            const id = `org-${o.slug}`;
+            const fixed = Boolean(request.endpoint);
+            return (
+              <div key={o.slug} className="flex items-start gap-3 px-3 py-2.5">
+                <Checkbox
+                  id={id}
+                  aria-describedby={`${id}-description`}
+                  className="mt-0.5"
+                  disabled={Boolean(o.blocked) || (fixed && picked.includes(o.slug))}
+                  checked={picked.includes(o.slug)}
+                  onCheckedChange={(checked) =>
+                    setPicked(checked ? [...picked, o.slug] : picked.filter((slug) => slug !== o.slug))
+                  }
+                />
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <label htmlFor={id} className={o.blocked ? "text-faint" : "cursor-pointer font-medium"}>
+                    {o.name}
+                  </label>
+                  <span id={`${id}-description`} className="text-muted-foreground">
+                    {o.blocked
+                      ? `${o.blocked}. An owner or admin of ${o.name} changes this in its settings, under Connected agents.`
+                      : `You are ${statusLabel(o.role).toLowerCase()} here.`}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <FieldDescription>
+          {request.endpoint
+            ? `It connected to ${request.endpoint.project ? "one project's" : "one organization's"} endpoint, so it acts there alone.`
+            : "Tick each organization it may act in. Disconnect it from any of them later."}
+        </FieldDescription>
+      </FieldSet>
+      {open.length > 0 && (
         <FieldSet>
           <FieldLegend variant="label">What it may do</FieldLegend>
           <ScopePicker
             value={scopes}
             onChange={setScopes}
-            allowed={chosen.allowed}
-            blocked="Your role or this organization's agent policy does not include this."
+            allowed={allowed}
+            blocked="Your role or the agent policy of every organization ticked does not include this."
             forAgent
             idPrefix="grant"
           />
           <FieldDescription>
             {request.client.name} asked for {request.scopes.join(", ")}. Writing a resource includes reading it.
           </FieldDescription>
+          {capped.map(({ org, held }) => (
+            <FieldDescription key={org.slug}>
+              {held.length > 0
+                ? `In ${org.name} it holds only ${held.join(", ")}, as your role or its policy allows.`
+                : `None of these may be granted in ${org.name}; untick it or pick others.`}
+            </FieldDescription>
+          ))}
         </FieldSet>
       )}
       <div className="flex flex-col gap-2 sm:flex-row-reverse">
         <Button
           className="sm:flex-1"
           onClick={() => allow.mutate()}
-          disabled={busy || scopes.length === 0 || Boolean(chosen.blocked)}
+          disabled={busy || scopes.length === 0 || picked.length === 0}
         >
           {allow.isPending && <Spinner />}
           Allow access

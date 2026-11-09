@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id, c.name FROM oauth_requests r JOIN oauth_clients c ON c.id = r.client_id\n     WHERE r.id = $1 AND r.expires_at > now() AND r.grant_id IS NULL AND r.denied_at IS NULL",
+  "query": "SELECT c.id, c.name, r.resource FROM oauth_requests r JOIN oauth_clients c ON c.id = r.client_id\n     WHERE r.id = $1 AND r.expires_at > now() AND r.grant_id IS NULL AND r.denied_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,17 @@
             "name": "name"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "resource",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oauth_requests",
+            "name": "resource"
+          }
+        }
       }
     ],
     "parameters": {
@@ -33,8 +44,9 @@
     },
     "nullable": [
       false,
+      false,
       false
     ]
   },
-  "hash": "440f6f6b003cbd940cc76b66326d800112663de4c6434b40819646ca5cfe5167"
+  "hash": "eb8ca7bbd6850731a89baf943bb9dce5115de094dfbb08250aec588e0a399ed9"
 }

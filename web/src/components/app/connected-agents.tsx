@@ -13,21 +13,31 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip
 
 type Agent = Schemas["ConnectedAgent"];
 
-function Access({ agent }: { agent: Agent }) {
-  const shown = scopeSummary(agent.scopes);
+/** The scopes it holds: in the one organization an admin's list shows,
+ * else what its person asked for. */
+function Access({ agent, by }: { agent: Agent; by: "organization" | "person" }) {
+  const scopes = by === "person" ? (agent.organizations[0]?.scopes ?? agent.scopes) : agent.scopes;
+  const shown = scopeSummary(scopes);
   const label = shown.length <= 2 ? shown.join(", ") : `${shown.slice(0, 2).join(", ")} +${shown.length - 2}`;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <span className="truncate font-mono type-meta text-muted-foreground">{label}</span>
       </TooltipTrigger>
-      <TooltipContent className="max-w-72">{agent.scopes.join(", ")}</TooltipContent>
+      <TooltipContent className="max-w-72">{scopes.join(", ")}</TooltipContent>
     </Tooltip>
   );
 }
 
+/** The organizations whose agent policy stops it now. */
+export function blockedIn(agent: Agent) {
+  return agent.organizations.filter((o) => o.blocked);
+}
+
 function State({ agent }: { agent: Agent }) {
-  if (!agent.blocked) return <StatusBadge status="connected" />;
+  const blocked = blockedIn(agent);
+  if (blocked.length === 0) return <StatusBadge status="connected" />;
+  const everywhere = blocked.length === agent.organizations.length;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -35,13 +45,15 @@ function State({ agent }: { agent: Agent }) {
           tabIndex={0}
           className="rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
-          <StatusBadge status="blocked" label="Blocked" tone="warn" />
+          <StatusBadge status="blocked" label={everywhere ? "Blocked" : "Partly blocked"} tone="warn" />
         </span>
       </TooltipTrigger>
-      <TooltipContent className="max-w-72">{agent.blocked}.</TooltipContent>
+      <TooltipContent className="max-w-72">{blocked.map((o) => `${o.blocked}.`).join(" ")}</TooltipContent>
     </Tooltip>
   );
 }
+
+const reaches = (o: Agent["organizations"][number]) => (o.project ? `${o.name} / ${o.project}` : o.name);
 
 /** What tells this agent apart: the machine it runs on, the host vouching for its name, or where it returns to. */
 export function agentSource(agent: Pick<Agent, "clientHost" | "redirectHost" | "deviceName">) {
@@ -81,10 +93,12 @@ export function ConnectedAgentsTable({
     by === "organization"
       ? {
           id: "organization",
-          header: "Organization",
+          header: "Organizations",
           hideBelow: "sm",
-          width: "w-40",
-          cell: (agent) => <Truncate className="text-muted-foreground">{agent.organization.name}</Truncate>,
+          width: "w-48",
+          cell: (agent) => (
+            <Truncate className="text-muted-foreground">{agent.organizations.map(reaches).join(", ")}</Truncate>
+          ),
         }
       : {
           id: "person",
@@ -95,7 +109,13 @@ export function ConnectedAgentsTable({
             <Truncate className="text-muted-foreground">{agent.mine ? "You" : agent.user.name}</Truncate>
           ),
         },
-    { id: "access", header: "Access", hideBelow: "2xl", width: "w-44", cell: (agent) => <Access agent={agent} /> },
+    {
+      id: "access",
+      header: "Access",
+      hideBelow: "2xl",
+      width: "w-44",
+      cell: (agent) => <Access agent={agent} by={by} />,
+    },
     {
       id: "used",
       header: "Last used",
@@ -125,9 +145,11 @@ export function ConnectedAgentsTable({
         <ConfirmDialog
           title={`Disconnect ${agent.clientName}?`}
           description={
-            agent.mine
-              ? "Its tokens stop working at once; it has to ask again to reconnect."
-              : `Its tokens stop working at once. ${agent.user.name} has to connect it again to use it.`
+            by === "organization"
+              ? `Its tokens stop working at once, in ${agent.organizations.map((o) => o.name).join(", ")}; it has to ask again to reconnect.`
+              : agent.mine
+                ? "It stops working in this organization at once; it has to ask again to reconnect here."
+                : `It stops working in this organization at once. ${agent.user.name} has to connect it again to use it here.`
           }
           action="Disconnect agent"
           onConfirm={() => onDisconnect(agent)}

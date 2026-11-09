@@ -1,7 +1,8 @@
-//! `ferricheck login`, `logout` and `whoami`: a person signs the CLI in to
-//! one organization, picking it and the scopes on the same consent screen
-//! an MCP client gets, and the grant shows among their connected agents as
-//! the CLI on this machine.
+//! `ferricheck login`, `logout` and `whoami`: a person signs the CLI in,
+//! picking the organizations and the scopes on the same consent screen an
+//! MCP client gets, and the grant shows among their connected agents as the
+//! CLI on this machine. Commands act in the first organization picked
+//! unless `--org` names another.
 //!
 //! The browser flow is the authorization code grant with PKCE and a
 //! loopback redirect on a port the system picks (RFC 8252). Where no
@@ -78,7 +79,8 @@ pub struct LogoutArgs {
   /// The control plane's URL; the one last signed in to when left out.
   #[arg(long, env = "FERRICHECK_URL")]
   url: Option<url::Url>,
-  /// The organization to sign out of; its server's default when left out.
+  /// An organization of the login to end, which ends it in every
+  /// organization it acts in; its server's default when left out.
   #[arg(long, env = "FERRICHECK_ORG")]
   org: Option<String>,
   /// Sign out of every organization on every server.
@@ -436,18 +438,26 @@ pub async fn login(args: LoginArgs, out: Output) -> anyhow::Result<Value> {
     .json()
     .await
     .context("reading who the login is")?;
-  let org = who["org"]
-    .as_str()
-    .context("the login names no organization")?
-    .to_owned();
-  let user = who["user"]["email"].as_str().unwrap_or_default().to_owned();
-  let granted: Vec<String> = who["scopes"]
+  let orgs: Vec<String> = who["organizations"]
     .as_array()
     .into_iter()
     .flatten()
-    .filter_map(Value::as_str)
-    .map(str::to_owned)
+    .filter_map(|org| org["slug"].as_str().map(str::to_owned))
     .collect();
+  anyhow::ensure!(!orgs.is_empty(), "the login names no organization");
+  let user = who["user"]["email"].as_str().unwrap_or_default().to_owned();
+  let granted: Vec<String> = who["organizations"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .flat_map(|org| org["scopes"].as_array().cloned().unwrap_or_default())
+    .filter_map(|scope| scope.as_str().map(str::to_owned))
+    .fold(Vec::new(), |mut all, scope| {
+      if !all.contains(&scope) {
+        all.push(scope);
+      }
+      all
+    });
   let server = credentials::server_key(&args.url);
   let dir = credentials::dir()?;
   let _locked = tokio::task::spawn_blocking({
@@ -458,8 +468,8 @@ pub async fn login(args: LoginArgs, out: Output) -> anyhow::Result<Value> {
   let mut store = Store::load_from(&dir)?;
   store.put(
     &server,
-    &org,
     Login {
+      orgs: orgs.clone(),
       resource: found.resource.clone(),
       client_id: CLIENT_ID.to_owned(),
       access_token: tokens.access,
@@ -469,12 +479,14 @@ pub async fn login(args: LoginArgs, out: Output) -> anyhow::Result<Value> {
       user: user.clone(),
     },
   );
+  let default = store.servers[&server].default.clone().unwrap_or_default();
   store.save_to(&dir)?;
   out.line(format!(
-    "Signed in to {org} on {server} as {user}, as \"{device_name}\".\nScopes: {}\nCommands use this login when no API key is set; `ferricheck logout` ends it.",
+    "Signed in to {} on {server} as {user}, as \"{device_name}\".\nCommands act in {default} unless --org names another.\nScopes: {}\nCommands use this login when no API key is set; `ferricheck logout` ends it.",
+    orgs.join(", "),
     granted.join(", ")
   ));
-  Ok(json!({ "url": server, "org": org, "user": user, "scopes": granted, "deviceName": device_name }))
+  Ok(json!({ "url": server, "orgs": orgs, "org": default, "user": user, "scopes": granted, "deviceName": device_name }))
 }
 
 pub async fn logout(args: LogoutArgs, out: Output) -> anyhow::Result<Value> {
@@ -490,7 +502,12 @@ pub async fn logout(args: LogoutArgs, out: Output) -> anyhow::Result<Value> {
     store
       .servers
       .iter()
-      .flat_map(|(server, filed)| filed.logins.keys().map(|org| (server.clone(), org.clone())))
+      .flat_map(|(server, filed)| {
+        filed
+          .logins
+          .iter()
+          .filter_map(|login| login.orgs.first().map(|org| (server.clone(), org.clone())))
+      })
       .collect()
   } else {
     let server = match &args.url {
@@ -510,8 +527,10 @@ pub async fn logout(args: LogoutArgs, out: Output) -> anyhow::Result<Value> {
     let Some(login) = store.remove(&server, &org) else {
       continue;
     };
-    // Revoking the refresh token ends the whole grant (RFC 7009), so it
-    // leaves the person's connected agents too.
+    let orgs = login.orgs.join(", ");
+    // Revoking the refresh token ends the whole grant (RFC 7009), in every
+    // organization it acts in, so it leaves the person's connected agents
+    // too.
     let token = login.refresh_token.as_deref().unwrap_or(&login.access_token);
     let revoked = async {
       let base: url::Url = server.parse()?;
@@ -530,12 +549,12 @@ pub async fn logout(args: LogoutArgs, out: Output) -> anyhow::Result<Value> {
     .await;
     let told = revoked.is_ok();
     match revoked {
-      Ok(()) => out.line(format!("Signed out of {org} on {server}.")),
+      Ok(()) => out.line(format!("Signed out of {orgs} on {server}.")),
       Err(error) => eprintln!(
-        "Signed out of {org} on {server} here, but the server could not be told ({error:#}); disconnect it from your account's Connected agents."
+        "Signed out of {orgs} on {server} here, but the server could not be told ({error:#}); disconnect it from your account's Connected agents."
       ),
     }
-    ended.push(json!({ "url": server, "org": org, "revoked": told }));
+    ended.push(json!({ "url": server, "orgs": login.orgs, "revoked": told }));
   }
   store.save_to(&dir)?;
   Ok(json!({ "ended": ended }))
@@ -544,7 +563,14 @@ pub async fn logout(args: LogoutArgs, out: Output) -> anyhow::Result<Value> {
 pub async fn whoami(args: WhoamiArgs, out: Output) -> anyhow::Result<Value> {
   let (url, org, source) = args.remote.resolved()?;
   let who = args.remote.whoami().await?;
-  let scopes: Vec<&str> = who["scopes"]
+  let here = who["organizations"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .find(|held| held["slug"] == org.as_str())
+    .cloned()
+    .unwrap_or(Value::Null);
+  let scopes: Vec<&str> = here["scopes"]
     .as_array()
     .into_iter()
     .flatten()
@@ -561,8 +587,11 @@ pub async fn whoami(args: WhoamiArgs, out: Output) -> anyhow::Result<Value> {
     lines.push(format!("Client        {client}"));
   }
   lines.push(format!("Credential    {}", source.describe()));
-  if let Some(role) = who["role"].as_str() {
+  if let Some(role) = here["role"].as_str() {
     lines.push(format!("Role          {role}"));
+  }
+  if let Some(refused) = here["refused"].as_str() {
+    lines.push(format!("Refused       {refused}"));
   }
   lines.push(format!("Scopes        {}", scopes.join(", ")));
   out.line(lines.join("\n"));

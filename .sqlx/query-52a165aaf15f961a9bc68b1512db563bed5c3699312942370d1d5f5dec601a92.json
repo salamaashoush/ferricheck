@@ -1,27 +1,27 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT g.client_id, g.client_name, o.name, o.agents_allowed, o.agent_scopes, o.agent_clients_limited,\n            o.agent_client_hosts, o.agent_client_ids\n     FROM oauth_grants g JOIN organizations o ON o.id = g.org_id WHERE g.id = $1",
+  "query": "SELECT o.id, o.slug, o.name, m.role, o.agents_allowed, o.agent_scopes, o.agent_clients_limited,\n              o.agent_client_hosts, o.agent_client_ids\n       FROM memberships m JOIN organizations o ON o.id = m.org_id AND o.deletion_requested_at IS NULL\n       WHERE m.user_id = $1 AND m.suspended_at IS NULL AND ($2::text IS NULL OR o.slug = $2)\n       ORDER BY o.name",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "client_id",
-        "type_info": "Text",
+        "name": "id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "oauth_grants",
-            "name": "client_id"
+            "table": "organizations",
+            "name": "id"
           }
         }
       },
       {
         "ordinal": 1,
-        "name": "client_name",
+        "name": "slug",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "oauth_grants",
-            "name": "client_name"
+            "table": "organizations",
+            "name": "slug"
           }
         }
       },
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memberships",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "agents_allowed",
         "type_info": "Bool",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "agent_scopes",
         "type_info": "TextArray",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "agent_clients_limited",
         "type_info": "Bool",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "agent_client_hosts",
         "type_info": "TextArray",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "agent_client_ids",
         "type_info": "TextArray",
         "origin": {
@@ -94,10 +105,12 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "Text"
       ]
     },
     "nullable": [
+      false,
       false,
       false,
       false,
@@ -108,5 +121,5 @@
       false
     ]
   },
-  "hash": "9ecaf692c928b7feedf5a2d34a00338c5236f9980a80158215ba3eb366d05014"
+  "hash": "52a165aaf15f961a9bc68b1512db563bed5c3699312942370d1d5f5dec601a92"
 }

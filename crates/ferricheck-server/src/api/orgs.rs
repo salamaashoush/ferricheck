@@ -620,9 +620,10 @@ pub(crate) async fn leave(tx: &mut Transaction<'_, Postgres>, org: Uuid, user: U
 }
 
 /// What a person's access to an organization ends with, whether they left,
-/// were removed or were suspended: the API keys they made there and the
-/// agents they connected there are revoked, so bringing them back restores
-/// neither. Their sessions stay, since a session is not of one
+/// were removed or were suspended: the API keys they made there are
+/// revoked and the agents they connected leave it (an agent left in no
+/// organization is revoked by the table's trigger), so bringing them back
+/// restores neither. Their sessions stay, since a session is not of one
 /// organization; every route and the event stream refuse it here at once
 /// because the membership is gone or suspended.
 pub(crate) async fn cut_off(tx: &mut Transaction<'_, Postgres>, org: Uuid, user: Uuid) -> sqlx::Result<()> {
@@ -634,7 +635,7 @@ pub(crate) async fn cut_off(tx: &mut Transaction<'_, Postgres>, org: Uuid, user:
   .execute(&mut **tx)
   .await?;
   sqlx::query!(
-    "UPDATE oauth_grants SET revoked_at = now() WHERE org_id = $1 AND user_id = $2 AND revoked_at IS NULL",
+    "DELETE FROM oauth_grant_orgs WHERE org_id = $1 AND user_id = $2",
     org,
     user
   )
