@@ -115,12 +115,12 @@ jobs:
           docker cp "$id:/ferridriver" ~/.local/ferridriver/bin/ferridriver
           docker rm "$id"
           ~/.local/ferridriver/bin/ferridriver --version
-      # Every browser a check can name: the conformance suite runs one check
-      # on all three.
-      - name: The browsers and ffmpeg for the browser tests
+      # Every browser a check can name (the conformance suite runs one check
+      # on all three) and axe-core, which accessibility checks run.
+      - name: The browsers, axe-core and ffmpeg for the browser tests
         run: |
           echo "$HOME/.local/ferridriver/bin" >> "$GITHUB_PATH"
-          ~/.local/ferridriver/bin/ferridriver install --with-deps chromium firefox webkit
+          ~/.local/ferridriver/bin/ferridriver install --with-deps chromium firefox webkit axe
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: The job image for the sandbox tests
         run: |
