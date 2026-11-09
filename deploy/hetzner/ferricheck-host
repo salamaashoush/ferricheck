@@ -160,6 +160,17 @@ cmd_activate() {
   log "installed $(cat "$CURRENT/VERSION") as $(role)"
 }
 
+# The job image a runner starts a container of per job, pulled here with
+# the host's registry login: the runner reaches the Docker daemon through
+# its socket but holds no registry credential, so a private image it pulls
+# itself is refused.
+pull_job_image() {
+  local version=$1 image
+  image=$(env_get "$ETC/ferricheck.env" FERRICHECK_JOB_IMAGE 2>/dev/null || true)
+  docker pull --quiet "${image:-ghcr.io/salamaashoush/ferricheck-job}:$version" >/dev/null ||
+    die "could not pull the job image for $version"
+}
+
 cmd_up() {
   need_root up
   [ -f "$ETC/ferricheck.env" ] || die "$ETC/ferricheck.env is missing (Deploy on Hetzner, Secrets)"
@@ -171,6 +182,7 @@ cmd_up() {
     reload_caddy
     check_public
   else
+    pull_job_image "$(env_get "$ETC/ferricheck.env" FERRICHECK_VERSION)"
     compose up -d --remove-orphans runner
     wait_healthy runner
   fi
@@ -189,6 +201,7 @@ cmd_upgrade() {
   log "upgrading $previous to $version"
   FERRICHECK_VERSION=$version compose pull --quiet --ignore-buildable
   if [ "$(role)" = runner ]; then
+    pull_job_image "$version"
     env_set "$ETC/ferricheck.env" FERRICHECK_VERSION "$version"
     printf '%s\n' "$previous" >"$ETC/previous-version"
     remake_changed_networks || true
