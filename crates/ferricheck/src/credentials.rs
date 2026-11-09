@@ -140,19 +140,37 @@ impl Store {
 
   /// Files a login, which takes over the organizations it names from any
   /// other; a login left with none is forgotten. The server's default
-  /// organization stays when the login names it, else becomes the login's
-  /// first, and the server becomes the default.
-  pub fn put(&mut self, server: &str, login: Login) {
+  /// organization becomes `default` when given (one the login names), else
+  /// stays while some login still names it, else is the login's only
+  /// organization; a login of several leaves none to guess. The server
+  /// becomes the default.
+  pub fn put(&mut self, server: &str, default: Option<&str>, login: Login) {
     let filed = self.servers.entry(server.to_owned()).or_default();
     for other in &mut filed.logins {
       other.orgs.retain(|org| !login.orgs.contains(org));
     }
     filed.logins.retain(|other| !other.orgs.is_empty());
-    if !filed.default.as_ref().is_some_and(|org| login.orgs.contains(org)) {
-      filed.default = login.orgs.first().cloned();
-    }
     filed.logins.push(login);
+    let named = |org: &String| filed.logins.iter().any(|login| login.orgs.contains(org));
+    filed.default = match default {
+      Some(org) => Some(org.to_owned()),
+      None if filed.default.as_ref().is_some_and(named) => filed.default.clone(),
+      None => match filed.logins.last().map(|login| login.orgs.as_slice()) {
+        Some([only]) => Some(only.clone()),
+        _ => None,
+      },
+    };
     self.default = Some(server.to_owned());
+  }
+
+  /// The organizations `server`'s logins act in.
+  #[must_use]
+  pub fn orgs(&self, server: &str) -> Vec<String> {
+    self
+      .servers
+      .get(server)
+      .map(|filed| filed.logins.iter().flat_map(|login| login.orgs.clone()).collect())
+      .unwrap_or_default()
   }
 
   /// Replaces the login acting in `org` with its renewal.
@@ -182,7 +200,10 @@ impl Store {
       .as_ref()
       .is_some_and(|default| removed.orgs.contains(default))
     {
-      filed.default = filed.logins.first().and_then(|login| login.orgs.first()).cloned();
+      filed.default = match filed.logins.as_slice() {
+        [only] if only.orgs.len() == 1 => Some(only.orgs[0].clone()),
+        _ => None,
+      };
     }
     if filed.logins.is_empty() {
       self.servers.remove(server);
@@ -263,8 +284,12 @@ mod tests {
   fn logins_are_filed_per_server_with_their_organizations() {
     let dir = std::env::temp_dir().join(format!("ferricheck-credentials-{}", uuid::Uuid::now_v7()));
     let mut store = Store::default();
-    store.put("https://a.example.com", login("salama", &["acme", "globex"]));
-    store.put("https://b.example.com", login("other", &["acme"]));
+    store.put(
+      "https://a.example.com",
+      Some("acme"),
+      login("salama", &["acme", "globex"]),
+    );
+    store.put("https://b.example.com", None, login("other", &["acme"]));
     store.save_to(&dir).unwrap();
     #[cfg(unix)]
     {
@@ -276,30 +301,35 @@ mod tests {
     }
     let mut store = Store::load_from(&dir).unwrap();
     assert_eq!(store.default.as_deref(), Some("https://b.example.com"));
+    assert_eq!(
+      store.login("https://b.example.com", None).unwrap().0,
+      "acme",
+      "a login of one organization acts there by default"
+    );
     let (org, found) = store.login("https://a.example.com", None).unwrap();
     assert_eq!((org.as_str(), found.user.as_str()), ("acme", "salama@example.com"));
     let (org, found) = store.login("https://a.example.com", Some("globex")).unwrap();
     assert_eq!((org.as_str(), found.user.as_str()), ("globex", "salama@example.com"));
     assert!(store.login("https://a.example.com", Some("initech")).is_none());
 
-    store.put("https://a.example.com", login("second", &["globex", "initech"]));
+    store.put("https://a.example.com", None, login("second", &["globex", "initech"]));
     assert_eq!(store.servers["https://a.example.com"].logins.len(), 2);
     assert_eq!(
       store.login("https://a.example.com", Some("globex")).unwrap().1.user,
       "second@example.com"
     );
     assert_eq!(
-      store.login("https://a.example.com", Some("acme")).unwrap().1.user,
-      "salama@example.com"
-    );
-    assert_eq!(
       store.login("https://a.example.com", None).unwrap().0,
-      "globex",
-      "the newest login acts by default"
+      "acme",
+      "the chosen default stays while a login still acts there"
     );
 
     store.remove("https://a.example.com", "acme").unwrap();
-    assert_eq!(store.login("https://a.example.com", None).unwrap().0, "globex");
+    assert!(
+      store.login("https://a.example.com", None).is_none(),
+      "of several organizations, none is guessed"
+    );
+    assert_eq!(store.orgs("https://a.example.com"), vec!["globex", "initech"]);
     store.remove("https://a.example.com", "initech").unwrap();
     assert!(
       store.login("https://a.example.com", Some("globex")).is_none(),
@@ -350,7 +380,11 @@ mod tests {
   #[test]
   fn a_renewal_replaces_the_login_in_place() {
     let mut store = Store::default();
-    store.put("https://a.example.com", login("salama", &["acme", "globex"]));
+    store.put(
+      "https://a.example.com",
+      Some("acme"),
+      login("salama", &["acme", "globex"]),
+    );
     let mut renewed = login("salama", &["acme", "globex"]);
     renewed.access_token = "fcoa_renewed".to_owned();
     store.renew("https://a.example.com", "globex", renewed);

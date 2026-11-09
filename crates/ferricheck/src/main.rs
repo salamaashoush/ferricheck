@@ -129,15 +129,17 @@ enum Command {
   ferricheck operator grant ops@example.com --staff --role owner
   ferricheck operator list")]
   Operator(operator::OperatorArgs),
-  /// Sign this machine in to an organization in your browser, or with a
-  /// code on another device where no browser opens. Commands then use the
-  /// login when no API key is set, renewing it as it expires.
+  /// Sign this machine in, to the organizations you tick in your browser,
+  /// or with a code on another device where no browser opens. Commands then
+  /// use the login when no API key is set, renewing it as it expires.
   #[command(after_help = "Examples:
   ferricheck login --url https://ferricheck.example.com
+  ferricheck login --org acme
   ferricheck login --device
   ferricheck login --scope checks:read,suites:run")]
   Login(login::LoginArgs),
-  /// Sign out of an organization: forget its login here and disconnect it.
+  /// Sign out: forget a login here and disconnect it, in every organization
+  /// it acts in.
   #[command(after_help = "Examples:
   ferricheck logout
   ferricheck logout --org acme

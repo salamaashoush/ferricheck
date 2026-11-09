@@ -1641,7 +1641,7 @@
       "usage": "ferricheck operator [OPTIONS] <COMMAND>"
     },
     {
-      "about": "Sign this machine in to an organization in your browser, or with a code on another device where no browser opens. Commands then use the login when no API key is set, renewing it as it expires.",
+      "about": "Sign this machine in, to the organizations you tick in your browser, or with a code on another device where no browser opens. Commands then use the login when no API key is set, renewing it as it expires.",
       "args": [
         {
           "default": "http://localhost:8080",
@@ -1707,10 +1707,24 @@
           "short": null,
           "value": "DEVICE_NAME",
           "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_ORG",
+          "help": "The organization commands act in when they name none, one of those ticked in the browser. Needed to have one when several are ticked; with one ticked, that one.",
+          "long": "org",
+          "name": "--org",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "ORG",
+          "values": []
         }
       ],
       "examples": [
         "ferricheck login --url https://ferricheck.example.com",
+        "ferricheck login --org acme",
         "ferricheck login --device",
         "ferricheck login --scope checks:read,suites:run"
       ],
@@ -1723,7 +1737,7 @@
       "usage": "ferricheck login [OPTIONS]"
     },
     {
-      "about": "Sign out of an organization: forget its login here and disconnect it.",
+      "about": "Sign out: forget a login here and disconnect it, in every organization it acts in.",
       "args": [
         {
           "default": null,

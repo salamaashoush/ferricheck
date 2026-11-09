@@ -1,8 +1,8 @@
 //! `ferricheck login`, `logout` and `whoami`: a person signs the CLI in,
 //! picking the organizations and the scopes on the same consent screen an
 //! MCP client gets, and the grant shows among their connected agents as the
-//! CLI on this machine. Commands act in the first organization picked
-//! unless `--org` names another.
+//! CLI on this machine. Commands act in the organization `login --org`
+//! chose, or the only one ticked, unless `--org` names another.
 //!
 //! The browser flow is the authorization code grant with PKCE and a
 //! loopback redirect on a port the system picks (RFC 8252). Where no
@@ -35,6 +35,7 @@ const WAIT: Duration = Duration::from_mins(10);
 const DEFAULT_SCOPES: &[&str] = &[
   "checks:read",
   "checks:write",
+  "projects:write",
   "runs:trigger",
   "suites:run",
   "sessions:run",
@@ -72,6 +73,11 @@ pub struct LoginArgs {
   /// when left out.
   #[arg(long, env = "FERRICHECK_DEVICE_NAME")]
   device_name: Option<String>,
+  /// The organization commands act in when they name none, one of those
+  /// ticked in the browser. Needed to have one when several are ticked;
+  /// with one ticked, that one.
+  #[arg(long, env = "FERRICHECK_ORG")]
+  org: Option<String>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -465,9 +471,16 @@ pub async fn login(args: LoginArgs, out: Output) -> anyhow::Result<Value> {
     move || credentials::lock(&dir)
   })
   .await??;
+  if let Some(org) = args.org.as_deref().filter(|org| !orgs.iter().any(|named| named == org)) {
+    anyhow::bail!(
+      "{org} was not ticked in the browser; this sign-in acts in {}. Sign in again and tick it",
+      orgs.join(", ")
+    );
+  }
   let mut store = Store::load_from(&dir)?;
   store.put(
     &server,
+    args.org.as_deref(),
     Login {
       orgs: orgs.clone(),
       resource: found.resource.clone(),
@@ -479,10 +492,17 @@ pub async fn login(args: LoginArgs, out: Output) -> anyhow::Result<Value> {
       user: user.clone(),
     },
   );
-  let default = store.servers[&server].default.clone().unwrap_or_default();
+  let default = store.servers[&server].default.clone();
   store.save_to(&dir)?;
+  let acting = match &default {
+    Some(org) => format!("Commands act in {org} unless --org names another."),
+    None => format!(
+      "Commands name the organization with --org ({}); `ferricheck login --org <org>` makes one the default.",
+      orgs.join(", ")
+    ),
+  };
   out.line(format!(
-    "Signed in to {} on {server} as {user}, as \"{device_name}\".\nCommands act in {default} unless --org names another.\nScopes: {}\nCommands use this login when no API key is set; `ferricheck logout` ends it.",
+    "Signed in to {} on {server} as {user}, as \"{device_name}\".\n{acting}\nScopes: {}\nCommands use this login when no API key is set; `ferricheck logout` ends it.",
     orgs.join(", "),
     granted.join(", ")
   ));

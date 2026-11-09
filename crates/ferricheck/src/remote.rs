@@ -194,6 +194,10 @@ impl Remote {
       },
       (Some(_), _) => named()?,
       (None, _) => match &self.org {
+        None if !store.orgs(&credentials::server_key(&url)).is_empty() => anyhow::bail!(
+          "the login on {url} acts in {}; name one with --org or FERRICHECK_ORG, or make one the default with `ferricheck login --org <org>`",
+          store.orgs(&credentials::server_key(&url)).join(", ")
+        ),
         Some(org) if store.servers.contains_key(&credentials::server_key(&url)) => anyhow::bail!(
           "not signed in to {org} on {url}: run `ferricheck login --url {url}` and tick {org}, or set FERRICHECK_API_KEY"
         ),
