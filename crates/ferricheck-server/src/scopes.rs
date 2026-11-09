@@ -19,6 +19,11 @@ pub enum Scope {
   /// session; test unsaved definitions.
   #[serde(rename = "checks:write")]
   ChecksWrite,
+  /// Create projects, where the person's role and the organization let them;
+  /// the person becomes the new project's admin. Archiving and deleting one
+  /// stay admin work.
+  #[serde(rename = "projects:write")]
+  ProjectsWrite,
   /// Run checks now, alone or in batches, and cancel their jobs.
   #[serde(rename = "runs:trigger")]
   RunsTrigger,
@@ -66,9 +71,10 @@ pub enum Scope {
 }
 
 impl Scope {
-  pub const ALL: [Self; 15] = [
+  pub const ALL: [Self; 16] = [
     Self::ChecksRead,
     Self::ChecksWrite,
+    Self::ProjectsWrite,
     Self::RunsTrigger,
     Self::SuitesRun,
     Self::SessionsRun,
@@ -89,6 +95,7 @@ impl Scope {
     match self {
       Self::ChecksRead => "checks:read",
       Self::ChecksWrite => "checks:write",
+      Self::ProjectsWrite => "projects:write",
       Self::RunsTrigger => "runs:trigger",
       Self::SuitesRun => "suites:run",
       Self::SessionsRun => "sessions:run",
@@ -114,6 +121,7 @@ impl Scope {
   const fn implied(self) -> u16 {
     let also = match self {
       Self::ChecksWrite
+      | Self::ProjectsWrite
       | Self::RunsTrigger
       | Self::SuitesRun
       | Self::SessionsRun
@@ -132,6 +140,7 @@ impl Scope {
     matches!(
       self,
       Self::ChecksWrite
+        | Self::ProjectsWrite
         | Self::RunsTrigger
         | Self::SuitesRun
         | Self::SessionsRun
@@ -185,6 +194,7 @@ impl Scopes {
       Role::Owner | Role::Admin => Self::EVERYTHING,
       Role::Member => Self::of(&[
         Scope::ChecksWrite,
+        Scope::ProjectsWrite,
         Scope::RunsTrigger,
         Scope::SuitesRun,
         Scope::SessionsRun,
@@ -226,14 +236,16 @@ impl Scopes {
   }
 
   /// The role handlers check for a key holding these scopes. Channels,
-  /// secrets, tunnels and status page layout are admin work for a person, so a key
-  /// allowed to write them acts as an admin; the route table still keeps it
-  /// to the routes its scopes open. Otherwise member with any scope that
+  /// secrets, tunnels, status page layout and creating projects (unless the
+  /// organization lets members) are admin work for a person, so a key
+  /// allowed to do them acts as an admin; the route table still keeps it to
+  /// the routes its scopes open. Otherwise member with any scope that
   /// changes something, else viewer.
   #[must_use]
   pub fn role(self) -> Role {
     if [
       Scope::Admin,
+      Scope::ProjectsWrite,
       Scope::AlertingWrite,
       Scope::StatusPagesWrite,
       Scope::SecretsWrite,
@@ -272,7 +284,8 @@ pub enum Need {
 #[must_use]
 pub fn for_route(method: &Method, template: &str) -> Option<Need> {
   use Scope::{
-    Admin, AlertingRead, AlertingWrite, ChecksRead, IncidentsRead, SecretsWrite, StatusPagesRead, StatusPagesWrite,
+    Admin, AlertingRead, AlertingWrite, ChecksRead, IncidentsRead, ProjectsWrite, SecretsWrite, StatusPagesRead,
+    StatusPagesWrite,
   };
   let rest = template.strip_prefix("/api/v1/orgs/{org}")?;
   let segments: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
@@ -288,7 +301,8 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
       "checks" | "runs" | "suites" | "suite-runs" | "sessions" | "drafts" | "tunnels" | "environments"
       | "browser-files",
     ] if read => Need::Scope(ChecksRead),
-    ["projects"] | ["locations" | "runners", ..] => pick(ChecksRead, Admin),
+    ["projects"] => pick(ChecksRead, ProjectsWrite),
+    ["locations" | "runners", ..] => pick(ChecksRead, Admin),
     ["variables" | "secret-stores", ..] => pick(ChecksRead, SecretsWrite),
     [
       "channels" | "alert-routes" | "escalation-policies" | "maintenance" | "deliveries" | "schedules" | "on-call",
@@ -391,6 +405,34 @@ mod tests {
     );
     assert_eq!(Scopes::of(&[Scope::SecretsWrite]).role(), Role::Admin);
     assert_eq!(Scopes::of(&[Scope::ChecksRead]).role(), Role::Viewer);
+  }
+
+  /// An agent creates a project with `projects:write`; archiving or
+  /// deleting one, or changing who reaches it, still takes `admin`.
+  #[test]
+  fn creating_a_project_needs_projects_write_alone() {
+    let need = |method: Method, path: &str| for_route(&method, path);
+    assert_eq!(
+      need(Method::POST, "/api/v1/orgs/{org}/projects"),
+      Some(Need::Scope(Scope::ProjectsWrite))
+    );
+    assert_eq!(
+      need(Method::GET, "/api/v1/orgs/{org}/projects"),
+      Some(Need::Scope(Scope::ChecksRead))
+    );
+    for (method, path) in [
+      (Method::PATCH, "/api/v1/orgs/{org}/projects/{project}"),
+      (Method::DELETE, "/api/v1/orgs/{org}/projects/{project}"),
+      (Method::POST, "/api/v1/orgs/{org}/projects/{project}/archive"),
+      (Method::POST, "/api/v1/orgs/{org}/projects/{project}/members"),
+    ] {
+      assert_eq!(need(method, path), Some(Need::Scope(Scope::Admin)), "{path}");
+    }
+    let projects = Scopes::of(&[Scope::ProjectsWrite]);
+    assert!(projects.allows(Scope::ChecksRead));
+    assert_eq!(projects.role(), Role::Admin, "the person's own role caps it");
+    assert!(Scopes::for_role(Role::Member).allows(Scope::ProjectsWrite));
+    assert!(!Scopes::for_role(Role::Viewer).allows(Scope::ProjectsWrite));
   }
 
   #[test]

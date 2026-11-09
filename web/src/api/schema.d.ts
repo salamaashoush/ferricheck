@@ -12628,7 +12628,7 @@ export interface components {
             name: string;
         };
         /** @enum {string} */
-        Scope: "checks:read" | "checks:write" | "runs:trigger" | "suites:run" | "sessions:run" | "incidents:read" | "incidents:write" | "alerting:read" | "alerting:write" | "status_pages:read" | "status_pages:write" | "secrets:write" | "tunnels:write" | "visual:approve" | "admin";
+        Scope: "checks:read" | "checks:write" | "projects:write" | "runs:trigger" | "suites:run" | "sessions:run" | "incidents:read" | "incidents:write" | "alerting:read" | "alerting:write" | "status_pages:read" | "status_pages:write" | "secrets:write" | "tunnels:write" | "visual:approve" | "admin";
         /** @description A number a script recorded with `check.metric`. */
         ScriptMetric: {
             name: string;

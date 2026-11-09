@@ -9,6 +9,9 @@ narrow whatever its role reaches (Project access). Scopes:
   locations, environments, variables and secret names.
 - `checks:write`: create, change and delete checks, deploy and export,
   drafts, tests of unsaved definitions.
+- `projects:write`: create projects, where the key's role, or the agent's
+  person, may; the person becomes the project's admin. Archiving and
+  deleting one stay `admin`.
 - `runs:trigger`: run checks now, alone or in batches, and cancel tests.
 - `suites:run`: ship a suite's files, start suite runs and cancel them,
   what `ferricheck run` needs; it reads their results too.
@@ -30,9 +33,9 @@ narrow whatever its role reaches (Project access). Scopes:
   default branch.
 - `admin`: everything, members, keys, single sign-on and audit included.
 
-Writing implies reading the same thing, and `runs:trigger`,
-`suites:run`, `sessions:run`, `tunnels:write` and `visual:approve` imply
-`checks:read`. A key made with a role, including every key made before
+Writing implies reading the same thing, and `projects:write`,
+`runs:trigger`, `suites:run`, `sessions:run`, `tunnels:write` and
+`visual:approve` imply `checks:read`. A key made with a role, including every key made before
 scopes existed, holds what that role implies: viewer the four read scopes,
 member everything but `admin`, admin everything. A request outside a key's
 scopes answers 403 with the code `insufficient_scope`. A CI job can hold a

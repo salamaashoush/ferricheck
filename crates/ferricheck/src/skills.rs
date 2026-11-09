@@ -41,9 +41,11 @@ it with the CLI from a repository or CI, or with the MCP server at `/mcp`.
 
 ## First five minutes
 
-1. Sign in. `ferricheck login --url https://<host>` opens a browser where the person picks the organization and
-   what the CLI may do; over SSH or with no browser, `ferricheck login --device` prints a code to enter
-   elsewhere. Through MCP, add the server and approve it in the browser when the client asks.
+1. Sign in. `ferricheck login --url https://<host>` opens a browser where the person ticks the organizations
+   and what the CLI may do; `--org <slug>` makes one the default when several are ticked. Over SSH or with no
+   browser, `ferricheck login --device` prints a code to enter elsewhere. Through MCP, add the server and
+   approve it in the browser when the client asks; `list_organizations` says which it reaches, and every tool
+   takes `org` when there is more than one (`/mcp/<org>` and `/mcp/<org>/<project>` fix them instead).
    `ferricheck whoami` says who the credentials are, where they came from and their scopes.
 2. Pick the project: `ferricheck projects list` (MCP: `list_projects`), then `--project <slug>` on every
    command, or `project` in `ferricheck.toml`.
@@ -60,7 +62,8 @@ it with the CLI from a repository or CI, or with the MCP server at `/mcp`.
 
 - The CLI takes, first found: `--api-key`, `FERRICHECK_API_KEY` (an organization API key with the member role or
   above), in a CI job its OIDC id token, then the login `ferricheck login` stored. A login names the server
-  and organization too, so `FERRICHECK_URL` and `FERRICHECK_ORG` are needed only with a key.
+  and its organizations too, so `FERRICHECK_URL` is needed only with a key, and `FERRICHECK_ORG` (or `--org`)
+  with a key or a login of several organizations and no default.
 - In a CI job with no `FERRICHECK_API_KEY`, the CLI exchanges the job's OIDC id token (GitHub Actions with
   `id-token: write`, a GitLab id token declared as `FERRICHECK_ID_TOKEN`, Buildkite's agent) for a short-lived
   token under one of the project's trust policies.

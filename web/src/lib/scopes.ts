@@ -23,6 +23,11 @@ export const SCOPE_GROUPS: {
         description: "Create, change and delete checks; deploy; test unsaved checks.",
         agent: "Write checks, test them before saving, and deploy.",
       },
+      {
+        value: "projects:write",
+        description: "Create projects, becoming their admin.",
+        agent: "Create projects for the checks it sets up.",
+      },
       { value: "runs:trigger", description: "Run checks now, alone or in batches.", agent: "Run checks now." },
       {
         value: "suites:run",

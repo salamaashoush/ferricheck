@@ -6137,7 +6137,7 @@
         "security": [
           {
             "api_key": [
-              "admin"
+              "projects:write"
             ]
           },
           {
@@ -41214,6 +41214,7 @@
         "enum": [
           "checks:read",
           "checks:write",
+          "projects:write",
           "runs:trigger",
           "suites:run",
           "sessions:run",

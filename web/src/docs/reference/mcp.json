@@ -3955,6 +3955,88 @@
     "scope": "checks:write"
   },
   {
+    "description": "Create an environment in a project (staging, production): checks in it read its variables over the project's.",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "name": {
+          "description": "Such as `staging` or `production`.",
+          "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "create_environment",
+    "outputSchema": {
+      "properties": {
+        "checks": {
+          "description": "Checks that run in it.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "name": {
+          "description": "Lowercase, as `deploy --environment` names it.",
+          "type": "string"
+        },
+        "projectId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "projectSlug": {
+          "type": "string"
+        },
+        "secrets": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "variables": {
+          "description": "Its own values, which override the project's for its checks.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "projectSlug",
+        "name",
+        "checks",
+        "variables",
+        "secrets",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "readOnly": false,
+    "route": "POST /api/v1/orgs/{org}/projects/{project}/environments",
+    "scope": "secrets:write"
+  },
+  {
     "description": "Schedule a maintenance window in a project, once or repeating daily or weekly, over every check in it, its checks with some tags, or the checks named. Needs a project admin.",
     "destructive": false,
     "idempotent": false,
@@ -4460,6 +4542,328 @@
     "readOnly": false,
     "route": "POST /api/v1/orgs/{org}/schedules/{id}/overrides",
     "scope": "alerting:write"
+  },
+  {
+    "description": "Create a project in the organization, with the person who connected the agent as its admin. Needs projects:write, and the person's role must let them create projects there.",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "default_access": {
+          "description": "What everyone in the organization gets: `member` (the default),\n`viewer`, `admin` or `none`, which leaves it to the people added.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "What people call it.",
+          "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "slug": {
+          "description": "Made from the name when left out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "create_project",
+    "outputSchema": {
+      "$defs": {
+        "DefaultAccess": {
+          "description": "What everyone in the organization gets in a project unless given more.",
+          "enum": [
+            "none",
+            "viewer",
+            "member",
+            "admin"
+          ],
+          "type": "string"
+        },
+        "ProjectAction": {
+          "description": "Something a caller may do inside one project.",
+          "enum": [
+            "checks.edit",
+            "checks.run",
+            "incidents.respond",
+            "suites.run",
+            "sessions.run",
+            "visual.review",
+            "values.edit",
+            "tunnels.edit",
+            "alerts.edit",
+            "project.edit",
+            "project.archive",
+            "access.edit",
+            "project.delete",
+            "audit.read"
+          ],
+          "type": "string"
+        },
+        "ProjectAlias": {
+          "properties": {
+            "since": {
+              "description": "When the project moved off it.",
+              "format": "date-time",
+              "type": "string"
+            },
+            "slug": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "slug",
+            "since"
+          ],
+          "type": "object"
+        },
+        "ProjectCounts": {
+          "properties": {
+            "checks": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "degradedChecks": {
+              "description": "Enabled checks degraded somewhere and failing nowhere.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "environments": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "failingChecks": {
+              "description": "Enabled checks whose latest run failed somewhere.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "failingSuites": {
+              "description": "Of those, the ones whose latest finished run there failed.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "openIncidents": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "passingChecks": {
+              "description": "Enabled checks whose latest run passed at every location it ran\nfrom; one that has never run is not passing.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "pausedChecks": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "suites": {
+              "description": "Suites (each a source) with a finished run on the project's default branch.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "tunnels": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "checks",
+            "passingChecks",
+            "failingChecks",
+            "degradedChecks",
+            "pausedChecks",
+            "openIncidents",
+            "suites",
+            "failingSuites",
+            "environments",
+            "tunnels"
+          ],
+          "type": "object"
+        },
+        "ProjectRole": {
+          "description": "A role in one project, ordered from most to least privileged.",
+          "enum": [
+            "admin",
+            "member",
+            "viewer"
+          ],
+          "type": "string"
+        },
+        "ProjectStatus": {
+          "description": "What the project's checks and suites say, worst first: an enabled check\nfailing or a suite's latest run on the default branch failed; a check\ndegraded or an incident open; nothing to monitor yet; every check\npaused; otherwise passing.",
+          "enum": [
+            "failing",
+            "degraded",
+            "empty",
+            "paused",
+            "passing"
+          ],
+          "type": "string"
+        },
+        "ProjectSuiteRun": {
+          "properties": {
+            "branch": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "createdAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "status": {
+              "description": "`running`, `passed`, `failed`, `not_judged` or `cancelled`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "createdAt"
+          ],
+          "type": "object"
+        }
+      },
+      "properties": {
+        "aliases": {
+          "description": "Slugs it had before, newest first: links, deploy files and CI jobs\nnaming one still reach it until an admin releases it.",
+          "items": {
+            "$ref": "#/$defs/ProjectAlias"
+          },
+          "type": "array"
+        },
+        "archivedAt": {
+          "description": "Archived: its pages read only and nothing runs until it is brought back.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "archivedBy": {
+          "description": "Who archived it, by name, while it is archived.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "can": {
+          "description": "What the caller may do here.",
+          "items": {
+            "$ref": "#/$defs/ProjectAction"
+          },
+          "type": "array"
+        },
+        "counts": {
+          "$ref": "#/$defs/ProjectCounts"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "createdBy": {
+          "description": "Who created it, when that person is still a user.",
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "defaultAccess": {
+          "$ref": "#/$defs/DefaultAccess"
+        },
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "lastSuiteRun": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ProjectSuiteRun",
+              "description": "Its newest suite run, on any branch."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/ProjectRole",
+          "description": "The caller's role here."
+        },
+        "slug": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ProjectStatus"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "url": {
+          "description": "Its page in the web app.",
+          "type": "string"
+        },
+        "visitedAt": {
+          "description": "When the caller last opened it, for a person who has.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "slug",
+        "name",
+        "description",
+        "defaultAccess",
+        "role",
+        "can",
+        "status",
+        "counts",
+        "url",
+        "aliases",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "readOnly": false,
+    "route": "POST /api/v1/orgs/{org}/projects",
+    "scope": "projects:write"
   },
   {
     "description": "Open a browser on one of the organization's runners and get a URL to drive it with: `connect.url` is a CDP WebSocket (kind `cdp`) or an MCP endpoint (kind `mcp`) that needs no other credentials until `connect.expiresAt`. Waits, up to `timeout_seconds`, for a runner with room and for the browser to be ready. Refused when the plan's sessions are all in use (`quota_exceeded`: end one) or no runner had room in time (`no_capacity`: try again later); end_session releases it, and it ends on its own when unused for its idle timeout. Anyone in the project can watch it live on the web app's sessions page.",
@@ -5245,6 +5649,51 @@
     "readOnly": false,
     "route": "DELETE /api/v1/orgs/{org}/projects/{project}/alert-routes/{id}",
     "scope": "alerting:write"
+  },
+  {
+    "description": "Delete one of a project's environments with its variables. Refused while a check runs in it or a CI trust policy releases it. Say what it removes before deleting.",
+    "destructive": true,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "delete_environment",
+    "outputSchema": {
+      "properties": {
+        "deleted": {
+          "description": "The id of what was removed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "deleted"
+      ],
+      "type": "object"
+    },
+    "readOnly": false,
+    "route": "DELETE /api/v1/orgs/{org}/projects/{project}/environments/{id}",
+    "scope": "secrets:write"
   },
   {
     "description": "Remove one of a project's maintenance windows; alerts resume at once if it was active.",
@@ -21225,6 +21674,7 @@
           "enum": [
             "checks:read",
             "checks:write",
+            "projects:write",
             "runs:trigger",
             "suites:run",
             "sessions:run",
@@ -27512,6 +27962,92 @@
     "scope": "status_pages:write"
   },
   {
+    "description": "Rename one of a project's environments.",
+    "destructive": false,
+    "idempotent": true,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "description": "The environment's id, from `list_environments`.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "rename_environment",
+    "outputSchema": {
+      "properties": {
+        "checks": {
+          "description": "Checks that run in it.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "name": {
+          "description": "Lowercase, as `deploy --environment` names it.",
+          "type": "string"
+        },
+        "projectId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "projectSlug": {
+          "type": "string"
+        },
+        "secrets": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "variables": {
+          "description": "Its own values, which override the project's for its checks.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "projectSlug",
+        "name",
+        "checks",
+        "variables",
+        "secrets",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "readOnly": false,
+    "route": "PATCH /api/v1/orgs/{org}/projects/{project}/environments/{id}",
+    "scope": "secrets:write"
+  },
+  {
     "description": "Ask a person to do something in a browser session you cannot, such as a sign-in with a one-time code or a CAPTCHA, and wait for them. The instructions show on the session's page in the web app (`liveUrl`, give it to the person) with Done and Give up. Answers `done`, `gave_up`, `ended` (the session ended first) or, past `timeout_seconds`, `pending`: call again with `request_id` to keep waiting.",
     "destructive": false,
     "idempotent": false,
@@ -30651,7 +31187,7 @@
     "scope": "suites:run"
   },
   {
-    "description": "Set a plain variable, creating it when the scope has none of that name. Not for credentials: a plain variable is shown in clear everywhere, and a secret's value is never set here; ask the user to add or change a secret in the web app instead.",
+    "description": "Set a variable, creating it when the scope has none of that name. A plain one is shown in clear everywhere. With secret true its value is sealed: redacted from every run, artifact and answer, and never shown again. A secret whose value lives in one of the organization's secret stores takes store and reference instead of a value, so the value never passes through this conversation; prefer that for credentials a person holds.",
     "destructive": true,
     "idempotent": true,
     "inputSchema": {
@@ -30682,13 +31218,36 @@
             "null"
           ]
         },
+        "reference": {
+          "description": "Where in `store` the value is, such as `web/stripe#api_key`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secret": {
+          "default": false,
+          "description": "Seal it as a secret: redacted from every run, artifact and answer.\nThe value still passes through this conversation, so when the\norganization keeps it in a secret store, name `store` and `reference`\ninstead and the value never reaches the agent.",
+          "type": "boolean"
+        },
+        "store": {
+          "description": "A secret read from this store of the organization's when a run needs\nit, by name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "value": {
-          "type": "string"
+          "default": null,
+          "description": "The value. For a secret, sealed and never shown again; leave out for\none read from `store`.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
-        "name",
-        "value"
+        "name"
       ],
       "type": "object"
     },

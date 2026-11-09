@@ -592,8 +592,8 @@ impl OrgAction {
       Self::AlertsRead => Scope::AlertingRead,
       Self::ChannelsEdit | Self::AlertsEdit => Scope::AlertingWrite,
       Self::StatusPagesEdit | Self::StatusReportsPost => Scope::StatusPagesWrite,
-      Self::ProjectsCreate
-      | Self::OrganizationEdit
+      Self::ProjectsCreate => Scope::ProjectsWrite,
+      Self::OrganizationEdit
       | Self::OrganizationDelete
       | Self::MembersManage
       | Self::OwnersManage

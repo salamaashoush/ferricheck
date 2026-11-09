@@ -2094,3 +2094,108 @@ async fn leaving_an_organization_takes_it_off_the_grant(pool: PgPool) {
     .collect();
   assert_eq!(slugs, vec![own.as_str()]);
 }
+
+/// An agent sets up a project end to end: the project, an environment and
+/// the secret its checks read, the secret's value never in an answer. A
+/// viewer's agent may not create a project at all.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_agent_creates_a_project_its_environments_and_secrets(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, acme) = app.signup("salama@example.com", "Acme").await;
+  let token = connect_to(
+    &app,
+    &owner,
+    RESOURCE,
+    &[&acme],
+    &["projects:write", "checks:write", "secrets:write"],
+  )
+  .await;
+  assert!(tools(&app, &token).await.contains(&"create_project".to_owned()));
+
+  let (failed, project) = answered(
+    &call(
+      &app,
+      &token,
+      "create_project",
+      json!({ "name": "Storefront", "slug": "storefront", "description": "the shop" }),
+    )
+    .await,
+  );
+  assert!(!failed, "{project}");
+  assert_eq!(project["slug"], "storefront");
+  assert_eq!(project["role"], "admin", "its person administers it");
+
+  let (failed, environment) = answered(
+    &call(
+      &app,
+      &token,
+      "create_environment",
+      json!({ "project": "storefront", "name": "production" }),
+    )
+    .await,
+  );
+  assert!(!failed, "{environment}");
+  let environment_id = environment["id"].as_str().unwrap().to_owned();
+  let (failed, renamed) = answered(
+    &call(
+      &app,
+      &token,
+      "rename_environment",
+      json!({ "project": "storefront", "id": environment_id, "name": "prod" }),
+    )
+    .await,
+  );
+  assert!(!failed && renamed["name"] == "prod", "{renamed}");
+
+  let value = "correct-horse-battery-staple-9";
+  let reply = call(
+    &app,
+    &token,
+    "set_variable",
+    json!({ "project": "storefront", "name": "SHOP_TOKEN", "value": value, "secret": true }),
+  )
+  .await;
+  let (failed, secret) = answered(&reply);
+  assert!(!failed, "{secret}");
+  assert_eq!(secret["kind"], "secret");
+  assert!(!reply.body.to_string().contains(value), "the answer holds the secret");
+  let listed = call(&app, &token, "list_variables", json!({ "project": "storefront" })).await;
+  assert!(!listed.body.to_string().contains(value), "the list holds the secret");
+  let (failed, rotated) = answered(
+    &call(
+      &app,
+      &token,
+      "set_variable",
+      json!({ "project": "storefront", "name": "SHOP_TOKEN", "value": "another-value-entirely", "secret": true }),
+    )
+    .await,
+  );
+  assert!(!failed && rotated["version"] == 2, "{rotated}");
+  let (failed, text) = answered(
+    &call(
+      &app,
+      &token,
+      "set_variable",
+      json!({ "project": "storefront", "name": "NOTHING" }),
+    )
+    .await,
+  );
+  assert!(failed && text.as_str().unwrap().contains("give a value"), "{text}");
+
+  let (failed, deleted) = answered(
+    &call(
+      &app,
+      &token,
+      "delete_environment",
+      json!({ "project": "storefront", "id": environment_id }),
+    )
+    .await,
+  );
+  assert!(!failed, "{deleted}");
+
+  let (viewer, _) = join(&app, &acme, "viewer@example.com", "viewer").await;
+  let token = connect_to(&app, &viewer, RESOURCE, &[&acme], &["checks:read"]).await;
+  assert!(!tools(&app, &token).await.contains(&"create_project".to_owned()));
+  let (failed, _) = answered(&call(&app, &token, "create_project", json!({ "org": acme, "name": "Nope" })).await);
+  assert!(failed, "a viewer's agent creates no project");
+}

@@ -881,13 +881,56 @@ pub struct ListVariables {
 pub struct SetVariable {
   /// `UPPER_SNAKE_CASE`.
   pub name: String,
-  pub value: String,
+  /// The value. For a secret, sealed and never shown again; leave out for
+  /// one read from `store`.
+  #[serde(default)]
+  pub value: Option<String>,
+  /// Seal it as a secret: redacted from every run, artifact and answer.
+  /// The value still passes through this conversation, so when the
+  /// organization keeps it in a secret store, name `store` and `reference`
+  /// instead and the value never reaches the agent.
+  #[serde(default)]
+  pub secret: bool,
+  /// A secret read from this store of the organization's when a run needs
+  /// it, by name.
+  pub store: Option<String>,
+  /// Where in `store` the value is, such as `web/stripe#api_key`.
+  pub reference: Option<String>,
   /// The project, by slug, from `list_projects`; leave out for a variable
   /// every project reads.
   pub project: Option<String>,
   /// With `project`: one of its environments from `list_environments`,
   /// whose checks read this value over the project's.
   pub environment_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateProject {
+  /// What people call it.
+  pub name: String,
+  /// Made from the name when left out.
+  pub slug: Option<String>,
+  pub description: Option<String>,
+  /// What everyone in the organization gets: `member` (the default),
+  /// `viewer`, `admin` or `none`, which leaves it to the people added.
+  pub default_access: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateEnvironment {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// Such as `staging` or `production`.
+  pub name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RenameEnvironment {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The environment's id, from `list_environments`.
+  pub id: String,
+  pub name: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1548,6 +1591,22 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
   ),
   ("list_variables", Method::GET, "/api/v1/orgs/{org}/variables"),
   ("set_variable", Method::POST, "/api/v1/orgs/{org}/variables"),
+  ("create_project", Method::POST, "/api/v1/orgs/{org}/projects"),
+  (
+    "create_environment",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/environments",
+  ),
+  (
+    "rename_environment",
+    Method::PATCH,
+    "/api/v1/orgs/{org}/projects/{project}/environments/{id}",
+  ),
+  (
+    "delete_environment",
+    Method::DELETE,
+    "/api/v1/orgs/{org}/projects/{project}/environments/{id}",
+  ),
   ("delete_variable", Method::DELETE, "/api/v1/orgs/{org}/variables/{id}"),
   ("deploy", Method::POST, "/api/v1/orgs/{org}/projects/{project}/deploy"),
   (
@@ -3720,7 +3779,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Set a plain variable, creating it when the scope has none of that name. Not for credentials: a plain variable is shown in clear everywhere, and a secret's value is never set here; ask the user to add or change a secret in the web app instead.",
+    description = "Set a variable, creating it when the scope has none of that name. A plain one is shown in clear everywhere. With secret true its value is sealed: redacted from every run, artifact and answer, and never shown again. A secret whose value lives in one of the organization's secret stores takes store and reference instead of a value, so the value never passes through this conversation; prefer that for credentials a person holds.",
     output_schema = output("Variable"),
     annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
   )]
@@ -3731,6 +3790,23 @@ impl Mcp {
   ) -> CallToolResult {
     plain(
       async {
+        let secret = p.secret || p.store.is_some();
+        let value = match (&p.value, &p.store) {
+          (Some(_), Some(_)) => {
+            return Err(Failure {
+              field: Some("value".to_owned()),
+              ..Failure::new("invalid", "give a value or a store and reference, not both")
+            });
+          },
+          (Some(value), None) => value.clone(),
+          (None, Some(_)) => String::new(),
+          (None, None) => {
+            return Err(Failure {
+              field: Some("value".to_owned()),
+              ..Failure::new("invalid", "give a value, or for a secret a store and reference")
+            });
+          },
+        };
         let base = self.values_of(&parts, p.project.as_deref()).await?;
         let existing = self
           .variable_at(
@@ -3741,28 +3817,124 @@ impl Mcp {
             &p.name,
           )
           .await?;
-        match existing {
-          Some(row) if row["kind"] == "secret" => Err(Failure::new(
-            "conflict",
-            format!(
-              "{} is a secret at that scope; ask the user to change it in the web app",
-              p.name
-            ),
-          )),
-          Some(row) => {
-            let id = row["id"].as_str().unwrap_or_default();
-            let body = json!({ "value": p.value });
-            self
-              .call(&parts, Method::PATCH, &format!("{base}/variables/{id}"), Some(body))
-              .await
-          },
-          None => {
-            let body = json!({ "name": p.name, "kind": "plain", "value": p.value, "environmentId": p.environment_id });
-            self
-              .call(&parts, Method::POST, &format!("{base}/variables"), Some(body))
-              .await
-          },
+        let kind = if secret { "secret" } else { "plain" };
+        if let Some(row) = existing {
+          let id = row["id"].as_str().unwrap_or_default();
+          let body = json!({ "kind": kind, "value": value, "store": p.store, "reference": p.reference });
+          self
+            .call(&parts, Method::PATCH, &format!("{base}/variables/{id}"), Some(body))
+            .await
+        } else {
+          let body = json!({ "name": p.name, "kind": kind, "value": value, "store": p.store,
+                             "reference": p.reference, "environmentId": p.environment_id });
+          self
+            .call(&parts, Method::POST, &format!("{base}/variables"), Some(body))
+            .await
         }
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Create a project in the organization, with the person who connected the agent as its admin. Needs projects:write, and the person's role must let them create projects there.",
+    output_schema = output("Project"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn create_project(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<CreateProject>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let mut body = json!({ "name": p.name, "slug": p.slug, "description": p.description.unwrap_or_default() });
+        if let Some(access) = p.default_access {
+          body["defaultAccess"] = Value::String(access);
+        }
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("/api/v1/orgs/{org}/projects"),
+            Some(body),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Create an environment in a project (staging, production): checks in it read its variables over the project's.",
+    output_schema = output("Environment"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn create_environment(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<CreateEnvironment>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/environments"),
+            Some(json!({ "name": p.name })),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Rename one of a project's environments.",
+    output_schema = output("Environment"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn rename_environment(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<RenameEnvironment>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(
+            &parts,
+            Method::PATCH,
+            &format!("{base}/environments/{}", p.id),
+            Some(json!({ "name": p.name })),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Delete one of a project's environments with its variables. Refused while a check runs in it or a CI trust policy releases it. Say what it removes before deleting.",
+    output_schema = deleted(),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn delete_environment(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(&parts, Method::DELETE, &format!("{base}/environments/{}", p.id), None)
+          .await?;
+        Ok(json!({ "deleted": p.id }))
       }
       .await,
     )
