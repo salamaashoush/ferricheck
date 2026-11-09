@@ -5685,8 +5685,8 @@ fn sandbox_work_dir() -> std::path::PathBuf {
     .join(uuid::Uuid::now_v7().to_string())
 }
 
-/// A public pool and a sandboxed runner in it, the first account being
-/// staff.
+/// A public pool and a sandboxed runner in it, made by the account behind
+/// `cookie` once it is staff.
 async fn sandboxed_pool(
   app: &TestApp,
   cookie: &str,
@@ -5696,6 +5696,7 @@ async fn sandboxed_pool(
   grace: u64,
   shutdown: &CancellationToken,
 ) -> (String, tokio::task::JoinHandle<anyhow::Result<()>>) {
+  app.make_staff(cookie).await;
   let public = app
     .post(
       &format!("/api/v1/orgs/{org}/locations"),

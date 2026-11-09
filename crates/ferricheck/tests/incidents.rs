@@ -56,6 +56,7 @@ fn config(storage: &Path) -> ServerConfig {
     min_tunnel_version: None,
     operator_org: None,
     public_locations: Vec::new(),
+    operator_api_key: None,
     operator_heartbeat_url: None,
     runs_jobs: false,
     metrics_token: None,

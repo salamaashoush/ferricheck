@@ -1531,6 +1531,7 @@ async fn every_location_route_takes_the_slug_as_well_as_the_id(pool: PgPool) {
     .await;
   assert_eq!(revoked.status, StatusCode::NO_CONTENT, "{}", revoked.body);
 
+  p.app.make_staff(&p.cookie).await;
   let made = p
     .send(
       Method::POST,
@@ -1541,7 +1542,7 @@ async fn every_location_route_takes_the_slug_as_well_as_the_id(pool: PgPool) {
   assert_eq!(
     made.status,
     StatusCode::CREATED,
-    "the first account is staff: {}",
+    "staff add public locations: {}",
     made.body
   );
   let public = p.get("locations/eu-west").await;

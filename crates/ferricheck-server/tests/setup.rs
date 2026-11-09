@@ -214,3 +214,98 @@ async fn an_agent_reads_what_is_left_to_set_up(pool: PgPool) {
     "an admin key may act on every step: {text}"
   );
 }
+
+/// The operator's organization, made when the control plane starts: once
+/// whatever the number of replicas or restarts, on Enterprise with its
+/// platform project and no member. Signing up, the first account included,
+/// gives neither staff nor a place in it; only a grant on the host does,
+/// to a verified address, audited and revocable. The declared operator key
+/// reaches it, and no other organization may claim that key.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_operators_organization_is_made_at_start_and_granted_only_explicitly(pool: PgPool) {
+  use ferricheck_core::Role;
+  use ferricheck_server::engine::operator::{Change, bootstrap, grant, revoke};
+  let key = ferricheck_server::crypto::new_token("fck");
+  let app = TestApp::with(pool.clone(), |config| {
+    config.operator_org = Some("ops".to_owned());
+    config.operator_api_key = Some(key.clone());
+  });
+  let config = app.state.config.clone();
+  let (first, second) = tokio::join!(bootstrap(&pool, &config), bootstrap(&pool, &config));
+  first.unwrap();
+  second.unwrap();
+  bootstrap(&pool, &config).await.unwrap();
+  let org = sqlx::query!(
+    r#"SELECT plan, (SELECT count(*) FROM projects p WHERE p.org_id = o.id AND p.slug = 'platform') AS "platform!",
+              (SELECT count(*) FROM api_keys k WHERE k.org_id = o.id) AS "keys!",
+              (SELECT count(*) FROM memberships m WHERE m.org_id = o.id) AS "members!"
+       FROM organizations o WHERE slug = 'ops'"#
+  )
+  .fetch_all(&pool)
+  .await
+  .unwrap();
+  assert_eq!(org.len(), 1, "one organization, however many starts");
+  assert_eq!(
+    (org[0].plan.as_str(), org[0].platform, org[0].keys, org[0].members),
+    ("enterprise", 1, 1, 0)
+  );
+
+  let (cookie, _) = app.signup("salama@example.com", "Acme").await;
+  let me = app.get("/api/v1/me", &cookie).await;
+  assert_eq!(me.body["user"]["isStaff"], false, "{}", me.body);
+  let slugs: Vec<&str> = me.body["organizations"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .filter_map(|org| org["slug"].as_str())
+    .collect();
+  assert_eq!(slugs, ["acme"], "signing up gives no place in ops");
+
+  let owner = Change {
+    staff: true,
+    role: Some(Role::Owner),
+  };
+  let unverified = grant(&pool, "ops", "salama@example.com", owner).await.unwrap_err();
+  assert!(unverified.to_string().contains("has not verified"), "{unverified}");
+  sqlx::query!("UPDATE users SET email_verified_at = now() WHERE email = 'salama@example.com'")
+    .execute(&pool)
+    .await
+    .unwrap();
+  let granted = grant(&pool, "ops", "salama@example.com", owner).await.unwrap();
+  assert!(granted.staff);
+  assert_eq!(granted.role.as_deref(), Some("owner"));
+  let me = app.get("/api/v1/me", &cookie).await;
+  assert_eq!(me.body["user"]["isStaff"], true, "{}", me.body);
+  let audited: Vec<(String, String)> = sqlx::query!(
+    r#"SELECT action, data->>'by' AS "by!" FROM audit_log a JOIN organizations o ON o.id = a.org_id
+       WHERE o.slug = 'ops' AND action IN ('staff.granted', 'member.joined', 'staff.revoked', 'member.removed')
+       ORDER BY a.id"#
+  )
+  .fetch_all(&pool)
+  .await
+  .unwrap()
+  .into_iter()
+  .map(|row| (row.action, row.by))
+  .collect();
+  assert_eq!(
+    audited,
+    [
+      ("staff.granted".to_owned(), "ferricheck operator".to_owned()),
+      ("member.joined".to_owned(), "ferricheck operator".to_owned())
+    ]
+  );
+
+  let revoked = revoke(&pool, "ops", "salama@example.com", owner).await.unwrap();
+  assert!(!revoked.staff);
+  assert_eq!(revoked.role, None);
+  let me = app.get("/api/v1/me", &cookie).await;
+  assert_eq!(me.body["user"]["isStaff"], false, "staff ends at the next request");
+
+  let platform = app.get("/api/v1/orgs/ops/projects/platform/checks", &key).await;
+  assert_eq!(platform.status, StatusCode::OK, "{}", platform.body);
+
+  let mut elsewhere = config.clone();
+  elsewhere.operator_org = Some("acme".to_owned());
+  let refused = bootstrap(&pool, &elsewhere).await.unwrap_err();
+  assert!(refused.to_string().contains("another organization"), "{refused}");
+}

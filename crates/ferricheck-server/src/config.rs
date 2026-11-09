@@ -191,6 +191,12 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_OPERATOR_ORG")]
   pub operator_org: Option<String>,
 
+  /// An API key (an `fck_` token) the operator's organization accepts as an
+  /// admin's, made beside the deploy's other secrets: the deploy applies
+  /// the platform's own checks with it. Needs `FERRICHECK_OPERATOR_ORG`.
+  #[arg(long, env = "FERRICHECK_OPERATOR_API_KEY", value_parser = operator_api_key, hide_env_values = true)]
+  pub operator_api_key: Option<String>,
+
   /// Public locations the platform's own runners serve, as `slug=key`
   /// pairs separated by commas: each is made at start if missing, and its
   /// key (an `fcl_` token made beside the runners' settings) is accepted
@@ -278,6 +284,15 @@ fn public_location(text: &str) -> Result<PublicLocation, String> {
     slug: slug.to_owned(),
     key: key.to_owned(),
   })
+}
+
+fn operator_api_key(text: &str) -> Result<String, String> {
+  let key = text.trim();
+  if crate::engine::operator::api_key_shape(key) {
+    Ok(key.to_owned())
+  } else {
+    Err("the operator API key is fck_ and random bytes, as an API key".to_owned())
+  }
 }
 
 fn runner_version(text: &str) -> Result<String, String> {

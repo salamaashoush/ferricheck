@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT action, data->>'by' AS \"by!\" FROM audit_log a JOIN organizations o ON o.id = a.org_id\n       WHERE o.slug = 'ops' AND action IN ('staff.granted', 'member.joined', 'staff.revoked', 'member.removed')\n       ORDER BY a.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "action",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "audit_log",
+            "name": "action"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "by!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "dcc3eaac25ae9ea31255e3e570341e767c012e696524c21cfd70bb3be5f9b14e"
+}

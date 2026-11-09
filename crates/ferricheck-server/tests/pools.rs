@@ -252,6 +252,7 @@ async fn minimum_schedules_follow_their_time_zone_and_are_checked(pool: PgPool) 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn a_public_pools_signal_is_for_the_platforms_staff(pool: PgPool) {
   let place = place(pool).await;
+  place.app.make_staff(&place.cookie).await;
   let public = place
     .app
     .post(
@@ -263,7 +264,7 @@ async fn a_public_pools_signal_is_for_the_platforms_staff(pool: PgPool) {
   assert_eq!(
     public.status,
     StatusCode::CREATED,
-    "the first account is staff: {}",
+    "staff add public pools: {}",
     public.body
   );
   let id = public.body["id"].as_str().unwrap();
@@ -337,6 +338,7 @@ async fn usage(place: &Place) -> Vec<(String, bool, i64, i64, i64)> {
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn the_meter_bills_the_delivery_that_ran_and_never_the_platforms_retries(pool: PgPool) {
   let place = place(pool).await;
+  place.app.make_staff(&place.cookie).await;
   let public = place
     .app
     .post(

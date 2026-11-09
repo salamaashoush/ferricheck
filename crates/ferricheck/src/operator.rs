@@ -1,0 +1,128 @@
+//! `ferricheck operator`: who runs the platform. Staff, and a role in the
+//! operator's organization (`FERRICHECK_OPERATOR_ORG`), are granted here and
+//! nowhere else: it runs where the control plane's database is, so granting
+//! takes the host, not an account. Only a verified address is granted, and
+//! every change is in the operator's audit log.
+
+use ferricheck_core::Role;
+use ferricheck_server::engine::operator::{self, Change, Operator};
+use serde_json::Value;
+
+use crate::output::{Output, table};
+
+#[derive(Debug, clap::Args)]
+pub struct OperatorArgs {
+  #[arg(long, env = "DATABASE_URL", global = true, hide_env_values = true)]
+  database_url: Option<String>,
+  /// The operator's organization, as the control plane names it.
+  #[arg(long, env = "FERRICHECK_OPERATOR_ORG", global = true)]
+  operator_org: Option<String>,
+  #[command(subcommand)]
+  command: OperatorCommand,
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum OperatorCommand {
+  /// Make an account staff, give it a role in the operator's organization,
+  /// or both.
+  #[command(after_help = "Examples:
+  ferricheck operator grant ops@example.com --staff --role owner
+  ferricheck operator grant oncall@example.com --role member")]
+  Grant(Grant),
+  /// Take staff away from an account, its place in the operator's
+  /// organization, or both.
+  #[command(after_help = "Examples:
+  ferricheck operator revoke ops@example.com --staff --role
+  ferricheck operator revoke someone@example.com --staff")]
+  Revoke(Revoke),
+  /// Everyone who is staff or has a role in the operator's organization.
+  List,
+}
+
+#[derive(Debug, clap::Args)]
+struct Grant {
+  email: String,
+  /// Staff: every organization's plan, public locations, the admin page.
+  #[arg(long)]
+  staff: bool,
+  /// The role to hold in the operator's organization.
+  #[arg(long, value_parser = ["owner", "admin", "member", "viewer"])]
+  role: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
+struct Revoke {
+  email: String,
+  #[arg(long)]
+  staff: bool,
+  /// Take away the account's place in the operator's organization.
+  #[arg(long)]
+  role: bool,
+}
+
+pub async fn run(args: OperatorArgs, out: Output) -> anyhow::Result<Value> {
+  let database_url = args
+    .database_url
+    .ok_or_else(|| anyhow::anyhow!("DATABASE_URL names the control plane's database"))?;
+  let org = args
+    .operator_org
+    .ok_or_else(|| anyhow::anyhow!("FERRICHECK_OPERATOR_ORG names the operator's organization"))?;
+  let pool = sqlx::PgPool::connect(&database_url).await?;
+  match args.command {
+    OperatorCommand::Grant(grant) => {
+      let change = Change {
+        staff: grant.staff,
+        role: grant.role.as_deref().map(role).transpose()?,
+      };
+      let operator = operator::grant(&pool, &org, grant.email.trim(), change).await?;
+      out.line(describe(&operator, &org));
+      Ok(serde_json::to_value(operator)?)
+    },
+    OperatorCommand::Revoke(revoke) => {
+      let change = Change {
+        staff: revoke.staff,
+        role: revoke.role.then_some(Role::Member),
+      };
+      let operator = operator::revoke(&pool, &org, revoke.email.trim(), change).await?;
+      out.line(describe(&operator, &org));
+      Ok(serde_json::to_value(operator)?)
+    },
+    OperatorCommand::List => {
+      let operators = operator::list(&pool, &org).await?;
+      let rows: Vec<Vec<String>> = operators
+        .iter()
+        .map(|operator| {
+          vec![
+            operator.email.clone(),
+            if operator.staff { "staff" } else { "" }.to_owned(),
+            operator.role.clone().unwrap_or_default(),
+          ]
+        })
+        .collect();
+      if rows.is_empty() {
+        out.line("Nobody is staff or in the operator's organization.");
+      } else {
+        out.line(table(&["ACCOUNT", "STAFF", org.as_str()], &rows));
+      }
+      Ok(serde_json::to_value(operators)?)
+    },
+  }
+}
+
+fn role(name: &str) -> anyhow::Result<Role> {
+  Ok(match name {
+    "owner" => Role::Owner,
+    "admin" => Role::Admin,
+    "member" => Role::Member,
+    "viewer" => Role::Viewer,
+    other => anyhow::bail!("{other} is not a role in the operator's organization"),
+  })
+}
+
+fn describe(operator: &Operator, org: &str) -> String {
+  let staff = if operator.staff { "staff" } else { "not staff" };
+  match &operator.role {
+    Some(role) => format!("{} is {staff}, {role} of {org}.", operator.email),
+    None => format!("{} is {staff}, with no place in {org}.", operator.email),
+  }
+}

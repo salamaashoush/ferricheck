@@ -504,6 +504,32 @@
         },
         {
           "default": null,
+          "env": "FERRICHECK_OPERATOR_API_KEY",
+          "help": "An API key (an `fck_` token) the operator's organization accepts as an admin's, made beside the deploy's other secrets: the deploy applies the platform's own checks with it. Needs `FERRICHECK_OPERATOR_ORG`.",
+          "long": "operator-api-key",
+          "name": "--operator-api-key",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "OPERATOR_API_KEY",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_PUBLIC_LOCATIONS",
+          "help": "Public locations the platform's own runners serve, as `slug=key` pairs separated by commas: each is made at start if missing, and its key (an `fcl_` token made beside the runners' settings) is accepted from a runner. Removing one here leaves the location as it is.",
+          "long": "public-location",
+          "name": "--public-location",
+          "positional": false,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "PUBLIC_LOCATIONS",
+          "values": []
+        },
+        {
+          "default": null,
           "env": "FERRICHECK_OPERATOR_HEARTBEAT_URL",
           "help": "A dead-man's switch, such as a healthchecks.io ping URL, fetched whenever a scheduled run of a check in the operator's organization passes, at most once a minute, through the notification outbox. Its pings stop when the scheduler, the runners, recording runs or delivering alerts does, which a process answering health checks would not show.",
           "long": "operator-heartbeat-url",
@@ -1455,6 +1481,164 @@
         }
       ],
       "usage": "ferricheck keys [OPTIONS] <COMMAND>"
+    },
+    {
+      "about": "Grant or revoke staff and roles in the operator's organization. Runs where the control plane's database is; no account can do it.",
+      "args": [],
+      "examples": [
+        "ferricheck operator grant ops@example.com --staff --role owner",
+        "ferricheck operator list"
+      ],
+      "longAbout": null,
+      "operating": false,
+      "path": [
+        "operator"
+      ],
+      "subcommands": [
+        {
+          "about": "Make an account staff, give it a role in the operator's organization, or both.",
+          "args": [
+            {
+              "default": null,
+              "env": null,
+              "help": null,
+              "long": null,
+              "name": "<EMAIL>",
+              "positional": true,
+              "repeated": false,
+              "required": true,
+              "short": null,
+              "value": "EMAIL",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Staff: every organization's plan, public locations, the admin page.",
+              "long": "staff",
+              "name": "--staff",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": null,
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "The role to hold in the operator's organization.",
+              "long": "role",
+              "name": "--role",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": "ROLE",
+              "values": [
+                {
+                  "help": null,
+                  "name": "owner"
+                },
+                {
+                  "help": null,
+                  "name": "admin"
+                },
+                {
+                  "help": null,
+                  "name": "member"
+                },
+                {
+                  "help": null,
+                  "name": "viewer"
+                }
+              ]
+            }
+          ],
+          "examples": [
+            "ferricheck operator grant ops@example.com --staff --role owner",
+            "ferricheck operator grant oncall@example.com --role member"
+          ],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "operator",
+            "grant"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck operator grant [OPTIONS] <EMAIL>"
+        },
+        {
+          "about": "Take staff away from an account, its place in the operator's organization, or both.",
+          "args": [
+            {
+              "default": null,
+              "env": null,
+              "help": null,
+              "long": null,
+              "name": "<EMAIL>",
+              "positional": true,
+              "repeated": false,
+              "required": true,
+              "short": null,
+              "value": "EMAIL",
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": null,
+              "long": "staff",
+              "name": "--staff",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": null,
+              "values": []
+            },
+            {
+              "default": null,
+              "env": null,
+              "help": "Take away the account's place in the operator's organization.",
+              "long": "role",
+              "name": "--role",
+              "positional": false,
+              "repeated": false,
+              "required": false,
+              "short": null,
+              "value": null,
+              "values": []
+            }
+          ],
+          "examples": [
+            "ferricheck operator revoke ops@example.com --staff --role",
+            "ferricheck operator revoke someone@example.com --staff"
+          ],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "operator",
+            "revoke"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck operator revoke [OPTIONS] <EMAIL>"
+        },
+        {
+          "about": "Everyone who is staff or has a role in the operator's organization.",
+          "args": [],
+          "examples": [],
+          "longAbout": null,
+          "operating": false,
+          "path": [
+            "operator",
+            "list"
+          ],
+          "subcommands": [],
+          "usage": "ferricheck operator list [OPTIONS]"
+        }
+      ],
+      "usage": "ferricheck operator [OPTIONS] <COMMAND>"
     },
     {
       "about": "Sign this machine in to an organization in your browser, or with a code on another device where no browser opens. Commands then use the login when no API key is set, renewing it as it expires.",

@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT u.email::text AS \"email!\", u.is_staff AS staff, m.role AS \"role?\"\n         FROM users u\n         LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = (SELECT id FROM organizations WHERE slug = $1)\n         WHERE u.is_staff OR m.role IS NOT NULL\n         ORDER BY u.email",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "staff",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "is_staff"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "role?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memberships",
+            "name": "role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "38bb3e70e350a75d8388afe22f47c8e5b3ccfe8e9593338c91aecf3385f42de5"
+}

@@ -97,6 +97,7 @@ pub async fn serve(
   data_migrations::run(&pool, &state.crypto).await?;
   engine::maintenance::ensure_partitions(&state).await?;
   engine::public_locations::declare(&pool, &config.public_locations).await?;
+  engine::operator::bootstrap(&pool, &config).await?;
   engine::spawn_hub(&state);
   if config.role == config::Role::All {
     engine::spawn_all(&state);

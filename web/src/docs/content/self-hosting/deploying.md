@@ -53,8 +53,10 @@ docker compose up -d
   limits, sessions and the audit log name it. On a host whose kernel has
   IPv6 turned off, set `enable_ipv6: false` for the `default` network in
   an override file and publish no `AAAA` record.
-- The first account to sign up is staff. Add a location, create a key on its
-  Keys tab, put it in `FERRICHECK_LOCATION_KEY` with `DOCKER_GID` (the group
+- Nobody is staff by signing up, the first account included. Grant it where
+  the database is: `docker compose exec controlplane-1 ferricheck operator
+  grant <email> --staff`, to an address already verified. Add a location,
+  create a key on its Keys tab, put it in `FERRICHECK_LOCATION_KEY` with `DOCKER_GID` (the group
   owning `/var/run/docker.sock`), and start the runner:
   `docker compose -f compose.yaml -f runner.yaml up -d runner`. Its work
   directory is `/var/lib/ferricheck-runner` on the host, shared at the same

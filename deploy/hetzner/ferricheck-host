@@ -550,6 +550,15 @@ cmd_status() {
   fi
 }
 
+# Staff and the operator's organization are granted only here: it takes
+# root on the control plane host, where the replicas hold the database's
+# address, and no account can do it through the API.
+cmd_operator() {
+  need_root operator
+  [ "$(role)" = controlplane ] || die "operator runs on the control plane host"
+  compose exec -T controlplane-1 ferricheck operator "$@"
+}
+
 usage() {
   cat <<'EOF'
 ferricheck-host install <bundle.tar.gz|->   put a deploy bundle in place and enable the units
@@ -562,6 +571,7 @@ ferricheck-host restore-db [time|latest]    restore Postgres from the Storage Bo
 ferricheck-host restore-dump [day|latest]   restore Postgres from a dump in the offsite bucket
 ferricheck-host restore-artifacts           copy artifacts back from the offsite bucket
 ferricheck-host status                      the stack, the base backups and the snapshots
+ferricheck-host operator <args>             grant or revoke staff and roles in the operator's organization
 EOF
 }
 
@@ -580,6 +590,7 @@ main() {
     restore-dump) cmd_restore_dump "$@" ;;
     restore-artifacts) cmd_restore_artifacts ;;
     status) cmd_status ;;
+    operator) cmd_operator "$@" ;;
     help | -h | --help) usage ;;
     *) usage; exit 2 ;;
   esac

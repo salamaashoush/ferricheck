@@ -189,6 +189,7 @@ heartbeat="http://hc.test:8000/ping/smoke-key/ferricheck-heartbeat"
 # The platform's public location, declared with its runner's key as
 # production's is: made by the control plane when it starts.
 location_key="fcl_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+operator_key="fck_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
 cat >/etc/ferricheck/ferricheck.env <<EOF
 FERRICHECK_VERSION=$tag
 FERRICHECK_IMAGE=localhost:5000/ferricheck
@@ -213,6 +214,7 @@ FERRICHECK_SIGNUP=open
 FERRICHECK_OPERATOR_ORG=ops
 FERRICHECK_OPERATOR_HEARTBEAT_URL=$heartbeat
 FERRICHECK_PUBLIC_LOCATIONS=smoke=$location_key
+FERRICHECK_OPERATOR_API_KEY=$operator_key
 EOF
 cat >/etc/ferricheck/backup.env <<EOF
 STORAGEBOX_HOST=storagebox.test
@@ -281,15 +283,29 @@ echo "== Sign-up, the operator's organization, email"
 email=smoke-admin@example.com
 password="smoke $(openssl rand -hex 8)"
 api POST /api/v1/auth/signup --data "{\"name\":\"Smoke Admin\",\"email\":\"$email\",\"password\":\"$password\"}" >/dev/null
-org=$(api POST /api/v1/orgs --data '{"name":"Ops","slug":"ops","project":{"name":"Platform","slug":"platform"}}' | jq -r .id)
-check "the first account is staff and made the ops organization" bash -c "
-  [ -n '$org' ] && [ '$org' != null ] && api_me=\$(curl -sS --resolve $domain:443:127.0.0.1 -b $SMOKE_WORK/cookies $origin/api/v1/me) &&
-  echo \"\$api_me\" | jq -e '.user.isStaff == true'"
-api PUT "/api/v1/admin/organizations/$org/plan" --data '{"plan":"enterprise"}' >/dev/null
+me() { curl -sS --resolve "$domain:443:127.0.0.1" -b "$SMOKE_WORK/cookies" "$origin/api/v1/me"; }
+check "signing up, even first, gives neither staff nor a place in ops" bash -c "
+  $(declare -f me); domain=$domain origin=$origin SMOKE_WORK=$SMOKE_WORK
+  me | tee /dev/stderr | jq -e '.user.isStaff == false and all(.organizations[]; .slug != \"ops\")'"
+check "the declared operator key reaches the platform project the control plane made" bash -c "
+  curl -sSf --resolve $domain:443:127.0.0.1 -H 'Authorization: Bearer $operator_key' $origin/api/v1/orgs/ops/projects/platform/checks >/dev/null"
 mail_arrived() {
   curl -sS "http://127.0.0.1:8025/api/v1/search?query=to:$email" | tee "$SMOKE_WORK/mail.json" | jq -e '.messages_count >= 1'
 }
 check "the verification email went through the outbox to SMTP with STARTTLS and a login" eventually 60 mail_arrived
+# Staff and the ops organization come only from the host, and only to a
+# verified address.
+verify_and_grant() {
+  local id token
+  id=$(jq -r '.messages[0].ID' "$SMOKE_WORK/mail.json")
+  token=$(curl -sS "http://127.0.0.1:8025/api/v1/message/$id" | jq -r .Text | grep -o 'token=[A-Za-z0-9_-]*' | head -n 1)
+  ! ferricheck-host operator grant "$email" --staff --role owner &&
+    api POST /api/v1/auth/verify-email --data "{\"token\":\"${token#token=}\"}" >/dev/null &&
+    ferricheck-host operator grant "$email" --staff --role owner &&
+    me | tee /dev/stderr |
+    jq -e '.user.isStaff == true and any(.organizations[]; .slug == "ops" and .role == "owner" and .plan == "enterprise")'
+}
+check "the host grants staff and ops to a verified address only" verify_and_grant
 
 echo "== A runner and a browser check"
 declared() {

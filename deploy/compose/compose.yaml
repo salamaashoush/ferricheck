@@ -51,6 +51,8 @@ x-control-plane: &control-plane
     FERRICHECK_OPERATOR_ORG:
     # The platform's own public locations and their runners' keys, made at start.
     FERRICHECK_PUBLIC_LOCATIONS:
+    # An admin key of FERRICHECK_OPERATOR_ORG, made at start, that applies its checks.
+    FERRICHECK_OPERATOR_API_KEY:
     # A dead-man's switch pinged while the operator's checks pass.
     FERRICHECK_OPERATOR_HEARTBEAT_URL:
     # /metrics answers only a scraper presenting this token.

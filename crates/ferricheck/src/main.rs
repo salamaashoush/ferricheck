@@ -16,6 +16,7 @@ mod keys;
 mod locations;
 mod login;
 mod oidc;
+mod operator;
 mod output;
 mod projects;
 mod reference;
@@ -122,6 +123,12 @@ enum Command {
   ferricheck keys status
   ferricheck keys status --output json")]
   Keys(keys::KeysArgs),
+  /// Grant or revoke staff and roles in the operator's organization. Runs
+  /// where the control plane's database is; no account can do it.
+  #[command(after_help = "Examples:
+  ferricheck operator grant ops@example.com --staff --role owner
+  ferricheck operator list")]
+  Operator(operator::OperatorArgs),
   /// Sign this machine in to an organization in your browser, or with a
   /// code on another device where no browser opens. Commands then use the
   /// login when no API key is set, renewing it as it expires.
@@ -422,6 +429,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Runners(args) => runners::run(args, out).await,
     Command::Variables(args) => variables::run(args, out).await,
     Command::Keys(args) => keys::run(args, out).await,
+    Command::Operator(args) => operator::run(args, out).await,
     Command::Tunnels(args) => tunnels::run(args, out).await,
     Command::Openapi => {
       let document = ferricheck_server::api::openapi();

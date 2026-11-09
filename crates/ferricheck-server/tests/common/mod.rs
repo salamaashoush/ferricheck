@@ -97,6 +97,7 @@ pub fn config(database_url: String) -> ServerConfig {
     min_tunnel_version: None,
     operator_org: None,
     public_locations: Vec::new(),
+    operator_api_key: None,
     operator_heartbeat_url: None,
     runs_jobs: false,
     metrics_token: None,
@@ -301,6 +302,17 @@ impl TestApp {
 
   pub async fn post(&self, path: &str, auth: &str, body: Value) -> Response {
     self.request(Method::POST, path, Some(auth), Some(body)).await
+  }
+
+  /// Makes the account behind `cookie` staff, as `ferricheck operator grant
+  /// --staff` does on the control plane's host: signing up never does.
+  pub async fn make_staff(&self, cookie: &str) {
+    let me = self.get("/api/v1/me", cookie).await;
+    let email = me.body["user"]["email"].as_str().unwrap().to_owned();
+    sqlx::query!("UPDATE users SET is_staff = true WHERE email = $1", email)
+      .execute(&self.state.db)
+      .await
+      .unwrap();
   }
 
   /// Signs up, then makes the organization with its first project

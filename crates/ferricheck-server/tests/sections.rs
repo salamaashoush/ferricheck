@@ -295,8 +295,7 @@ async fn sections_list_the_projects_the_caller_reaches(pool: PgPool) {
       StatusCode::NOT_FOUND,
       "{section}: a project the guest does not reach is not found"
     );
-    // The first account is staff, who may look into any organization;
-    // anyone else is refused one they do not belong to.
+    // Someone outside an organization, not staff, is refused its page.
     assert_eq!(
       app.get(&format!("{base}/{section}"), &other).await.status,
       StatusCode::NOT_FOUND,

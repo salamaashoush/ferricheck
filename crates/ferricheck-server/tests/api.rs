@@ -17,8 +17,8 @@ async fn signup_login_and_me(pool: PgPool) {
   assert_eq!(me.status, StatusCode::OK);
   assert_eq!(me.body["user"]["email"], "salama@example.com");
   assert_eq!(
-    me.body["user"]["isStaff"], true,
-    "the first account administers the install"
+    me.body["user"]["isStaff"], false,
+    "signing up never makes staff, the first account included"
   );
   assert_eq!(me.body["organizations"][0]["role"], "owner");
 
@@ -1785,6 +1785,7 @@ async fn any_replica_answers_any_mcp_call(pool: PgPool) {
 async fn staff_set_plans(pool: PgPool) {
   let app = TestApp::new(pool);
   let (staff, _) = app.signup("staff@example.com", "Acme").await;
+  app.make_staff(&staff).await;
   let (other, globex) = app.signup("bob@example.com", "Globex").await;
   assert_eq!(
     app.get("/api/v1/admin/organizations", &other).await.status,

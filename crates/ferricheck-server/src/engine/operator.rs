@@ -1,0 +1,358 @@
+//! The operator's organization (`FERRICHECK_OPERATOR_ORG`), made at start
+//! when missing so the platform watches itself from its first deploy: on
+//! the Enterprise plan, with a `platform` project for the checks that watch
+//! it, and no member. The declared operator API key
+//! (`FERRICHECK_OPERATOR_API_KEY`) is what acts in it, applying those checks
+//! as a `ferricheck.toml`. People become staff, or get a role in the
+//! organization, only through [`grant`], which runs where the database is
+//! (`ferricheck operator`), never by signing up.
+
+use anyhow::{Context as _, bail};
+use ferricheck_core::Role;
+use serde::Serialize;
+use serde_json::json;
+use sqlx::{PgPool, Postgres, Transaction};
+use uuid::Uuid;
+
+use crate::api::audit;
+use crate::api::projects::{NewProject, create_in};
+use crate::auth::API_KEY_PREFIX;
+use crate::config::ServerConfig;
+use crate::crypto::hash_token;
+
+/// The project the platform's own checks live in.
+pub const PLATFORM_PROJECT: &str = "platform";
+
+/// Makes the operator's organization when it is missing, with no member,
+/// and accepts the declared operator key. Replicas starting at once take
+/// turns. An organization already there keeps its plan, name, projects and
+/// members.
+///
+/// # Errors
+///
+/// When the database fails, the slug cannot name an organization, or the
+/// declared key belongs to another organization.
+pub async fn bootstrap(pool: &PgPool, config: &ServerConfig) -> anyhow::Result<()> {
+  let Some(slug) = config.operator_org.as_deref() else {
+    if config.operator_api_key.is_some() {
+      bail!("FERRICHECK_OPERATOR_API_KEY is set without FERRICHECK_OPERATOR_ORG");
+    }
+    return Ok(());
+  };
+  valid_slug(slug)?;
+  let mut tx = pool.begin().await?;
+  sqlx::query!("SELECT pg_advisory_xact_lock(hashtext('ferricheck.operator_org'))")
+    .execute(&mut *tx)
+    .await?;
+  let org = match sqlx::query_scalar!("SELECT id FROM organizations WHERE slug = $1", slug)
+    .fetch_optional(&mut *tx)
+    .await?
+  {
+    Some(org) => org,
+    None => make(&mut tx, slug).await?,
+  };
+  if let Some(key) = &config.operator_api_key {
+    accept_key(&mut tx, org, key).await?;
+  }
+  tx.commit().await?;
+  Ok(())
+}
+
+fn valid_slug(slug: &str) -> anyhow::Result<()> {
+  if crate::api::types::slugify(slug) != slug || slug.len() < 3 || crate::api::orgs::RESERVED_ORG_SLUGS.contains(&slug)
+  {
+    bail!("FERRICHECK_OPERATOR_ORG={slug} cannot name an organization");
+  }
+  Ok(())
+}
+
+async fn make(tx: &mut Transaction<'_, Postgres>, slug: &str) -> anyhow::Result<Uuid> {
+  let org = sqlx::query_scalar!(
+    "INSERT INTO organizations (slug, name, plan) VALUES ($1, 'Operations', 'enterprise') RETURNING id",
+    slug
+  )
+  .fetch_one(&mut **tx)
+  .await?;
+  create_in(
+    tx,
+    org,
+    audit::Actor::SYSTEM,
+    &NewProject {
+      name: "Platform",
+      slug: PLATFORM_PROJECT,
+      description: "The checks that watch this platform.",
+      default_access: ferricheck_core::DefaultAccess::Member,
+    },
+  )
+  .await
+  .map_err(|error| anyhow::anyhow!("making the operator's platform project: {error:?}"))?;
+  audit::write(
+    &mut **tx,
+    audit::Scope::Org(org),
+    audit::Actor::SYSTEM,
+    "organization.created",
+    slug,
+    json!({ "operator": true, "plan": "enterprise" }),
+  )
+  .await?;
+  tracing::info!(organization = slug, "made the operator's organization");
+  Ok(org)
+}
+
+async fn accept_key(tx: &mut Transaction<'_, Postgres>, org: Uuid, key: &str) -> anyhow::Result<()> {
+  let hash = hash_token(key);
+  let prefix: String = key.chars().take(10).collect();
+  let added = sqlx::query_scalar!(
+    "INSERT INTO api_keys (org_id, name, prefix, token_hash, role) VALUES ($1, 'Operator deploy', $2, $3, 'admin')
+     ON CONFLICT (token_hash) DO NOTHING
+     RETURNING id",
+    org,
+    prefix,
+    hash,
+  )
+  .fetch_optional(&mut **tx)
+  .await?;
+  if let Some(id) = added {
+    audit::write(
+      &mut **tx,
+      audit::Scope::Org(org),
+      audit::Actor::SYSTEM,
+      "api_key.created",
+      id,
+      json!({ "name": "Operator deploy", "role": "admin", "declared": true }),
+    )
+    .await?;
+    tracing::info!("accepting the declared operator API key");
+    return Ok(());
+  }
+  let held = sqlx::query!(
+    r#"SELECT org_id, revoked_at IS NOT NULL AS "revoked!" FROM api_keys WHERE token_hash = $1"#,
+    hash
+  )
+  .fetch_one(&mut **tx)
+  .await?;
+  if held.org_id != org {
+    bail!("FERRICHECK_OPERATOR_API_KEY belongs to another organization");
+  }
+  if held.revoked {
+    tracing::warn!("the declared operator API key was revoked: declare a new one");
+  }
+  Ok(())
+}
+
+/// Whether `key` is an API key's token in shape: `fck_` and random bytes.
+pub(crate) fn api_key_shape(key: &str) -> bool {
+  key
+    .strip_prefix(API_KEY_PREFIX)
+    .is_some_and(|rest| rest.starts_with('_') && rest.len() > 40)
+}
+
+/// Someone with standing on the platform: staff, a role in the operator's
+/// organization, or both.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Operator {
+  pub email: String,
+  pub staff: bool,
+  /// Their role in the operator's organization.
+  pub role: Option<String>,
+}
+
+/// What a [`grant`] or [`revoke`] changes about one account.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Change {
+  /// Make the account staff, or take staff away.
+  pub staff: bool,
+  /// For a grant, the role to hold in the operator's organization; for a
+  /// revoke, any role there.
+  pub role: Option<Role>,
+}
+
+/// Gives the account with `email` what `change` says: staff, a role in the
+/// operator's organization, or both. Only a verified address is granted
+/// anything, and each change is in the operator's audit log.
+///
+/// # Errors
+///
+/// When the operator's organization `slug` is not made, no verified account
+/// has the address, or the database fails.
+pub async fn grant(pool: &PgPool, slug: &str, email: &str, change: Change) -> anyhow::Result<Operator> {
+  if !change.staff && change.role.is_none() {
+    bail!("name what to grant: staff, a role in the operator's organization, or both");
+  }
+  if change.role == Some(Role::Guest) {
+    bail!("the operator's organization has no guests: grant owner, admin, member or viewer");
+  }
+  let mut tx = pool.begin().await?;
+  let org = operator_org(&mut tx, slug).await?;
+  let user = account(&mut tx, email).await?;
+  if !user.verified {
+    bail!("{email} has not verified its address, so it is granted nothing");
+  }
+  if change.staff && !user.staff {
+    sqlx::query!("UPDATE users SET is_staff = true WHERE id = $1", user.id)
+      .execute(&mut *tx)
+      .await?;
+    record(&mut tx, org, "staff.granted", user.id, json!({ "email": email })).await?;
+  }
+  if let Some(role) = change.role {
+    let previous = sqlx::query_scalar!(
+      "SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2",
+      org,
+      user.id
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if previous.as_deref() != Some(role.as_str()) {
+      sqlx::query!(
+        "INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3)
+         ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+        org,
+        user.id,
+        role.as_str(),
+      )
+      .execute(&mut *tx)
+      .await?;
+      let action = if previous.is_some() {
+        "member.role_changed"
+      } else {
+        "member.joined"
+      };
+      record(
+        &mut tx,
+        org,
+        action,
+        user.id,
+        json!({ "email": email, "role": role.as_str(), "from": previous }),
+      )
+      .await?;
+    }
+  }
+  tx.commit().await?;
+  one(pool, slug, email).await
+}
+
+/// Takes away from the account with `email` what `change` says: staff, its
+/// place in the operator's organization, or both. Staff ends at its next
+/// request: every request reads it.
+///
+/// # Errors
+///
+/// When the operator's organization `slug` is not made, no account has the
+/// address, or the database fails.
+pub async fn revoke(pool: &PgPool, slug: &str, email: &str, change: Change) -> anyhow::Result<Operator> {
+  if !change.staff && change.role.is_none() {
+    bail!("name what to revoke: staff, the place in the operator's organization, or both");
+  }
+  let mut tx = pool.begin().await?;
+  let org = operator_org(&mut tx, slug).await?;
+  let user = account(&mut tx, email).await?;
+  if change.staff && user.staff {
+    sqlx::query!("UPDATE users SET is_staff = false WHERE id = $1", user.id)
+      .execute(&mut *tx)
+      .await?;
+    record(&mut tx, org, "staff.revoked", user.id, json!({ "email": email })).await?;
+  }
+  if change.role.is_some() {
+    let held = sqlx::query_scalar!(
+      "SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2",
+      org,
+      user.id
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(held) = held {
+      crate::api::orgs::leave(&mut tx, org, user.id).await?;
+      record(
+        &mut tx,
+        org,
+        "member.removed",
+        user.id,
+        json!({ "email": email, "role": held }),
+      )
+      .await?;
+    }
+  }
+  tx.commit().await?;
+  one(pool, slug, email).await
+}
+
+/// Everyone who is staff or has a role in the operator's organization.
+///
+/// # Errors
+///
+/// When the database fails.
+pub async fn list(pool: &PgPool, slug: &str) -> anyhow::Result<Vec<Operator>> {
+  Ok(
+    sqlx::query_as!(
+      Operator,
+      r#"SELECT u.email::text AS "email!", u.is_staff AS staff, m.role AS "role?"
+         FROM users u
+         LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = (SELECT id FROM organizations WHERE slug = $1)
+         WHERE u.is_staff OR m.role IS NOT NULL
+         ORDER BY u.email"#,
+      slug
+    )
+    .fetch_all(pool)
+    .await?,
+  )
+}
+
+async fn one(pool: &PgPool, slug: &str, email: &str) -> anyhow::Result<Operator> {
+  Ok(
+    sqlx::query_as!(
+      Operator,
+      r#"SELECT u.email::text AS "email!", u.is_staff AS staff, m.role AS "role?"
+         FROM users u
+         LEFT JOIN memberships m ON m.user_id = u.id AND m.org_id = (SELECT id FROM organizations WHERE slug = $1)
+         WHERE u.email = $2"#,
+      slug,
+      email
+    )
+    .fetch_one(pool)
+    .await?,
+  )
+}
+
+async fn operator_org(tx: &mut Transaction<'_, Postgres>, slug: &str) -> anyhow::Result<Uuid> {
+  sqlx::query_scalar!("SELECT id FROM organizations WHERE slug = $1", slug)
+    .fetch_optional(&mut **tx)
+    .await?
+    .with_context(|| format!("the operator's organization {slug} is not made yet: start the control plane first"))
+}
+
+struct Account {
+  id: Uuid,
+  staff: bool,
+  verified: bool,
+}
+
+async fn account(tx: &mut Transaction<'_, Postgres>, email: &str) -> anyhow::Result<Account> {
+  sqlx::query_as!(
+    Account,
+    r#"SELECT id, is_staff AS staff, email_verified_at IS NOT NULL AS "verified!" FROM users WHERE email = $1"#,
+    email
+  )
+  .fetch_optional(&mut **tx)
+  .await?
+  .with_context(|| format!("no account has the address {email}"))
+}
+
+async fn record(
+  tx: &mut Transaction<'_, Postgres>,
+  org: Uuid,
+  action: &str,
+  target: Uuid,
+  mut data: serde_json::Value,
+) -> sqlx::Result<()> {
+  data["by"] = json!("ferricheck operator");
+  audit::write(
+    &mut **tx,
+    audit::Scope::Org(org),
+    audit::Actor::SYSTEM,
+    action,
+    target,
+    data,
+  )
+  .await
+}

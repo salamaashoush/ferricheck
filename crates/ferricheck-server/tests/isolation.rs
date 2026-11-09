@@ -149,6 +149,7 @@ async fn every_kind(app: &TestApp, org: Uuid, location: Uuid) -> (Uuid, Vec<Uuid
 async fn a_public_pool_takes_only_sandboxed_workers(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, slug) = app.signup("salama@example.com", "Acme").await;
+  app.make_staff(&cookie).await;
   let org = org_id(&app, &slug).await;
   let locations = format!("/api/v1/orgs/{slug}/locations");
   let public = app
@@ -157,7 +158,7 @@ async fn a_public_pool_takes_only_sandboxed_workers(pool: PgPool) {
   assert_eq!(
     public.status,
     StatusCode::CREATED,
-    "the first account is staff: {}",
+    "staff add public pools: {}",
     public.body
   );
   assert_eq!(public.body["isolation"], "sandbox", "{}", public.body);
@@ -220,6 +221,7 @@ async fn a_public_pool_takes_only_sandboxed_workers(pool: PgPool) {
 async fn a_public_pool_registers_only_sandboxed_runners(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, slug) = app.signup("salama@example.com", "Acme").await;
+  app.make_staff(&cookie).await;
   let public = app
     .post(
       &format!("/api/v1/orgs/{slug}/locations"),

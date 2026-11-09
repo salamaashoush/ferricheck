@@ -326,11 +326,20 @@ checks that `https://<domain>/api/v1/auth/providers` answers through
 Caddy, the web app and the replicas. `sudo ferricheck-host compose ps`
 shows the services.
 
-Open `https://<domain>` and sign up: the first account is staff. Make the
-operator's organization with the slug `ops`, and give it a route for
+Signing up never makes anyone staff, the first account included, and never
+gives a place in the operator's organization. Make the account you operate
+with (not one a customer uses), verify its address, then grant it on the
+control plane host, which takes root there and is in the `ops` audit log:
+
+```bash
+ssh -t ferricheck-1 sudo ferricheck-host operator grant ops@example.com --staff --role owner
+ssh -t ferricheck-1 sudo ferricheck-host operator list
+```
+
+`operator revoke <email> --staff --role` takes both away; staff ends at the
+account's next request. In `ops`, give the platform a route for
 infrastructure alerts that is not email (Slack, a webhook or a pager), so
-that an SMTP outage is still heard. As staff, under Admin, set its plan to
-Enterprise so its checks can run every minute.
+that an SMTP outage is still heard.
 
 `https://<domain>/install.sh` installs the CLI of the newest release the
 running build contains: the images of a commit on main carry their SHA and
@@ -481,12 +490,39 @@ other places follow [Add a region](/docs/self-hosting/regions).
 
 ## The dead-man's switch
 
-In the `ops` organization, make one check whose passing proves the whole
-platform: a browser check of `https://<domain>/login` that expects the
-Sign in button, every minute, from the first location. In healthchecks.io
-make `ferricheck-heartbeat` with a period of 5 minutes and a grace of 5;
-`controlplane.env.op` sets `FERRICHECK_OPERATOR_HEARTBEAT_URL` to its slug
-URL. Each scheduled pass of that check queues a heartbeat in the alert
+The control plane makes the `ops` organization (`FERRICHECK_OPERATOR_ORG`)
+when it starts and is missing it: on Enterprise, with a `platform` project
+and no member until one is granted as above. It accepts `FERRICHECK_OPERATOR_API_KEY`, an `fck_` token
+made in 1Password the way the location key is, as an admin key of that
+organization.
+
+The checks that prove the platform are a `ferricheck.toml` kept with the
+env files and applied with that key after each deploy, so they are
+reviewed like the rest of the deploy and come back if someone edits them
+in the web app. The one that matters is a browser check of
+`https://<domain>/login` that expects the Sign in button, every minute,
+from each public location:
+
+```toml
+project = "platform"
+
+[[check]]
+key = "sign-in"
+name = "Sign-in page"
+kind = "browser"
+intervalSeconds = 60
+locations = ["hel1"]
+config = { scriptFile = "checks/sign-in.test.ts" }
+```
+
+```bash
+FERRICHECK_URL=https://<domain> FERRICHECK_ORG=ops \
+FERRICHECK_API_KEY=fck_... ferricheck deploy --file monitoring/ferricheck.toml --yes
+```
+
+In healthchecks.io make `ferricheck-heartbeat` with a period of 5 minutes
+and a grace of 5; `controlplane.env.op` sets
+`FERRICHECK_OPERATOR_HEARTBEAT_URL` to its slug URL. Each scheduled pass of that check queues a heartbeat in the alert
 outbox, which the notifier sends: healthchecks.io hears from ferricheck
 only while the scheduler, the runner, recording runs and delivering alerts
 all work (Watching ferricheck itself). Point healthchecks.io's alerts
