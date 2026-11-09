@@ -373,11 +373,16 @@ Host storagebox
   ServerAliveInterval 60
   ServerAliveCountMax 10
 EOF
+  # Every key type the box offers: pgBackRest's libssh2 settles on ECDSA
+  # with a Storage Box, and a file holding only the ed25519 key fails its
+  # strict check as a mismatch, where OpenSSH would have used ed25519.
   if [ ! -s "$BACKUP_KEYS/known_hosts" ]; then
-    ssh-keyscan -p "$port" -t ed25519 "$host" >"$BACKUP_KEYS/known_hosts.new" 2>/dev/null
-    fingerprints=$(ssh-keygen -lf "$BACKUP_KEYS/known_hosts.new")
-    [ -n "$fingerprints" ] || die "$host:$port did not answer with an ed25519 host key"
-    confirm "The Storage Box's host key is $fingerprints; it must match the fingerprint Hetzner publishes for Storage Boxes."
+    ssh-keyscan -p "$port" -t rsa,ecdsa,ed25519 "$host" >"$BACKUP_KEYS/known_hosts.new" 2>/dev/null
+    fingerprints=$(ssh-keygen -lf "$BACKUP_KEYS/known_hosts.new" | awk '{ print $2, $NF }')
+    [ -n "$fingerprints" ] || die "$host:$port did not answer with a host key"
+    confirm "The Storage Box's host keys are:
+$fingerprints
+Each must match a fingerprint Hetzner publishes for Storage Boxes."
     mv "$BACKUP_KEYS/known_hosts.new" "$BACKUP_KEYS/known_hosts"
   fi
   chmod 644 "$BACKUP_KEYS/known_hosts"

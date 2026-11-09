@@ -374,10 +374,14 @@ ssh -t ferricheck-1 sudo ferricheck-host backup init
 ```
 
 It makes the host's key for the Storage Box and shows the Storage Box's
-host key fingerprint, which must match the one Hetzner publishes
+host key fingerprints (RSA, ECDSA and ED25519), each of which must match
+one Hetzner publishes
 ([Storage Box SSH host keys](https://docs.hetzner.com/storage/storage-box/general)).
-It then prints the command that installs the host's key, which asks for
-the Storage Box password once; run it, then `backup init` again. That
+It keeps all three: pgBackRest settles on the ECDSA key. It then prints
+the command that installs the host's key, which asks for the Storage Box
+password once. Run it on the host: a Storage Box takes SSH from outside
+Hetzner's network only when its external reachability is turned on. Then
+run `backup init` again. That
 creates the pgBackRest stanza and the restic repository, checks that WAL
 reaches the archive, and takes the first base backup.
 
