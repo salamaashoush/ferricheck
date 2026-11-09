@@ -6,9 +6,10 @@ test("a muted check says who muted it and why", async ({ page }) => {
   await page.getByLabel("Address to monitor").fill(`${apiUrl}/healthz`);
   await page.getByLabel("Also track its Core Web Vitals every hour").uncheck();
   await page.getByRole("button", { name: "Monitor" }).click();
-  // The setup guide keeps the overview, where the first run arrives; its
-  // second step names the new check.
-  await page.getByRole("link", { name: apiHost, exact: true }).click();
+  // The overview lists the new check in its Checks table. The setup guide
+  // names it too, but only until the first run passes, which may already
+  // have happened.
+  await page.getByRole("table", { name: "Checks" }).getByRole("link", { name: apiHost, exact: true }).click();
   await expect(page.getByRole("heading", { name: apiHost })).toBeVisible();
 
   await page.getByRole("button", { name: "Actions" }).click();
