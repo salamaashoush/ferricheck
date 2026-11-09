@@ -159,7 +159,8 @@ impl Assertion {
       },
       _ => {},
     }
-    if self.comparison == Comparison::Matches {
+    // A target naming a variable is a pattern only once the run fills it in.
+    if self.comparison == Comparison::Matches && !self.target.contains("{{") {
       regex::Regex::new(&self.target).map_err(|e| AssertionError::Regex {
         pattern: self.target.clone(),
         reason: e.to_string(),

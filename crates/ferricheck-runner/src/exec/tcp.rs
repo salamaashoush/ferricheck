@@ -268,8 +268,8 @@ fn judge(
 ) -> Vec<AssertionResult> {
   let text = String::from_utf8_lossy(bytes);
   let redacted = secrets.redact(&text);
-  config
-    .assertions
+  secrets
+    .render_assertions(&config.assertions)
     .iter()
     .map(|assertion| {
       let mut result = assertion.evaluate_with(|source, _| match source {
@@ -284,7 +284,7 @@ fn judge(
         Source::ResponseBytes if redacted != text => Some(hex(redacted.as_bytes())),
         _ => result.actual,
       };
-      result
+      secrets.reported(result)
     })
     .collect()
 }

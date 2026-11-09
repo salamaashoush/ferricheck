@@ -1,9 +1,10 @@
 //! Secrets and variables arrive with the job. Both are substituted into
-//! HTTP definitions as `{{NAME}}` and passed to browser checks as
-//! environment variables; only secrets are scrubbed from everything the
-//! runner reports back.
+//! HTTP definitions and their assertions as `{{NAME}}` and passed to browser
+//! checks as environment variables; only secrets are scrubbed from
+//! everything the runner reports back.
 
 use ferricheck_core::protocol::EnvVar;
+use ferricheck_core::{Assertion, AssertionResult};
 use ferridriver_trace::redact::Redactor;
 
 #[derive(Debug, Default, Clone)]
@@ -106,6 +107,30 @@ impl Secrets {
     out
   }
 
+  /// The assertions as they are judged: `{{NAME}}` in a target or property
+  /// filled in, so a target can come from a variable an environment sets.
+  #[must_use]
+  pub fn render_assertions(&self, assertions: &[Assertion]) -> Vec<Assertion> {
+    assertions
+      .iter()
+      .map(|assertion| Assertion {
+        target: self.render(&assertion.target),
+        property: assertion.property.as_deref().map(|property| self.render(property)),
+        ..assertion.clone()
+      })
+      .collect()
+  }
+
+  /// A judged assertion as the run reports it, a secret filled into its
+  /// target or property, or read back as its actual value, redacted.
+  #[must_use]
+  pub fn reported(&self, mut result: AssertionResult) -> AssertionResult {
+    result.assertion.target = self.redact(&result.assertion.target);
+    result.assertion.property = result.assertion.property.map(|property| self.redact(&property));
+    result.actual = result.actual.map(|actual| self.redact(&actual));
+    result
+  }
+
   /// Replaces every secret value in `text`, and its percent-encoded and
   /// base64 forms, with `<secret>NAME</secret>`. Values shorter than four
   /// characters are left alone: masking `1` would garble every number in a
@@ -119,6 +144,68 @@ impl Secrets {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// A target or property may name a variable, as a URL may, so an
+  /// environment can set what a check expects; a secret filled into one is
+  /// judged in clear and reported redacted.
+  #[test]
+  fn assertions_are_judged_with_their_variables_and_reported_redacted() {
+    use ferricheck_core::assertion::Observed;
+    use ferricheck_core::{Comparison, Source};
+    let secrets = Secrets::new(vec![
+      EnvVar {
+        name: "ORG".into(),
+        value: "acme".into(),
+        secret: false,
+      },
+      EnvVar {
+        name: "BUDGET_MS".into(),
+        value: "1500".into(),
+        secret: false,
+      },
+      EnvVar {
+        name: "TOKEN".into(),
+        value: "s3cr3t-value".into(),
+        secret: true,
+      },
+    ]);
+    let assertion = |source, property: Option<&str>, comparison, target: &str| Assertion {
+      source,
+      property: property.map(str::to_owned),
+      comparison,
+      target: target.to_owned(),
+    };
+    let rendered = secrets.render_assertions(&[
+      assertion(Source::JsonBody, Some("$.org"), Comparison::Equals, "{{ORG}}"),
+      assertion(Source::ResponseTime, None, Comparison::LessThan, "{{BUDGET_MS}}"),
+      assertion(Source::Body, None, Comparison::Contains, "{{TOKEN}}"),
+      assertion(Source::Header, Some("{{MISSING}}"), Comparison::NotEmpty, ""),
+    ]);
+    let body = r#"{"org":"acme","echo":"s3cr3t-value"}"#;
+    let observed = Observed {
+      status: 200,
+      elapsed_ms: 900,
+      headers: &[],
+      body,
+      cert_expiry_days: None,
+    };
+    let results: Vec<_> = rendered
+      .iter()
+      .map(|assertion| secrets.reported(assertion.evaluate(&observed)))
+      .collect();
+    assert!(results[0].passed, "{:?}", results[0]);
+    assert_eq!(results[0].assertion.target, "acme");
+    assert!(results[1].passed, "{:?}", results[1]);
+    assert_eq!(results[1].assertion.target, "1500");
+    assert!(results[2].passed, "{:?}", results[2]);
+    assert_eq!(results[2].assertion.target, "<secret>TOKEN</secret>");
+    assert!(!results[2].actual.as_deref().unwrap().contains("s3cr3t-value"));
+    assert_eq!(
+      results[3].assertion.property.as_deref(),
+      Some("{{MISSING}}"),
+      "an unknown name stays as written"
+    );
+  }
 
   #[test]
   fn values_redacted_one_after_another_all_stay_redacted() {

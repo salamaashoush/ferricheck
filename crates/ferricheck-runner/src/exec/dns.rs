@@ -94,8 +94,8 @@ pub async fn run(config: &DnsConfig, secrets: &Secrets, timeout: Duration, ctx: 
     },
   };
   let values = records.iter().map(|r| r.value.as_str()).collect::<Vec<_>>().join("\n");
-  let assertions: Vec<_> = config
-    .assertions
+  let assertions: Vec<_> = secrets
+    .render_assertions(&config.assertions)
     .iter()
     .map(|assertion| {
       assertion.evaluate_with(|source, _| match source {
@@ -105,6 +105,7 @@ pub async fn run(config: &DnsConfig, secrets: &Secrets, timeout: Duration, ctx: 
         _ => None,
       })
     })
+    .map(|result| secrets.reported(result))
     .collect();
   let error = assertions.iter().find(|a| !a.passed).map(|a| {
     let got = match a.actual.as_deref() {

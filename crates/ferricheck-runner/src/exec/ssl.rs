@@ -122,7 +122,7 @@ pub async fn run(config: &SslConfig, secrets: &Secrets, timeout: Duration, ctx: 
       );
     },
   };
-  let assertions = judge(config, &details, total);
+  let assertions = judge(config, &details, total, secrets);
   let error = match &trusted {
     Err(reason) => Some(format!("The certificate is not trusted for {name}: {reason}.")),
     Ok(()) => assertions.iter().find(|a| !a.passed).map(|a| {
@@ -145,10 +145,15 @@ pub async fn run(config: &SslConfig, secrets: &Secrets, timeout: Duration, ctx: 
   }
 }
 
-fn judge(config: &SslConfig, details: &TlsDetails, total: u32) -> Vec<ferricheck_core::AssertionResult> {
+fn judge(
+  config: &SslConfig,
+  details: &TlsDetails,
+  total: u32,
+  secrets: &Secrets,
+) -> Vec<ferricheck_core::AssertionResult> {
   let days = (details.valid_to - Utc::now()).num_days();
-  config
-    .assertions
+  secrets
+    .render_assertions(&config.assertions)
     .iter()
     .map(|assertion| {
       assertion.evaluate_with(|source, _| match source {
@@ -161,6 +166,7 @@ fn judge(config: &SslConfig, details: &TlsDetails, total: u32) -> Vec<ferricheck
         _ => None,
       })
     })
+    .map(|result| secrets.reported(result))
     .collect()
 }
 

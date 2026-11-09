@@ -159,7 +159,11 @@ pub async fn run_raw(
     body: &body_text,
     cert_expiry_days: cert_days,
   };
-  let assertions: Vec<_> = config.assertions.iter().map(|a| a.evaluate(&observed)).collect();
+  let assertions: Vec<_> = secrets
+    .render_assertions(&config.assertions)
+    .iter()
+    .map(|a| a.evaluate(&observed))
+    .collect();
   let verdict = assertions
     .iter()
     .find(|a| !a.passed)
@@ -177,13 +181,7 @@ pub async fn run_raw(
     secrets.redact(&format!("Expected {}, got {got}", a.assertion))
   });
   // What each assertion read, passing ones too, is shown on the run page.
-  let assertions = assertions
-    .into_iter()
-    .map(|mut result| {
-      result.actual = result.actual.map(|actual| secrets.redact(&actual));
-      result
-    })
-    .collect();
+  let assertions = assertions.into_iter().map(|result| secrets.reported(result)).collect();
   let detail = RunDetail {
     assertions,
     timings: Some(last.timings.clone()),
