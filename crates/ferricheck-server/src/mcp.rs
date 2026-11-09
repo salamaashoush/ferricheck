@@ -18,6 +18,7 @@
 //! agent fetches with its key rather than inline.
 
 use std::borrow::Cow;
+use std::fmt::Write as _;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -1412,6 +1413,36 @@ fn plain(outcome: Result<Value, Failure>) -> CallToolResult {
   answer(outcome.map(|value| (value, Vec::new())))
 }
 
+/// How much of a response body an agent is handed: enough to see what came
+/// back, without a page's HTML filling its context. The run page keeps the
+/// runner's whole preview.
+const AGENT_BODY_PREVIEW: usize = 2048;
+
+/// Cuts every `bodyPreview` in a run or a job down to what an agent reads,
+/// saying how much was left out.
+fn brief_previews(value: &mut Value) {
+  match value {
+    Value::Object(map) => {
+      for (key, inner) in map.iter_mut() {
+        match inner {
+          Value::String(text) if key == "bodyPreview" && text.len() > AGENT_BODY_PREVIEW => {
+            let mut end = AGENT_BODY_PREVIEW;
+            while !text.is_char_boundary(end) {
+              end -= 1;
+            }
+            let left = text.len() - end;
+            text.truncate(end);
+            let _ = write!(text, "… ({left} more bytes on the run page)");
+          },
+          _ => brief_previews(inner),
+        }
+      }
+    },
+    Value::Array(values) => values.iter_mut().for_each(brief_previews),
+    _ => {},
+  }
+}
+
 fn items(value: Value) -> Value {
   let mut object = Map::new();
   object.insert("items".to_owned(), value);
@@ -2462,6 +2493,7 @@ impl Mcp {
         let base = self.in_project(&parts, &p.project).await?;
         let owner = format!("{base}/runs/{}", p.id);
         let mut run = self.call(&parts, Method::GET, &owner, None).await?;
+        brief_previews(&mut run);
         let links = self.links(&mut run, &owner);
         Ok((run, links))
       }
@@ -3129,9 +3161,10 @@ impl Mcp {
     answer(
       async {
         let base = self.in_project(&parts, &p.project).await?;
-        let job = self
+        let mut job = self
           .call(&parts, Method::GET, &format!("{base}/jobs/{}", p.id), None)
           .await?;
+        brief_previews(&mut job);
         Ok(self.job_links(&base, job))
       }
       .await,
@@ -3152,11 +3185,12 @@ impl Mcp {
       async {
         let base = self.in_project(&parts, &p.project).await?;
         let path = format!("{base}/jobs/{}", p.id);
-        let job = self
+        let mut job = self
           .wait(&parts, &path, p.timeout_seconds, |job| {
             matches!(job["status"].as_str(), Some("done" | "cancelled"))
           })
           .await?;
+        brief_previews(&mut job);
         Ok(self.job_links(&base, job))
       }
       .await,
@@ -4973,6 +5007,22 @@ mod tests {
   use rmcp::model::{CallToolResult, ContentBlock, ProtocolVersion, Resource};
 
   use super::{Mcp, Scope, Scopes, for_version, tool_allowed};
+
+  /// A test of a page hands the agent the start of its HTML, not 16 KB of
+  /// it, wherever a run or a job carries a preview.
+  #[test]
+  fn agents_get_a_brief_body_preview() {
+    let page = "é".repeat(5000);
+    let mut job = serde_json::json!({ "result": { "detail": {
+      "response": { "bodyPreview": page, "status": 200 },
+      "steps": [{ "response": { "bodyPreview": "short" } }],
+    } } });
+    super::brief_previews(&mut job);
+    let preview = job["result"]["detail"]["response"]["bodyPreview"].as_str().unwrap();
+    assert!(preview.len() < super::AGENT_BODY_PREVIEW + 64, "{}", preview.len());
+    assert!(preview.ends_with("more bytes on the run page)"), "{preview}");
+    assert_eq!(job["result"]["detail"]["steps"][0]["response"]["bodyPreview"], "short");
+  }
 
   #[test]
   fn older_clients_get_no_resource_links() {
