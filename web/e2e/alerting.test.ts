@@ -281,7 +281,10 @@ test("a schedule puts its rotation on call, a member takes cover and a policy pa
   await page.getByRole("button", { name: "More actions for Payments primary" }).click();
   await page.getByRole("menuitem", { name: "Delete…" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete schedule" }).click();
-  await expect(page.getByRole("alertdialog").getByText(/escalation polic/i)).toBeVisible();
+  // Refused, naming the policy that still pages it.
+  await expect(page.getByRole("alertdialog").getByRole("alert")).toContainText(
+    "Payments primary is paged by the escalation policy Payments",
+  );
 });
 
 test("a person chooses how they are paged and subscribes to their shifts", async ({ page }) => {
