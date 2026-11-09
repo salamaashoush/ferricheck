@@ -27474,7 +27474,7 @@
             "items": {
               "$ref": "#/components/schemas/Scope"
             },
-            "description": "What the person asked for; each organization holds no more than its\nown `scopes`."
+            "description": "What the person asked for, each organization holding no more than its\nown `scopes`; in an organization's list, what it holds there."
           },
           "organizations": {
             "type": "array",

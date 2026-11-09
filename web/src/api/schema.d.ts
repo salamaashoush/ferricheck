@@ -7664,8 +7664,8 @@ export interface components {
             resource: components["schemas"]["GrantResource"];
             endpoint?: components["schemas"]["EndpointScope"] | null;
             /**
-             * @description What the person asked for; each organization holds no more than its
-             *     own `scopes`.
+             * @description What the person asked for, each organization holding no more than its
+             *     own `scopes`; in an organization's list, what it holds there.
              */
             scopes: components["schemas"]["Scope"][];
             /**
