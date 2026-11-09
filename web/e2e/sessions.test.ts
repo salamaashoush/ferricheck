@@ -232,3 +232,54 @@ test("a CI session is connected to, found by its label and replayed page by page
     .click();
   await expect(page).toHaveURL(new RegExp(`/sessions/${session.id}/console$`));
 });
+
+test("an agent drives an MCP session through the web app's address", async ({ page }) => {
+  const org = await signUp(page, "MCP session");
+  const session = await openThroughApi(page, org, {
+    kind: "mcp",
+    url: new URL("/login", page.url()).href,
+    name: "agent browser",
+  });
+  // The connect URL is the web app's own: what an agent outside reaches.
+  const url = new URL(session.connect!.url);
+  expect(url.origin).toBe(new URL(page.url()).origin);
+  // The session's MCP server keeps state per client, named by the header
+  // its first answer carries, which the web app has to pass both ways.
+  let mcpSession: string | undefined;
+  const call = (id: number | undefined, method: string, params: Record<string, unknown> = {}) =>
+    page.request.post(url.href, {
+      headers: {
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+        ...(mcpSession ? { "mcp-session-id": mcpSession } : {}),
+      },
+      data: id === undefined ? { jsonrpc: "2.0", method } : { jsonrpc: "2.0", id, method, params },
+    });
+  const answer = async (response: Awaited<ReturnType<typeof call>>) => {
+    const text = await response.text();
+    expect(response.status(), text).toBe(200);
+    // An event stream may open with an empty priming event before the answer.
+    const data = text.startsWith("{")
+      ? text
+      : ([...text.matchAll(/^data: ?(.+)$/gm)].map((event) => event[1]).find((event) => event.startsWith("{")) ?? "");
+    expect(data, `the answer was ${JSON.stringify(text)}`).not.toBe("");
+    return JSON.parse(data) as { result: Record<string, unknown> };
+  };
+  const started = await call(1, "initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "e2e", version: "1" },
+  });
+  mcpSession = started.headers()["mcp-session-id"];
+  expect(mcpSession, "the MCP session's id comes back through the web app").toBeTruthy();
+  const initialized = await answer(started);
+  const notified = await call(undefined, "notifications/initialized");
+  expect(notified.status()).toBeLessThan(300);
+  expect(initialized.result.serverInfo).toBeTruthy();
+  const listed = await answer(await call(2, "tools/list"));
+  expect(JSON.stringify(listed.result.tools)).toContain("snapshot");
+  const ended = await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions/${session.id}/end`, {
+    headers: origin(page),
+  });
+  expect(ended.status(), await ended.text()).toBeLessThan(300);
+});

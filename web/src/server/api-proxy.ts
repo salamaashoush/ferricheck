@@ -10,8 +10,10 @@ type Scope = { path: string; forwardAccept?: boolean; manualRedirects?: boolean 
 const SCOPES: Scope[] = [
   // fetch follows redirects by default, which would answer a sign-in's or an
   // OAuth authorization's 303 with the page it points at and drop the
-  // cookies it sets; the browser has to follow them itself.
-  { path: "/api", manualRedirects: true },
+  // cookies it sets; the browser has to follow them itself. A browser
+  // session's MCP endpoint is under /api too, and refuses a request that
+  // lost its Accept as /mcp does.
+  { path: "/api", manualRedirects: true, forwardAccept: true },
   { path: "/ping" },
   { path: "/trace" },
   // The CLI's installer, which each control plane serves for its own version.
