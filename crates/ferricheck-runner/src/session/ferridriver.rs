@@ -183,23 +183,18 @@ impl Session {
   /// Starts the recorder, which opens the task's page itself so the spec
   /// starts with it, writing what it records into `history` and telling
   /// `updates`; `done` hears when it ends on its own. Answers the
-  /// connection its controls go through.
+  /// connection its controls go through once the recorder is in every
+  /// page.
   pub(crate) async fn record(
     &self,
     task: &SessionTask,
-    (history, typed): (Shared, Typed),
+    recorded: (Shared, Typed),
     updates: mpsc::UnboundedSender<(u64, RunnerEvent)>,
     done: oneshot::Sender<anyhow::Result<()>>,
   ) -> anyhow::Result<Connection> {
     let controls = self.connect().await?;
-    tokio::spawn(recorder(
-      self.connect().await?,
-      task.clone(),
-      (history, typed),
-      updates,
-      done,
-    ));
-    Ok(controls)
+    let stream = self.connect().await?;
+    Ok(start_recording(controls, stream, task.clone(), recorded, updates, done).await)
   }
 
   /// Closes the browser, killing the session's host if it does not go.
@@ -481,15 +476,37 @@ fn start_args(task: &SessionTask) -> serde_json::Value {
   json!({ "language": "ts", "target": target, "title": task.title, "url": task.url, "secrets": "env" })
 }
 
+/// Starts recording on `stream` and answers `controls` once the recorder
+/// says its first mode, which ferridriver sends when it is in every page:
+/// input before then goes unrecorded, so a viewer handed the controls
+/// sooner could drive steps the recording never sees. A recorder that ends
+/// first answers too; `done` says why.
+async fn start_recording(
+  controls: Connection,
+  stream: Connection,
+  task: SessionTask,
+  recorded: (Shared, Typed),
+  updates: mpsc::UnboundedSender<(u64, RunnerEvent)>,
+  done: oneshot::Sender<anyhow::Result<()>>,
+) -> Connection {
+  let (attached, ready) = oneshot::channel();
+  tokio::spawn(recorder(stream, task, recorded, updates, attached, done));
+  let _ = ready.await;
+  controls
+}
+
 /// Starts the recorder and reads what it records until it ends, answering
 /// with its end: an error, when it ended without being asked to.
+/// `attached` hears the recorder's first mode.
 async fn recorder(
   mut connection: Connection,
   task: SessionTask,
   (history, typed): (Shared, Typed),
   updates: mpsc::UnboundedSender<(u64, RunnerEvent)>,
+  attached: oneshot::Sender<()>,
   done: oneshot::Sender<anyhow::Result<()>>,
 ) {
+  let mut attached = Some(attached);
   let started = connection.send("recorder.start", start_args(&task)).await;
   let result = async {
     started?;
@@ -538,6 +555,9 @@ async fn recorder(
         ServerFrame::Event {
           payload: EventPayload::RecorderMode { mode },
         } => {
+          if let Some(attached) = attached.take() {
+            let _ = attached.send(());
+          }
           let Ok(mode) = serde_json::from_value::<RecorderMode>(serde_json::Value::String(mode)) else {
             continue;
           };
@@ -709,6 +729,76 @@ mod tests {
         payload: EventPayload::Other
       }
     ));
+  }
+
+  /// A session host that lets every connection in, and whose recorder
+  /// says its first mode only once `release` fires.
+  async fn host(release: std::sync::Arc<tokio::sync::Notify>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+      while let Ok((stream, _)) = listener.accept().await {
+        let release = release.clone();
+        tokio::spawn(async move {
+          let (reader, mut writer) = stream.into_split();
+          let mut reader = BufReader::new(reader);
+          loop {
+            let mut frame = Vec::new();
+            if reader.read_until(0, &mut frame).await.unwrap_or(0) == 0 {
+              return;
+            }
+            frame.pop();
+            let command: serde_json::Value = serde_json::from_slice(&frame).unwrap();
+            let reply = if command["verb"] == "recorder.start" {
+              release.notified().await;
+              json!({ "type": "event", "id": command["id"], "event": "recorder_mode", "mode": "recording" })
+            } else {
+              json!({ "type": "response", "id": command["id"], "ok": true })
+            };
+            let mut bytes = serde_json::to_vec(&reply).unwrap();
+            bytes.push(0);
+            if writer.write_all(&bytes).await.is_err() {
+              return;
+            }
+          }
+        });
+      }
+    });
+    address
+  }
+
+  #[tokio::test]
+  async fn a_recording_hands_over_its_controls_once_the_recorder_is_in_every_page() {
+    let release = std::sync::Arc::new(tokio::sync::Notify::new());
+    let address = host(release.clone()).await;
+    let controls = Connection::open(&address, "token").await.unwrap();
+    let stream = Connection::open(&address, "token").await.unwrap();
+    let task: SessionTask = serde_json::from_value(json!({
+      "sessionId": Uuid::nil(), "kind": "ferridriver", "url": "https://shop.example.com/", "recorder": true,
+      "maxSeconds": 900, "idleSeconds": 300,
+    }))
+    .unwrap();
+    let (updates, _updates) = mpsc::unbounded_channel();
+    let (done, _done) = oneshot::channel();
+    let started = start_recording(
+      controls,
+      stream,
+      task,
+      (Shared::default(), Typed::new(None)),
+      updates,
+      done,
+    );
+    tokio::pin!(started);
+    assert!(
+      tokio::time::timeout(Duration::from_millis(300), &mut started)
+        .await
+        .is_err(),
+      "the controls came before the recorder was in every page"
+    );
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), started)
+      .await
+      .expect("the controls once the recorder is in every page");
   }
 
   #[test]
