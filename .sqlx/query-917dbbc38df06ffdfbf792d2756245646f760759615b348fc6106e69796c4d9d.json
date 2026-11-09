@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.isolation, l.org_id IS NULL AS \"public!\",\n              (SELECT count(*) FROM location_keys k WHERE k.location_id = l.id) AS \"keys!\"\n       FROM locations l WHERE l.slug = 'hel1'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "isolation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "isolation"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "public!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "keys!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "917dbbc38df06ffdfbf792d2756245646f760759615b348fc6106e69796c4d9d"
+}

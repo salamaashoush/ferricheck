@@ -96,6 +96,7 @@ pub async fn serve(
   let state = AppState::new(pool.clone(), config.clone())?;
   data_migrations::run(&pool, &state.crypto).await?;
   engine::maintenance::ensure_partitions(&state).await?;
+  engine::public_locations::declare(&pool, &config.public_locations).await?;
   engine::spawn_hub(&state);
   if config.role == config::Role::All {
     engine::spawn_all(&state);

@@ -46,6 +46,7 @@ spec:
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "ANTHROPIC_API_KEY" "key" "anthropicApiKey" "optional" true) | nindent 12 }}
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_ACCESS_KEY_ID" "key" "awsAccessKeyId" "optional" true) | nindent 12 }}
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_SECRET_ACCESS_KEY" "key" "awsSecretAccessKey" "optional" true) | nindent 12 }}
+            {{- include "ferricheck.secretEnv" (dict "root" . "name" "FERRICHECK_PUBLIC_LOCATIONS" "key" "publicLocations" "optional" true) | nindent 12 }}
             - { name: FERRICHECK_BIND, value: "0.0.0.0:8080" }
             # /metrics on a port of its own, which only the cluster reaches;
             # the API's port serves none.

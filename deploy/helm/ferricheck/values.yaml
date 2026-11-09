@@ -32,6 +32,10 @@ secrets:
   anthropicApiKey: ""
   awsAccessKeyId: ""
   awsSecretAccessKey: ""
+  # The platform's own public locations, slug=key pairs separated by
+  # commas: made at start, their runners joining with the key
+  # (FERRICHECK_PUBLIC_LOCATIONS).
+  publicLocations: ""
   # Keys of the Secret, when it is yours.
   keys:
     secretKey: secret-key
@@ -41,6 +45,7 @@ secrets:
     anthropicApiKey: anthropic-api-key
     awsAccessKeyId: aws-access-key-id
     awsSecretAccessKey: aws-secret-access-key
+    publicLocations: public-locations
 
 storage:
   # s3://bucket/prefix, or file:///path on a volume every replica mounts.

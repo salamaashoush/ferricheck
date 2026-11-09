@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO location_keys (location_id, name, token_hash, last_four) VALUES ($1, 'Declared', $2, $3)\n       ON CONFLICT (token_hash) DO NOTHING\n       RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "location_keys",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a281a3abb22f895e428436d557c34675af0a8ec4fc031ecf2af5d43feff3d24b"
+}

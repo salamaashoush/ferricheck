@@ -191,6 +191,19 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_OPERATOR_ORG")]
   pub operator_org: Option<String>,
 
+  /// Public locations the platform's own runners serve, as `slug=key`
+  /// pairs separated by commas: each is made at start if missing, and its
+  /// key (an `fcl_` token made beside the runners' settings) is accepted
+  /// from a runner. Removing one here leaves the location as it is.
+  #[arg(
+    long = "public-location",
+    env = "FERRICHECK_PUBLIC_LOCATIONS",
+    value_delimiter = ',',
+    value_parser = public_location,
+    hide_env_values = true
+  )]
+  pub public_locations: Vec<PublicLocation>,
+
   /// A dead-man's switch, such as a healthchecks.io ping URL, fetched
   /// whenever a scheduled run of a check in the operator's organization
   /// passes, at most once a minute, through the notification outbox. Its
@@ -221,6 +234,50 @@ pub struct ServerConfig {
   /// `serve` sets it from its own `FERRICHECK_SANDBOX_IMAGE`.
   #[arg(skip)]
   pub sandbox_image: Option<String>,
+}
+
+/// A public location the platform's runners serve and the key they join it
+/// with. The key never shows in a debug print.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PublicLocation {
+  pub slug: String,
+  pub key: String,
+}
+
+impl std::fmt::Debug for PublicLocation {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("PublicLocation")
+      .field("slug", &self.slug)
+      .finish_non_exhaustive()
+  }
+}
+
+fn public_location(text: &str) -> Result<PublicLocation, String> {
+  use base64::Engine as _;
+  let (slug, key) = text
+    .trim()
+    .split_once('=')
+    .ok_or_else(|| "a public location is slug=key".to_owned())?;
+  let slug = slug.trim();
+  if slug.is_empty() || crate::api::types::slugify(slug) != slug {
+    return Err(format!(
+      "{slug:?} is not a location ID: lowercase letters, digits and dashes"
+    ));
+  }
+  let key = key.trim();
+  let random = key
+    .strip_prefix(crate::api::runner::LOCATION_KEY_PREFIX)
+    .and_then(|rest| rest.strip_prefix('_'))
+    .and_then(|rest| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(rest).ok());
+  if random.is_none_or(|bytes| bytes.len() < 32) {
+    return Err(format!(
+      "the key for {slug} is not a location key: fcl_ and 32 random bytes in URL-safe base64"
+    ));
+  }
+  Ok(PublicLocation {
+    slug: slug.to_owned(),
+    key: key.to_owned(),
+  })
 }
 
 fn runner_version(text: &str) -> Result<String, String> {
@@ -292,3 +349,25 @@ pub const MAX_CLAIM_WAIT: Duration = Duration::from_secs(25);
 /// How long a registered runner's session token stays good without a
 /// heartbeat. A heartbeat in its second half hands over the next one.
 pub const RUNNER_SESSION_TTL: Duration = Duration::from_mins(10);
+
+#[cfg(test)]
+mod public_location_tests {
+  use super::public_location;
+
+  #[test]
+  fn a_public_location_is_a_slug_and_a_location_key() {
+    let key = crate::crypto::new_token(crate::api::runner::LOCATION_KEY_PREFIX);
+    let parsed = public_location(&format!(" hel1={key} ")).unwrap();
+    assert_eq!((parsed.slug.as_str(), parsed.key.as_str()), ("hel1", key.as_str()));
+    assert!(!format!("{parsed:?}").contains(&key), "a debug print shows the key");
+    for bad in [
+      format!("Hel 1={key}"),
+      format!("={key}"),
+      "hel1".to_owned(),
+      "hel1=fct_AAAA".to_owned(),
+      "hel1=fcl_short".to_owned(),
+    ] {
+      assert!(public_location(&bad).is_err(), "{bad} was taken");
+    }
+  }
+}

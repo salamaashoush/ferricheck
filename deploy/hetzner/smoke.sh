@@ -186,6 +186,9 @@ docker run --rm -q -v ferricheck_caddy-data:/data -v "$SMOKE_WORK/ca:/ca:ro" alp
   'mkdir -p /data/caddy/pki/authorities/local && cp /ca/root.crt /ca/root.key /data/caddy/pki/authorities/local/'
 echo controlplane >/etc/ferricheck/role
 heartbeat="http://hc.test:8000/ping/smoke-key/ferricheck-heartbeat"
+# The platform's public location, declared with its runner's key as
+# production's is: made by the control plane when it starts.
+location_key="fcl_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
 cat >/etc/ferricheck/ferricheck.env <<EOF
 FERRICHECK_VERSION=$tag
 FERRICHECK_IMAGE=localhost:5000/ferricheck
@@ -209,6 +212,7 @@ FERRICHECK_MAIL_FROM="ferricheck <alerts@$domain>"
 FERRICHECK_SIGNUP=open
 FERRICHECK_OPERATOR_ORG=ops
 FERRICHECK_OPERATOR_HEARTBEAT_URL=$heartbeat
+FERRICHECK_PUBLIC_LOCATIONS=smoke=$location_key
 EOF
 cat >/etc/ferricheck/backup.env <<EOF
 STORAGEBOX_HOST=storagebox.test
@@ -288,9 +292,12 @@ mail_arrived() {
 check "the verification email went through the outbox to SMTP with STARTTLS and a login" eventually 60 mail_arrived
 
 echo "== A runner and a browser check"
-location=$(api POST /api/v1/orgs/ops/locations \
-  --data '{"name":"Smoke","slug":"smoke","region":"smoke","public":true,"isolation":"sandbox"}' | jq -r .id)
-location_key=$(api POST /api/v1/orgs/ops/locations/smoke/keys --data '{"name":"smoke runner"}' | jq -r .token)
+declared() {
+  api GET /api/v1/orgs/ops/locations | tee "$SMOKE_WORK/locations.json" |
+    jq -e '.[] | select(.slug == "smoke" and .private == false and .isolation == "sandbox")'
+}
+check "the declared public location was made, sandboxed" declared
+location=$(jq -r '.[] | select(.slug == "smoke") | .id' "$SMOKE_WORK/locations.json")
 cat >"$SMOKE_WORK/runner.env" <<EOF
 FERRICHECK_VERSION=$tag
 FERRICHECK_IMAGE=localhost:5000/ferricheck

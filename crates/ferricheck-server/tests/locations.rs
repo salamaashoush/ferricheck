@@ -1565,3 +1565,54 @@ async fn every_location_route_takes_the_slug_as_well_as_the_id(pool: PgPool) {
   assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
   assert_eq!(p.get("locations/office").await.status, StatusCode::NOT_FOUND);
 }
+
+/// The platform's own pools, declared with their keys in the control
+/// plane's settings: made once whatever the number of replicas starting or
+/// restarts, public and sandboxed, joined by a runner with the declared
+/// key, and refused a key another location already has.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn declared_public_locations_are_made_and_take_their_key(pool: PgPool) {
+  use ferricheck_server::config::PublicLocation;
+  use ferricheck_server::engine::public_locations::declare;
+  let key = ferricheck_server::crypto::new_token("fcl");
+  let declared = [PublicLocation {
+    slug: "hel1".into(),
+    key: key.clone(),
+  }];
+  let (first, second) = tokio::join!(declare(&pool, &declared), declare(&pool, &declared));
+  first.unwrap();
+  second.unwrap();
+  declare(&pool, &declared).await.unwrap();
+  let made = sqlx::query!(
+    r#"SELECT l.isolation, l.org_id IS NULL AS "public!",
+              (SELECT count(*) FROM location_keys k WHERE k.location_id = l.id) AS "keys!"
+       FROM locations l WHERE l.slug = 'hel1'"#
+  )
+  .fetch_all(&pool)
+  .await
+  .unwrap();
+  assert_eq!(made.len(), 1, "one location, however many starts");
+  assert!(made[0].public);
+  assert_eq!(made[0].isolation, "sandbox");
+  assert_eq!(made[0].keys, 1);
+
+  let app = TestApp::new(pool.clone());
+  let mut sandboxed = capabilities();
+  sandboxed["isolation"] = json!("sandbox");
+  let joined = app
+    .post(
+      "/runner/v1/register",
+      &key,
+      json!({ "instance": Uuid::now_v7(), "hostname": "runner-hel1", "version": "0.1.0", "protocol": 5,
+              "capabilities": sandboxed }),
+    )
+    .await;
+  assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+
+  let taken = [PublicLocation {
+    slug: "fsn1".into(),
+    key,
+  }];
+  let refused = declare(&pool, &taken).await.unwrap_err();
+  assert!(refused.to_string().contains("belongs to another location"), "{refused}");
+}

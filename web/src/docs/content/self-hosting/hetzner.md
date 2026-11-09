@@ -453,10 +453,22 @@ dump from the last 26 hours fails rather than upload an old one.
 
 ## The runner
 
-As staff, add a public location under Locations, and a key on its Keys
-tab; put the key in 1Password. `runner.env.op` takes only the public URL,
-the key and the browser slots. Log the runner host in to ghcr.io as the
-control plane was, then deploy the same version to it:
+The control plane makes the platform's public locations itself, from
+`FERRICHECK_PUBLIC_LOCATIONS` in `controlplane.env.op`: `slug=key` pairs,
+each key an `fcl_` token kept in 1Password and given to that location's
+runners too. No one has to sign up or open the web app first. Make the key
+once, in the 1Password item, from 32 random bytes:
+
+```bash
+echo "fcl_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+```
+
+A location named there is made, public and sandboxed, when the control
+plane starts and is missing it, and its key is accepted from then on;
+staff can rename it or revoke the key under Locations like any other.
+Removing a name leaves its location as it is. `runner.env.op` takes only
+the public URL, the same key and the browser slots. Log the runner host in
+to ghcr.io as the control plane was, then deploy the same version to it:
 
 ```bash
 deploy/hetzner/deploy ferricheck-runner-nbg1 <same version> runner.env.op

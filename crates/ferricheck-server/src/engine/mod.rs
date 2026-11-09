@@ -7,6 +7,7 @@ pub mod locations;
 pub mod maintenance;
 pub mod metering;
 pub mod platform;
+pub mod public_locations;
 pub mod record;
 pub mod results;
 pub mod scheduler;
