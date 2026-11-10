@@ -7,6 +7,9 @@ use ferricheck_core::protocol::EnvVar;
 use ferricheck_core::{Assertion, AssertionResult};
 use ferridriver_trace::redact::Redactor;
 
+/// The most of an assertion's actual value a run reports.
+pub const MAX_REPORTED_ACTUAL: usize = 4096;
+
 #[derive(Debug, Default, Clone)]
 pub struct Secrets {
   vars: Vec<EnvVar>,
@@ -122,12 +125,28 @@ impl Secrets {
   }
 
   /// A judged assertion as the run reports it, a secret filled into its
-  /// target or property, or read back as its actual value, redacted.
+  /// target or property, or read back as its actual value, redacted. An
+  /// actual value read from a whole body is cut to its first
+  /// [`MAX_REPORTED_ACTUAL`] bytes, redacted first so the cut cannot leave
+  /// part of a secret in clear: the body is in the response's preview, and
+  /// each body assertion would otherwise store it again on every run.
   #[must_use]
   pub fn reported(&self, mut result: AssertionResult) -> AssertionResult {
     result.assertion.target = self.redact(&result.assertion.target);
     result.assertion.property = result.assertion.property.map(|property| self.redact(&property));
-    result.actual = result.actual.map(|actual| self.redact(&actual));
+    result.actual = result.actual.map(|actual| {
+      let mut actual = self.redact(&actual);
+      if actual.len() > MAX_REPORTED_ACTUAL {
+        let mut end = MAX_REPORTED_ACTUAL;
+        while !actual.is_char_boundary(end) {
+          end -= 1;
+        }
+        let left = actual.len() - end;
+        actual.truncate(end);
+        actual.push_str(&format!("… ({left} more bytes)"));
+      }
+      actual
+    });
     result
   }
 
@@ -144,6 +163,44 @@ impl Secrets {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// A body assertion reports what it read cut short, after redaction, so
+  /// neither a large body is stored again nor a secret is cut in two.
+  #[test]
+  fn a_whole_body_read_by_an_assertion_is_reported_cut_short() {
+    use ferricheck_core::assertion::Observed;
+    use ferricheck_core::{Comparison, Source};
+    let secrets = Secrets::new(vec![EnvVar {
+      name: "TOKEN".into(),
+      value: "s3cr3t-value".into(),
+      secret: true,
+    }]);
+    let body = format!(
+      "{}s3cr3t-value{}",
+      "a".repeat(MAX_REPORTED_ACTUAL - 4),
+      "b".repeat(10_000)
+    );
+    let observed = Observed {
+      status: 200,
+      elapsed_ms: 1,
+      headers: &[],
+      body: &body,
+      cert_expiry_days: None,
+    };
+    let assertion = Assertion {
+      source: Source::Body,
+      property: None,
+      comparison: Comparison::Contains,
+      target: "bbb".to_owned(),
+    };
+    let result = secrets.reported(assertion.evaluate(&observed));
+    assert!(result.passed);
+    let actual = result.actual.unwrap();
+    assert!(actual.starts_with(&"a".repeat(MAX_REPORTED_ACTUAL - 4)), "{actual}");
+    assert!(!actual.contains("s3cr3t") && actual.contains("<sec"), "{actual}");
+    assert!(actual.ends_with("more bytes)"), "{actual}");
+    assert!(actual.len() < MAX_REPORTED_ACTUAL + 32, "{}", actual.len());
+  }
 
   /// A target or property may name a variable, as a URL may, so an
   /// environment can set what a check expects; a secret filled into one is
