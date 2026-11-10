@@ -916,7 +916,7 @@ pub async fn diagnose_run(
   let ai = state
     .ai
     .as_ref()
-    .ok_or_else(|| ApiError::Unavailable("AI is not configured on this server".to_owned()))?;
+    .ok_or_else(|| ApiError::NotConfigured("AI is not configured on this server".to_owned()))?;
   let run = fetch_run(state, org, None, run_id).await?;
   let check = sqlx::query!(
     "SELECT name, kind, config FROM checks WHERE id = $1",

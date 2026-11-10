@@ -65,6 +65,10 @@ pub enum ApiError {
   },
   #[error("{0}")]
   Unavailable(String),
+  /// A feature this server was not set up for, such as AI without a model
+  /// configured: retrying changes nothing until its operator sets it up.
+  #[error("{0}")]
+  NotConfigured(String),
   /// A destructive or wide change made with an API key: nothing was done,
   /// and the same request with the token goes ahead.
   #[error("{message}")]
@@ -174,6 +178,7 @@ impl ApiError {
       Self::TooMany(_) | Self::RateLimited(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
       Self::Busy { code, .. } => (StatusCode::TOO_MANY_REQUESTS, code),
       Self::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+      Self::NotConfigured(_) => (StatusCode::NOT_IMPLEMENTED, "not_configured"),
       Self::ConfirmationRequired { .. } => (StatusCode::PRECONDITION_REQUIRED, "confirmation_required"),
       Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
     }

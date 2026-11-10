@@ -146,7 +146,9 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<Draft>)> {
   access.allow(ProjectAction::ChecksEdit)?;
   if state.ai.is_none() {
-    return Err(ApiError::Unavailable("AI is not configured on this server".to_owned()));
+    return Err(ApiError::NotConfigured(
+      "AI is not configured on this server".to_owned(),
+    ));
   }
   let goal = non_empty("goal", &input.goal, 2000)?;
   let url = url::Url::parse(input.url.trim()).map_err(|e| ApiError::Unprocessable(format!("invalid URL: {e}")))?;
@@ -226,7 +228,9 @@ async fn retry(
   .await?
   .ok_or(ApiError::NotFound("draft"))?;
   if state.ai.is_none() {
-    return Err(ApiError::Unavailable("AI is not configured on this server".to_owned()));
+    return Err(ApiError::NotConfigured(
+      "AI is not configured on this server".to_owned(),
+    ));
   }
   if row.status != "failed" {
     return Err(ApiError::Conflict(format!(

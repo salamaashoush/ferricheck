@@ -1371,6 +1371,10 @@ impl Failure {
            the same arguments and confirmation set to \"{token}\"."
         )
       },
+      "not_configured" => format!(
+        "{message}. This server was not set up for it, so trying again will not help; tell the user, whose \
+         operator can set it up."
+      ),
       "rate_limited" | "unavailable" | "internal" => {
         format!("{message}. The server could not do this right now; try again shortly.")
       },
@@ -5020,6 +5024,15 @@ mod tests {
   use rmcp::model::{CallToolResult, ContentBlock, ProtocolVersion, Resource};
 
   use super::{Mcp, Scope, Scopes, for_version, tool_allowed};
+
+  /// What the server was never set up for is not worth retrying, and the
+  /// agent is told so rather than to try again shortly.
+  #[test]
+  fn a_feature_the_server_lacks_is_not_retried() {
+    let advice = super::Failure::new("not_configured", "AI is not configured on this server").advice();
+    assert!(advice.contains("will not help"), "{advice}");
+    assert!(!advice.contains("try again shortly"), "{advice}");
+  }
 
   /// A test of a page hands the agent the start of its HTML, not 16 KB of
   /// it, wherever a run or a job carries a preview.

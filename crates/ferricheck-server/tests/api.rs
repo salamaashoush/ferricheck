@@ -3522,3 +3522,21 @@ async fn onboarding_makes_the_organization_and_its_first_project_together(pool: 
   assert_eq!(project.body["name"], "Storefront");
   assert_eq!(project.body["role"], "admin", "its creator administers it");
 }
+
+/// A server with no AI model set up says so as a feature it lacks, not as
+/// trouble to retry: 501 and `not_configured`, for the web app and agents.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn ai_on_a_server_without_a_model_is_not_configured(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let (location, _) = app.location(&cookie, &org).await;
+  let drafted = app
+    .post(
+      &format!("/api/v1/orgs/{org}/projects/web/drafts"),
+      &cookie,
+      json!({ "goal": "sign in", "url": "https://example.com", "locationId": location }),
+    )
+    .await;
+  assert_eq!(drafted.status, StatusCode::NOT_IMPLEMENTED, "{}", drafted.body);
+  assert_eq!(drafted.body["error"]["code"], "not_configured");
+}
