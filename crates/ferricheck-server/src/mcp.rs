@@ -1440,9 +1440,13 @@ fn plain(outcome: Result<Value, Failure>) -> CallToolResult {
 /// runner's whole preview.
 const AGENT_BODY_PREVIEW: usize = 2048;
 
-/// A finished job or a run as an agent reads it: its steps once. `progress`
-/// is how a job reports steps while it runs, and a test's raw outcome
-/// repeats them; both copies of `detail.steps` go once it is done.
+/// A finished job or a run as an agent reads it: its steps and its script's
+/// output once. `progress` is how a job reports steps while it runs, and a
+/// test's raw outcome repeats them; both copies of `detail.steps` go once it
+/// is done. What the script printed is in `detail.log`, cut to what an agent
+/// reads with a link to the rest, so the raw outcome's `stdout` and
+/// `stderr` and the script's lines in `detail.console` go too: left in, they
+/// carried the whole output uncut, three times over.
 fn brief_job(value: &mut Value) {
   if matches!(value["status"].as_str(), Some("done" | "cancelled"))
     && let Some(map) = value.as_object_mut()
@@ -1454,9 +1458,19 @@ fn brief_job(value: &mut Value) {
     if let Some(Value::Array(finished)) = results.and_then(|results| results.get_mut("finished")) {
       for event in finished {
         if let Some(Value::Object(outcome)) = event.get_mut("event").and_then(|event| event.get_mut("outcome")) {
-          outcome.remove("steps");
+          for field in ["steps", "stdout", "stderr"] {
+            outcome.remove(field);
+          }
         }
       }
+    }
+  }
+  for path in [&["result", "detail"][..], &["detail"]] {
+    let detail = path.iter().try_fold(&mut *value, |at, key| at.get_mut(*key));
+    if let Some(detail) = detail.filter(|detail| detail["log"].is_string())
+      && let Some(Value::Array(console)) = detail.get_mut("console")
+    {
+      console.retain(|line| line["source"] == "page");
     }
   }
   brief_previews(value);
@@ -5172,6 +5186,39 @@ mod tests {
     let mut running = serde_json::json!({ "status": "leased", "progress": steps });
     super::brief_job(&mut running);
     assert_eq!(running["progress"], steps, "a running job reports how far it got");
+  }
+
+  /// A browser trial whose script prints hands the agent that output once,
+  /// in the log, which the answer cuts; the page's own console stays.
+  #[test]
+  fn a_finished_job_prints_its_output_once() {
+    let printed = "HOME https://example.com/acme\n- main:";
+    let page = serde_json::json!({ "source": "page", "level": "error", "text": "Uncaught TypeError" });
+    let mut job = serde_json::json!({
+      "status": "done",
+      "result": {
+        "detail": {
+          "log": format!("Running 1 test\n{printed}\n1 passed"),
+          "console": [{ "source": "script", "level": "log", "text": printed }, page],
+        },
+        "results": { "finished": [{ "event": { "outcome": {
+          "status": "passed", "stdout": printed, "stderr": "warning",
+        } } }] },
+      },
+    });
+    super::brief_job(&mut job);
+    assert_eq!(job["result"]["detail"]["console"], serde_json::json!([page]), "{job}");
+    assert!(
+      job["result"]["detail"]["log"]
+        .as_str()
+        .is_some_and(|log| log.contains(printed))
+    );
+    let outcome = &job["result"]["results"]["finished"][0]["event"]["outcome"];
+    assert!(
+      outcome.get("stdout").is_none() && outcome.get("stderr").is_none(),
+      "{job}"
+    );
+    assert_eq!(outcome["status"], "passed");
   }
 
   /// What the server was never set up for is not worth retrying, and the
