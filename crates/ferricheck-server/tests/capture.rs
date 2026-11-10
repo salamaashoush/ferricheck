@@ -186,8 +186,12 @@ fn kept<'a>(run: &'a Value, kind: &str) -> Vec<&'a Value> {
     .collect()
 }
 
-/// A `WebM` file starts with the EBML magic.
-const WEBM: [u8; 4] = [0x1a, 0x45, 0xdf, 0xa3];
+/// Chromium records with its own encoder: an MP4 (`ftyp` box) holding
+/// AV1 (an `av01` sample entry).
+fn assert_av1_mp4(bytes: &[u8], what: &str) {
+  assert_eq!(&bytes[4..8], b"ftyp", "{what}: an MP4 video");
+  assert!(bytes.windows(4).any(|w| w == b"av01"), "{what}: AV1 inside");
+}
 
 fn script(site: SocketAddr, passes: bool) -> String {
   let heading = if passes { "Welcome to Acme" } else { "Welcome back" };
@@ -242,11 +246,11 @@ async fn videos_and_screenshots_follow_each_policy(_: PgPoolOptions, connect: Pg
       );
       let id = run["id"].as_str().unwrap();
       for video in kept(run, "video") {
-        assert_eq!(video["contentType"], "video/webm");
+        assert_eq!(video["contentType"], "video/mp4");
         let bytes = stack
           .bytes(&stack.url(&format!("runs/{id}/artifacts/{}", video["name"].as_str().unwrap())))
           .await;
-        assert_eq!(bytes[..4], WEBM, "{name}: a WebM video");
+        assert_av1_mp4(&bytes, name);
         assert_eq!(bytes.len() as u64, video["size"].as_u64().unwrap());
       }
       for shot in kept(run, "screenshot") {
@@ -353,7 +357,7 @@ test('shows the cart', async ({{ page }}) => {{
           named[0]["name"].as_str().unwrap()
         )))
         .await;
-      assert_eq!(bytes[..4], WEBM);
+      assert_av1_mp4(&bytes, "the attempt's video");
     }
 
     let runs = stack.runs(&retried, 2).await;
@@ -456,7 +460,7 @@ test('cart recovers', async ({{ page }}) => {{
           videos[0]["name"].as_str().unwrap()
         )))
         .await;
-      assert_eq!(bytes[..4], WEBM);
+      assert_av1_mp4(&bytes, "the attempt's video");
     }
     let retried: Vec<(i64, &str)> = items
       .iter()
