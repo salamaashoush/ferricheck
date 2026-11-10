@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use ferricheck_core::protocol::{
   Artifact, ArtifactUpload, ClaimRequest, ClaimResponse, HeartbeatRequest, HeartbeatResponse, Job, LiveStep,
-  PresignedUpload, RegisterRequest, RegisterResponse, RunReport, UploadTarget,
+  PresignedUpload, RegisterRequest, RegisterResponse, RunDetail, RunReport, UploadTarget,
 };
 use ferricheck_core::session::SessionOutcome;
 use ferricheck_core::suite::{BlobRequest, EventAck, EventBatch, UnitOutcome};
@@ -540,9 +540,36 @@ impl ControlPlane {
     Ok(())
   }
 
+  /// Reports how a job ended. A report the control plane will not take,
+  /// refusing it or failing past every retry, goes again as the verdict
+  /// alone with a note that its detail was lost: the run still counts, and
+  /// is not leased out and run again for a report that would fail the same
+  /// way.
   pub async fn report(&self, job: Uuid, report: &RunReport) -> anyhow::Result<()> {
+    let Err(error) = self.send_report(job, report).await else {
+      return Ok(());
+    };
+    if error.is::<LeaseLost>() {
+      return Err(error);
+    }
+    tracing::warn!(%job, error = %format!("{error:#}"), "the control plane did not take the report; reporting the verdict alone");
+    let verdict = RunReport {
+      detail: RunDetail {
+        capture_note: Some(format!(
+          "The control plane could not store this run's detail ({error:#}), so only its verdict is kept."
+        )),
+        ..RunDetail::default()
+      },
+      results: None,
+      ..report.clone()
+    };
+    self.send_report(job, &verdict).await
+  }
+
+  async fn send_report(&self, job: Uuid, report: &RunReport) -> anyhow::Result<()> {
     let url = self.url(&format!("runner/v1/jobs/{job}/report"))?;
     let mut delay = Duration::from_millis(500);
+    let mut last = String::new();
     for attempt in 1..=5 {
       let result = self
         .authed(self.http.post(url.clone()))
@@ -553,22 +580,30 @@ impl ControlPlane {
       match result {
         Ok(response) if response.status().is_success() => return Ok(()),
         // The job is no longer ours; retrying cannot help.
-        Ok(response) if response.status() == reqwest::StatusCode::CONFLICT => bail!("the job's lease was lost"),
+        Ok(response) if response.status() == reqwest::StatusCode::CONFLICT => return Err(LeaseLost.into()),
         Ok(response) if response.status().is_client_error() => {
-          bail!(
-            "the control plane refused the report: {}",
-            response.text().await.unwrap_or_default()
-          )
+          bail!("the control plane refused the report: {}", refusal(response).await)
         },
-        Ok(response) => tracing::warn!(attempt, status = %response.status(), "report failed"),
-        Err(error) => tracing::warn!(attempt, %error, "report failed"),
+        Ok(response) => {
+          last = response.status().to_string();
+          tracing::warn!(attempt, status = %response.status(), "report failed");
+        },
+        Err(error) => {
+          last = error.to_string();
+          tracing::warn!(attempt, %error, "report failed");
+        },
       }
       tokio::time::sleep(delay).await;
       delay *= 2;
     }
-    bail!("gave up reporting after 5 attempts")
+    bail!("the control plane answered {last} five times")
   }
 }
+
+/// The job was leased to another runner, or ended, while this one ran it.
+#[derive(Debug, thiserror::Error)]
+#[error("the job's lease was lost")]
+struct LeaseLost;
 
 /// The response, or why the control plane turned the runner away.
 async fn refused(response: reqwest::Response) -> anyhow::Result<reqwest::Response> {
@@ -635,5 +670,51 @@ mod tests {
     tokio::fs::remove_file(&file).await.ok();
     result.unwrap();
     assert_eq!(stored.lock().as_deref(), Some(bytes.as_slice()));
+  }
+
+  /// A report whose detail the control plane cannot store still lands, as
+  /// the verdict with a note saying why the detail is missing.
+  #[tokio::test]
+  async fn a_report_the_plane_cannot_store_lands_as_its_verdict() {
+    use axum::http::StatusCode;
+    let received = Arc::new(parking_lot::Mutex::new(Vec::<serde_json::Value>::new()));
+    let kept = received.clone();
+    let app = axum::Router::new().fallback(move |request: axum::extract::Request| {
+      let kept = kept.clone();
+      async move {
+        let body = axum::body::to_bytes(request.into_body(), usize::MAX).await.unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let whole = report["detail"]["captureNote"].is_null();
+        kept.lock().push(report);
+        if whole {
+          StatusCode::UNPROCESSABLE_ENTITY
+        } else {
+          StatusCode::NO_CONTENT
+        }
+      }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let plane = ControlPlane::new(format!("http://{address}").parse().unwrap(), "token", &[]).unwrap();
+    let report: RunReport = serde_json::from_value(serde_json::json!({
+      "status": "passed", "startedAt": "2026-11-10T04:58:08Z", "durationMs": 262,
+      "detail": { "response": { "status": 200, "headers": [], "bodyPreview": "\u{89}PNG", "bodyBytes": 4, "certExpiresAt": null } },
+    }))
+    .unwrap();
+
+    plane.report(Uuid::now_v7(), &report).await.unwrap();
+
+    let received = received.lock();
+    assert_eq!(received.len(), 2, "{received:?}");
+    let verdict = &received[1];
+    assert_eq!(verdict["status"], "passed");
+    assert_eq!(verdict["durationMs"], 262);
+    assert!(verdict["detail"]["response"].is_null(), "{verdict}");
+    let note = verdict["detail"]["captureNote"].as_str().unwrap();
+    assert!(
+      note.contains("could not store this run's detail") && note.contains("422"),
+      "{note}"
+    );
   }
 }
