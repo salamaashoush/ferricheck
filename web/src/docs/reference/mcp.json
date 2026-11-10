@@ -22082,6 +22082,184 @@
     "scope": "checks:read"
   },
   {
+    "description": "A project's runs, or one check's, newest first: each run's check, location, status, error, duration and trigger. Filter by status (failures for failed and error runs), flaky runs or a location; page back with before set to the nextCursor answered. get_run gives one run in full.",
+    "destructive": false,
+    "idempotent": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "before": {
+          "description": "The `nextCursor` an earlier page answered, for the runs before it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "check_id": {
+          "description": "Only this check's runs, by id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "flaky": {
+          "description": "Only runs that passed on a retry after a failed attempt.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "limit": {
+          "description": "How many, newest first; 50 when left out, at most 200.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "location_id": {
+          "description": "Only runs from this location, by id from `list_locations`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "org": {
+          "description": "The organization, by slug, from `list_organizations`; needed when the connection reaches more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "The project, by slug, from `list_projects`.",
+          "type": "string"
+        },
+        "status": {
+          "description": "`passed`, `degraded`, `failed`, `error`, or `failures` for the last two.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "name": "list_runs",
+    "outputSchema": {
+      "$defs": {
+        "RunSummary": {
+          "properties": {
+            "attempt": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "checkId": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "checkName": {
+              "type": "string"
+            },
+            "durationMs": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "errorCause": {
+              "description": "On an `error` run: `platform` when ferricheck itself could not run the\ncheck (a runner lost, a job it could not prepare), which never counts\nagainst the check; `check` or absent when the definition is at fault.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flaky": {
+              "description": "Passed only on a retry after a failed attempt.",
+              "type": "boolean"
+            },
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "inMaintenance": {
+              "type": "boolean"
+            },
+            "locationId": {
+              "format": "uuid",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "projectSlug": {
+              "type": "string"
+            },
+            "startedAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "trigger": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "checkId",
+            "checkName",
+            "projectId",
+            "projectSlug",
+            "trigger",
+            "status",
+            "attempt",
+            "startedAt",
+            "durationMs",
+            "inMaintenance",
+            "flaky"
+          ],
+          "type": "object"
+        }
+      },
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/RunSummary"
+          },
+          "type": "array"
+        },
+        "nextCursor": {
+          "description": "Pass as before for the next page; null at the end.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "readOnly": true,
+    "route": "GET /api/v1/orgs/{org}/projects/{project}/runs",
+    "scope": "checks:read"
+  },
+  {
     "description": "A project's browser sessions, newest first: who started each, its kind, status and why it ended.",
     "destructive": false,
     "idempotent": false,

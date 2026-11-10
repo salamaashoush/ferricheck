@@ -2182,6 +2182,30 @@ async fn an_agent_creates_a_project_its_environments_and_secrets(pool: PgPool) {
   );
   assert!(failed && text.as_str().unwrap().contains("give a value"), "{text}");
 
+  let (failed, runs) = answered(
+    &call(
+      &app,
+      &token,
+      "list_runs",
+      json!({ "project": "storefront", "status": "failures", "limit": 10 }),
+    )
+    .await,
+  );
+  assert!(
+    !failed && runs["items"] == json!([]) && runs["nextCursor"].is_null(),
+    "{runs}"
+  );
+  let (failed, text) = answered(
+    &call(
+      &app,
+      &token,
+      "list_runs",
+      json!({ "project": "storefront", "check_id": Uuid::now_v7().to_string() }),
+    )
+    .await,
+  );
+  assert!(failed && text.as_str().unwrap().contains("not found"), "{text}");
+
   let (failed, deleted) = answered(
     &call(
       &app,

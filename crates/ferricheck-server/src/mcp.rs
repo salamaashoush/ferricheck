@@ -152,6 +152,24 @@ fn scoped(mut tool: Tool, scope: &McpScope) -> Tool {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListRuns {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// Only this check's runs, by id.
+  pub check_id: Option<String>,
+  /// `passed`, `degraded`, `failed`, `error`, or `failures` for the last two.
+  pub status: Option<String>,
+  /// Only runs that passed on a retry after a failed attempt.
+  pub flaky: Option<bool>,
+  /// Only runs from this location, by id from `list_locations`.
+  pub location_id: Option<String>,
+  /// How many, newest first; 50 when left out, at most 200.
+  pub limit: Option<u32>,
+  /// The `nextCursor` an earlier page answered, for the runs before it.
+  pub before: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListChecks {
   /// The project, by slug, from `list_projects`.
   pub project: String,
@@ -1460,6 +1478,22 @@ fn brief_previews(value: &mut Value) {
   }
 }
 
+/// `path` with the parameters given, encoded, as its query.
+fn with_query(path: String, params: &[(&str, Option<String>)]) -> String {
+  let mut query = url::form_urlencoded::Serializer::new(String::new());
+  for (name, value) in params {
+    if let Some(value) = value {
+      query.append_pair(name, value);
+    }
+  }
+  let query = query.finish();
+  if query.is_empty() {
+    path
+  } else {
+    format!("{path}?{query}")
+  }
+}
+
 fn items(value: Value) -> Value {
   let mut object = Map::new();
   object.insert("items".to_owned(), value);
@@ -1620,6 +1654,7 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
   ),
   ("list_organizations", Method::GET, "/api/v1/orgs/{org}"),
   ("list_projects", Method::GET, "/api/v1/orgs/{org}/projects"),
+  ("list_runs", Method::GET, "/api/v1/orgs/{org}/projects/{project}/runs"),
   ("get_project", Method::GET, "/api/v1/orgs/{org}/projects/{project}"),
   (
     "get_project_setup",
@@ -2490,6 +2525,46 @@ impl Mcp {
             p.idempotency_key.as_deref(),
           )
           .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "A project's runs, or one check's, newest first: each run's check, location, status, error, duration and trigger. Filter by status (failures for failed and error runs), flaky runs or a location; page back with before set to the nextCursor answered. get_run gives one run in full.",
+    output_schema = output_shape(json!({
+      "type": "object",
+      "required": ["items"],
+      "properties": {
+        "items": { "type": "array", "items": { "$ref": "#/components/schemas/RunSummary" } },
+        "nextCursor": { "type": ["string", "null"], "description": "Pass as before for the next page; null at the end." },
+      },
+    })),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_runs(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ListRuns>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = match &p.check_id {
+          Some(check) => format!("{base}/checks/{check}/runs"),
+          None => format!("{base}/runs"),
+        };
+        let path = with_query(
+          path,
+          &[
+            ("status", p.status.clone()),
+            ("flaky", p.flaky.map(|flaky| flaky.to_string())),
+            ("location", p.location_id.clone()),
+            ("limit", p.limit.map(|limit| limit.to_string())),
+            ("before", p.before.clone()),
+          ],
+        );
+        self.call(&parts, Method::GET, &path, None).await
       }
       .await,
     )
@@ -4946,7 +5021,8 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   wait_for_suite_run; read what failed with list_failing_tests, or get_run and diagnose_run for a check; fix and \
   run again; ship with deploy, dry_run first. With a shell, `ferricheck login` then `ferricheck run` runs a \
   suite from its directory, node_modules included. list_checks shows what \
-  is failing; get_check and get_run give detail, and diagnose_run explains a failed run. Everything a project \
+  is failing; get_check and get_run give detail, list_runs pages through a project's or a check's runs, and \
+  diagnose_run explains a failed run. Everything a project \
   holds is reached through it: every such tool takes `project`, a slug from list_projects. Every tool takes `org`, \
   a slug from list_organizations, which it needs when the credentials reach more than one organization. Work an incident with \
   acknowledge_incident, comment_on_incident, update_incident and resolve_incident (not_an_incident for a false \
