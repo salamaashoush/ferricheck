@@ -1419,10 +1419,23 @@ fn plain(outcome: Result<Value, Failure>) -> CallToolResult {
 const AGENT_BODY_PREVIEW: usize = 2048;
 
 /// Cuts every `bodyPreview` in a run or a job down to what an agent reads,
-/// saying how much was left out.
+/// saying how much was left out, and empties a redirect hop's headers where
+/// they are the response's own, which every step of an exchange repeats.
 fn brief_previews(value: &mut Value) {
   match value {
     Value::Object(map) => {
+      if let Some(headers) = map
+        .get("response")
+        .and_then(|response| response.get("headers"))
+        .cloned()
+        && let Some(Value::Array(hops)) = map.get_mut("exchange").and_then(|exchange| exchange.get_mut("hops"))
+      {
+        for hop in hops {
+          if hop.get("headers") == Some(&headers) {
+            hop["headers"] = Value::Array(Vec::new());
+          }
+        }
+      }
       for (key, inner) in map.iter_mut() {
         match inner {
           Value::String(text) if key == "bodyPreview" && text.len() > AGENT_BODY_PREVIEW => {
@@ -2479,7 +2492,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "A run's full result: error, assertions or test outcomes, timings and any AI diagnosis. values says what it read: its environment and, for each name, where the value came from (source test, check, environment, project or organization; none when nothing defined it, which leaves the run not judged with cause configuration), which version, and a plain value, never a secret's. Its artifacts (trace, video, screenshots, network log) come as links to fetch with the same API key.",
+    description = "A run's full result: error, assertions or test outcomes, timings and any AI diagnosis. A response's body comes cut to 2 KB, and a hop's headers are left empty where they are the response's own. values says what it read: its environment and, for each name, where the value came from (source test, check, environment, project or organization; none when nothing defined it, which leaves the run not judged with cause configuration), which version, and a plain value, never a secret's. Its artifacts (trace, video, screenshots, network log) come as links to fetch with the same API key.",
     output_schema = output("Run"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -3149,7 +3162,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "A job's state, at once. A test's `result` holds its report once `status` is `done`; a run job points at its run. To wait for it, use wait_for_job.",
+    description = "A job's state, at once. A test's `result` holds its report once `status` is `done`, a response's body cut to 2 KB and a hop's headers left empty where they are the response's own; a run job points at its run. To wait for it, use wait_for_job.",
     output_schema = output("JobView"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -5020,6 +5033,23 @@ mod tests {
     super::brief_previews(&mut job);
     let preview = job["result"]["detail"]["response"]["bodyPreview"].as_str().unwrap();
     assert!(preview.len() < super::AGENT_BODY_PREVIEW + 64, "{}", preview.len());
+    let mut step = serde_json::json!({
+      "exchange": { "hops": [
+        { "status": 302, "headers": [["location", "/next"]] },
+        { "status": 200, "headers": [["content-type", "application/json"]] },
+      ] },
+      "response": { "headers": [["content-type", "application/json"]] },
+    });
+    super::brief_previews(&mut step);
+    assert_eq!(
+      step["exchange"]["hops"][0]["headers"],
+      serde_json::json!([["location", "/next"]])
+    );
+    assert_eq!(
+      step["exchange"]["hops"][1]["headers"],
+      serde_json::json!([]),
+      "the response's own, once"
+    );
     assert!(preview.ends_with("more bytes on the run page)"), "{preview}");
     assert_eq!(job["result"]["detail"]["steps"][0]["response"]["bodyPreview"], "short");
   }

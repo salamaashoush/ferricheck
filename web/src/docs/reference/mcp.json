@@ -11759,7 +11759,7 @@
     "scope": "incidents:read"
   },
   {
-    "description": "A job's state, at once. A test's `result` holds its report once `status` is `done`; a run job points at its run. To wait for it, use wait_for_job.",
+    "description": "A job's state, at once. A test's `result` holds its report once `status` is `done`, a response's body cut to 2 KB and a hop's headers left empty where they are the response's own; a run job points at its run. To wait for it, use wait_for_job.",
     "destructive": false,
     "idempotent": false,
     "inputSchema": {
@@ -14598,7 +14598,7 @@
     "scope": "checks:read"
   },
   {
-    "description": "A run's full result: error, assertions or test outcomes, timings and any AI diagnosis. values says what it read: its environment and, for each name, where the value came from (source test, check, environment, project or organization; none when nothing defined it, which leaves the run not judged with cause configuration), which version, and a plain value, never a secret's. Its artifacts (trace, video, screenshots, network log) come as links to fetch with the same API key.",
+    "description": "A run's full result: error, assertions or test outcomes, timings and any AI diagnosis. A response's body comes cut to 2 KB, and a hop's headers are left empty where they are the response's own. values says what it read: its environment and, for each name, where the value came from (source test, check, environment, project or organization; none when nothing defined it, which leaves the run not judged with cause configuration), which version, and a plain value, never a secret's. Its artifacts (trace, video, screenshots, network log) come as links to fetch with the same API key.",
     "destructive": false,
     "idempotent": false,
     "inputSchema": {
