@@ -1440,6 +1440,28 @@ fn plain(outcome: Result<Value, Failure>) -> CallToolResult {
 /// runner's whole preview.
 const AGENT_BODY_PREVIEW: usize = 2048;
 
+/// A finished job or a run as an agent reads it: its steps once. `progress`
+/// is how a job reports steps while it runs, and a test's raw outcome
+/// repeats them; both copies of `detail.steps` go once it is done.
+fn brief_job(value: &mut Value) {
+  if matches!(value["status"].as_str(), Some("done" | "cancelled"))
+    && let Some(map) = value.as_object_mut()
+  {
+    map.remove("progress");
+  }
+  for path in [&["result", "results"][..], &["detail", "results"], &["results"]] {
+    let results = path.iter().try_fold(&mut *value, |at, key| at.get_mut(*key));
+    if let Some(Value::Array(finished)) = results.and_then(|results| results.get_mut("finished")) {
+      for event in finished {
+        if let Some(Value::Object(outcome)) = event.get_mut("event").and_then(|event| event.get_mut("outcome")) {
+          outcome.remove("steps");
+        }
+      }
+    }
+  }
+  brief_previews(value);
+}
+
 /// Cuts every `bodyPreview` in a run or a job down to what an agent reads,
 /// saying how much was left out, and empties a redirect hop's headers where
 /// they are the response's own, which every step of an exchange repeats.
@@ -2585,7 +2607,7 @@ impl Mcp {
         let base = self.in_project(&parts, &p.project).await?;
         let owner = format!("{base}/runs/{}", p.id);
         let mut run = self.call(&parts, Method::GET, &owner, None).await?;
-        brief_previews(&mut run);
+        brief_job(&mut run);
         let links = self.links(&mut run, &owner);
         Ok((run, links))
       }
@@ -3256,7 +3278,7 @@ impl Mcp {
         let mut job = self
           .call(&parts, Method::GET, &format!("{base}/jobs/{}", p.id), None)
           .await?;
-        brief_previews(&mut job);
+        brief_job(&mut job);
         Ok(self.job_links(&base, job))
       }
       .await,
@@ -3282,7 +3304,7 @@ impl Mcp {
             matches!(job["status"].as_str(), Some("done" | "cancelled"))
           })
           .await?;
-        brief_previews(&mut job);
+        brief_job(&mut job);
         Ok(self.job_links(&base, job))
       }
       .await,
@@ -5100,6 +5122,29 @@ mod tests {
   use rmcp::model::{CallToolResult, ContentBlock, ProtocolVersion, Resource};
 
   use super::{Mcp, Scope, Scopes, for_version, tool_allowed};
+
+  /// A finished browser trial hands the agent its steps once, not again as
+  /// progress and as the test's raw outcome.
+  #[test]
+  fn a_finished_job_lists_its_steps_once() {
+    let steps = serde_json::json!([{ "title": "Navigate" }]);
+    let mut job = serde_json::json!({
+      "status": "done",
+      "progress": steps,
+      "result": {
+        "detail": { "steps": steps },
+        "results": { "finished": [{ "event": { "outcome": { "status": "passed", "steps": steps } } }] },
+      },
+    });
+    super::brief_job(&mut job);
+    assert!(job.get("progress").is_none(), "{job}");
+    assert_eq!(job["result"]["detail"]["steps"], steps);
+    let outcome = &job["result"]["results"]["finished"][0]["event"]["outcome"];
+    assert!(outcome.get("steps").is_none() && outcome["status"] == "passed", "{job}");
+    let mut running = serde_json::json!({ "status": "leased", "progress": steps });
+    super::brief_job(&mut running);
+    assert_eq!(running["progress"], steps, "a running job reports how far it got");
+  }
 
   /// What the server was never set up for is not worth retrying, and the
   /// agent is told so rather than to try again shortly.
