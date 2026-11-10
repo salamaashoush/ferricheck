@@ -1,5 +1,5 @@
 import type { Page } from "@ferridriver/test";
-import { createOrg, expect, open, signUp, sidebarOf, test } from "./support";
+import { FIRST_PROJECT, createOrg, expect, open, signUp, sidebarOf, test } from "./support";
 
 // RFC 7636 appendix B's verifier and its S256 challenge.
 const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
@@ -97,6 +97,23 @@ test("an agent acts in each organization ticked, and none is ticked for a person
   await open(page, "/account/agents");
   await expect(row).toContainText(firstName);
   await expect(row).not.toContainText(second.name);
+});
+
+test("an MCP client finds an organization's and a project's endpoint through the web app", async ({ page }) => {
+  const org = await signUp(page, "Narrowed");
+  for (const path of [`/mcp/${org}`, `/mcp/${org}/${FIRST_PROJECT.slug}`]) {
+    const answer = await page.request.post(path, {
+      headers: { accept: "application/json, text/event-stream" },
+      data: { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+    });
+    expect(answer.status(), `${path}: ${await answer.text()}`).toBe(401);
+    const challenge = answer.headers()["www-authenticate"] ?? "";
+    const metadata = /resource_metadata="([^"]+)"/.exec(challenge)?.[1];
+    expect(metadata, challenge).toMatch(new RegExp(`/\\.well-known/oauth-protected-resource${path}$`));
+    const described = await page.request.get(new URL(metadata ?? "").pathname);
+    expect(described.status()).toBe(200);
+    expect(((await described.json()) as { resource: string }).resource).toMatch(new RegExp(`${path}$`));
+  }
 });
 
 test("a person's account lists their agents in every organization, and disconnects them", async ({ page }) => {

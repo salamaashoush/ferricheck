@@ -21,6 +21,7 @@ const proxied = [
   "/ping/**",
   "/trace/**",
   "/mcp",
+  "/mcp/**",
   "/install.sh",
   "/.well-known/oauth-protected-resource",
   "/.well-known/oauth-protected-resource/**",
