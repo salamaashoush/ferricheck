@@ -3,6 +3,8 @@
 //! checks as environment variables; only secrets are scrubbed from
 //! everything the runner reports back.
 
+use std::fmt::Write as _;
+
 use ferricheck_core::protocol::EnvVar;
 use ferricheck_core::{Assertion, AssertionResult};
 use ferridriver_trace::redact::Redactor;
@@ -143,7 +145,7 @@ impl Secrets {
         }
         let left = actual.len() - end;
         actual.truncate(end);
-        actual.push_str(&format!("… ({left} more bytes)"));
+        let _ = write!(actual, "… ({left} more bytes)");
       }
       actual
     });
