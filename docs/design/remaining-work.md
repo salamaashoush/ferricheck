@@ -291,6 +291,18 @@ under `docs/design/`:
   `e2e-17*@example.com` users and organizations were written to it by an old
   e2e fallback on 2026-10-22. Deleting them means writing to that database.
 - **Old local scratch containers** from earlier work, no longer used.
+- **No CLI release exists.** Production's `/install.sh` answers that its
+  build predates every release and installs nothing, so the documented
+  install does not work. Cutting the first `v*` tag (`release.yml`) fixes
+  it; the muted check `installer: /install.sh installs the CLI` in
+  `ops/product` passes once it does, and its incident resolves.
+- **AI is not configured in production.** `diagnose_run` and drafts answer
+  `not_configured` until the control plane's env has a model key.
+- **GitHub Actions is stopped for the private repository** by billing ("recent
+  account payments have failed or your spending limit needs to be
+  increased"): CI no longer publishes images. Until it runs again, images
+  are built on the Mac (colima with Rosetta) and pushed by hand, multi-arch,
+  under the commit and `main`.
 
 ## Next, in order
 
@@ -413,6 +425,16 @@ From the production foundations work, checked only partly on a laptop:
 
 ## Known issues
 
+- ferridriver names the screenshot it keeps with `screenshot: "on"`
+  `test-failed-attempt1.png` (attachment `screenshot-on-failure`) even for a
+  test that passed, so a trial's passing screenshot reads as a failure's.
+- A remote ferridriver MCP session's instructions name the runner's local
+  artifacts root as a path "to reach a file from outside this server",
+  which an agent connected through ferricheck cannot reach.
+- Claude Code keeps the tool schemas it listed when a server was first
+  added, so after an MCP server gains an argument (`org`) the client keeps
+  sending calls without it in the schema until it is re-added; ferricheck
+  accepts the argument anyway.
 - A browser check's `config.tls` (a private CA to trust, a client
   certificate) is accepted, validated and stored, but the runner never
   applies it: the browser rejects a private CA's certificate
