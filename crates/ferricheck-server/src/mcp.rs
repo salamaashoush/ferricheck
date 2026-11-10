@@ -1516,6 +1516,14 @@ fn with_query(path: String, params: &[(&str, Option<String>)]) -> String {
   }
 }
 
+/// How long `end_session` waits for the runner to stop the browser.
+const SESSION_END_WAIT: Duration = Duration::from_secs(15);
+
+/// Whether a session has stopped, one way or another.
+fn session_settled(session: &Value) -> bool {
+  !matches!(session["status"].as_str(), Some("queued" | "starting" | "live"))
+}
+
 fn items(value: Value) -> Value {
   let mut object = Map::new();
   object.insert("items".to_owned(), value);
@@ -4353,7 +4361,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "End a browser session and free its runner's browser. Connections to it close.",
+    description = "End a browser session and free its runner's browser. Connections to it close. Answers once the runner has stopped it, with what its replay kept; a session still `live` with `stopRequested` after 15 seconds is ending, and get_session shows when it has.",
     output_schema = output("BrowserSession"),
     annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
   )]
@@ -4365,14 +4373,18 @@ impl Mcp {
     plain(
       async {
         let base = self.in_project(&parts, &p.project).await?;
-        self
-          .call(
-            &parts,
-            Method::POST,
-            &format!("{base}/sessions/{}/end", p.id),
-            Some(json!({})),
-          )
-          .await
+        let path = format!("{base}/sessions/{}", p.id);
+        let mut session = self
+          .call(&parts, Method::POST, &format!("{path}/end"), Some(json!({})))
+          .await?;
+        // The runner stops the browser and keeps its replay after the
+        // request; an agent told only `live` would poll for it.
+        let deadline = Instant::now() + SESSION_END_WAIT;
+        while !session_settled(&session) && Instant::now() < deadline {
+          tokio::time::sleep(Duration::from_millis(500)).await;
+          session = self.call(&parts, Method::GET, &path, None).await?;
+        }
+        Ok(session)
       }
       .await,
     )
@@ -5122,6 +5134,22 @@ mod tests {
   use rmcp::model::{CallToolResult, ContentBlock, ProtocolVersion, Resource};
 
   use super::{Mcp, Scope, Scopes, for_version, tool_allowed};
+
+  #[test]
+  fn a_session_has_settled_once_it_stops() {
+    for status in ["queued", "starting", "live"] {
+      assert!(
+        !super::session_settled(&serde_json::json!({ "status": status })),
+        "{status}"
+      );
+    }
+    for status in ["ended", "cancelled", "failed", "no_runner"] {
+      assert!(
+        super::session_settled(&serde_json::json!({ "status": status })),
+        "{status}"
+      );
+    }
+  }
 
   /// A finished browser trial hands the agent its steps once, not again as
   /// progress and as the test's raw outcome.

@@ -4623,9 +4623,15 @@ test('signs up on a remote browser', async ({{ page }}) => {{
       seen.iter().any(|agent| agent.contains("iPhone")),
       "the session's own browser loaded the page: {seen:?}"
     );
-    let released = other.post(&format!("{sessions}/{mcp_id}/end"), &key, json!({})).await;
-    assert_eq!(released.status, StatusCode::OK, "{}", released.body);
-    ended(&app, &org, &mcp_id, &key).await;
+    // Ending it through MCP answers once the runner has stopped it, so the
+    // agent learns it ended without polling.
+    let released = tool(&app, &key, "end_session", json!({ "project": "web", "id": mcp_id })).await;
+    let session = &released["structuredContent"];
+    assert_eq!(session["status"], "ended", "{released}");
+    assert!(
+      session["endedAt"].is_string() && session["replay"].is_object(),
+      "{released}"
+    );
 
     let audit = app.get(&format!("/api/v1/orgs/{org}/audit"), &cookie).await;
     let actions: Vec<&str> = audit.body["items"]

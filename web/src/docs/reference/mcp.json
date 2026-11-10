@@ -7637,7 +7637,7 @@
     "scope": "incidents:write"
   },
   {
-    "description": "End a browser session and free its runner's browser. Connections to it close.",
+    "description": "End a browser session and free its runner's browser. Connections to it close. Answers once the runner has stopped it, with what its replay kept; a session still `live` with `stopRequested` after 15 seconds is ending, and get_session shows when it has.",
     "destructive": true,
     "idempotent": false,
     "inputSchema": {
