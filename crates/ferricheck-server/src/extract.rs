@@ -40,6 +40,48 @@ where
   }
 }
 
+/// A body a runner reports what a job observed in. Postgres text and jsonb
+/// cannot hold the NUL character, and a binary response body, a TCP reply
+/// or a page's console line can carry one: each is kept as U+FFFD, as any
+/// byte that is not text is shown, rather than the report refused and the
+/// run lost with it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Reported<T>(pub T);
+
+impl<T, S> FromRequest<S> for Reported<T>
+where
+  T: serde::de::DeserializeOwned,
+  S: Send + Sync,
+{
+  type Rejection = ApiError;
+
+  async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+    let Json(mut body) = <Json<serde_json::Value> as FromRequest<S>>::from_request(request, state).await?;
+    without_nul(&mut body);
+    serde_json::from_value(body)
+      .map(Self)
+      .map_err(|error| ApiError::Unprocessable(error.to_string()))
+  }
+}
+
+fn without_nul(value: &mut serde_json::Value) {
+  use serde_json::Value;
+  match value {
+    Value::String(text) if text.contains('\0') => *text = text.replace('\0', "\u{FFFD}"),
+    Value::Array(values) => values.iter_mut().for_each(without_nul),
+    Value::Object(map) => {
+      if map.keys().any(|key| key.contains('\0')) {
+        *map = std::mem::take(map)
+          .into_iter()
+          .map(|(key, value)| (key.replace('\0', "\u{FFFD}"), value))
+          .collect();
+      }
+      map.values_mut().for_each(without_nul);
+    },
+    _ => {},
+  }
+}
+
 impl<T: Serialize> IntoResponse for Json<T> {
   fn into_response(self) -> Response {
     axum::Json(self.0).into_response()
@@ -168,6 +210,34 @@ mod tests {
     let (status, body) = answer(router(), Request::post("/things").body(Body::from("{}")).unwrap()).await;
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert_eq!(body["error"]["code"], "unsupported_media_type");
+  }
+
+  /// A runner's report of a binary body, read as text, carries NUL, which
+  /// the database would refuse; it arrives as U+FFFD, keys included.
+  #[tokio::test]
+  async fn a_report_keeps_what_the_database_cannot_hold_as_replacement_characters() {
+    let router = Router::new().route(
+      "/report",
+      post(|Reported(body): Reported<serde_json::Value>| async move { Json(body) }),
+    );
+    let response = router
+      .oneshot(
+        Request::post("/report")
+          .header("content-type", "application/json")
+          .body(Body::from(
+            r#"{"bodyPreview":"\u0089PNG\u0000\u0000IHDR","a\u0000":["\u0000",1]}"#,
+          ))
+          .unwrap(),
+      )
+      .await
+      .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+      body,
+      serde_json::json!({ "bodyPreview": "\u{89}PNG\u{FFFD}\u{FFFD}IHDR", "a\u{FFFD}": ["\u{FFFD}", 1] })
+    );
   }
 
   #[tokio::test]

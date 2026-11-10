@@ -248,6 +248,11 @@ impl From<sqlx::Error> for ApiError {
       if db.is_check_violation() {
         return Self::Unprocessable(format!("invalid value ({})", db.constraint().unwrap_or("check")));
       }
+      // untranslatable_character, character_not_in_repertoire: a NUL in
+      // text or in a JSON string, which Postgres cannot store.
+      if matches!(db.code().as_deref(), Some("22P05" | "22021")) {
+        return Self::Unprocessable("text cannot contain the NUL character (\\u0000)".to_owned());
+      }
     }
     Self::Internal(error.into())
   }

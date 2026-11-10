@@ -18,7 +18,7 @@ use super::{OPEN, timeline};
 use crate::api::runner::JobToken;
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
-use crate::extract::{Json, Path};
+use crate::extract::{Path, Reported};
 use crate::notify::channels::WebhookEvent;
 use crate::state::AppState;
 use crate::storage::Storage;
@@ -340,7 +340,7 @@ pub async fn finish(
   State(state): State<AppState>,
   token: JobToken,
   Path(job): Path<Uuid>,
-  Json(outcome): Json<SessionOutcome>,
+  Reported(outcome): Reported<SessionOutcome>,
 ) -> ApiResult<StatusCode> {
   let leased = leased_session(&state, &token, job).await?;
   let id = leased.session;
@@ -417,7 +417,7 @@ pub async fn saved_state(
   State(state): State<AppState>,
   token: JobToken,
   Path(job): Path<Uuid>,
-  Json(saved): Json<SavedState>,
+  Reported(saved): Reported<SavedState>,
 ) -> ApiResult<StatusCode> {
   let leased = leased_session(&state, &token, job).await?;
   let id = leased.session;

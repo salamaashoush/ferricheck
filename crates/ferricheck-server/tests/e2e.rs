@@ -286,6 +286,86 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
   .await;
 }
 
+/// A check of an image reads its body as text, which holds NUL bytes that
+/// Postgres cannot store; the run is recorded rather than its report
+/// refused until the lease runs out.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn checks_of_a_binary_body_record_their_runs(_: PgPoolOptions, connect: PgConnectOptions) {
+  const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89";
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = serve(Router::new().route(
+      "/logo.png",
+      get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/png")], PNG) }),
+    ))
+    .await;
+
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let check = app
+      .post(
+        &format!("/api/v1/orgs/{org}/projects/web/checks"),
+        &cookie,
+        json!({ "name": "Logo", "kind": "http",
+              "config": { "url": format!("http://{site}/logo.png"), "assertions": [
+                { "source": "header", "property": "content-type", "comparison": "equals", "target": "image/png" },
+                { "source": "body", "comparison": "contains", "target": "IHDR" }
+              ] },
+              "intervalSeconds": 3600, "locations": [location] }),
+      )
+      .await;
+    assert_eq!(check.status, StatusCode::CREATED, "{}", check.body);
+    let id = check.body["id"].as_str().unwrap().to_owned();
+
+    let shutdown = CancellationToken::new();
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{plane}").parse().unwrap(),
+        location_key: None,
+        token: Some(token),
+        name: None,
+        concurrency: 4,
+        browsers: 1,
+        ferridriver: "ferridriver".into(),
+        work_dir: None,
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+        egress_proxy: false,
+        sessions: ferricheck_runner::session::SessionConfig::default(),
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
+      },
+      shutdown.clone(),
+    ));
+
+    let runs_url = format!("/api/v1/orgs/{org}/projects/web/checks/{id}/runs");
+    let first = eventually("the image check's first run", || async {
+      let runs = app.get(&runs_url, &cookie).await;
+      runs.body["items"].as_array().and_then(|items| items.first().cloned())
+    })
+    .await;
+    assert_eq!(first["status"], "passed", "{first}");
+    let run = app
+      .get(
+        &format!("/api/v1/orgs/{org}/projects/web/runs/{}", first["id"].as_str().unwrap()),
+        &cookie,
+      )
+      .await;
+    let preview = run.body["detail"]["response"]["bodyPreview"].as_str().unwrap();
+    assert!(preview.contains("IHDR") && preview.contains('\u{FFFD}'), "{preview:?}");
+    assert!(!preview.contains('\0'), "{preview:?}");
+    assert_eq!(run.body["detail"]["response"]["bodyBytes"], PNG.len());
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn heartbeats_pass_on_ping_and_fail_when_told(_: PgPoolOptions, connect: PgConnectOptions) {
   common::system(connect, |pool| async move {

@@ -34,7 +34,7 @@ use crate::engine::locations::{connected, unsupported};
 use crate::engine::record::{RunInput, record_run};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{publish, wake_location};
-use crate::extract::{Json, Path};
+use crate::extract::{Json, Path, Reported};
 use crate::plans::Allowance;
 use crate::state::AppState;
 use crate::storage::{Storage, valid_artifact_name};
@@ -114,7 +114,7 @@ async fn progress(
   State(state): State<AppState>,
   token: JobToken,
   Path(job): Path<Uuid>,
-  Json(mut steps): Json<Vec<LiveStep>>,
+  Reported(mut steps): Reported<Vec<LiveStep>>,
 ) -> ApiResult<StatusCode> {
   steps.truncate(MAX_LIVE_STEPS);
   sqlx::query!(
@@ -1708,7 +1708,7 @@ async fn report(
   State(state): State<AppState>,
   token: JobToken,
   Path(job): Path<Uuid>,
-  Json(mut report): Json<RunReport>,
+  Reported(mut report): Reported<RunReport>,
 ) -> ApiResult<StatusCode> {
   let leased = leased_job(&state, &token, job).await?;
   // Artifacts must be ones this job uploaded.
@@ -1828,7 +1828,7 @@ async fn listing_outcome(
   State(state): State<AppState>,
   token: JobToken,
   Path(job): Path<Uuid>,
-  Json(outcome): Json<ferricheck_core::suite::ListingOutcome>,
+  Reported(outcome): Reported<ferricheck_core::suite::ListingOutcome>,
 ) -> ApiResult<StatusCode> {
   let leased = leased_job(&state, &token, job).await?;
   if leased.kind != JobKind::Listing.as_str() {
@@ -1890,7 +1890,7 @@ async fn suite_events(
   State(state): State<AppState>,
   token: JobToken,
   Path(job): Path<Uuid>,
-  Json(batch): Json<ferricheck_core::suite::EventBatch>,
+  Reported(batch): Reported<ferricheck_core::suite::EventBatch>,
 ) -> ApiResult<Json<ferricheck_core::suite::EventAck>> {
   let leased = leased_job(&state, &token, job).await?;
   let unit = leased.unit(job)?;
@@ -1902,7 +1902,7 @@ async fn suite_outcome(
   State(state): State<AppState>,
   token: JobToken,
   Path(job): Path<Uuid>,
-  Json(outcome): Json<ferricheck_core::suite::UnitOutcome>,
+  Reported(outcome): Reported<ferricheck_core::suite::UnitOutcome>,
 ) -> ApiResult<StatusCode> {
   let leased = leased_job(&state, &token, job).await?;
   let unit = leased.unit(job)?;
