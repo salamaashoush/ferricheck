@@ -510,9 +510,20 @@ async fn open_pages(
     .flatten()
     .filter(|info| info["type"] == "page")
     .partition(|info| is_blank(info["url"].as_str().unwrap_or_default()));
+  // The browser's own first tab, when it has loaded nothing: the session's
+  // page opens there, so a client attaching later (ferridriver's MCP server,
+  // Playwright's `connectOverCDP`, whose first page is the first listed)
+  // finds that page and no blank one beside it.
+  let reusable = blank
+    .first()
+    .and_then(|info| info["targetId"].as_str())
+    .map(str::to_owned);
+  let reusable = reusable.filter(|_| url.is_some());
   let mut tabs = Tabs::default();
   for info in blank.into_iter().chain(loaded) {
-    if let Some(target) = info["targetId"].as_str() {
+    if let Some(target) = info["targetId"].as_str()
+      && reusable.as_deref() != Some(target)
+    {
       tabs.add(target, info);
     }
   }
@@ -520,10 +531,15 @@ async fn open_pages(
     // Opened blank and then navigated: a page created on its URL starts
     // loading it before the runner's replay has attached to it, and the
     // replay would miss that first load.
-    let created = cdp
-      .call("Target.createTarget", json!({ "url": "about:blank" }), None)
-      .await?;
-    if let Some(target) = created["targetId"].as_str() {
+    let target = match reusable {
+      Some(target) => Some(target),
+      None => cdp
+        .call("Target.createTarget", json!({ "url": "about:blank" }), None)
+        .await?["targetId"]
+        .as_str()
+        .map(str::to_owned),
+    };
+    if let Some(target) = target.as_deref() {
       prepare(cdp, target, url, viewport).await?;
       let info = cdp
         .call("Target.getTargetInfo", json!({ "targetId": target }), None)

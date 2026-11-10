@@ -4521,13 +4521,14 @@ test('signs up on a remote browser', async ({{ page }}) => {{
     );
     closed(client, "the connected client was let go").await;
 
-    // An MCP session on a phone: ferridriver's tools drive the session's
-    // own browser, whose user agent the site sees.
+    // An MCP session on a phone, opened on a page: ferridriver's tools
+    // drive the session's own browser, whose user agent the site sees, and
+    // start on the page it opened rather than a blank tab beside it.
     let created = other
       .post(
         &sessions,
         &key,
-        json!({ "locationId": location, "kind": "mcp", "device": "iPhone 15" }),
+        json!({ "locationId": location, "kind": "mcp", "device": "iPhone 15", "url": format!("http://{site}/opened") }),
       )
       .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -4566,6 +4567,32 @@ test('signs up on a remote browser', async ({{ page }}) => {{
         .iter()
         .any(|tool| tool["name"] == "navigate"),
       "{tools}"
+    );
+    let (_, snapshot) = mcp_call(
+      &mcp,
+      Some(&mcp_session),
+      json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+              "params": { "name": "snapshot", "arguments": {} } }),
+    )
+    .await;
+    let (_, pages) = mcp_call(
+      &mcp,
+      Some(&mcp_session),
+      json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+              "params": { "name": "page", "arguments": { "action": "list" } } }),
+    )
+    .await;
+    let listed = pages["result"]["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(
+      snapshot["result"]["content"][0]["text"]
+        .as_str()
+        .is_some_and(|text| text.contains(&format!("URL: http://{site}/opened"))),
+      "the agent starts on the page the session opened: {snapshot} {listed}"
+    );
+    assert!(listed.contains(&format!("http://{site}/opened")), "{pages}");
+    assert!(
+      !listed.contains("about:blank"),
+      "a blank tab beside the opened page: {listed}"
     );
     while agents.try_recv().is_ok() {}
     let (_, navigated) = mcp_call(
