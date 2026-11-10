@@ -29600,6 +29600,10 @@
               "null"
             ],
             "description": "The `JSONPath` or header name."
+          },
+          "secret": {
+            "type": "boolean",
+            "description": "Redacted from the run's results like a secret: what a sign-in step\nhands on, such as a token. `false` for an id or a slug, shown as\ntaken."
           }
         }
       },

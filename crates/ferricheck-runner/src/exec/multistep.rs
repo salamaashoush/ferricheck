@@ -46,7 +46,7 @@ pub async fn run(
       ));
       break;
     };
-    // Values earlier steps took are filled in and redacted like secrets.
+    // Values earlier steps took are filled in, and redacted when secret.
     let scope = Secrets::new(vars.clone());
     let request = HttpConfig {
       tls: step.request.tls.over(&config.tls),
@@ -73,7 +73,7 @@ pub async fn run(
         vars.push(EnvVar {
           name: extract.name.clone(),
           value,
-          secret: true,
+          secret: extract.secret,
         });
         extracted.push(extract.name.clone());
       }

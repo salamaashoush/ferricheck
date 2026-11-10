@@ -8,6 +8,7 @@ import { Errors, HeaderRows } from "#/components/app/check-form/shared";
 import { BODILESS, defaults, newStep } from "#/components/app/check-form/values";
 import type { StepValues } from "#/components/app/check-form/values";
 import { Button } from "#/components/ui/button";
+import { Checkbox } from "#/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
 import { FieldDescription } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
@@ -71,6 +72,14 @@ function ExtractRows({ rows, onChange }: { rows: Extract[]; onChange: (rows: Ext
                 onChange={(e) => update(index, { property: e.target.value })}
               />
             )}
+            <label className="flex items-center gap-1.5 text-muted-foreground">
+              <Checkbox
+                aria-label={`Value ${index + 1} is secret`}
+                checked={row.secret !== false}
+                onCheckedChange={(checked) => update(index, { secret: checked === true })}
+              />
+              Secret
+            </label>
             <Button
               type="button"
               variant="ghost"
@@ -88,7 +97,7 @@ function ExtractRows({ rows, onChange }: { rows: Extract[]; onChange: (rows: Ext
         variant="outline"
         size="sm"
         className="w-fit"
-        onClick={() => onChange([...rows, { name: "", source: "json_body", property: "" }])}
+        onClick={() => onChange([...rows, { name: "", source: "json_body", property: "", secret: true }])}
       >
         <Plus /> Value
       </Button>
@@ -229,7 +238,8 @@ function StepEditor({
           <TabsContent value="extract" className="mt-3 flex flex-col gap-2">
             <FieldDescription>
               Take a value from this response and use it in later steps as <code>{"{{NAME}}"}</code>, in the URL,
-              headers or body. Values are redacted from results like secrets.
+              headers, body or assertions. A secret value, such as a token, is redacted from results; untick it for an
+              id or a name, which is shown as taken.
             </FieldDescription>
             <ExtractRows rows={step.extract} onChange={(extract) => set({ extract })} />
           </TabsContent>
@@ -261,9 +271,11 @@ export const MultistepFields = withForm({
                   values as <code>{"{{NAME}}"}</code>.
                 </p>
                 {steps.map((step, index) => {
-                  const extracted = steps
-                    .slice(0, index)
-                    .flatMap((s) => s.extract.map((e) => e.name))
+                  const earlier = steps.slice(0, index).flatMap((s) => s.extract);
+                  const extracted = earlier.map((e) => e.name).filter(Boolean);
+                  const secretExtracted = earlier
+                    .filter((e) => e.secret !== false)
+                    .map((e) => e.name)
                     .filter(Boolean);
                   return (
                     <StepEditor
@@ -272,7 +284,7 @@ export const MultistepFields = withForm({
                       index={index}
                       count={steps.length}
                       variables={[...variables, ...extracted]}
-                      secrets={[...secretNames, ...extracted]}
+                      secrets={[...secretNames, ...secretExtracted]}
                       onChange={(next) => field.handleChange(steps.map((s, i) => (i === index ? next : s)))}
                       onMove={(to) => move(index, to)}
                       onRemove={() => field.handleChange(steps.filter((_, i) => i !== index))}

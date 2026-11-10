@@ -1710,6 +1710,10 @@
                 "null"
               ]
             },
+            "secret": {
+              "description": "Redacted from the run's results like a secret: what a sign-in step\nhands on, such as a token. `false` for an id or a slug, shown as\ntaken.",
+              "type": "boolean"
+            },
             "source": {
               "$ref": "#/$defs/Source",
               "description": "`json_body`, `header`, `status_code` or `body`."
@@ -3071,6 +3075,10 @@
                 "string",
                 "null"
               ]
+            },
+            "secret": {
+              "description": "Redacted from the run's results like a secret: what a sign-in step\nhands on, such as a token. `false` for an id or a slug, shown as\ntaken.",
+              "type": "boolean"
             },
             "source": {
               "$ref": "#/$defs/Source",
@@ -6706,6 +6714,10 @@
                 "null"
               ]
             },
+            "secret": {
+              "description": "Redacted from the run's results like a secret: what a sign-in step\nhands on, such as a token. `false` for an id or a slug, shown as\ntaken.",
+              "type": "boolean"
+            },
             "source": {
               "$ref": "#/$defs/Source",
               "description": "`json_body`, `header`, `status_code` or `body`."
@@ -10078,6 +10090,10 @@
                 "string",
                 "null"
               ]
+            },
+            "secret": {
+              "description": "Redacted from the run's results like a secret: what a sign-in step\nhands on, such as a token. `false` for an id or a slug, shown as\ntaken.",
+              "type": "boolean"
             },
             "source": {
               "$ref": "#/$defs/Source",
@@ -26373,6 +26389,10 @@
                 "null"
               ]
             },
+            "secret": {
+              "description": "Redacted from the run's results like a secret: what a sign-in step\nhands on, such as a token. `false` for an id or a slug, shown as\ntaken.",
+              "type": "boolean"
+            },
             "source": {
               "$ref": "#/$defs/Source",
               "description": "`json_body`, `header`, `status_code` or `body`."
@@ -29295,6 +29315,10 @@
                 "string",
                 "null"
               ]
+            },
+            "secret": {
+              "description": "Redacted from the run's results like a secret: what a sign-in step\nhands on, such as a token. `false` for an id or a slug, shown as\ntaken.",
+              "type": "boolean"
             },
             "source": {
               "$ref": "#/$defs/Source",
@@ -32941,6 +32965,10 @@
                 "null"
               ]
             },
+            "secret": {
+              "description": "Redacted from the run's results like a secret: what a sign-in step\nhands on, such as a token. `false` for an id or a slug, shown as\ntaken.",
+              "type": "boolean"
+            },
             "source": {
               "$ref": "#/$defs/Source",
               "description": "`json_body`, `header`, `status_code` or `body`."
@@ -35176,6 +35204,10 @@
                 "string",
                 "null"
               ]
+            },
+            "secret": {
+              "description": "Redacted from the run's results like a secret: what a sign-in step\nhands on, such as a token. `false` for an id or a slug, shown as\ntaken.",
+              "type": "boolean"
             },
             "source": {
               "$ref": "#/$defs/Source",

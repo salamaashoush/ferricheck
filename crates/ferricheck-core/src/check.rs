@@ -932,6 +932,11 @@ pub struct Extract {
   /// The `JSONPath` or header name.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub property: Option<String>,
+  /// Redacted from the run's results like a secret: what a sign-in step
+  /// hands on, such as a token. `false` for an id or a slug, shown as
+  /// taken.
+  #[serde(default = "yes")]
+  pub secret: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

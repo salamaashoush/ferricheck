@@ -2158,7 +2158,11 @@ async fn multistep_and_ssl_checks_run_on_a_runner(_: PgPoolOptions, connect: PgC
       "extract": [{ "name": "TOKEN", "source": "json_body", "property": "$.token" }] },
     { "name": "Profile", "url": format!("http://{api}/me"),
       "headers": [{ "name": "Authorization", "value": "Bearer {{TOKEN}}" }],
-      "assertions": [{ "source": "json_body", "property": "$.name", "comparison": "equals", "target": "Salama" }] }
+      "assertions": [{ "source": "json_body", "property": "$.name", "comparison": "equals", "target": "Salama" }],
+      "extract": [{ "name": "NAME", "source": "json_body", "property": "$.name", "secret": false }] },
+    { "name": "Profile again", "url": format!("http://{api}/me"),
+      "headers": [{ "name": "Authorization", "value": "Bearer {{TOKEN}}" }],
+      "assertions": [{ "source": "json_body", "property": "$.name", "comparison": "equals", "target": "{{NAME}}" }] }
   ] } }))
     .await;
     assert_eq!(report["status"], "passed", "{report}");
@@ -2169,6 +2173,14 @@ async fn multistep_and_ssl_checks_run_on_a_runner(_: PgPoolOptions, connect: PgC
       body.contains("<secret>TOKEN</secret>") && !body.contains("t0k3n-for-salama"),
       "the value a step hands on is redacted: {body}"
     );
+    // A plain value is shown as taken, wherever it appears, and fills in
+    // a later step's assertion.
+    let profile = steps[1]["response"]["bodyPreview"].as_str().unwrap();
+    assert!(
+      profile.contains("Salama") && !profile.contains("<secret>NAME</secret>"),
+      "{profile}"
+    );
+    assert_eq!(steps[2]["assertions"][0]["target"], "Salama", "{report}");
 
     let failed = trial(json!({ "kind": "multistep", "config": { "steps": [
     { "name": "Profile", "url": format!("http://{api}/me") },

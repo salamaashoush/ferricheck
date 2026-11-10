@@ -8477,6 +8477,12 @@ export interface components {
             source: components["schemas"]["Source"];
             /** @description The `JSONPath` or header name. */
             property?: string | null;
+            /**
+             * @description Redacted from the run's results like a secret: what a sign-in step
+             *     hands on, such as a token. `false` for an id or a slug, shown as
+             *     taken.
+             */
+            secret?: boolean;
         };
         /** @enum {string} */
         FailureCategory: "app_regression" | "check_drift" | "network" | "flaky" | "unknown";
