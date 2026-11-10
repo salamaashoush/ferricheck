@@ -9,7 +9,7 @@
 # Linux CLI of each commit on main as an image holding /ferridriver alone.
 # One built elsewhere (for the image's architecture and a glibc no newer
 # than Ubuntu 24.04's) replaces it: `--build-context ferridriver=<dir>`.
-ARG FERRIDRIVER_REV=6d63c264b530193f10baef74b7abf4af1c8a1fa9
+ARG FERRIDRIVER_REV=3fd4ce444e9c00daad1bafeb032cb1eb3d69cac8
 FROM ghcr.io/salamaashoush/ferridriver-cli:${FERRIDRIVER_REV} AS ferridriver
 
 # The dependencies build in a layer of their own, from a recipe made of the
