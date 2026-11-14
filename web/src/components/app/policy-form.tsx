@@ -1,3 +1,4 @@
+import { KeyedRows } from "#/components/app/keyed-rows";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useStore } from "@tanstack/react-form";
 import { useRef, useState } from "react";
@@ -285,65 +286,67 @@ export function PolicyForm({
         <form.Field name="steps" mode="array">
           {(steps) => (
             <div className="flex flex-col gap-5">
-              {steps.state.value.map((_, index) => (
-                <div key={index} className="flex flex-col gap-3 border-b pb-5 last:border-b-0 last:pb-0">
-                  <div className="flex items-end gap-3">
-                    <form.Field name={`steps[${index}].delayMinutes`}>
+              <KeyedRows rows={steps.state.value}>
+                {(_, index) => (
+                  <div className="flex flex-col gap-3 border-b pb-5 last:border-b-0 last:pb-0">
+                    <div className="flex items-end gap-3">
+                      <form.Field name={`steps[${index}].delayMinutes`}>
+                        {(field) => (
+                          <Field className="w-44">
+                            <FieldLabel htmlFor={field.name}>Step {index + 1}</FieldLabel>
+                            <div className="flex items-center gap-2">
+                              <Input
+                                id={field.name}
+                                type="number"
+                                inputMode="numeric"
+                                min={0}
+                                max={1440}
+                                className="w-20"
+                                aria-label={`Step ${index + 1} minutes after ${index === 0 ? "opening" : "the step before"}`}
+                                value={field.state.value ?? ""}
+                                onChange={(event) =>
+                                  field.handleChange(event.target.value === "" ? undefined : Number(event.target.value))
+                                }
+                                aria-invalid={field.state.meta.errors.length > 0}
+                              />
+                              <span className="type-meta whitespace-nowrap text-muted-foreground">
+                                {index === 0 ? "min after it opens" : "min later"}
+                              </span>
+                            </div>
+                            <Errors meta={field.state.meta} />
+                          </Field>
+                        )}
+                      </form.Field>
+                      {steps.state.value.length > 1 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="ml-auto"
+                          onClick={() => steps.removeValue(index)}
+                          aria-label={`Remove step ${index + 1}`}
+                        >
+                          <Trash2 />
+                        </Button>
+                      )}
+                    </div>
+                    <form.Field name={`steps[${index}].targets`}>
                       {(field) => (
-                        <Field className="w-44">
-                          <FieldLabel htmlFor={field.name}>Step {index + 1}</FieldLabel>
-                          <div className="flex items-center gap-2">
-                            <Input
-                              id={field.name}
-                              type="number"
-                              inputMode="numeric"
-                              min={0}
-                              max={1440}
-                              className="w-20"
-                              aria-label={`Step ${index + 1} minutes after ${index === 0 ? "opening" : "the step before"}`}
-                              value={field.state.value ?? ""}
-                              onChange={(event) =>
-                                field.handleChange(event.target.value === "" ? undefined : Number(event.target.value))
-                              }
-                              aria-invalid={field.state.meta.errors.length > 0}
-                            />
-                            <span className="type-meta whitespace-nowrap text-muted-foreground">
-                              {index === 0 ? "min after it opens" : "min later"}
-                            </span>
-                          </div>
+                        <div className="flex flex-col gap-2">
+                          <TargetPicker
+                            label={`Who step ${index + 1} pages`}
+                            options={options}
+                            value={field.state.value}
+                            onChange={field.handleChange}
+                            invalid={field.state.meta.errors.length > 0}
+                          />
                           <Errors meta={field.state.meta} />
-                        </Field>
+                        </div>
                       )}
                     </form.Field>
-                    {steps.state.value.length > 1 && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="ml-auto"
-                        onClick={() => steps.removeValue(index)}
-                        aria-label={`Remove step ${index + 1}`}
-                      >
-                        <Trash2 />
-                      </Button>
-                    )}
                   </div>
-                  <form.Field name={`steps[${index}].targets`}>
-                    {(field) => (
-                      <div className="flex flex-col gap-2">
-                        <TargetPicker
-                          label={`Who step ${index + 1} pages`}
-                          options={options}
-                          value={field.state.value}
-                          onChange={field.handleChange}
-                          invalid={field.state.meta.errors.length > 0}
-                        />
-                        <Errors meta={field.state.meta} />
-                      </div>
-                    )}
-                  </form.Field>
-                </div>
-              ))}
+                )}
+              </KeyedRows>
               {steps.state.value.length < 10 && (
                 <Button
                   type="button"

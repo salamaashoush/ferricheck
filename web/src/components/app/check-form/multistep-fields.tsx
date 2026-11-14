@@ -1,3 +1,4 @@
+import { KeyedRows } from "#/components/app/keyed-rows";
 import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2 } from "lucide-react";
 import { CodeEditor } from "#/components/app/code/code-editor";
 import { languageOf } from "#/components/app/code/languages";
@@ -14,6 +15,7 @@ import { FieldDescription } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
+import { useRowKeys } from "#/hooks/use-row-keys";
 
 type Extract = StepValues["extract"][number];
 
@@ -27,6 +29,7 @@ const EXTRACT_SOURCES: { value: Extract["source"]; label: string; property?: str
 ];
 
 function ExtractRows({ rows, onChange }: { rows: Extract[]; onChange: (rows: Extract[]) => void }) {
+  const keys = useRowKeys(rows);
   const update = (index: number, patch: Partial<Extract>) =>
     onChange(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
   return (
@@ -34,7 +37,7 @@ function ExtractRows({ rows, onChange }: { rows: Extract[]; onChange: (rows: Ext
       {rows.map((row, index) => {
         const source = EXTRACT_SOURCES.find((s) => s.value === row.source) ?? EXTRACT_SOURCES[0];
         return (
-          <div key={index} className="flex flex-wrap items-center gap-2">
+          <div key={keys[index]} className="flex flex-wrap items-center gap-2">
             <Input
               aria-label={`Value ${index + 1} name`}
               placeholder="TOKEN"
@@ -270,27 +273,28 @@ export const MultistepFields = withForm({
                   Requests run in order and the check stops at the first that fails. Use secrets, variables and earlier
                   values as <code>{"{{NAME}}"}</code>.
                 </p>
-                {steps.map((step, index) => {
-                  const earlier = steps.slice(0, index).flatMap((s) => s.extract);
-                  const extracted = earlier.map((e) => e.name).filter(Boolean);
-                  const secretExtracted = earlier
-                    .filter((e) => e.secret !== false)
-                    .map((e) => e.name)
-                    .filter(Boolean);
-                  return (
-                    <StepEditor
-                      key={index}
-                      step={step}
-                      index={index}
-                      count={steps.length}
-                      variables={[...variables, ...extracted]}
-                      secrets={[...secretNames, ...secretExtracted]}
-                      onChange={(next) => field.handleChange(steps.map((s, i) => (i === index ? next : s)))}
-                      onMove={(to) => move(index, to)}
-                      onRemove={() => field.handleChange(steps.filter((_, i) => i !== index))}
-                    />
-                  );
-                })}
+                <KeyedRows rows={steps}>
+                  {(step, index) => {
+                    const earlier = steps.slice(0, index).flatMap((s) => s.extract);
+                    const extracted = earlier.map((e) => e.name).filter(Boolean);
+                    const secretExtracted = earlier
+                      .filter((e) => e.secret !== false)
+                      .map((e) => e.name)
+                      .filter(Boolean);
+                    return (
+                      <StepEditor
+                        step={step}
+                        index={index}
+                        count={steps.length}
+                        variables={[...variables, ...extracted]}
+                        secrets={[...secretNames, ...secretExtracted]}
+                        onChange={(next) => field.handleChange(steps.map((s, i) => (i === index ? next : s)))}
+                        onMove={(to) => move(index, to)}
+                        onRemove={() => field.handleChange(steps.filter((_, i) => i !== index))}
+                      />
+                    );
+                  }}
+                </KeyedRows>
                 <Button
                   type="button"
                   variant="outline"

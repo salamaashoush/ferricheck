@@ -4,6 +4,7 @@ import { Button } from "#/components/ui/button";
 import { FieldError } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import type { Header } from "#/components/app/check-form/values";
+import { useRowKeys } from "#/hooks/use-row-keys";
 
 /** A field's errors, whether or not it was touched: the server reports on fields nobody edited. */
 export function Errors({ meta }: { meta: AnyFieldMeta }) {
@@ -34,12 +35,13 @@ export function HeaderRows({
   /** Normalizes a name as it is typed. */
   nameOf?: (text: string) => string;
 }) {
+  const keys = useRowKeys(headers);
   const update = (index: number, patch: Partial<Header>) =>
     onChange(headers.map((header, i) => (i === index ? { ...header, ...patch } : header)));
   return (
     <div className="flex flex-col gap-2">
       {headers.map((header, index) => (
-        <div key={index} className="flex gap-2">
+        <div key={keys[index]} className="flex gap-2">
           <Input
             aria-label={`${label} ${index + 1} name`}
             placeholder={namePlaceholder}

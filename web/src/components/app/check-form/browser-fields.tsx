@@ -1,3 +1,4 @@
+import { KeyedRows } from "#/components/app/keyed-rows";
 import { useQuery } from "@tanstack/react-query";
 import type { Extension } from "@codemirror/state";
 import { Check, ChevronsUpDown, Monitor, Plus, Smartphone, Trash2 } from "lucide-react";
@@ -232,56 +233,58 @@ export const BrowserFields = withForm({
                 A run fails when a number the script records with <code>check.metric()</code> is outside its bounds, or
                 is not recorded at all.
               </FieldDescription>
-              {budgets.state.value.map((_, index) => (
-                <div key={index} className="flex flex-wrap gap-2">
-                  <form.Field name={`browser.metricBudgets[${index}].name`}>
-                    {(field) => (
-                      <Input
-                        aria-label={`Budget ${index + 1} metric`}
-                        placeholder="checkout"
-                        className="w-56"
-                        value={field.state.value}
-                        onChange={(e) => field.handleChange(e.target.value)}
-                      />
-                    )}
-                  </form.Field>
-                  <form.Field name={`browser.metricBudgets[${index}].min`}>
-                    {(field) => (
-                      <Input
-                        aria-label={`Budget ${index + 1} at least`}
-                        placeholder="at least"
-                        type="number"
-                        step="any"
-                        className="w-32"
-                        value={field.state.value}
-                        onChange={(e) => field.handleChange(e.target.value)}
-                      />
-                    )}
-                  </form.Field>
-                  <form.Field name={`browser.metricBudgets[${index}].max`}>
-                    {(field) => (
-                      <Input
-                        aria-label={`Budget ${index + 1} at most`}
-                        placeholder="at most"
-                        type="number"
-                        step="any"
-                        className="w-32"
-                        value={field.state.value}
-                        onChange={(e) => field.handleChange(e.target.value)}
-                      />
-                    )}
-                  </form.Field>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => budgets.removeValue(index)}
-                    aria-label={`Remove budget ${index + 1}`}
-                  >
-                    <Trash2 />
-                  </Button>
-                </div>
-              ))}
+              <KeyedRows rows={budgets.state.value}>
+                {(_, index) => (
+                  <div className="flex flex-wrap gap-2">
+                    <form.Field name={`browser.metricBudgets[${index}].name`}>
+                      {(field) => (
+                        <Input
+                          aria-label={`Budget ${index + 1} metric`}
+                          placeholder="checkout"
+                          className="w-56"
+                          value={field.state.value}
+                          onChange={(e) => field.handleChange(e.target.value)}
+                        />
+                      )}
+                    </form.Field>
+                    <form.Field name={`browser.metricBudgets[${index}].min`}>
+                      {(field) => (
+                        <Input
+                          aria-label={`Budget ${index + 1} at least`}
+                          placeholder="at least"
+                          type="number"
+                          step="any"
+                          className="w-32"
+                          value={field.state.value}
+                          onChange={(e) => field.handleChange(e.target.value)}
+                        />
+                      )}
+                    </form.Field>
+                    <form.Field name={`browser.metricBudgets[${index}].max`}>
+                      {(field) => (
+                        <Input
+                          aria-label={`Budget ${index + 1} at most`}
+                          placeholder="at most"
+                          type="number"
+                          step="any"
+                          className="w-32"
+                          value={field.state.value}
+                          onChange={(e) => field.handleChange(e.target.value)}
+                        />
+                      )}
+                    </form.Field>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => budgets.removeValue(index)}
+                      aria-label={`Remove budget ${index + 1}`}
+                    >
+                      <Trash2 />
+                    </Button>
+                  </div>
+                )}
+              </KeyedRows>
               <Button
                 type="button"
                 variant="outline"

@@ -195,13 +195,52 @@ export function draftOf(store?: Store): Draft {
   };
 }
 
+/**
+ * The provider's settings as the API takes them, an empty optional one left
+ * out. A required one is never empty here: Save waits for every one.
+ */
 function configOf(draft: Draft): Config {
-  const config: Record<string, string> = { provider: draft.provider };
-  for (const setting of SETTINGS[draft.provider]) {
-    const value = draft.settings[setting.key]?.trim() ?? "";
-    if (value) config[setting.key] = value;
+  const value = (key: string) => draft.settings[key]?.trim() ?? "";
+  const optional = (key: string) => value(key) || undefined;
+  switch (draft.provider) {
+    case "vault":
+      return {
+        provider: "vault",
+        address: value("address"),
+        mount: optional("mount"),
+        role: optional("role"),
+        authPath: optional("authPath"),
+        namespace: optional("namespace"),
+      };
+    case "aws":
+      return {
+        provider: "aws",
+        region: value("region"),
+        roleArn: value("roleArn"),
+        endpoint: optional("endpoint"),
+        stsEndpoint: optional("stsEndpoint"),
+      };
+    case "gcp":
+      return {
+        provider: "gcp",
+        workloadProvider: value("workloadProvider"),
+        project: value("project"),
+        serviceAccount: optional("serviceAccount"),
+        endpoint: optional("endpoint"),
+        stsEndpoint: optional("stsEndpoint"),
+        iamEndpoint: optional("iamEndpoint"),
+      };
+    case "azure":
+      return {
+        provider: "azure",
+        vaultUrl: value("vaultUrl"),
+        tenantId: value("tenantId"),
+        clientId: value("clientId"),
+        authorityHost: optional("authorityHost"),
+      };
+    case "onepassword":
+      return { provider: "onepassword", address: value("address") };
   }
-  return config as unknown as Config;
 }
 
 /** Adds a store, or changes one: where it is, how it is reached, and how ferricheck signs in. */

@@ -1,3 +1,4 @@
+import { KeyedRows } from "#/components/app/keyed-rows";
 import { Plus, Trash2 } from "lucide-react";
 import type { Schemas } from "#/api/client";
 import { withForm } from "#/components/app/form";
@@ -59,53 +60,55 @@ export const PerformanceFields = withForm({
                 The check fails when a metric goes over its budget. Google rates LCP up to 2500 ms and CLS up to 0.1 as
                 good.
               </FieldDescription>
-              {budgets.state.value.map((budget, index) => (
-                <div key={index} className="flex gap-2">
-                  <form.Field name={`performance.budgets[${index}].metric`}>
-                    {(field) => (
-                      <Select
-                        value={field.state.value}
-                        onValueChange={(v) => field.handleChange(v as Budget["metric"])}
-                      >
-                        <SelectTrigger aria-label={`Budget ${index + 1} metric`} className="w-64">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {METRICS.map((metric) => (
-                            <SelectItem key={metric.value} value={metric.value}>
-                              {metric.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    )}
-                  </form.Field>
-                  <form.Field name={`performance.budgets[${index}].max`}>
-                    {(field) => (
-                      <Input
-                        aria-label={`Budget ${index + 1} maximum`}
-                        type="number"
-                        step="any"
-                        className="w-36"
-                        value={field.state.value}
-                        onChange={(e) => field.handleChange(Number(e.target.value))}
-                      />
-                    )}
-                  </form.Field>
-                  <span className="self-center text-muted-foreground">
-                    {METRICS.find((m) => m.value === budget.metric)?.unit}
-                  </span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => budgets.removeValue(index)}
-                    aria-label="Remove budget"
-                  >
-                    <Trash2 />
-                  </Button>
-                </div>
-              ))}
+              <KeyedRows rows={budgets.state.value}>
+                {(budget, index) => (
+                  <div className="flex gap-2">
+                    <form.Field name={`performance.budgets[${index}].metric`}>
+                      {(field) => (
+                        <Select
+                          value={field.state.value}
+                          onValueChange={(v) => field.handleChange(v as Budget["metric"])}
+                        >
+                          <SelectTrigger aria-label={`Budget ${index + 1} metric`} className="w-64">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {METRICS.map((metric) => (
+                              <SelectItem key={metric.value} value={metric.value}>
+                                {metric.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                    </form.Field>
+                    <form.Field name={`performance.budgets[${index}].max`}>
+                      {(field) => (
+                        <Input
+                          aria-label={`Budget ${index + 1} maximum`}
+                          type="number"
+                          step="any"
+                          className="w-36"
+                          value={field.state.value}
+                          onChange={(e) => field.handleChange(Number(e.target.value))}
+                        />
+                      )}
+                    </form.Field>
+                    <span className="self-center text-muted-foreground">
+                      {METRICS.find((m) => m.value === budget.metric)?.unit}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => budgets.removeValue(index)}
+                      aria-label="Remove budget"
+                    >
+                      <Trash2 />
+                    </Button>
+                  </div>
+                )}
+              </KeyedRows>
               <Button
                 type="button"
                 variant="outline"

@@ -148,20 +148,17 @@ function AppearanceCard({ org, page, edit }: { org: string; page: Schemas["Statu
     },
   });
   const upload = useAction(
-    // A file goes up as it is; openapi-fetch would encode it as JSON.
-    async (file: File) => {
-      const response = await fetch(`/api/v1/orgs/${org}/status-pages/${page.id}/logo`, {
-        method: "PUT",
-        headers: { "content-type": "application/octet-stream" },
-        body: file,
-      });
-      const body: unknown = await response.json().catch(() => undefined);
-      return unwrap<Schemas["StatusPageDetail"]>(
-        Promise.resolve(
-          response.ok ? { data: body as Schemas["StatusPageDetail"], response } : { error: body, response },
-        ),
-      );
-    },
+    // The API takes the file's bytes as they are; openapi-fetch would
+    // send them as JSON unless told otherwise.
+    async (file: File) =>
+      unwrap(
+        api.PUT("/api/v1/orgs/{org}/status-pages/{id}/logo", {
+          params: { path: { org, id: page.id } },
+          body: Array.from(new Uint8Array(await file.arrayBuffer())),
+          bodySerializer: (bytes) => new Uint8Array(bytes),
+          headers: { "content-type": "application/octet-stream" },
+        }),
+      ),
     { success: "Logo uploaded", invalidates: [[...keys.org(org), "status-pages"]], inline: true },
   );
   const removeLogo = useAction(

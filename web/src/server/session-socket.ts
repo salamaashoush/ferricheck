@@ -50,8 +50,9 @@ export default defineWebSocketHandler({
       const value = peer.request.headers.get(name);
       if (value) headers[name] = value;
     }
-    // Bun and Node both take headers as a second argument, beyond the standard.
-    const upstream = new WebSocket(upstreamUrl, { headers } as unknown as string[]);
+    // Bun and Node both take headers as a second argument, beyond the
+    // browser's standard; this directory is typed against Node for that.
+    const upstream = new WebSocket(upstreamUrl, { headers });
     upstream.binaryType = "arraybuffer";
     const relay: Relay = { upstream, early: [], cdp: found.cdp };
     relays.set(peer.id, relay);
@@ -59,14 +60,16 @@ export default defineWebSocketHandler({
       for (const message of relay.early) upstream.send(message);
       relay.early = [];
     });
-    upstream.addEventListener("message", (event: MessageEvent<string | ArrayBuffer>) => {
+    upstream.addEventListener("message", (event) => {
       if (relay.cdp && peer.bufferedAmount > MAX_CDP_BUFFERED) {
         peer.close(1013, "the client is not reading fast enough");
         upstream.close();
         return;
       }
-      if (typeof event.data === "string") peer.send(event.data);
-      else if (relay.cdp || peer.bufferedAmount <= MAX_BUFFERED) peer.send(new Uint8Array(event.data));
+      const data: unknown = event.data;
+      if (typeof data === "string") peer.send(data);
+      else if (data instanceof ArrayBuffer && (relay.cdp || peer.bufferedAmount <= MAX_BUFFERED))
+        peer.send(new Uint8Array(data));
     });
     upstream.addEventListener("close", (event) => {
       relays.delete(peer.id);

@@ -12,6 +12,7 @@ import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
+import { useRowKeys } from "#/hooks/use-row-keys";
 
 type Comparison = Assertion["comparison"];
 
@@ -110,6 +111,7 @@ export function AssertionRows({
   onChange: (assertions: Assertion[]) => void;
   sources?: SourceOption[];
 }) {
+  const keys = useRowKeys(assertions);
   const update = (index: number, patch: Partial<Assertion>) =>
     onChange(assertions.map((a, i) => (i === index ? { ...a, ...patch } : a)));
   return (
@@ -118,7 +120,7 @@ export function AssertionRows({
         const source = sources.find((s) => s.value === assertion.source) ?? sources[0];
         const needsTarget = !["is_empty", "not_empty"].includes(assertion.comparison);
         return (
-          <div key={index} className="flex flex-wrap gap-2">
+          <div key={keys[index]} className="flex flex-wrap gap-2">
             <Select
               value={assertion.source}
               onValueChange={(value) => {
