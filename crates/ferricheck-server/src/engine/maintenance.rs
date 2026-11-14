@@ -780,6 +780,7 @@ async fn drop_partition(state: &AppState, month: NaiveDate, table: &str) -> sqlx
   )
   .execute(&mut *tx)
   .await?;
+  // A table name cannot be bound; `table` is built from a parsed date.
   sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE IF EXISTS {table}")))
     .execute(&mut *tx)
     .await?;

@@ -460,7 +460,7 @@ mod embedded {
   pub async fn register(config: &ServerConfig, isolation: ferricheck_core::Isolation) -> anyhow::Result<String> {
     let pool = ferricheck_server::connect(config).await?;
     ferricheck_server::migrate(&pool).await?;
-    let location = sqlx::query_scalar::<_, uuid::Uuid>(
+    let location = sqlx::query_scalar!(
       "INSERT INTO locations (slug, name, region) VALUES ('local', 'Local', 'self-hosted')
        ON CONFLICT ((coalesce(org_id, '00000000-0000-0000-0000-000000000000'::uuid)), slug) WHERE deleted_at IS NULL
        DO UPDATE SET name = EXCLUDED.name
@@ -479,23 +479,27 @@ mod embedded {
         "the embedded runner runs every organization's browser jobs in this process; give it a sandbox (FERRICHECK_SANDBOX) unless every organization here is yours"
       );
     }
-    sqlx::query("UPDATE locations SET isolation = $2 WHERE id = $1")
-      .bind(location)
-      .bind(isolation.as_str())
-      .execute(&pool)
-      .await?;
-    let token = ferricheck_server::crypto::new_token(ferricheck_server::api::locations::RUNNER_TOKEN_PREFIX);
-    sqlx::query(
-      "UPDATE runners SET revoked_at = now() WHERE location_id = $1 AND name = 'embedded' AND revoked_at IS NULL",
+    sqlx::query!(
+      "UPDATE locations SET isolation = $2 WHERE id = $1",
+      location,
+      isolation.as_str()
     )
-    .bind(location)
     .execute(&pool)
     .await?;
-    sqlx::query("INSERT INTO runners (location_id, name, token_hash) VALUES ($1, 'embedded', $2)")
-      .bind(location)
-      .bind(ferricheck_server::crypto::hash_token(&token))
-      .execute(&pool)
-      .await?;
+    let token = ferricheck_server::crypto::new_token(ferricheck_server::api::locations::RUNNER_TOKEN_PREFIX);
+    sqlx::query!(
+      "UPDATE runners SET revoked_at = now() WHERE location_id = $1 AND name = 'embedded' AND revoked_at IS NULL",
+      location
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query!(
+      "INSERT INTO runners (location_id, name, token_hash) VALUES ($1, 'embedded', $2)",
+      location,
+      ferricheck_server::crypto::hash_token(&token)
+    )
+    .execute(&pool)
+    .await?;
     Ok(token)
   }
 }
