@@ -3,6 +3,7 @@ import { FlaskConical, Workflow } from "lucide-react";
 import { useRef, useState } from "react";
 import { z } from "zod";
 import { suiteRunsQuery, suitesQuery } from "#/api/queries";
+import { CodeBlock } from "#/components/app/code-block";
 import { PanelToolbar } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
 import { FilterBar } from "#/components/app/filter-bar";
@@ -130,8 +131,18 @@ export function SuitesPanel({
             <EmptyState
               icon={FlaskConical}
               title="No suites yet"
-              description="A suite appears with its first run of ferricheck run, from CI or a terminal."
-              action={<SetUpCi org={org} project={project} />}
+              description="A suite is a directory of ferridriver tests. It appears with its first run from a terminal in that directory, or from CI."
+              action={
+                <div className="flex w-full flex-col items-center gap-4">
+                  <CodeBlock
+                    language="shell"
+                    code={project ? `ferricheck run --project ${project}` : "ferricheck run"}
+                    label="Copy the command"
+                    className="w-full text-left"
+                  />
+                  <SetUpCi org={org} project={project} />
+                </div>
+              }
             />
           )
         }

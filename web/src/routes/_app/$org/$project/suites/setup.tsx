@@ -1,10 +1,15 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
-import { projectsQuery, suitesQuery, trustPoliciesQuery } from "#/api/queries";
+import { api, unwrap } from "#/api/client";
+import { keys, projectsQuery, suitesQuery, trustPoliciesQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { DocsLink } from "#/components/app/docs-link";
-import { InlineAlert } from "#/components/app/inline-alert";
+import { ActionError, InlineAlert } from "#/components/app/inline-alert";
+import { SecretReveal } from "#/components/app/secret-reveal";
+import { Spinner } from "#/components/ui/spinner";
+import { useAction } from "#/hooks/use-action";
+import { FERRIDRIVER_INSTALL } from "#/lib/ferridriver";
 import { Page, PageHeader } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -32,14 +37,11 @@ const PROVIDERS: { value: Provider; label: string; file: string }[] = [
   { value: "buildkite", label: "Buildkite", file: ".buildkite/pipeline.yml" },
 ];
 
-/** ferridriver's own installer, which puts it in ~/.ferridriver/bin. */
-const FERRIDRIVER_INSTALL =
-  "curl -fsSL https://raw.githubusercontent.com/salamaashoush/ferridriver/main/install.sh | bash";
-
 /**
  * A job running the suite in its directory, authenticated by OIDC when a
  * policy trusts the provider. It installs the ferricheck CLI from this
- * server, at the version it runs, and ferridriver, which lists the suite.
+ * server, at the version it runs, and the ferridriver release it is built
+ * against, which lists the suite.
  */
 function job(
   provider: Provider,
@@ -47,7 +49,7 @@ function job(
 ) {
   const key = oidc ? "" : "\n    FERRICHECK_API_KEY: ${{ secrets.FERRICHECK_API_KEY }}";
   const install = [`curl -fsSL ${url}/install.sh | sh`, FERRIDRIVER_INSTALL];
-  const path = 'export PATH="$HOME/.local/bin:$HOME/.ferridriver/bin:$PATH"';
+  const path = 'export PATH="$HOME/.local/bin:$PATH"';
   switch (provider) {
     case "github":
       return `on: [push, pull_request]
@@ -67,7 +69,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: ${install[0]}
       - run: ${install[1]}
-      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH" && echo "$HOME/.ferridriver/bin" >> "$GITHUB_PATH"
+      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: npm ci
       - run: ferricheck run --github-status --pr-comment --reporter junit=results.xml`;
     case "gitlab":
@@ -111,37 +113,81 @@ function SetUpCi() {
   const url = typeof window === "undefined" ? "https://ferricheck.example.com" : window.location.origin;
   const trusted = new Set(policies.policies.filter((policy) => policy.enabled).map((policy) => policy.provider));
   const first = suites.data?.find((suite) => suite.latestRun) ?? suites.data?.[0];
+  const keyName = `${here?.name ?? project} CI`;
+  const mint = useAction(
+    () =>
+      unwrap(
+        api.POST("/api/v1/orgs/{org}/projects/{project}/api-keys", {
+          params: { path: { org, project: here?.id ?? project } },
+          body: { name: keyName, role: "member", expiresAt: null },
+        }),
+      ),
+    {
+      invalidates: [
+        [...keys.org(org), "api-keys"],
+        [...keys.org(org), "projects"],
+      ],
+      inline: true,
+    },
+  );
   return (
     <Page>
       <PageHeader
         title="Set up CI"
         description={
           <>
-            Run {here?.name ?? "the project"}&rsquo;s ferridriver suite from CI with ferricheck run. Its first run makes
-            its suite here. <DocsLink to="/docs/automate/ci-without-api-keys">CI without API keys</DocsLink> explains
-            trust policies.
+            A suite is a directory of ferridriver tests; ferricheck run ships it to {here?.name ?? "the project"}
+            &rsquo;s runners and reports every test here. Its first run makes the suite.{" "}
+            <DocsLink to="/docs/automate/ci-without-api-keys">CI without API keys</DocsLink> explains trust policies.
           </>
         }
       />
       <div className="flex flex-col gap-6">
         <SettingsCard
+          title="Run it from your terminal"
+          description="Try the suite once before CI does: install the CLI, sign it in, then run it in the suite's directory with the ferridriver you write it with."
+        >
+          <div className="flex flex-col gap-3">
+            <CodeBlock language="shell" code={`curl -fsSL ${url}/install.sh | sh`} label="Copy the install command" />
+            <CodeBlock
+              language="shell"
+              code={`ferricheck login --url ${url}\nferricheck run --org ${org} --project ${project}`}
+              label="Copy the commands"
+            />
+          </div>
+        </SettingsCard>
+        <SettingsCard
           title="Let CI in"
-          description="A trust policy lets a pipeline exchange its provider's id token for a short-lived one, so no API key sits in CI."
+          description="A trust policy lets a pipeline exchange its provider's id token for a short-lived one, so no API key sits in CI. Without one, the job reads an API key."
           hint={
             canTrust
               ? "On GitHub, conditions on repository_id and repository_owner_id survive a rename."
-              : "Only project admins add trust policies; without one, the job uses an API key."
+              : "Only project admins add trust policies and keys; ask one for a key for CI."
           }
           actions={
             canTrust && (
-              <Button asChild size="sm" variant={policies.policies.length > 0 ? "outline" : "default"}>
-                <Link to="/$org/$project/settings/ci/new" params={{ org, project }}>
-                  New trust policy
-                </Link>
-              </Button>
+              <>
+                <Button size="sm" variant="outline" onClick={() => mint.mutate(undefined)} disabled={mint.isPending}>
+                  {mint.isPending && <Spinner />}
+                  Create API key
+                </Button>
+                <Button asChild size="sm" variant={policies.policies.length > 0 ? "outline" : "default"}>
+                  <Link to="/$org/$project/settings/ci/new" params={{ org, project }}>
+                    New trust policy
+                  </Link>
+                </Button>
+              </>
             )
           }
         >
+          <ActionError action={mint} title="Key not created" />
+          {mint.data && (
+            <SecretReveal
+              title={`${mint.data.key.name}, for this project alone`}
+              value={mint.data.token}
+              hint="Copy it now into the CI's secrets as FERRICHECK_API_KEY; it is not shown again."
+            />
+          )}
           {policies.policies.length === 0 ? (
             <p className="text-muted-foreground">
               No trust policy yet. The jobs below read an API key from the CI's secrets instead.

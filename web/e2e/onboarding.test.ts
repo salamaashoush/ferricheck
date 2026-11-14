@@ -230,7 +230,8 @@ test("the code and agent ways in carry this install's address, the organization 
   // CI jobs install the CLI from this server and ferridriver, which lists the suite.
   await open(page, `/${org}/${FIRST_PROJECT.slug}/suites/setup`);
   await expect(page.getByText(`curl -fsSL ${here}/install.sh | sh`).first()).toBeVisible();
-  await expect(page.getByText("ferridriver/main/install.sh | bash").first()).toBeVisible();
+  await expect(page.getByText(/releases\/download\/v\d+\.\d+\.\d+\/ferridriver-\d+\.\d+\.\d+-/).first()).toBeVisible();
+  await expect(page.getByText("ferridriver/main/install.sh")).toHaveCount(0);
 });
 
 for (const width of [1280, 2560]) {

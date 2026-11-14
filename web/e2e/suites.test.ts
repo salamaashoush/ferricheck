@@ -123,9 +123,21 @@ test("set up CI shows a job for the project and waits for its first run", async 
   const org = await signUp(page, "Set up");
   await open(page, `/${org}/web/suites`);
   await expect(page.getByText("No suites yet")).toBeVisible();
+  await expect(page.getByText("ferricheck run --project web", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Set up CI" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Set up CI" })).toBeVisible();
+  const terminal = page.getByRole("region", { name: "Run it from your terminal" });
+  await expect(terminal.getByText(/ferricheck run --org .+ --project web/)).toBeVisible();
   await expect(page.getByText("No trust policy yet.")).toBeVisible();
+
+  // A key minted here reaches this project alone, shown once.
+  await page.getByRole("button", { name: "Create API key" }).click();
+  const reveal = page.getByRole("status").filter({ hasText: "Web CI, for this project alone" });
+  const token = await reveal.getByText(/^fck_/).innerText();
+  const reached = await page.request.get(`/api/v1/orgs/${org}/projects/web/suites`, {
+    headers: { authorization: `Bearer ${token.trim()}` },
+  });
+  expect(reached.status()).toBe(200);
   await expect(page.getByText("FERRICHECK_PROJECT: web").first()).toBeVisible();
   await expect(page.getByText("ferricheck run --github-status --pr-comment")).toBeVisible();
   await expect(page.getByText("Waiting for the first run…")).toBeVisible();
