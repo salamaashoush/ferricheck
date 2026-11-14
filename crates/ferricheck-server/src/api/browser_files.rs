@@ -275,15 +275,19 @@ pub(crate) struct StorageState<'a> {
 }
 
 /// Keeps a session's storage state as a browser file, sealed like any
-/// other, and answers its id. The caller audits it.
-pub(crate) async fn save_storage_state(state: &AppState, file: StorageState<'_>) -> ApiResult<Uuid> {
+/// other, in the caller's transaction, and answers its id. The caller
+/// audits it.
+pub(crate) async fn save_storage_state(
+  state: &AppState,
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  file: StorageState<'_>,
+) -> ApiResult<Uuid> {
   let content = serde_json::to_string(file.content).map_err(anyhow::Error::from)?;
   let summary = summarize(BrowserFileKind::StorageState, &content)?;
   let sealed = state
     .keys
     .seal(file.org, crate::crypto::Purpose::BrowserFile, content.as_bytes())
     .await?;
-  let mut tx = state.db.begin().await?;
   let id = if file.replace {
     sqlx::query_scalar!(
       "INSERT INTO browser_files (org_id, project_id, kind, name, ciphertext, size, summary, created_by)
@@ -299,7 +303,7 @@ pub(crate) async fn save_storage_state(state: &AppState, file: StorageState<'_>)
       serde_json::to_value(&summary).map_err(anyhow::Error::from)?,
       file.by,
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?
   } else {
     sqlx::query_scalar!(
@@ -314,11 +318,10 @@ pub(crate) async fn save_storage_state(state: &AppState, file: StorageState<'_>)
       serde_json::to_value(&summary).map_err(anyhow::Error::from)?,
       file.by,
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?
   };
-  publish(&mut *tx, file.org, Some(file.project), "config.updated", json!({})).await?;
-  tx.commit().await?;
+  publish(&mut **tx, file.org, Some(file.project), "config.updated", json!({})).await?;
   Ok(id)
 }
 

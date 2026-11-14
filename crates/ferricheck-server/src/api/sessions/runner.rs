@@ -137,6 +137,7 @@ pub(crate) async fn end_all(state: &AppState, ended: &[(Uuid, SessionEnd, &str)]
 /// What a runner that claimed a session's job is to do. Marks the session
 /// as starting.
 pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTask> {
+  let mut tx = state.db.begin().await?;
   let row = sqlx::query!(
     r#"UPDATE browser_sessions s SET status = 'starting' WHERE id = $1 AND status IN ('queued', 'starting')
        RETURNING org_id, project_id, kind, recorder, url, device, viewport, max_seconds, idle_seconds, script_style,
@@ -144,17 +145,18 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
                  EXISTS (SELECT 1 FROM check_drafts d WHERE d.session_id = s.id) AS "explore!""#,
     id,
   )
-  .fetch_optional(&state.db)
+  .fetch_optional(&mut *tx)
   .await?
   .ok_or_else(|| anyhow::anyhow!("the session has ended"))?;
   publish(
-    &state.db,
+    &mut *tx,
     row.org_id,
     Some(row.project_id),
     "session.updated",
     json!({ "sessionId": id, "status": "starting" }),
   )
   .await?;
+  tx.commit().await?;
   let device = row.device.as_deref().and_then(crate::api::editor::device);
   let viewport = row
     .viewport
@@ -430,6 +432,7 @@ pub async fn saved_state(
   .await?
   .flatten()
   .ok_or_else(|| ApiError::Conflict("nobody is waiting for that state".to_owned()))?;
+  let mut tx = state.db.begin().await?;
   let outcome = match (saved.state, saved.error) {
     (Some(content), _) => {
       let name = request["name"].as_str().unwrap_or_default().to_owned();
@@ -443,24 +446,40 @@ pub async fn saved_state(
         by: user,
         replace,
       };
-      match crate::api::browser_files::save_storage_state(&state, file).await {
-        Ok(file) => json!({ "request": saved.request, "fileId": file }),
-        Err(error) => json!({ "request": saved.request, "error": error.to_string() }),
+      // A file that cannot be saved is answered with why, so its writes
+      // roll back alone.
+      let mut save = sqlx::Connection::begin(&mut *tx).await?;
+      match crate::api::browser_files::save_storage_state(&state, &mut save, file).await {
+        Ok(file) => {
+          save.commit().await?;
+          json!({ "request": saved.request, "fileId": file })
+        },
+        Err(error) => {
+          save.rollback().await?;
+          json!({ "request": saved.request, "error": error.to_string() })
+        },
       }
     },
-    (None, error) => json!({ "request": saved.request,
-                             "error": error.unwrap_or_else(|| "the browser gave no state".to_owned()) }),
+    (None, error) => {
+      let error = error.unwrap_or_else(|| "the browser gave no state".to_owned());
+      json!({ "request": saved.request, "error": ferricheck_core::text::clip(&error, MAX_STATE_ERROR) })
+    },
   };
   publish(
-    &state.db,
+    &mut *tx,
     leased.org,
     Some(leased.project),
     "session.updated",
     json!({ "sessionId": id, "stateSaved": outcome }),
   )
   .await?;
+  tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
+
+/// The most of a runner's word on why it could not read a session's state
+/// that is passed on.
+const MAX_STATE_ERROR: usize = 1000;
 
 #[cfg(test)]
 mod tests {
