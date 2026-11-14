@@ -74,7 +74,7 @@ backgrounds, 400 to 600 for borders, 900 and 1000 for text.
 | `input` | `oklch(0.88 0 0)` | `oklch(0.32 0 0)` | Input and outline-button borders. |
 | `foreground` | `oklch(0.205 0 0)` #171717 | `oklch(0.948 0 0)` #ededed | Primary text and icons. |
 | `muted-foreground` | `oklch(0.47 0 0)` | `oklch(0.72 0 0)` | Secondary text: descriptions, table cells that are not the record's name, nav items at rest. |
-| `faint` | `oklch(0.53 0 0)` | `oklch(0.64 0 0)` | Tertiary text: timestamps, hints, placeholders, chevrons. Never below 4.5:1. |
+| `faint` | `oklch(0.52 0 0)` | `oklch(0.64 0 0)` | Tertiary text: timestamps, hints, placeholders, chevrons. Never below 4.5:1. |
 | `primary` | foreground | foreground | The primary button fill, checked checkbox and switch, the org initial. |
 | `primary-foreground` | white | #0a0a0a | Text on `primary`. |
 | `link` | `oklch(0.5 0.2 258)` | `oklch(0.72 0.14 250)` | Link text (Geist blue-900). |
@@ -123,22 +123,29 @@ colour classes (`bg-red-500`) in routes or app components.
 WCAG 2 ratios computed from the OKLCH values (sRGB, clipped, alpha blended
 in gamma space) by `bun run contrast`, which fails when any pair drops below
 its minimum and prints every ratio with `--table`. Text needs 4.5:1; marks
-and focus indicators 3:1. Measured 2026-10-29:
+and focus indicators 3:1. Measured 2026-11-14:
 
 | Pair | Light | Dark |
 |---|---|---|
 | foreground on background | 17.91 | 17.00 |
 | foreground on sunken | 17.16 | 17.69 |
 | muted-foreground on background / muted / accent / sunken | 6.83 / 6.08 / 5.72 / 6.54 | 7.98 / 7.06 / 6.63 / 8.30 |
-| faint on background / muted / sunken / popover | 5.28 / 4.70 / 5.06 / 5.28 | 5.88 / 5.21 / 6.12 / 5.59 |
+| faint on background / muted / sunken / popover | 5.51 / 4.90 / 5.28 / 5.51 | 5.88 / 5.21 / 6.12 / 5.59 |
 | link on card / sunken | 6.16 / 5.90 | 8.02 / 8.34 |
 | primary-foreground on primary | 17.91 | 17.00 |
 | white on destructive button | 5.41 | 8.82 |
 | status text on card (ok, warn, bad, info, neutral) | 5.90, 5.73, 6.12, 6.16, 6.83 | 9.77, 11.55, 7.40, 8.63, 7.98 |
 | status text on its tint (ok, warn, bad, info) | 5.38, 5.30, 5.53, 5.64 | 8.66, 10.38, 6.70, 7.73 |
-| status solids on card (ok, warn, bad, info, neutral) | 3.70, 3.12, 5.18, 4.40, 3.23 | 7.31, 10.38, 5.35, 6.36, 4.08 |
+| status solids on card (ok, warn, bad, info, neutral) | 3.70, 3.81, 5.18, 4.40, 3.95 | 7.31, 10.38, 5.35, 6.36, 4.08 |
 | focus ring at 50% on background / sunken | 3.04 / 3.01 | 3.31 / 3.28 |
 | chart series 1 to 5 on card | 4.99, 4.00, 5.05, 4.37, 3.73 | 6.87, 8.42, 6.47, 7.39, 8.86 |
+
+The script also holds the pairs where tokens meet in use: status text on
+`sunken` (table headers) and `accent` (selected rows), `faint` on
+`accent`, links on every surface and status tint, placeholders on a field,
+disabled text (3:1, though WCAG exempts it) and chart series on `sunken`.
+Status solids are drawn as 6 to 8px dots, so they keep 3.5:1 on card and
+sunken rather than 3:1.
 
 Accepted exceptions, as in Geist, Primer and Linear:
 

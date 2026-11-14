@@ -53,6 +53,9 @@ function ratio(a: Rgb, b: Rgb): number {
 // [foreground, background, minimum, alpha of the foreground]
 const TEXT = 4.5;
 const MARK = 3;
+const DOT = 3.5;
+/** An input's fill: the page, tinted with `input` at 30% in dark mode as the registry's fields are. */
+const FIELD = "field";
 const PAIRS: [string, string, number, number?][] = [
   ["foreground", "background", TEXT],
   ["muted-foreground", "background", TEXT],
@@ -81,11 +84,36 @@ const PAIRS: [string, string, number, number?][] = [
   ["info-foreground", "info-subtle", TEXT],
   ["sidebar-foreground", "sidebar", TEXT],
   ["sidebar-accent-foreground", "sidebar-accent", TEXT],
-  ["ok", "card", MARK],
-  ["warn", "card", MARK],
-  ["bad", "card", MARK],
-  ["info", "card", MARK],
-  ["neutral", "card", MARK],
+  // Status text where rows put it: the table header band and a selected row.
+  ...(["ok", "warn", "bad", "info", "neutral"] as const).flatMap((tone): [string, string, number][] => [
+    [`${tone}-foreground`, "sunken", TEXT],
+    [`${tone}-foreground`, "accent", TEXT],
+  ]),
+  ["faint-foreground", "accent", TEXT],
+  ["link", "background", TEXT],
+  ["link", "popover", TEXT],
+  ["link", "muted", TEXT],
+  ["link", "ok-subtle", TEXT],
+  ["link", "warn-subtle", TEXT],
+  ["link", "bad-subtle", TEXT],
+  ["link", "info-subtle", TEXT],
+  // Placeholders are muted text on a field, which dark mode tints with `input`.
+  ["muted-foreground", FIELD, TEXT],
+  // Disabled controls are exempt from WCAG's minimum; they stay legible anyway.
+  ["foreground", "background", MARK, 0.5],
+  ["foreground", FIELD, MARK, 0.5],
+  // Status solids are drawn as 6 to 8px dots, smaller than the marks 3:1 has
+  // in mind, so they keep a margin above it.
+  ["ok", "card", DOT],
+  ["warn", "card", DOT],
+  ["bad", "card", DOT],
+  ["info", "card", DOT],
+  ["neutral", "card", DOT],
+  ["ok", "sunken", DOT],
+  ["warn", "sunken", DOT],
+  ["bad", "sunken", DOT],
+  ["info", "sunken", DOT],
+  ["neutral", "sunken", DOT],
   ["ring", "background", MARK, 0.5],
   ["ring", "card", MARK, 0.5],
   ["ring", "sunken", MARK, 0.5],
@@ -95,6 +123,11 @@ const PAIRS: [string, string, number, number?][] = [
   ["chart-3", "card", MARK],
   ["chart-4", "card", MARK],
   ["chart-5", "card", MARK],
+  ["chart-1", "sunken", MARK],
+  ["chart-2", "sunken", MARK],
+  ["chart-3", "sunken", MARK],
+  ["chart-4", "sunken", MARK],
+  ["chart-5", "sunken", MARK],
   ["code-keyword", "sunken", TEXT],
   ["code-keyword", "card", TEXT],
   ["code-string", "sunken", TEXT],
@@ -124,30 +157,37 @@ const white: Rgb = [1, 1, 1];
 let failures = 0;
 for (const theme of [":root", ".dark"]) {
   const tokens = block(theme);
-  const color = (name: string) => {
+  const token = (name: string) => {
     const value = tokens.get(name);
     if (!value) throw new Error(`${theme} has no --${name}`);
     return linear(value);
   };
-  for (const [fg, bg, min, alpha] of PAIRS) {
-    const value = ratio(alpha ? over(color(fg), color(bg), alpha) : color(fg), color(bg));
-    const label = `${theme.padEnd(6)} ${`${fg}${alpha ? `/${alpha * 100}` : ""}`.padEnd(28)} on ${bg.padEnd(16)} ${value.toFixed(2)}`;
+  const color = (name: string) =>
+    name !== FIELD
+      ? token(name)
+      : theme === ".dark"
+        ? over(token("input"), token("background"), 0.3)
+        : token("background");
+  const check = (fg: string, bg: string, min: number, value: number) => {
+    const label = `${theme.padEnd(6)} ${fg.padEnd(28)} on ${bg.padEnd(16)} ${value.toFixed(2)}`;
     if (value < min) {
       failures++;
       console.log(`FAIL ${label} < ${min}`);
     } else if (table) console.log(`ok   ${label}`);
+  };
+  for (const [fg, bg, min, alpha] of PAIRS) {
+    const value = ratio(alpha ? over(color(fg), color(bg), alpha) : color(fg), color(bg));
+    check(`${fg}${alpha ? `/${alpha * 100}` : ""}`, bg, min, value);
   }
+  // Destructive buttons put white text on the solid, at 60% over the page in dark mode.
+  const solid = theme === ".dark" ? over(color("destructive"), color("card"), 0.6) : color("destructive");
+  check("white", "destructive button", TEXT, ratio(white, solid));
   if (table) {
     for (const [fg, bg] of INFORMATIONAL) {
       console.log(
         `info ${theme.padEnd(6)} ${fg.padEnd(28)} on ${bg.padEnd(16)} ${ratio(color(fg), color(bg)).toFixed(2)}`,
       );
     }
-    // Destructive buttons put white text on the solid, at 60% in dark mode.
-    const solid = theme === ".dark" ? over(color("destructive"), color("card"), 0.6) : color("destructive");
-    console.log(
-      `ok   ${theme.padEnd(6)} ${"white".padEnd(28)} on ${"destructive".padEnd(16)} ${ratio(white, solid).toFixed(2)}`,
-    );
   }
 }
 
