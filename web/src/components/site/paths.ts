@@ -6,5 +6,6 @@ export const SITE_PATHS = [
   "/product/test-suites",
   "/product/browser-sessions",
   "/product/agents",
+  "/pricing",
   "/self-hosting",
 ] as const;

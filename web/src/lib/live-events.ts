@@ -95,6 +95,14 @@ export function stale(org: string, type: EventKind, data: Payload): QueryKey[] {
       ];
     case "status_page.updated":
       return [[...keys.org(org), "status-pages"]];
+    // The plan decides the limits every form reads from the organization.
+    case "billing.updated":
+      return [
+        [...keys.org(org), "billing"],
+        [...keys.org(org), "usage"],
+        [...keys.org(org), "detail"],
+        [...keys.org(org), "data-controls"],
+      ];
     case "visual.updated":
       return [keys.visual(org), ...check];
     // A batch of results changes the run and its lists; a verdict, a suite's

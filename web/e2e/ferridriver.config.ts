@@ -9,9 +9,11 @@ import {
   operatorUrl,
   sitePort,
   siteUrl,
+  stripeUrl,
   webPort,
   webUrl,
   INVITATION_SECONDS,
+  STRIPE_WEBHOOK_SECRET,
 } from "./stack";
 
 // Servers already answering are reused; otherwise both are started here.
@@ -62,6 +64,16 @@ export default {
         env: { DATABASE_URL: databaseUrl ?? "" },
       },
       {
+        // Started before the control plane, which reads its plans' prices here.
+        name: "stripe",
+        command: `bun scripts/fake-stripe.ts ${Number(mailPort) + 5}`,
+        cwd: "..",
+        url: `${stripeUrl}/health`,
+        reuseExistingServer: true,
+        timeout: 30000,
+        env: { FERRICHECK_API_URL: apiUrl, STRIPE_WEBHOOK_SECRET },
+      },
+      {
         name: "control plane",
         command: controlPlane,
         cwd: "../..",
@@ -86,6 +98,15 @@ export default {
           FERRICHECK_INVITATION_SECONDS: String(INVITATION_SECONDS),
           ANTHROPIC_API_KEY: "e2e",
           FERRICHECK_AI_URL: modelUrl,
+          // A hosted install: plans are bought, browser minutes metered.
+          STRIPE_SECRET_KEY: "sk_test_e2e",
+          STRIPE_WEBHOOK_SECRET,
+          STRIPE_API_BASE: stripeUrl,
+          STRIPE_PRO_PRICE: "price_pro",
+          STRIPE_PRO_USAGE_PRICE: "price_pro_usage",
+          STRIPE_TEAM_PRICE: "price_team",
+          STRIPE_TEAM_USAGE_PRICE: "price_team_usage",
+          FERRICHECK_SALES_CONTACT: "sales@example.com",
         },
       },
       {

@@ -16,6 +16,9 @@ export const agentUrl = `http://127.0.0.1:${Number(mailPort) + 2}`;
 export const modelUrl = `http://127.0.0.1:${Number(mailPort) + 3}`;
 /** What the operator does on the control plane's host, such as changing a plan (`scripts/operator.ts`). */
 export const operatorUrl = `http://127.0.0.1:${Number(mailPort) + 4}`;
+/** The Stripe the control plane bills through (`scripts/fake-stripe.ts`). */
+export const stripeUrl = `http://127.0.0.1:${Number(mailPort) + 5}`;
+export const STRIPE_WEBHOOK_SECRET = "whsec_e2e";
 /** The web app, the origin every spec drives and every cookie belongs to. */
 export const webUrl = `http://localhost:${webPort}`;
 /**

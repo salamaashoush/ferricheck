@@ -99,9 +99,9 @@ function MobileMenu() {
           <Link to="/docs" className="rounded-md px-2 py-2.5 text-base font-medium hover:bg-accent">
             Docs
           </Link>
-          <a href={PRICING} className="rounded-md px-2 py-2.5 text-base font-medium hover:bg-accent">
+          <Link to={PRICING} className="rounded-md px-2 py-2.5 text-base font-medium hover:bg-accent">
             Pricing
-          </a>
+          </Link>
           <div className="mt-6 grid grid-cols-2 gap-2">
             <Button variant="outline" size="lg" asChild>
               <Link to="/login">Sign in</Link>
@@ -129,9 +129,9 @@ function SiteHeader() {
           <Link to="/docs" className={NAV_LINK}>
             Docs
           </Link>
-          <a href={PRICING} className={NAV_LINK}>
+          <Link to={PRICING} className={NAV_LINK}>
             Pricing
-          </a>
+          </Link>
         </nav>
         <div className="ml-auto flex items-center gap-2">
           <Button variant="ghost" asChild className="hidden text-muted-foreground hover:text-foreground sm:inline-flex">
@@ -215,9 +215,9 @@ function SiteFooter() {
             </li>
           ))}
           <li>
-            <a href={PRICING} className={FOOTER_LINK}>
+            <Link to={PRICING} className={FOOTER_LINK}>
               Pricing
-            </a>
+            </Link>
           </li>
         </FooterColumn>
         <FooterColumn title="Run it yourself">

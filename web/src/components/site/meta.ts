@@ -29,6 +29,11 @@ export const SITE_META: Record<string, { metaTitle: string; description: string 
     description:
       "The whole product is an MCP server and a CLI: Claude Code, Cursor or any MCP client writes checks, runs suites and works incidents, inside the scopes you grant.",
   },
+  "/pricing": {
+    metaTitle: "Pricing: plans metered by the browser minute · ferricheck",
+    description:
+      "Start free, then pay a flat monthly price with browser minutes included. Checks without a browser and anything on your own runners are never metered.",
+  },
   "/self-hosting": {
     metaTitle: "Self-host ferricheck with Compose or Helm · ferricheck",
     description:

@@ -1,5 +1,5 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
-import { meteredUsageQuery, orgQuery, projectsUsageQuery, usageQuery } from "#/api/queries";
+import { billingQuery, meteredUsageQuery, orgQuery, projectsUsageQuery, usageQuery } from "#/api/queries";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { OrganizationUsage } from "#/components/app/usage";
 
@@ -11,6 +11,7 @@ export const Route = createFileRoute("/_app/$org/usage")({
     await Promise.all([
       context.queryClient.ensureQueryData(usageQuery(params.org)),
       context.queryClient.ensureQueryData(meteredUsageQuery(params.org)),
+      context.queryClient.ensureQueryData(billingQuery(params.org)),
       context.queryClient.ensureQueryData(projectsUsageQuery(params.org)),
     ]);
   },

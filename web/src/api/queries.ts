@@ -1115,6 +1115,20 @@ export const usageQuery = (org: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/usage", { params: { path: { org } } })),
   });
 
+/** The plan, its period, browser minutes used against those included, and any refusal in force. */
+export const billingQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "billing"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/billing", { params: { path: { org } } })),
+  });
+
+/** Every plan with its limits and, where the server takes payments, its prices. The same for every reader. */
+export const plansQuery = queryOptions({
+  queryKey: ["plans"],
+  queryFn: () => load(api.GET("/api/v1/public/plans")),
+  staleTime: 300_000,
+});
+
 export const meteredUsageQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "usage", "metered"],

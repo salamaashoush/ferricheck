@@ -30,6 +30,7 @@ import { Route as AuthVerifyEmailRouteImport } from './routes/_auth/verify-email
 import { Route as DesignIndexRouteImport } from './routes/[_]design/index'
 import { Route as DesignDefinitionRouteImport } from './routes/[_]design/definition'
 import { Route as DesignLocationsRouteImport } from './routes/[_]design/locations'
+import { Route as SitePricingRouteImport } from './routes/_site/pricing'
 import { Route as SiteSelfHostingRouteImport } from './routes/_site/self-hosting'
 import { Route as DocsIndexRouteImport } from './routes/docs/index'
 import { Route as DocsSplatRouteImport } from './routes/docs/$'
@@ -370,6 +371,11 @@ const DesignLocationsRoute = DesignLocationsRouteImport.update({
   id: '/locations',
   path: '/locations',
   getParentRoute: () => DesignRoute,
+} as any)
+const SitePricingRoute = SitePricingRouteImport.update({
+  id: '/pricing',
+  path: '/pricing',
+  getParentRoute: () => SiteRoute,
 } as any)
 const SiteSelfHostingRoute = SiteSelfHostingRouteImport.update({
   id: '/self-hosting',
@@ -1727,6 +1733,7 @@ export interface FileRoutesByFullPath {
   '/verify-email': typeof AuthVerifyEmailRoute
   '/_design/definition': typeof DesignDefinitionRoute
   '/_design/locations': typeof DesignLocationsRoute
+  '/pricing': typeof SitePricingRoute
   '/self-hosting': typeof SiteSelfHostingRoute
   '/docs/$': typeof DocsSplatRoute
   '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
@@ -1966,6 +1973,7 @@ export interface FileRoutesByTo {
   '/verify-email': typeof AuthVerifyEmailRoute
   '/_design/definition': typeof DesignDefinitionRoute
   '/_design/locations': typeof DesignLocationsRoute
+  '/pricing': typeof SitePricingRoute
   '/self-hosting': typeof SiteSelfHostingRoute
   '/docs/$': typeof DocsSplatRoute
   '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
@@ -2174,6 +2182,7 @@ export interface FileRoutesById {
   '/_auth/verify-email': typeof AuthVerifyEmailRoute
   '/_design/definition': typeof DesignDefinitionRoute
   '/_design/locations': typeof DesignLocationsRoute
+  '/_site/pricing': typeof SitePricingRoute
   '/_site/self-hosting': typeof SiteSelfHostingRoute
   '/docs/$': typeof DocsSplatRoute
   '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
@@ -2434,6 +2443,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/_design/definition'
     | '/_design/locations'
+    | '/pricing'
     | '/self-hosting'
     | '/docs/$'
     | '/docs/llms-full.txt'
@@ -2673,6 +2683,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/_design/definition'
     | '/_design/locations'
+    | '/pricing'
     | '/self-hosting'
     | '/docs/$'
     | '/docs/llms-full.txt'
@@ -2880,6 +2891,7 @@ export interface FileRouteTypes {
     | '/_auth/verify-email'
     | '/_design/definition'
     | '/_design/locations'
+    | '/_site/pricing'
     | '/_site/self-hosting'
     | '/docs/$'
     | '/docs/llms-full.txt'
@@ -3284,6 +3296,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/_design/locations'
       preLoaderRoute: typeof DesignLocationsRouteImport
       parentRoute: typeof DesignRoute
+    }
+    '/_site/pricing': {
+      id: '/_site/pricing'
+      path: '/pricing'
+      fullPath: '/pricing'
+      preLoaderRoute: typeof SitePricingRouteImport
+      parentRoute: typeof SiteRoute
     }
     '/_site/self-hosting': {
       id: '/_site/self-hosting'
@@ -6167,6 +6186,7 @@ const DesignRouteWithChildren =
   DesignRoute._addFileChildren(DesignRouteChildren)
 
 interface SiteRouteChildren {
+  SitePricingRoute: typeof SitePricingRoute
   SiteSelfHostingRoute: typeof SiteSelfHostingRoute
   SiteProductAgentsRoute: typeof SiteProductAgentsRoute
   SiteProductBrowserSessionsRoute: typeof SiteProductBrowserSessionsRoute
@@ -6176,6 +6196,7 @@ interface SiteRouteChildren {
 }
 
 const SiteRouteChildren: SiteRouteChildren = {
+  SitePricingRoute: SitePricingRoute,
   SiteSelfHostingRoute: SiteSelfHostingRoute,
   SiteProductAgentsRoute: SiteProductAgentsRoute,
   SiteProductBrowserSessionsRoute: SiteProductBrowserSessionsRoute,

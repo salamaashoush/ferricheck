@@ -100,6 +100,8 @@ test("usage shows metered work against the plan's limits", async ({ page }) => {
   await expect(page.getByText("Worker time on ferricheck")).toBeVisible();
   await expect(page.getByText("0 min", { exact: true })).toBeVisible();
   await expect(page.getByRole("meter", { name: "Browser sessions at once (peak)" })).toBeVisible();
-  await expect(page.getByText("0 of 5")).toBeVisible();
-  await expect(page.getByText("0 jobs the platform lost or could not run, not billed.")).toBeVisible();
+  await expect(page.getByText("0 of 2")).toBeVisible();
+  await expect(page.getByText("0 jobs the platform lost or could not run, not counted.")).toBeVisible();
+  // The Free plan's hour of browser time on shared locations, untouched.
+  await expect(page.getByRole("meter", { name: "Browser minutes this period" })).toHaveAttribute("aria-valuemax", "60");
 });

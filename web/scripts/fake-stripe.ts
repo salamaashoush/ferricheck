@@ -1,0 +1,253 @@
+/// <reference types="node" />
+import { createHmac } from "node:crypto";
+import { createServer } from "node:http";
+import type { ServerResponse } from "node:http";
+
+// The end-to-end stack's Stripe: the prices and the meter the control plane
+// reads its plan catalogue from, Checkout, subscriptions, the portal and
+// meter events, with the webhooks Stripe would send. It keeps everything in
+// memory.
+//   FERRICHECK_API_URL=... STRIPE_WEBHOOK_SECRET=... bun scripts/fake-stripe.ts <port>
+// A Checkout session's URL is a page here: opening it subscribes the
+// organization, as paying would, and returns to the app.
+//   POST /control/subscription {"org": "<organization id>", "status": "past_due"}
+// changes the organization's subscription and tells the control plane.
+//   GET /control/events lists the meter events received.
+
+const [port] = process.argv.slice(2).map(Number);
+if (!port) throw new Error("usage: bun scripts/fake-stripe.ts <port>");
+const api = process.env.FERRICHECK_API_URL ?? "";
+const secret = process.env.STRIPE_WEBHOOK_SECRET ?? "";
+
+const PLANS = {
+  pro: { base: 2900, included: 1500, rate: "0.2" },
+  team: { base: 9900, included: 6000, rate: "0.15" },
+} as const;
+type PlanName = keyof typeof PLANS;
+
+type Item = { id: string; price: { id: string }; current_period_start: number; current_period_end: number };
+type Subscription = {
+  id: string;
+  object: "subscription";
+  customer: string;
+  status: string;
+  start_date: number;
+  trial_end: number | null;
+  cancel_at: number | null;
+  cancel_at_period_end: boolean;
+  metadata: { org_id: string };
+  items: { data: Item[] };
+};
+type Session = { id: string; form: URLSearchParams };
+
+const sessions = new Map<string, Session>();
+const subscriptions = new Map<string, Subscription>();
+const events: Record<string, string>[] = [];
+const identifiers = new Set<string>();
+let next = 1;
+
+const now = () => Math.floor(Date.now() / 1000);
+const DAY = 86_400;
+
+function json(response: ServerResponse, status: number, body: unknown) {
+  response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+}
+
+function refuse(response: ServerResponse, status: number, code: string, message: string) {
+  json(response, status, { error: { code, message } });
+}
+
+function price(id: string, expand: boolean) {
+  const match = /^price_(pro|team)(_usage)?$/.exec(id);
+  if (!match) return undefined;
+  const plan = PLANS[match[1] as PlanName];
+  if (!match[2])
+    return {
+      id,
+      currency: "usd",
+      billing_scheme: "per_unit",
+      unit_amount: plan.base,
+      unit_amount_decimal: String(plan.base),
+      recurring: { interval: "month", usage_type: "licensed" },
+    };
+  return {
+    id,
+    currency: "usd",
+    billing_scheme: "tiered",
+    tiers_mode: "graduated",
+    unit_amount: null,
+    unit_amount_decimal: null,
+    recurring: { interval: "month", usage_type: "metered", meter: "mtr_browser" },
+    // Stripe leaves tiers out unless they are asked for.
+    ...(expand
+      ? {
+          tiers: [
+            { up_to: plan.included, unit_amount_decimal: "0", flat_amount: null },
+            { up_to: null, unit_amount_decimal: plan.rate, flat_amount: null },
+          ],
+        }
+      : {}),
+  };
+}
+
+async function notify(type: string, object: unknown) {
+  const body = JSON.stringify({ type, data: { object } });
+  const timestamp = now();
+  const signature = createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex");
+  const answer = await fetch(`${api}/api/v1/billing/webhook`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "stripe-signature": `t=${timestamp},v1=${signature}` },
+    body,
+  });
+  if (!answer.ok) throw new Error(`the control plane answered the ${type} webhook with ${answer.status}`);
+}
+
+function subscribe(session: Session): Subscription {
+  const form = session.form;
+  const org = form.get("client_reference_id") ?? "";
+  const trial = Number(form.get("subscription_data[trial_period_days]") ?? 0);
+  // Begun two hours ago, so the hour a spec works in is wholly inside the
+  // subscription: usage in the hour one starts in is never reported.
+  const start = now() - 2 * 3600;
+  const end = now() + (trial > 0 ? trial : 30) * DAY;
+  const id = `sub_e2e_${next++}`;
+  const item = (suffix: string, priceId: string): Item => ({
+    id: `si_${id}_${suffix}`,
+    price: { id: priceId },
+    current_period_start: start,
+    current_period_end: end,
+  });
+  const subscription: Subscription = {
+    id,
+    object: "subscription",
+    customer: form.get("customer") ?? `cus_e2e_${org}`,
+    status: trial > 0 ? "trialing" : "active",
+    start_date: start,
+    trial_end: trial > 0 ? end : null,
+    cancel_at: null,
+    cancel_at_period_end: false,
+    metadata: { org_id: org },
+    items: {
+      data: [
+        item("base", form.get("line_items[0][price]") ?? ""),
+        item("usage", form.get("line_items[1][price]") ?? ""),
+      ],
+    },
+  };
+  subscriptions.set(id, subscription);
+  return subscription;
+}
+
+function update(subscription: Subscription, form: URLSearchParams) {
+  for (const index of [0, 1]) {
+    const item = subscription.items.data.find((held) => held.id === form.get(`items[${index}][id]`));
+    const to = form.get(`items[${index}][price]`);
+    if (item && to) item.price.id = to;
+  }
+  const cancel = form.get("cancel_at_period_end");
+  if (cancel !== null) {
+    subscription.cancel_at_period_end = cancel === "true";
+    subscription.cancel_at = cancel === "true" ? subscription.items.data[0]!.current_period_end : null;
+  }
+  if (form.get("trial_end") === "now") {
+    subscription.status = "active";
+    subscription.trial_end = now();
+    for (const item of subscription.items.data) {
+      item.current_period_start = now();
+      item.current_period_end = now() + 30 * DAY;
+    }
+  }
+}
+
+function read(request: { on: (event: string, listener: (chunk?: Buffer) => void) => void }): Promise<string> {
+  return new Promise((resolve) => {
+    let body = "";
+    request.on("data", (chunk) => (body += chunk!.toString()));
+    request.on("end", () => resolve(body));
+  });
+}
+
+createServer((request, response) => {
+  void (async () => {
+    const url = new URL(request.url ?? "/", `http://127.0.0.1:${port}`);
+    const path = url.pathname;
+    const body = request.method === "POST" ? await read(request) : "";
+    const form = new URLSearchParams(body);
+    if (path === "/health") return response.end("ok");
+
+    if (path === "/control/events") return json(response, 200, events);
+    if (path === "/control/subscription" && request.method === "POST") {
+      const { org, ...patch } = JSON.parse(body) as { org: string } & Partial<Subscription>;
+      const subscription = [...subscriptions.values()].reverse().find((held) => held.metadata.org_id === org);
+      if (!subscription) return refuse(response, 404, "resource_missing", "no subscription for that organization");
+      Object.assign(subscription, patch);
+      const ended = ["canceled", "incomplete_expired"].includes(subscription.status);
+      await notify(ended ? "customer.subscription.deleted" : "customer.subscription.updated", {
+        id: subscription.id,
+      });
+      return json(response, 200, subscription);
+    }
+
+    const checkout = /^\/checkout\/(cs_e2e_\d+)$/.exec(path);
+    if (checkout) {
+      const session = sessions.get(checkout[1]!);
+      if (!session) return refuse(response, 404, "resource_missing", "no such session");
+      const subscription = subscribe(session);
+      await notify("checkout.session.completed", {
+        id: session.id,
+        client_reference_id: subscription.metadata.org_id,
+        customer: subscription.customer,
+        subscription: subscription.id,
+      });
+      return response.writeHead(303, { location: session.form.get("success_url") ?? "/" }).end();
+    }
+    if (path === "/portal") {
+      return response
+        .writeHead(200, { "content-type": "text/html" })
+        .end("<!doctype html><title>Billing portal</title><h1>Billing portal</h1>");
+    }
+
+    const priced = /^\/v1\/prices\/(\w+)$/.exec(path);
+    if (priced) {
+      const found = price(priced[1]!, url.search.includes("expand"));
+      return found ? json(response, 200, found) : refuse(response, 404, "resource_missing", "No such price");
+    }
+    if (path === "/v1/billing/meters/mtr_browser") {
+      return json(response, 200, {
+        id: "mtr_browser",
+        status: "active",
+        event_name: "browser_minutes",
+        default_aggregation: { formula: "sum" },
+        customer_mapping: { type: "by_id", event_payload_key: "stripe_customer_id" },
+        value_settings: { event_payload_key: "value" },
+      });
+    }
+    if (path === "/v1/checkout/sessions" && request.method === "POST") {
+      const id = `cs_e2e_${next++}`;
+      sessions.set(id, { id, form });
+      return json(response, 200, { id, url: `http://127.0.0.1:${port}/checkout/${id}` });
+    }
+    if (path === "/v1/billing_portal/sessions" && request.method === "POST") {
+      return json(response, 200, { id: "bps_e2e", url: `http://127.0.0.1:${port}/portal` });
+    }
+    const held = /^\/v1\/subscriptions\/(\w+)$/.exec(path);
+    if (held) {
+      const subscription = subscriptions.get(held[1]!);
+      if (!subscription) return refuse(response, 404, "resource_missing", "No such subscription");
+      if (request.method === "POST") update(subscription, form);
+      return json(response, 200, subscription);
+    }
+    if (path === "/v1/billing/meter_events" && request.method === "POST") {
+      const identifier = form.get("identifier") ?? "";
+      if (identifiers.has(identifier))
+        return refuse(response, 400, "resource_already_exists", "A meter event with this identifier already exists");
+      identifiers.add(identifier);
+      events.push(Object.fromEntries(form));
+      return json(response, 200, { object: "billing.meter_event", identifier });
+    }
+    return refuse(response, 404, "resource_missing", `nothing at ${path}`);
+  })().catch((error: Error) => {
+    if (!response.headersSent) response.writeHead(500);
+    response.end(error.message);
+  });
+}).listen(port, "127.0.0.1");

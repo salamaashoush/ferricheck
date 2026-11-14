@@ -42,4 +42,4 @@ export const PRODUCT: { to: ProductPath; title: string; blurb: string; icon: Luc
   },
 ];
 
-export const PRICING = "/pricing";
+export const PRICING = "/pricing" as const;

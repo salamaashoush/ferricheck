@@ -69,6 +69,7 @@ export async function signUp(page: Page, org: string) {
   // Sign-up makes the account; onboarding names the organization and its
   // first project on one screen.
   await expect(page.getByRole("heading", { name: "Set up your organization" })).toBeVisible();
+  await confirmEmail(page, `e2e-${id}@example.com`);
   await ready(page);
   await page.getByLabel("Organization name").fill(`${org} ${id}`);
   await page.getByLabel("First project").fill(FIRST_PROJECT.name);
@@ -78,6 +79,29 @@ export async function signUp(page: Page, org: string) {
   const slug = new URL(page.url()).pathname.split("/")[1]!;
   signedUp.push(slug);
   return slug;
+}
+
+/**
+ * Follows the link the sign-up email carries. The stack takes payments, so
+ * browsers on its shared locations start only for an organization whose
+ * owner has confirmed their address.
+ */
+export async function confirmEmail(page: Page, email: string) {
+  let token = "";
+  await expect
+    .poll(async () => {
+      const messages = (await (await page.request.get(`${mailUrl}/messages?to=${email}`)).json()) as {
+        text: string;
+      }[];
+      token = messages.at(-1)?.text.match(/\/verify-email\?token=([\w-]+)/)?.[1] ?? "";
+      return token;
+    })
+    .not.toBe("");
+  const confirmed = await page.request.post("/api/v1/auth/verify-email", {
+    data: { token },
+    headers: { origin: new URL(webUrl).origin },
+  });
+  expect(confirmed.status(), await confirmed.text()).toBe(204);
 }
 
 /** Another organization for the signed-in person, deleted with the ones `signUp` made. */

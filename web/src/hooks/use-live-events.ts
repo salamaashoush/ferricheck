@@ -29,6 +29,7 @@ const EVENTS: Record<EventKind, true> = {
   "access.updated": true,
   "alerting.updated": true,
   "status_page.updated": true,
+  "billing.updated": true,
 };
 
 /**

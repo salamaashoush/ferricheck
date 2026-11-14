@@ -2,6 +2,7 @@ import { createFileRoute, notFound } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Building2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
+import type { Schemas } from "#/api/client";
 import { DataTable, Truncate } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { Page, PageHeader } from "#/components/app/page";
@@ -22,17 +23,24 @@ export const Route = createFileRoute("/_app/$org/admin")({
 });
 
 const KEY = ["admin", "organizations"];
+const PLANS: Schemas["Plan"][] = ["free", "pro", "team", "enterprise"];
 
 function Admin() {
   const orgs = useQuery({ queryKey: KEY, queryFn: () => unwrap(api.GET("/api/v1/admin/organizations")) });
   const setPlan = useAction(
-    ({ id, plan }: { id: string; plan: string }) =>
+    ({ id, plan }: { id: string; plan: Schemas["Plan"] }) =>
       unwrap(api.PUT("/api/v1/admin/organizations/{id}/plan", { params: { path: { id } }, body: { plan } })),
-    { success: "Plan changed", invalidates: [KEY] },
+    {
+      success: (_, { plan }) => (plan === "free" ? "Assignment removed" : `${statusLabel(plan)} assigned`),
+      invalidates: [KEY],
+    },
   );
   return (
     <Page>
-      <PageHeader title="Admin" description="Every organization on this install. Staff only." />
+      <PageHeader
+        title="Admin"
+        description="Every organization on this install. Staff only. Choosing a plan assigns it whatever the organization's subscription says; Free removes the assignment, and the plan follows the subscription again."
+      />
       <DataTable
         label="Organizations"
         rows={orgs.data}
@@ -61,18 +69,28 @@ function Admin() {
             width: "w-28",
             hideBelow: "md",
             cell: (org) =>
-              org.billingStatus && <span className="text-muted-foreground">{statusLabel(org.billingStatus)}</span>,
+              org.assigned ? (
+                <span className="text-muted-foreground">Assigned</span>
+              ) : (
+                org.billingStatus && <span className="text-muted-foreground">{statusLabel(org.billingStatus)}</span>
+              ),
           },
           {
             id: "plan",
             header: "Plan",
             cell: (org) => (
-              <Select value={org.plan} onValueChange={(plan) => setPlan.mutate({ id: org.id, plan })}>
+              <Select
+                value={org.plan}
+                onValueChange={(chosen) => {
+                  const plan = PLANS.find((known) => known === chosen);
+                  if (plan) setPlan.mutate({ id: org.id, plan });
+                }}
+              >
                 <SelectTrigger size="sm" aria-label={`Plan of ${org.name}`} className="w-32">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {["free", "team", "enterprise"].map((plan) => (
+                  {PLANS.map((plan) => (
                     <SelectItem key={plan} value={plan}>
                       {statusLabel(plan)}
                     </SelectItem>

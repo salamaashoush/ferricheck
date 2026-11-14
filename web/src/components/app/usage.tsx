@@ -3,7 +3,15 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { BarChart3 } from "lucide-react";
 import { cn } from "cn";
 import type { Schemas } from "#/api/client";
-import { meteredUsageQuery, orgQuery, projectUsageQuery, projectsUsageQuery, usageQuery } from "#/api/queries";
+import {
+  billingQuery,
+  meteredUsageQuery,
+  orgQuery,
+  projectUsageQuery,
+  projectsUsageQuery,
+  usageQuery,
+} from "#/api/queries";
+import { BillingNotice, BrowserMinutes } from "#/components/app/billing";
 import { ChartLegend, UsageChart, usageLegend } from "#/components/app/charts";
 import { DataTable, Truncate, rowLink } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
@@ -93,6 +101,7 @@ export function OrganizationUsage({ org }: { org: string }) {
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const { data: usage } = useSuspenseQuery(usageQuery(org));
   const { data: metered } = useSuspenseQuery(meteredUsageQuery(org));
+  const { data: billing } = useSuspenseQuery(billingQuery(org));
   const { data: projects } = useSuspenseQuery(projectsUsageQuery(org));
   const days = everyDay(metered.from, metered.to, usage.days);
   const runs = days.reduce((sum, day) => sum + day.apiRuns + day.browserRuns, 0);
@@ -107,8 +116,8 @@ export function OrganizationUsage({ org }: { org: string }) {
         meta={[`${statusLabel(usage.plan)} plan`, month(metered.from, metered.to)]}
         description={
           <>
-            What {organization.name} used this month. Work on ferricheck's locations is billed by worker time; work the
-            platform lost and ran again is never billed. The plan and its limits are in{" "}
+            What {organization.name} used this month. Browser time on ferricheck's locations is metered against the
+            plan; work the platform lost and ran again is never counted. The plan and its limits are in{" "}
             <Link to="/$org/settings/billing" params={{ org }} className="text-link hover:underline">
               Billing
             </Link>
@@ -121,13 +130,27 @@ export function OrganizationUsage({ org }: { org: string }) {
           {
             label: "Worker time on ferricheck",
             value: workerTime(metered.publicWorkerSeconds),
-            sub: "Billed, counted each hour",
+            sub: "Every kind of work, counted each hour",
           },
           { label: "Runs", value: count(runs) },
           { label: "Browser runs", value: count(browserRuns) },
           { label: "Test results", value: count(metered.testResults), sub: "Counted each hour" },
         ]}
       />
+      {billing.usage.includedSeconds != null && (
+        <Section
+          id="browser-minutes"
+          title="Browser minutes this billing period"
+          description="What the plan meters: the time browser checks, suites and sessions hold a browser on ferricheck's locations."
+        >
+          <div className="flex flex-col gap-3">
+            <BillingNotice billing={billing} />
+            <Panel className="p-5">
+              <BrowserMinutes billing={billing} />
+            </Panel>
+          </div>
+        </Section>
+      )}
       <Section
         id="runs"
         title="Runs this month"
@@ -203,13 +226,13 @@ export function OrganizationUsage({ org }: { org: string }) {
       <Section
         id="metered"
         title="Metered this month"
-        description="Browser sessions count against the plan's limit at once; work the platform lost or could not run is never billed."
+        description="Browser sessions count against the plan's limit at once; work the platform lost or could not run is never counted."
       >
         <Panel className="flex flex-col gap-3 p-4">
           <Meter label="Browser sessions at once (peak)" used={metered.peakSessions} limit={metered.maxSessions} />
           <p className="text-muted-foreground">
             {count(metered.openSessions)} open now. {count(metered.platformJobs)}{" "}
-            {metered.platformJobs === 1 ? "job" : "jobs"} the platform lost or could not run, not billed.
+            {metered.platformJobs === 1 ? "job" : "jobs"} the platform lost or could not run, not counted.
           </p>
         </Panel>
       </Section>
@@ -218,7 +241,7 @@ export function OrganizationUsage({ org }: { org: string }) {
         <Section
           id="kinds"
           title="Worker time by kind"
-          description="On ferricheck's locations, which is what is billed."
+          description="On ferricheck's locations. Rows with a browser are what the plan meters."
         >
           <DataTable
             label="Worker time by kind"
@@ -246,7 +269,7 @@ export function OrganizationUsage({ org }: { org: string }) {
         <Section
           id="locations"
           title="Your locations"
-          description="Work on the organization's own locations, not billed."
+          description="Work on the organization's own locations, never metered."
         >
           <DataTable
             label="Your locations"

@@ -135,7 +135,7 @@ async function plan() {
   const database = process.env.FERRICHECK_SEED_DATABASE_URL;
   if (!database) throw new Error("FERRICHECK_SEED_DATABASE_URL names the stack's database, to put Acme on Enterprise");
   const sql = new Bun.SQL(database);
-  await sql.unsafe("UPDATE organizations SET plan = 'enterprise' WHERE slug = $1", [ORG]);
+  await sql.unsafe("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1", [ORG]);
   await sql.close();
 }
 

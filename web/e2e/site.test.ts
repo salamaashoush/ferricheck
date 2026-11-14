@@ -6,9 +6,6 @@ import { expect, ready, signUp, test } from "./support";
 // The public site, on the second server of the stack, which is started with
 // FERRICHECK_SITE=true; the stack's own server has it off.
 
-/** The pages the header and footer link to that are built on the site's shell elsewhere. */
-const PENDING = ["/pricing"];
-
 const at = (path: string) => `${siteUrl}${path}`;
 
 test("every site page renders its heading and call to action on the server, without console errors", async ({
@@ -44,7 +41,7 @@ test("every site page renders its heading and call to action on the server, with
   expect(errors).toEqual([]);
 });
 
-test("the header's and footer's links all lead somewhere, pricing aside", async ({ page }) => {
+test("the header's and footer's links all lead somewhere", async ({ page }) => {
   const seen = new Map<string, string>();
   for (const path of SITE_PATHS) {
     await page.goto(at(path));
@@ -57,13 +54,12 @@ test("the header's and footer's links all lead somewhere, pricing aside", async 
     for (const href of hrefs) if (href.startsWith("/")) seen.set(href.split("#")[0]!, path);
   }
   expect([...seen.keys()]).toContain("/pricing");
+  // Its own page, not an organization's address that sends a visitor to sign in.
+  expect(new URL((await page.request.get(at("/pricing"))).url()).pathname).toBe("/pricing");
   expect([...seen.keys()]).toContain("/product/agents");
   for (const [href, from] of seen) {
     const response = await page.request.get(at(href));
-    // Until its page exists the address reads as an organization's, which sends a visitor to sign in.
-    if (PENDING.includes(href))
-      expect(response.url(), `${href} has a page now: take it out of PENDING`).toContain("/login");
-    else expect(response.status(), `${from} links ${href}`).toBe(200);
+    expect(response.status(), `${from} links ${href}`).toBe(200);
   }
 });
 
