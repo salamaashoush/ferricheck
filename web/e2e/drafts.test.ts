@@ -6,7 +6,7 @@ test("an AI draft explores its page in a session, shown live and then replayed",
   // stack's model writes a script that opens it and checks its title.
   const target = new URL("/login", page.url()).href;
   await open(page, `/${org}/web/drafts`);
-  await page.getByRole("button", { name: "New draft" }).first().click();
+  await page.getByRole("button", { name: "Draft with AI" }).first().click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Goal").fill("Someone reaches the sign-in page and sees its title");
   await dialog.getByLabel("Start URL").fill(target);

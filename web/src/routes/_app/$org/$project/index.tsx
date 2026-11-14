@@ -128,7 +128,7 @@ function Overview() {
                     search={{ create: true }}
                     className="text-link hover:underline"
                   >
-                    Write one with AI
+                    Draft with AI
                   </Link>
                 </p>
               </div>

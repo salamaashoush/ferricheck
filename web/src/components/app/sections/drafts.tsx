@@ -62,7 +62,7 @@ export function DraftsSection({
   const newDraft = project ? (
     edit && (
       <Button onClick={() => setCreating(true)}>
-        <Sparkles /> New draft
+        <Sparkles /> Draft with AI
       </Button>
     )
   ) : (
@@ -70,7 +70,7 @@ export function DraftsSection({
       org={org}
       project={null}
       action="checks.edit"
-      label="New draft"
+      label="Draft with AI"
       icon={<Sparkles />}
       open={(slug) =>
         void navigate({ to: "/$org/$project/drafts", params: { org, project: slug }, search: { create: true } })
@@ -92,7 +92,7 @@ export function DraftsSection({
         </FilterBar>
       )}
       <DataTable
-        label="Drafts"
+        label="AI drafts"
         rows={rows}
         loading={drafts.isPending}
         error={drafts.error}
@@ -133,7 +133,7 @@ export function DraftsSection({
   );
 }
 
-/** The New draft dialog: a journey in words, where it starts, and where and in what it runs. */
+/** The Draft with AI dialog: a journey in words, where it starts, and where and in what it runs. */
 function NewDraftDialog({
   org,
   project,
@@ -176,7 +176,7 @@ function NewDraftDialog({
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
-      title="New draft"
+      title="Draft with AI"
       description="The model writes the script once; scheduled runs never call it."
       submitLabel="Write the check"
       errorTitle="Draft not started"

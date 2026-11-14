@@ -112,7 +112,7 @@ function MonitorSomething({ org, project }: { org: string; project: string }) {
         </Link>
         {" · "}
         <Link to="/$org/$project/drafts" params={{ org, project }} search={{ create: true }} className={linkClass}>
-          Write one with AI
+          Draft with AI
         </Link>
       </p>
     </div>

@@ -36,9 +36,15 @@ time limit within the plan's. Labels given at open (`--label ci_run=1234`,
 ci_run=1234`); that ends only the caller's own. Ended sessions, their
 replays with them, are deleted after 30 days.
 
+New session on the Sessions page (or New agent session in the Create menu)
+picks the session's mode, one of Live view, Recording, CDP and MCP, its
+optional name, the location, and the Start URL it opens on. A session
+nobody named is titled by the host it opened, else by its mode, who
+started it and when ("CDP session by Salama, Nov 14, 3:40 PM").
+
 The Sessions page lists open and recent sessions with who started them and
 with what (a person, an API key, or an agent and its MCP client), filtered
-by status, kind, location, label and Started by me. Anyone in the project
+by status, mode, location, label and Started by me. Anyone in the project
 can open one and watch its live view, which follows the page opened last.
 One person controls it at a time: whoever started it, or a project admin,
 takes control, and an admin can take it from someone else. Control is let
@@ -150,8 +156,9 @@ A recording is a session with ferridriver's recorder on (`recorder:
 true`): the person who starts it is given control, drives the page in the
 web app, and every click, entry and assertion becomes a step of a browser
 check, on the session's Steps tab and in its `recording.spec` once it ends.
-Record a journey, on New check or the project's overview, opens New session
-with the Recording preset; `GET .../sessions?recorder=true` lists them.
+Record a journey, on New check, the project's overview or the Create menu,
+opens New session in Recording mode; `GET .../sessions?recorder=true` lists
+them.
 
 - A device sets the viewport and user agent while recording; its touch
   input and pixel ratio apply when the saved check runs.
