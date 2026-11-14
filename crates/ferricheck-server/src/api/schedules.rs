@@ -23,6 +23,7 @@ use crate::api::channels::UsingPolicy;
 use crate::api::types::required;
 use crate::auth::{Auth, OrgAccess};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Json, Path, Query};
 use crate::oncall::{self, Hours, Shift};
@@ -478,7 +479,7 @@ async fn create_schedule(
     &mut *tx,
     access.org_id,
     None,
-    "alerting.updated",
+    EventKind::AlertingUpdated,
     json!({ "scheduleId": id }),
   )
   .await?;
@@ -525,7 +526,7 @@ async fn update_schedule(
     &mut *tx,
     access.org_id,
     None,
-    "alerting.updated",
+    EventKind::AlertingUpdated,
     json!({ "scheduleId": id }),
   )
   .await?;
@@ -582,7 +583,7 @@ async fn delete_schedule(
     &mut *tx,
     access.org_id,
     None,
-    "alerting.updated",
+    EventKind::AlertingUpdated,
     json!({ "scheduleId": id }),
   )
   .await?;
@@ -615,7 +616,7 @@ async fn restore_schedule(
     &mut *tx,
     access.org_id,
     None,
-    "alerting.updated",
+    EventKind::AlertingUpdated,
     json!({ "scheduleId": id }),
   )
   .await?;
@@ -818,7 +819,7 @@ async fn create_override(
     &mut *tx,
     access.org_id,
     None,
-    "alerting.updated",
+    EventKind::AlertingUpdated,
     json!({ "scheduleId": id }),
   )
   .await?;
@@ -866,7 +867,7 @@ async fn delete_override(
     &mut *tx,
     access.org_id,
     None,
-    "alerting.updated",
+    EventKind::AlertingUpdated,
     json!({ "scheduleId": id }),
   )
   .await?;

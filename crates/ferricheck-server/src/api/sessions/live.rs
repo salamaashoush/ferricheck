@@ -33,6 +33,7 @@ use crate::api::runner::JobToken;
 use crate::auth::{Actor, AgentAudience, Minter, ProjectAccess};
 use crate::crypto::{Crypto, hash_token};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Path, Query};
 use crate::notify::channels::WebhookEvent;
@@ -226,7 +227,7 @@ async fn deadlines(
       &mut *tx,
       org,
       Some(project),
-      "session.updated",
+      EventKind::SessionUpdated,
       json!({ "sessionId": id, "idleAt": idle_at }),
     )
     .await?;
@@ -272,7 +273,7 @@ async fn count_clients(state: AppState, (org, project): (Uuid, Uuid), session: s
           &mut *tx,
           org,
           Some(project),
-          "session.updated",
+          EventKind::SessionUpdated,
           json!({ "sessionId": session.id, "clients": clients }),
         )
         .await?;
@@ -360,7 +361,7 @@ async fn hold(state: &AppState, org: Uuid, id: Uuid) -> anyhow::Result<Option<bo
       &mut *tx,
       org,
       Some(row.project_id),
-      "session.updated",
+      EventKind::SessionUpdated,
       json!({ "sessionId": id, "status": "active" }),
     )
     .await?;
@@ -385,7 +386,7 @@ async fn let_go(state: &AppState, org: Uuid, id: Uuid) -> anyhow::Result<()> {
       &mut *tx,
       org,
       Some(left.project_id),
-      "session.updated",
+      EventKind::SessionUpdated,
       json!({ "sessionId": id, "status": left.status }),
     )
     .await?;
@@ -1679,7 +1680,7 @@ mod tests {
     crate::events::Event {
       org_id: Uuid::nil(),
       project_id: None,
-      kind: "session.updated".to_owned(),
+      kind: EventKind::SessionUpdated,
       data,
     }
   }

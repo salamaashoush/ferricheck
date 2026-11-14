@@ -7,6 +7,7 @@ use std::time::Duration;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use uuid::Uuid;
 
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::plans::{self, DataControls};
 use crate::state::AppState;
@@ -374,7 +375,7 @@ async fn close_abandoned_tunnels(state: &AppState) -> anyhow::Result<()> {
       &mut *tx,
       tunnel.org_id,
       Some(tunnel.project_id),
-      "tunnel.updated",
+      EventKind::TunnelUpdated,
       serde_json::json!({ "tunnelId": tunnel.id, "change": "closed" }),
     )
     .await?;

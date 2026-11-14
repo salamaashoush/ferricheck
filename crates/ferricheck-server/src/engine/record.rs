@@ -12,6 +12,7 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::engine::results;
+use crate::events::EventKind;
 use crate::events::{publish, wake_location};
 use crate::notify::alerts;
 use crate::notify::channels::WebhookEvent;
@@ -744,7 +745,7 @@ async fn publish_run(
     &mut **tx,
     input.org_id,
     Some(project),
-    "run.completed",
+    EventKind::RunCompleted,
     json!({
       "runId": run_id,
       "jobId": input.job_id(),
@@ -1007,7 +1008,7 @@ async fn open_or_extend(
     &mut **tx,
     input.org_id,
     Some(check.project_id),
-    "incident.opened",
+    EventKind::IncidentOpened,
     json!({ "incidentId": incident, "checkId": input.check_id }),
   )
   .await?;
@@ -1063,7 +1064,7 @@ async fn recover(
         &mut **tx,
         input.org_id,
         Some(project),
-        "incident.updated",
+        EventKind::IncidentUpdated,
         json!({ "incidentId": row.id, "checkId": input.check_id }),
       )
       .await?;
@@ -1083,7 +1084,7 @@ async fn recover(
     &mut **tx,
     input.org_id,
     Some(project),
-    "incident.resolved",
+    EventKind::IncidentResolved,
     json!({ "incidentId": row.id, "checkId": input.check_id }),
   )
   .await?;

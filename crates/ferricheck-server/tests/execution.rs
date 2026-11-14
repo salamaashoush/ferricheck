@@ -13,6 +13,7 @@ use axum::http::{Method, Request, StatusCode, header};
 use common::TestApp;
 use ferricheck_core::CheckKind;
 use ferricheck_server::engine::scheduler::{expire_offers, reap, schedule_due};
+use ferricheck_server::events::EventKind;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -413,7 +414,7 @@ async fn queued_work_wakes_as_many_parked_runners_as_it_needs(_: PgPoolOptions, 
   ferricheck_server::engine::spawn_hub(&app.state);
   let mut events = app.state.hub.subscribe();
   loop {
-    ferricheck_server::events::publish(&app.state.db, p.org, None, "test.ping", json!({}))
+    ferricheck_server::events::publish(&app.state.db, p.org, None, EventKind::ConfigUpdated, json!({}))
       .await
       .unwrap();
     if tokio::time::timeout(Duration::from_millis(200), events.recv())
@@ -624,7 +625,7 @@ async fn a_cancel_reaches_the_runner_while_its_heartbeat_waits(_: PgPoolOptions,
   // The listener is up once an event makes the round trip.
   let mut events = app.state.hub.subscribe();
   loop {
-    ferricheck_server::events::publish(&app.state.db, p.org, None, "test.ping", json!({}))
+    ferricheck_server::events::publish(&app.state.db, p.org, None, EventKind::ConfigUpdated, json!({}))
       .await
       .unwrap();
     if tokio::time::timeout(Duration::from_millis(200), events.recv())

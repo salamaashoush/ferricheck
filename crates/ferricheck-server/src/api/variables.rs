@@ -23,6 +23,7 @@ use crate::api::audit;
 use crate::api::types::{Cursor, Page, ProjectFacet};
 use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
@@ -932,7 +933,7 @@ where
     executor,
     org,
     scope.project,
-    "config.updated",
+    EventKind::ConfigUpdated,
     json!({ "environmentId": scope.environment }),
   )
   .await

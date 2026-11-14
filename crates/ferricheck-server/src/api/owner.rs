@@ -8,6 +8,7 @@ use crate::access::{OrgAction, ProjectAction};
 use crate::api::audit;
 use crate::auth::{OrgAccess, ProjectAccess};
 use crate::error::ApiResult;
+use crate::events::EventKind;
 use crate::events::publish;
 
 #[derive(Clone, Copy)]
@@ -68,7 +69,7 @@ impl Owner<'_> {
       executor,
       self.org().org_id,
       self.project(),
-      "alerting.updated",
+      EventKind::AlertingUpdated,
       json!({}),
     )
     .await

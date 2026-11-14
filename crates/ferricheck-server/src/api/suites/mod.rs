@@ -7,6 +7,7 @@
 mod runs;
 mod tests;
 
+use crate::events::EventKind;
 use axum::extract::State;
 use chrono::{DateTime, Utc};
 use ferricheck_core::ProjectRole;
@@ -525,7 +526,7 @@ async fn update_suite(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "suite.updated",
+    EventKind::SuiteUpdated,
     json!({ "suiteId": id }),
   )
   .await?;

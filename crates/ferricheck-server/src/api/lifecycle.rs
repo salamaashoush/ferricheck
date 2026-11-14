@@ -27,6 +27,7 @@ use crate::api::projects::{self, Project, project_slug};
 use crate::api::{audit, sessions};
 use crate::auth::{OrgAccess, ProjectAccess};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Json, Path};
 use crate::state::AppState;
@@ -163,7 +164,7 @@ async fn stop(tx: &mut Transaction<'_, Postgres>, org: Uuid, project: Uuid, reas
       &mut **tx,
       org,
       Some(project),
-      "suite.updated",
+      EventKind::SuiteUpdated,
       json!({ "suiteRunId": run, "status": "cancelled" }),
     )
     .await?;
@@ -181,7 +182,7 @@ async fn stop(tx: &mut Transaction<'_, Postgres>, org: Uuid, project: Uuid, reas
         &mut **tx,
         org,
         Some(project),
-        "session.updated",
+        EventKind::SessionUpdated,
         json!({ "sessionId": session, "status": "cancelled" }),
       )
       .await?;
@@ -215,7 +216,7 @@ async fn stop(tx: &mut Transaction<'_, Postgres>, org: Uuid, project: Uuid, reas
       &mut **tx,
       org,
       Some(project),
-      "tunnel.updated",
+      EventKind::TunnelUpdated,
       json!({ "tunnelId": tunnel, "change": "stopped" }),
     )
     .await?;
@@ -277,7 +278,7 @@ async fn archive(State(state): State<AppState>, mut access: ProjectAccess) -> Ap
       &mut *tx,
       access.org_id,
       Some(id),
-      "project.updated",
+      EventKind::ProjectUpdated,
       json!({ "change": "archived" }),
     )
     .await?;
@@ -317,7 +318,7 @@ async fn unarchive(State(state): State<AppState>, mut access: ProjectAccess) -> 
       &mut *tx,
       access.org_id,
       Some(id),
-      "project.updated",
+      EventKind::ProjectUpdated,
       json!({ "change": "unarchived" }),
     )
     .await?;
@@ -436,7 +437,7 @@ pub(crate) async fn delete(state: &AppState, access: &ProjectAccess) -> ApiResul
     &mut *tx,
     access.org_id,
     Some(id),
-    "project.updated",
+    EventKind::ProjectUpdated,
     json!({ "change": "deleted" }),
   )
   .await?;
@@ -555,7 +556,7 @@ async fn restore(
     &mut *tx,
     access.org_id,
     Some(id),
-    "project.updated",
+    EventKind::ProjectUpdated,
     json!({ "change": "restored", "slug": slug }),
   )
   .await?;
@@ -624,7 +625,7 @@ async fn release_slug(
     &mut *tx,
     access.org_id,
     Some(id),
-    "project.updated",
+    EventKind::ProjectUpdated,
     json!({ "change": "updated" }),
   )
   .await?;

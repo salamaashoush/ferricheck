@@ -18,6 +18,7 @@ use crate::api::types::{non_empty, required, slugify};
 use crate::api::{audit, lifecycle};
 use crate::auth::{OrgAccess, ProjectAccess};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Json, Path, Query};
 use crate::scopes::Scopes;
@@ -455,7 +456,7 @@ pub(crate) async fn create_in(
     &mut **tx,
     org,
     Some(row.id),
-    "project.updated",
+    EventKind::ProjectUpdated,
     json!({ "change": "created" }),
   )
   .await?;
@@ -542,12 +543,12 @@ async fn update(
     &mut *tx,
     access.org_id,
     Some(id),
-    "project.updated",
+    EventKind::ProjectUpdated,
     json!({ "change": "updated", "slug": after.slug }),
   )
   .await?;
   if before.default_access != after.default_access {
-    publish(&mut *tx, access.org_id, Some(id), "access.updated", json!({})).await?;
+    publish(&mut *tx, access.org_id, Some(id), EventKind::AccessUpdated, json!({})).await?;
   }
   tx.commit().await?;
   Ok(Json(load(&state, &access).await?))
@@ -1271,7 +1272,7 @@ async fn put_member(
             "role": body.role }),
   )
   .await?;
-  publish(&mut *tx, access.org_id, Some(id), "access.updated", json!({})).await?;
+  publish(&mut *tx, access.org_id, Some(id), EventKind::AccessUpdated, json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
@@ -1308,7 +1309,7 @@ async fn remove_member(
             "keyId": removed.key_id, "role": removed.role }),
   )
   .await?;
-  publish(&mut *tx, access.org_id, Some(id), "access.updated", json!({})).await?;
+  publish(&mut *tx, access.org_id, Some(id), EventKind::AccessUpdated, json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
@@ -1355,7 +1356,7 @@ async fn create_key(
   )
   .await?;
   grant(&mut tx, access.org_id, id, Principal::Key(key), body.role).await?;
-  publish(&mut *tx, access.org_id, Some(id), "access.updated", json!({})).await?;
+  publish(&mut *tx, access.org_id, Some(id), EventKind::AccessUpdated, json!({})).await?;
   tx.commit().await?;
   let key = crate::api::keys::load(&state.db, access.org_id, Some(key))
     .await?

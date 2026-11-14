@@ -18,6 +18,7 @@ use crate::api::{audit, confirm};
 use crate::auth::{Actor, OrgAccess, ProjectAccess};
 use crate::engine::visual::{self as engine, Decision, MergedBaseline, ReviewOutcome, Reviewer, VisualSettings};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
@@ -589,7 +590,7 @@ async fn review(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "visual.updated",
+    EventKind::VisualUpdated,
     json!({ "suiteRunIds": runs, "checkIds": checks }),
   )
   .await?;
@@ -750,7 +751,7 @@ async fn merge_baselines(
     &mut *tx,
     access.org_id,
     Some(project),
-    "visual.updated",
+    EventKind::VisualUpdated,
     json!({ "branch": branch }),
   )
   .await?;
@@ -817,7 +818,7 @@ async fn put_settings(
     &mut *tx,
     access.org_id,
     Some(id),
-    "project.updated",
+    EventKind::ProjectUpdated,
     json!({ "change": "visual" }),
   )
   .await?;

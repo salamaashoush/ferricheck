@@ -18,6 +18,7 @@ use crate::api::locations::Patch;
 use crate::api::types::{Cursor, Page, required};
 use crate::auth::{OrgAccess, ProjectAccess, reached_projects};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
@@ -354,7 +355,7 @@ async fn save_postmortem(
     &mut *tx,
     org,
     Some(access.project_id),
-    "incident.updated",
+    EventKind::IncidentUpdated,
     json!({ "incidentId": id }),
   )
   .await?;
@@ -450,7 +451,7 @@ async fn publish_postmortem(
     &mut *tx,
     org,
     Some(access.project_id),
-    "incident.updated",
+    EventKind::IncidentUpdated,
     json!({ "incidentId": id }),
   )
   .await?;
@@ -492,7 +493,7 @@ async fn mark_key(
     &mut *tx,
     org,
     Some(access.project_id),
-    "incident.updated",
+    EventKind::IncidentUpdated,
     json!({ "incidentId": id }),
   )
   .await?;
@@ -623,7 +624,7 @@ async fn add_follow_up(
     &mut *tx,
     org,
     Some(access.project_id),
-    "incident.updated",
+    EventKind::IncidentUpdated,
     json!({ "incidentId": id }),
   )
   .await?;
@@ -712,7 +713,7 @@ async fn change_follow_up(
     &mut *tx,
     org,
     Some(access.project_id),
-    "incident.updated",
+    EventKind::IncidentUpdated,
     json!({ "incidentId": id }),
   )
   .await?;
@@ -759,7 +760,7 @@ async fn delete_follow_up(
     &mut *tx,
     org,
     Some(access.project_id),
-    "incident.updated",
+    EventKind::IncidentUpdated,
     json!({ "incidentId": id }),
   )
   .await?;

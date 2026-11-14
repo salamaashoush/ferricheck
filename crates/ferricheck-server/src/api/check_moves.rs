@@ -21,7 +21,7 @@ use crate::auth::{ProjectAccess, resolve_project};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::engine::results::check_source;
 use crate::error::{ApiError, ApiResult};
-use crate::events::publish;
+use crate::events::{EventKind, publish};
 use crate::extract::Json;
 use crate::state::AppState;
 
@@ -416,6 +416,34 @@ async fn notes(state: &AppState, access: &ProjectAccess, target: Uuid, target_na
   Ok(notes)
 }
 
+/// Takes a moving check out of its old project's maintenance windows and
+/// alert routes, which name checks of that project only.
+async fn leave_alerting(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  org: Uuid,
+  source: Uuid,
+  check: Uuid,
+) -> ApiResult<()> {
+  sqlx::query!(
+    "DELETE FROM maintenance_window_checks WHERE check_id = $1 AND project_id = $2",
+    check,
+    source
+  )
+  .execute(&mut **tx)
+  .await?;
+  let routes = sqlx::query!(
+    "DELETE FROM alert_routes WHERE check_id = $1 AND project_id = $2",
+    check,
+    source
+  )
+  .execute(&mut **tx)
+  .await?;
+  if routes.rows_affected() > 0 {
+    publish(&mut **tx, org, Some(source), EventKind::AlertingUpdated, json!({})).await?;
+  }
+  Ok(())
+}
+
 /// Moves every planned check in one transaction.
 async fn apply(
   state: &AppState,
@@ -429,23 +457,7 @@ async fn apply(
   for plan in planned {
     let id = plan.check.id;
     hold_usable(&mut tx, target, &plan.check.locations, "checks").await?;
-    sqlx::query!(
-      "DELETE FROM maintenance_window_checks WHERE check_id = $1 AND project_id = $2",
-      id,
-      source
-    )
-    .execute(&mut *tx)
-    .await?;
-    let routes = sqlx::query!(
-      "DELETE FROM alert_routes WHERE check_id = $1 AND project_id = $2",
-      id,
-      source
-    )
-    .execute(&mut *tx)
-    .await?;
-    if routes.rows_affected() > 0 {
-      publish(&mut *tx, access.org_id, Some(source), "alerting.updated", json!({})).await?;
-    }
+    leave_alerting(&mut tx, access.org_id, source, id).await?;
     let moved = sqlx::query_scalar!(
       "UPDATE checks SET project_id = $3, environment_id = $4, tunnel_id = $5, version = version + 1, updated_at = now()
        WHERE id = $1 AND project_id = $2 RETURNING id",
@@ -509,7 +521,7 @@ async fn apply(
         &mut *tx,
         access.org_id,
         Some(project),
-        "check.updated",
+        EventKind::CheckUpdated,
         json!({ "checkId": id, "change": "moved", "to": target_slug }),
       )
       .await?;

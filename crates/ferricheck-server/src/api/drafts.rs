@@ -29,6 +29,7 @@ use crate::api::types::{Cursor, Page, ProjectFacet, non_empty};
 use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
@@ -282,7 +283,7 @@ async fn retry(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "draft.updated",
+    EventKind::DraftUpdated,
     json!({ "draftId": id, "status": draft.status }),
   )
   .await?;
@@ -691,7 +692,7 @@ async fn update(
     &mut *tx,
     draft.org_id,
     Some(draft.project_id),
-    "draft.updated",
+    EventKind::DraftUpdated,
     json!({ "draftId": id, "status": status }),
   )
   .await?;
@@ -712,7 +713,7 @@ pub(crate) async fn fail(state: &AppState, id: Uuid, error: &str) -> anyhow::Res
     &mut *tx,
     draft.org_id,
     Some(draft.project_id),
-    "draft.updated",
+    EventKind::DraftUpdated,
     json!({ "draftId": id, "status": "failed" }),
   )
   .await?;

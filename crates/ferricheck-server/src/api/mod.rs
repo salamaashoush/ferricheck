@@ -107,6 +107,9 @@ use crate::state::AppState;
     sessions::SessionFilter,
     checks::CheckStatus,
     checks::CheckSort,
+    crate::error::ErrorBody,
+    crate::events::EventKind,
+    crate::events::Event,
   )),
   tags(
     (name = "auth"), (name = "organizations"), (name = "projects"), (name = "checks"), (name = "runs"),
@@ -413,6 +416,32 @@ mod tests {
         }
       }
     }
+  }
+
+  #[test]
+  fn every_operation_declares_its_errors_and_events_name_their_kind() {
+    let doc = serde_json::to_value(super::openapi()).unwrap();
+    for (path, item) in doc["paths"].as_object().unwrap() {
+      for (method, operation) in item.as_object().unwrap() {
+        let responses = &operation["responses"];
+        for code in ["400", "429", "500"] {
+          assert_eq!(
+            responses[code]["content"]["application/json"]["schema"]["$ref"], "#/components/schemas/ErrorBody",
+            "{method} {path} answers {code} with no error body"
+          );
+        }
+        if path.contains('{') {
+          assert!(responses["404"].is_object(), "{method} {path} declares no 404");
+        }
+        if method != "get" {
+          assert!(responses["422"].is_object(), "{method} {path} declares no 422");
+        }
+      }
+    }
+    assert_eq!(
+      doc["components"]["schemas"]["Event"]["properties"]["type"]["$ref"],
+      "#/components/schemas/EventKind"
+    );
   }
 
   #[test]

@@ -38,6 +38,7 @@ use crate::api::types::required;
 use crate::auth::{Client, OrgAccess, bearer};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
 
@@ -1124,7 +1125,14 @@ async fn resync(tx: &mut Transaction<'_, Postgres>, org: Uuid, users: &[Uuid]) -
     }
   }
   if !seen.is_empty() {
-    crate::events::publish(&mut **tx, org, None, "access.updated", json!({ "users": seen.len() })).await?;
+    crate::events::publish(
+      &mut **tx,
+      org,
+      None,
+      EventKind::AccessUpdated,
+      json!({ "users": seen.len() }),
+    )
+    .await?;
   }
   Ok(())
 }

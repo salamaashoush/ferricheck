@@ -19,6 +19,7 @@ use crate::api::variables::VariableAction;
 use crate::auth::{OrgAccess, resolve_project};
 use crate::crypto::Purpose;
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::extract::{Json, Path};
 use crate::state::AppState;
 use crate::stores::StoreConfig;
@@ -279,7 +280,14 @@ async fn share(
 /// Tells the web app and the other replicas a store changed: which projects
 /// may name it is part of what a variable form offers.
 async fn stores_changed(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, org: Uuid, store: Uuid) -> ApiResult<()> {
-  crate::events::publish(&mut **tx, org, None, "config.updated", json!({ "storeId": store })).await?;
+  crate::events::publish(
+    &mut **tx,
+    org,
+    None,
+    EventKind::ConfigUpdated,
+    json!({ "storeId": store }),
+  )
+  .await?;
   Ok(())
 }
 

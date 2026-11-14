@@ -46,6 +46,7 @@ use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::crypto::{hash_token, new_token};
 use crate::engine::locations::CONTROL_PLANE_VERSION;
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
@@ -566,7 +567,7 @@ async fn insert(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "tunnel.updated",
+    EventKind::TunnelUpdated,
     json!({ "tunnelId": id, "change": "created" }),
   )
   .await?;
@@ -783,7 +784,7 @@ async fn update(
     &mut *tx,
     access.org_id,
     Some(tunnel.project_id),
-    "tunnel.updated",
+    EventKind::TunnelUpdated,
     json!({ "tunnelId": id, "change": "allowlist" }),
   )
   .await?;
@@ -825,7 +826,7 @@ async fn delete(
     &mut *tx,
     access.org_id,
     Some(tunnel.project_id),
-    "tunnel.updated",
+    EventKind::TunnelUpdated,
     json!({ "tunnelId": id, "change": "deleted" }),
   )
   .await?;
@@ -917,7 +918,7 @@ async fn close(state: &AppState, access: &ProjectAccess, tunnel: &Tunnel) -> Api
       &mut *tx,
       access.org_id,
       Some(tunnel.project_id),
-      "tunnel.updated",
+      EventKind::TunnelUpdated,
       json!({ "tunnelId": tunnel.id, "change": "closed" }),
     )
     .await?;
@@ -1158,7 +1159,7 @@ async fn disconnect_agent(
     &mut *tx,
     access.org_id,
     Some(tunnel.project_id),
-    "tunnel.updated",
+    EventKind::TunnelUpdated,
     json!({ "tunnelId": id, "change": "agent_disconnected", "agentId": agent }),
   )
   .await?;
@@ -1301,7 +1302,7 @@ async fn create_key(
     &mut *tx,
     access.org_id,
     Some(tunnel.project_id),
-    "tunnel.updated",
+    EventKind::TunnelUpdated,
     json!({ "tunnelId": id, "keyId": key, "change": "key_created" }),
   )
   .await?;
@@ -1373,7 +1374,7 @@ async fn revoke_key(
     &mut *tx,
     access.org_id,
     Some(tunnel.project_id),
-    "tunnel.updated",
+    EventKind::TunnelUpdated,
     json!({ "tunnelId": id, "keyId": key, "change": "key_revoked", "disconnect": query.disconnect }),
   )
   .await?;
@@ -1866,7 +1867,7 @@ async fn hold(state: &AppState, tunnel: &AgentTunnel, hello: &Hello<'_>) -> anyh
     &mut *tx,
     tunnel.org_id,
     Some(tunnel.project_id),
-    "tunnel.updated",
+    EventKind::TunnelUpdated,
     json!({ "tunnelId": tunnel.id, "agentId": params.agent,
             "change": if opened { "agent_connected" } else { "agents" } }),
   )
@@ -1908,7 +1909,7 @@ async fn release(state: &AppState, tunnel: &AgentTunnel, agent: Uuid, row: Uuid)
     &mut *tx,
     tunnel.org_id,
     Some(tunnel.project_id),
-    "tunnel.updated",
+    EventKind::TunnelUpdated,
     json!({ "tunnelId": tunnel.id, "agentId": agent, "change": if lost > 0 { "agent_lost" } else { "agents" } }),
   )
   .await?;
@@ -1991,7 +1992,7 @@ async fn agent_goodbye(
       &mut *tx,
       tunnel.org_id,
       Some(tunnel.project_id),
-      "tunnel.updated",
+      EventKind::TunnelUpdated,
       json!({ "tunnelId": tunnel.id, "agentId": goodbye.agent, "change": "agent_goodbye" }),
     )
     .await?;

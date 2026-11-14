@@ -20,6 +20,7 @@ use crate::api::locations::Patch;
 use crate::api::{audit, confirm};
 use crate::auth::{OrgAccess, ProjectAccess};
 use crate::error::{ApiError, ApiResult, ErrorBody};
+use crate::events::EventKind;
 use crate::events::{publish, wake_location};
 use crate::extract::{Json, Path};
 use crate::state::AppState;
@@ -250,7 +251,7 @@ async fn patch(
       &mut *tx,
       access.org_id,
       Some(access.project_id),
-      "check.updated",
+      EventKind::CheckUpdated,
       json!({ "checkId": id }),
     )
     .await?;
@@ -285,7 +286,7 @@ async fn duplicate(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "check.updated",
+    EventKind::CheckUpdated,
     json!({ "checkId": copy }),
   )
   .await?;
@@ -434,7 +435,7 @@ async fn bulk(
         &mut *tx,
         access.org_id,
         Some(access.project_id),
-        "check.updated",
+        EventKind::CheckUpdated,
         json!({ "checkId": check }),
       )
       .await?;
@@ -639,7 +640,7 @@ async fn delete_checks(tx: &mut Tx<'_>, access: &ProjectAccess, ids: &[Uuid]) ->
       &mut **tx,
       access.org_id,
       Some(access.project_id),
-      "check.updated",
+      EventKind::CheckUpdated,
       json!({ "checkId": check.id, "deleted": true }),
     )
     .await?;

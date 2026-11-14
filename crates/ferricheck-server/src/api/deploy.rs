@@ -31,6 +31,7 @@ use crate::api::{audit, confirm};
 use crate::auth::{ProjectAccess, Within};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult, ErrorBody};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::Json;
 use crate::plans;
@@ -603,7 +604,7 @@ async fn deploy(
       &mut *tx,
       access.org_id,
       Some(project),
-      "check.updated",
+      EventKind::CheckUpdated,
       json!({ "checkId": id }),
     )
     .await?;
@@ -816,7 +817,7 @@ async fn export(
       &mut *tx,
       access.org_id,
       Some(project),
-      "check.updated",
+      EventKind::CheckUpdated,
       json!({ "checkId": row.id }),
     )
     .await?;

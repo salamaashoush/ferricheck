@@ -18,6 +18,7 @@ use uuid::Uuid;
 use crate::access::ProjectAction;
 use crate::auth::ProjectAccess;
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::wake_location;
 use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
@@ -202,7 +203,7 @@ pub(crate) async fn finish(
     &mut *tx,
     org,
     Some(project),
-    "job.completed",
+    EventKind::JobCompleted,
     json!({ "jobId": job, "status": if outcome.listing.is_some() { "listed" } else { "failed" } }),
   )
   .await?;

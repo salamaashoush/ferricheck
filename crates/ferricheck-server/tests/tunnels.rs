@@ -16,6 +16,7 @@ use axum::http::{Method, StatusCode};
 use common::TestApp;
 use ferricheck_core::tunnel::Opened;
 use ferricheck_server::engine::tunnels::check_tunnels;
+use ferricheck_server::events::EventKind;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -981,7 +982,7 @@ async fn disconnecting_an_agent_drops_it_alone(_: PgPoolOptions, connect: PgConn
     let event = tokio::time::timeout(Duration::from_secs(5), async {
       loop {
         let event = events.recv().await.unwrap();
-        if event.kind == "tunnel.updated" && event.data["change"] == "agent_disconnected" {
+        if event.kind == EventKind::TunnelUpdated && event.data["change"] == "agent_disconnected" {
           return event;
         }
       }

@@ -21,6 +21,7 @@ use crate::api::audit;
 use crate::api::types::{Cursor, Page, ProjectFacet};
 use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
@@ -252,7 +253,7 @@ async fn create(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "config.updated",
+    EventKind::ConfigUpdated,
     json!({}),
   )
   .await?;
@@ -321,7 +322,14 @@ pub(crate) async fn save_storage_state(
     .fetch_one(&mut **tx)
     .await?
   };
-  publish(&mut **tx, file.org, Some(file.project), "config.updated", json!({})).await?;
+  publish(
+    &mut **tx,
+    file.org,
+    Some(file.project),
+    EventKind::ConfigUpdated,
+    json!({}),
+  )
+  .await?;
   Ok(id)
 }
 
@@ -389,7 +397,14 @@ async fn update(
     json!({ "projectId": project, "kind": kind.as_str() }),
   )
   .await?;
-  publish(&mut *tx, access.org_id, Some(project), "config.updated", json!({})).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(project),
+    EventKind::ConfigUpdated,
+    json!({}),
+  )
+  .await?;
   tx.commit().await?;
   Ok(Json(one(&state, &access, id).await?))
 }
@@ -443,7 +458,14 @@ async fn delete(
     json!({ "projectId": project, "kind": kind.as_str() }),
   )
   .await?;
-  publish(&mut *tx, access.org_id, Some(project), "config.updated", json!({})).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(project),
+    EventKind::ConfigUpdated,
+    json!({}),
+  )
+  .await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }

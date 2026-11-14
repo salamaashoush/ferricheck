@@ -16,6 +16,7 @@ use sqlx::{Postgres, Transaction};
 use utoipa_axum::router::OpenApiRouter;
 use uuid::Uuid;
 
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::state::AppState;
 
@@ -36,7 +37,14 @@ pub fn router() -> OpenApiRouter<AppState> {
 /// Tells every replica and the web app that a page changed, when `tx`
 /// commits. Each replica drops its cached public copies on hearing it.
 pub(crate) async fn changed(tx: &mut Transaction<'_, Postgres>, org: Uuid, page: Uuid) -> sqlx::Result<()> {
-  publish(&mut **tx, org, None, "status_page.updated", json!({ "pageId": page })).await
+  publish(
+    &mut **tx,
+    org,
+    None,
+    EventKind::StatusPageUpdated,
+    json!({ "pageId": page }),
+  )
+  .await
 }
 
 /// Where readers find `path` (`""`, `/history`, ...) of the page: at its
@@ -56,7 +64,12 @@ pub async fn run_cache_invalidation(state: AppState) {
   loop {
     match events.recv().await {
       Ok(event) => {
-        if event.kind == "status_page.updated" || event.kind.starts_with("incident.") || event.kind == "project.updated"
+        if event.kind == EventKind::StatusPageUpdated
+          || matches!(
+            event.kind,
+            EventKind::IncidentOpened | EventKind::IncidentUpdated | EventKind::IncidentResolved
+          )
+          || event.kind == EventKind::ProjectUpdated
         {
           state.status_cache.lock().clear();
         }

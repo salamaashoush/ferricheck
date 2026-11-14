@@ -20,6 +20,7 @@ use crate::api::suites::{SuiteTest, chain_tests};
 use crate::api::types::{Cursor, Page, ProjectFacet};
 use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
@@ -985,7 +986,7 @@ pub async fn diagnose_run(
     &mut *tx,
     org,
     Some(run.summary.project_id),
-    "run.diagnosed",
+    EventKind::RunDiagnosed,
     json!({ "runId": run_id, "checkId": run.summary.check_id }),
   )
   .await?;

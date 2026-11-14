@@ -35,6 +35,7 @@ use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::engine::results;
 use crate::engine::suites::{self, DEFAULT_UNIT_MS, RunQueue, Stopper};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::{Event, publish, wake_location};
 use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
@@ -1143,7 +1144,7 @@ async fn create_suite_run(
     &mut *tx,
     access.org_id,
     Some(run.project),
-    "suite.updated",
+    EventKind::SuiteUpdated,
     json!({ "suiteRunId": id, "status": "running" }),
   )
   .await?;
@@ -1574,7 +1575,7 @@ async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<S
 }
 
 fn about(event: &Event, run: Uuid) -> bool {
-  event.kind == "suite.updated" && event.data["suiteRunId"].as_str() == Some(run.to_string().as_str())
+  event.kind == EventKind::SuiteUpdated && event.data["suiteRunId"].as_str() == Some(run.to_string().as_str())
 }
 
 /// Get a suite run.
@@ -1654,7 +1655,7 @@ async fn cancel_suite_run(
       &mut *tx,
       access.org_id,
       Some(access.project_id),
-      "suite.updated",
+      EventKind::SuiteUpdated,
       json!({ "suiteRunId": id, "status": "cancelled" }),
     )
     .await?;

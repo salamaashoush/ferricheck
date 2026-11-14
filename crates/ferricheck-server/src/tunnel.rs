@@ -28,6 +28,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::events::EventKind;
 use crate::state::AppState;
 
 /// How long which replicas hold a tunnel's agents, and its allowlist, are
@@ -625,7 +626,7 @@ impl Wire for Axum {
 
 /// What changed about a tunnel, as `tunnel.updated` says.
 async fn on_event(state: &AppState, event: &crate::events::Event) {
-  if event.kind != "tunnel.updated" {
+  if event.kind != EventKind::TunnelUpdated {
     return;
   }
   let Some(tunnel) = event.data["tunnelId"].as_str().and_then(|id| id.parse::<Uuid>().ok()) else {

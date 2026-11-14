@@ -15,6 +15,7 @@ use crate::api::types::{Cursor, Page, non_empty, required};
 use crate::api::{audit, status};
 use crate::auth::{OrgAccess, ProjectAccess, reached_projects};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Json, Path, Query};
 use crate::notify::alerts;
@@ -542,7 +543,7 @@ async fn create(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "incident.opened",
+    EventKind::IncidentOpened,
     json!({ "incidentId": id, "checkId": input.check_id }),
   )
   .await?;
@@ -655,7 +656,7 @@ async fn update(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "incident.updated",
+    EventKind::IncidentUpdated,
     json!({ "incidentId": id, "checkId": current.check_id }),
   )
   .await?;
@@ -664,7 +665,7 @@ async fn update(
       &mut *tx,
       access.org_id,
       Some(project),
-      "incident.updated",
+      EventKind::IncidentUpdated,
       json!({ "incidentId": incident }),
     )
     .await?;
@@ -722,7 +723,7 @@ pub(crate) async fn acknowledge(
     &mut **tx,
     org,
     Some(project),
-    "incident.updated",
+    EventKind::IncidentUpdated,
     json!({ "incidentId": incident, "checkId": check }),
   )
   .await?;
@@ -784,7 +785,7 @@ pub(crate) async fn resolve(
     &mut **tx,
     org,
     Some(project),
-    "incident.resolved",
+    EventKind::IncidentResolved,
     json!({ "incidentId": incident, "checkId": check }),
   )
   .await?;
@@ -903,7 +904,7 @@ async fn comment(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "incident.updated",
+    EventKind::IncidentUpdated,
     json!({ "incidentId": id }),
   )
   .await?;

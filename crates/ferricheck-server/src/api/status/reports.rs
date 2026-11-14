@@ -22,6 +22,7 @@ use crate::state::AppState;
 
 use super::changed;
 use super::pages::{lock, visible};
+use crate::events::EventKind;
 use crate::extract::{Json, Path, Query};
 
 #[must_use]
@@ -572,7 +573,7 @@ pub(crate) async fn link(tx: &mut Transaction<'_, Postgres>, report: Uuid, incid
       &mut **tx,
       incident.org_id,
       Some(incident.project_id),
-      "incident.updated",
+      EventKind::IncidentUpdated,
       json!({ "incidentId": incident.id }),
     )
     .await?;
@@ -766,7 +767,7 @@ async fn tell_incidents(tx: &mut Transaction<'_, Postgres>, report: Uuid, author
       &mut **tx,
       incident.org_id,
       Some(incident.project_id),
-      "incident.updated",
+      EventKind::IncidentUpdated,
       json!({ "incidentId": incident.id }),
     )
     .await?;
@@ -921,7 +922,7 @@ async fn update_report(
         &mut *tx,
         incident.org_id,
         Some(incident.project_id),
-        "incident.updated",
+        EventKind::IncidentUpdated,
         json!({ "incidentId": incident.id }),
       )
       .await?;

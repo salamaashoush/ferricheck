@@ -64,6 +64,7 @@ pub fn finish(doc: &mut utoipa::openapi::OpenApi) {
       };
       name(operation);
       describe(operation);
+      errors(&method, path, operation);
       if internal(&method, path) {
         operation
           .extensions
@@ -72,6 +73,60 @@ pub fn finish(doc: &mut utoipa::openapi::OpenApi) {
       } else {
         operation.security = Some(security(&method, path));
       }
+    }
+  }
+}
+
+/// The error answers an operation can give, each with the error body
+/// (`ErrorBody`): every operation can be refused its credentials, its
+/// permission or its rate, or fail; one naming something by path can find
+/// nothing there; one that takes input can refuse it; one that changes
+/// something can conflict with what is there.
+fn errors(method: &Method, path: &str, operation: &mut Operation) {
+  let public = PUBLIC_PREFIXES.iter().any(|prefix| path.starts_with(prefix));
+  let changes = matches!(*method, Method::POST | Method::PUT | Method::PATCH | Method::DELETE);
+  let codes = [
+    (
+      "400",
+      "The request is malformed: its query or body could not be read.",
+      true,
+    ),
+    ("401", "No credentials, or credentials that are not valid.", !public),
+    ("403", "The credentials may not do this.", !public),
+    (
+      "404",
+      "Nothing is there, or the caller does not reach it.",
+      path.contains('{'),
+    ),
+    ("409", "The change conflicts with the resource as it is now.", changes),
+    (
+      "422",
+      "The input is not valid; `field` names the part at fault.",
+      changes,
+    ),
+    ("429", "Too many requests; `Retry-After` says when to try again.", true),
+    ("500", "The server failed.", true),
+  ];
+  for (code, description, applies) in codes {
+    if !applies {
+      continue;
+    }
+    let body = || {
+      utoipa::openapi::ContentBuilder::new()
+        .schema(Some(utoipa::openapi::Ref::from_schema_name("ErrorBody")))
+        .build()
+    };
+    let response = operation.responses.responses.entry(code.to_owned()).or_insert_with(|| {
+      utoipa::openapi::ResponseBuilder::new()
+        .description(description)
+        .build()
+        .into()
+    });
+    // A handler that declares the status itself says when, not what.
+    if let utoipa::openapi::RefOr::T(response) = response
+      && response.content.is_empty()
+    {
+      response.content.insert("application/json".to_owned(), body().into());
     }
   }
 }

@@ -19,6 +19,7 @@ use sqlx::Postgres;
 use uuid::Uuid;
 
 use crate::api::audit;
+use crate::events::EventKind;
 use crate::state::AppState;
 use channels::{ChannelConfig, Message, WebhookEvent};
 use deliver::{Envelope, Failure, Outbound, Payload, Receipt};
@@ -330,7 +331,7 @@ async fn settle(
       &mut *tx,
       row.org_id,
       Some(project),
-      "incident.updated",
+      EventKind::IncidentUpdated,
       json!({ "incidentId": incident }),
     )
     .await?;
@@ -354,7 +355,7 @@ async fn recovered(tx: &mut sqlx::Transaction<'_, Postgres>, row: &Claimed) -> s
       &mut **tx,
       row.org_id,
       None,
-      "alerting.updated",
+      EventKind::AlertingUpdated,
       json!({ "channelId": channel }),
     )
     .await?;
@@ -399,7 +400,7 @@ async fn gave_up(tx: &mut sqlx::Transaction<'_, Postgres>, row: &Claimed, error:
       &mut **tx,
       row.org_id,
       None,
-      "alerting.updated",
+      EventKind::AlertingUpdated,
       json!({ "channelId": channel }),
     )
     .await?;
@@ -456,7 +457,7 @@ async fn disable_gone(tx: &mut sqlx::Transaction<'_, Postgres>, row: &Claimed) -
     &mut **tx,
     row.org_id,
     None,
-    "alerting.updated",
+    EventKind::AlertingUpdated,
     json!({ "channelId": channel_id }),
   )
   .await

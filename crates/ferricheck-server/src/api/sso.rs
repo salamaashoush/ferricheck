@@ -37,6 +37,7 @@ use crate::api::types::required;
 use crate::auth::{Client, ClientIp, OrgAccess, SessionMethod};
 use crate::crypto::hash_token;
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::extract::{Json, Path, Query};
 use crate::oidc::{Identity, Provider};
 use crate::state::AppState;
@@ -945,7 +946,7 @@ async fn account_for(state: &AppState, org: Uuid, jit: Jit, identity: &Identity,
     before == identity.groups.iter().collect()
   });
   if !same_groups {
-    crate::events::publish(&mut *tx, org, None, "access.updated", json!({ "userId": user })).await?;
+    crate::events::publish(&mut *tx, org, None, EventKind::AccessUpdated, json!({ "userId": user })).await?;
   }
   audit::write(
     &mut *tx,
@@ -1155,7 +1156,14 @@ pub(crate) async fn apply_group_roles(
   )
   .execute(&mut **tx)
   .await?;
-  crate::events::publish(&mut **tx, org, None, "access.updated", json!({ "userId": user })).await?;
+  crate::events::publish(
+    &mut **tx,
+    org,
+    None,
+    EventKind::AccessUpdated,
+    json!({ "userId": user }),
+  )
+  .await?;
   Ok(())
 }
 

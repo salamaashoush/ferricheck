@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use crate::engine::results::{self, NewResult, Place, new_result};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::{publish, wake_location};
 use crate::notify::platform::{PlatformAlert, Subject};
 use crate::state::AppState;
@@ -362,7 +363,7 @@ pub async fn task(state: &AppState, unit: Uuid, runner: Option<Uuid>) -> anyhow:
     &mut *tx,
     row.org_id,
     Some(row.project_id),
-    "suite.updated",
+    EventKind::SuiteUpdated,
     json!({ "suiteRunId": row.suite_run_id, "status": "running" }),
   )
   .await?;
@@ -608,7 +609,7 @@ pub async fn ingest(state: &AppState, job: UnitJob, mut batch: EventBatch) -> Ap
       &mut *tx,
       job.org,
       Some(unit.project_id),
-      "suite.updated",
+      EventKind::SuiteUpdated,
       json!({ "suiteRunId": job.run, "results": recorded.results.len() }),
     )
     .await?;
@@ -975,7 +976,7 @@ async fn settle(conn: &mut PgConnection, run: Uuid) -> sqlx::Result<()> {
     &mut *conn,
     row.org_id,
     Some(row.project_id),
-    "suite.updated",
+    EventKind::SuiteUpdated,
     json!({ "suiteRunId": run, "status": status }),
   )
   .await?;

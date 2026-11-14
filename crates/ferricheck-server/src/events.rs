@@ -32,6 +32,83 @@ pub struct Withdrawn {
   pub job: Uuid,
 }
 
+/// What an event says changed, as the stream names it: the SSE event's
+/// type and `Event.type`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub enum EventKind {
+  #[serde(rename = "run.completed")]
+  RunCompleted,
+  #[serde(rename = "run.diagnosed")]
+  RunDiagnosed,
+  #[serde(rename = "job.completed")]
+  JobCompleted,
+  #[serde(rename = "incident.opened")]
+  IncidentOpened,
+  #[serde(rename = "incident.updated")]
+  IncidentUpdated,
+  #[serde(rename = "incident.resolved")]
+  IncidentResolved,
+  #[serde(rename = "check.updated")]
+  CheckUpdated,
+  #[serde(rename = "draft.updated")]
+  DraftUpdated,
+  #[serde(rename = "session.updated")]
+  SessionUpdated,
+  #[serde(rename = "location.updated")]
+  LocationUpdated,
+  #[serde(rename = "runner.updated")]
+  RunnerUpdated,
+  #[serde(rename = "observability.updated")]
+  ObservabilityUpdated,
+  #[serde(rename = "config.updated")]
+  ConfigUpdated,
+  #[serde(rename = "agent.updated")]
+  AgentUpdated,
+  #[serde(rename = "suite.updated")]
+  SuiteUpdated,
+  #[serde(rename = "tunnel.updated")]
+  TunnelUpdated,
+  #[serde(rename = "visual.updated")]
+  VisualUpdated,
+  #[serde(rename = "project.updated")]
+  ProjectUpdated,
+  #[serde(rename = "access.updated")]
+  AccessUpdated,
+  #[serde(rename = "alerting.updated")]
+  AlertingUpdated,
+  #[serde(rename = "status_page.updated")]
+  StatusPageUpdated,
+}
+
+impl EventKind {
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::RunCompleted => "run.completed",
+      Self::RunDiagnosed => "run.diagnosed",
+      Self::JobCompleted => "job.completed",
+      Self::IncidentOpened => "incident.opened",
+      Self::IncidentUpdated => "incident.updated",
+      Self::IncidentResolved => "incident.resolved",
+      Self::CheckUpdated => "check.updated",
+      Self::DraftUpdated => "draft.updated",
+      Self::SessionUpdated => "session.updated",
+      Self::LocationUpdated => "location.updated",
+      Self::RunnerUpdated => "runner.updated",
+      Self::ObservabilityUpdated => "observability.updated",
+      Self::ConfigUpdated => "config.updated",
+      Self::AgentUpdated => "agent.updated",
+      Self::SuiteUpdated => "suite.updated",
+      Self::TunnelUpdated => "tunnel.updated",
+      Self::VisualUpdated => "visual.updated",
+      Self::ProjectUpdated => "project.updated",
+      Self::AccessUpdated => "access.updated",
+      Self::AlertingUpdated => "alerting.updated",
+      Self::StatusPageUpdated => "status_page.updated",
+    }
+  }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Event {
@@ -52,7 +129,7 @@ pub struct Event {
   /// reaches a project, or a member's role, changed), `alerting.updated`
   /// (an alert route or maintenance window was added, changed or removed).
   #[serde(rename = "type")]
-  pub kind: String,
+  pub kind: EventKind,
   /// What the event is about. One too large to pass between replicas keeps
   /// only its ids and other short values, with `refetch: true`: read the
   /// rest again.
@@ -63,7 +140,7 @@ pub struct Event {
 struct Wire {
   org: Uuid,
   project: Option<Uuid>,
-  kind: String,
+  kind: EventKind,
   data: serde_json::Value,
 }
 
@@ -82,7 +159,7 @@ pub async fn publish<'e, E>(
   executor: E,
   org_id: Uuid,
   project: Option<Uuid>,
-  kind: &str,
+  kind: EventKind,
   mut data: serde_json::Value,
 ) -> sqlx::Result<()>
 where
@@ -98,12 +175,12 @@ where
   Ok(())
 }
 
-fn payload(org: Uuid, project: Option<Uuid>, kind: &str, data: serde_json::Value) -> serde_json::Result<String> {
+fn payload(org: Uuid, project: Option<Uuid>, kind: EventKind, data: serde_json::Value) -> serde_json::Result<String> {
   let wire = |data| {
     serde_json::to_string(&Wire {
       org,
       project,
-      kind: kind.to_owned(),
+      kind,
       data,
     })
   };
@@ -111,7 +188,11 @@ fn payload(org: Uuid, project: Option<Uuid>, kind: &str, data: serde_json::Value
   if full.len() < MAX_PAYLOAD {
     return Ok(full);
   }
-  tracing::warn!(kind, bytes = full.len(), "an event too large to notify was cut down");
+  tracing::warn!(
+    kind = kind.as_str(),
+    bytes = full.len(),
+    "an event too large to notify was cut down"
+  );
   let mut kept: serde_json::Map<String, serde_json::Value> = match data {
     serde_json::Value::Object(fields) => fields
       .into_iter()
@@ -431,12 +512,13 @@ mod tests {
   fn an_event_too_large_to_notify_keeps_what_names_it() {
     let (org, project) = (Uuid::now_v7(), Some(Uuid::now_v7()));
     let small = json!({ "tunnelId": org, "change": "allowlist" });
-    let sent: Wire = serde_json::from_str(&payload(org, project, "tunnel.updated", small.clone()).unwrap()).unwrap();
+    let sent: Wire =
+      serde_json::from_str(&payload(org, project, EventKind::TunnelUpdated, small.clone()).unwrap()).unwrap();
     assert_eq!(sent.data, small);
 
     let huge = json!({ "sessionId": org, "status": "failed", "error": "x".repeat(20_000),
                        "userIds": vec![Uuid::nil(); 500] });
-    let sent = payload(org, project, "session.updated", huge).unwrap();
+    let sent = payload(org, project, EventKind::SessionUpdated, huge).unwrap();
     assert!(sent.len() < MAX_PAYLOAD, "{} bytes", sent.len());
     let sent: Wire = serde_json::from_str(&sent).unwrap();
     assert_eq!(

@@ -34,6 +34,7 @@ use crate::crypto::{hash_token, new_token};
 use crate::engine::locations::{connected, unsupported};
 use crate::engine::record::{JobHolder, RunInput, RunJob, record_run};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::{publish, wake_location};
 use crate::extract::{Json, Path, Reported};
 use crate::plans::Allowance;
@@ -894,7 +895,7 @@ async fn register(
       &mut *tx,
       org,
       None,
-      "runner.updated",
+      EventKind::RunnerUpdated,
       json!({ "locationId": key.location_id, "runnerId": registered.id, "change": "registered" }),
     )
     .await?;
@@ -951,7 +952,7 @@ async fn goodbye(State(state): State<AppState>, runner: RunnerAuth) -> ApiResult
       &mut *tx,
       org,
       None,
-      "runner.updated",
+      EventKind::RunnerUpdated,
       json!({ "locationId": runner.location, "runnerId": runner.runner, "change": "disconnected" }),
     )
     .await?;
@@ -1888,7 +1889,7 @@ async fn report_trial(
     &mut *tx,
     leased.org_id,
     Some(project),
-    "job.completed",
+    EventKind::JobCompleted,
     json!({ "jobId": job, "status": report.status }),
   )
   .await?;

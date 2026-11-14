@@ -13,6 +13,7 @@ use ferricheck_core::session::SessionEnd;
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::notify::platform::{self, PlatformAlert, Subject};
 use crate::state::AppState;
@@ -102,7 +103,7 @@ pub async fn connected(
       &mut *tx,
       org,
       None,
-      "runner.updated",
+      EventKind::RunnerUpdated,
       json!({ "locationId": location, "runnerId": runner, "change": "connected" }),
     )
     .await?;
@@ -133,7 +134,7 @@ async fn disconnected(tx: &mut Tx<'_>) -> anyhow::Result<()> {
         &mut **tx,
         org,
         None,
-        "runner.updated",
+        EventKind::RunnerUpdated,
         json!({ "locationId": runner.location_id, "runnerId": runner.runner_id, "change": "disconnected" }),
       )
       .await?;
@@ -168,7 +169,7 @@ async fn prune(tx: &mut Tx<'_>, days: u32) -> anyhow::Result<()> {
         &mut **tx,
         org,
         None,
-        "runner.updated",
+        EventKind::RunnerUpdated,
         json!({ "locationId": runner.location_id, "runnerId": runner.id, "change": "pruned" }),
       )
       .await?;
@@ -239,7 +240,7 @@ async fn offline(tx: &mut Tx<'_>) -> anyhow::Result<usize> {
       &mut **tx,
       location.org_id,
       None,
-      "location.updated",
+      EventKind::LocationUpdated,
       json!({ "locationId": location.id, "change": "offline" }),
     )
     .await?;
@@ -295,7 +296,7 @@ async fn recovered(tx: &mut Tx<'_>) -> anyhow::Result<usize> {
       &mut **tx,
       location.org_id,
       None,
-      "location.updated",
+      EventKind::LocationUpdated,
       json!({ "locationId": location.id, "change": "recovered" }),
     )
     .await?;
@@ -418,7 +419,7 @@ pub async fn call_off(tx: &mut Tx<'_>, location: Uuid, waiting: Waiting, reason:
       &mut **tx,
       job.org_id,
       Some(job.project_id),
-      "job.completed",
+      EventKind::JobCompleted,
       json!({ "jobId": job.id, "status": "cancelled" }),
     )
     .await?;

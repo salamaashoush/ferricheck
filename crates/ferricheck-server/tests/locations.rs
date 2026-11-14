@@ -14,6 +14,7 @@ use axum::http::{Method, StatusCode};
 use common::TestApp;
 use ferricheck_server::engine::locations::check_locations;
 use ferricheck_server::engine::scheduler::schedule_due;
+use ferricheck_server::events::EventKind;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -691,9 +692,15 @@ async fn runner_and_location_changes_reach_the_web_app_as_events(_: PgPoolOption
   ferricheck_server::engine::spawn_hub(&p.app.state);
   let mut events = p.app.state.hub.subscribe();
   loop {
-    ferricheck_server::events::publish(&p.app.state.db, p.org, None, "test.ping", json!({}))
-      .await
-      .unwrap();
+    ferricheck_server::events::publish(
+      &p.app.state.db,
+      p.org,
+      None,
+      EventKind::ConfigUpdated,
+      json!({ "ping": true }),
+    )
+    .await
+    .unwrap();
     if tokio::time::timeout(Duration::from_millis(200), events.recv())
       .await
       .is_ok()
@@ -706,19 +713,16 @@ async fn runner_and_location_changes_reach_the_web_app_as_events(_: PgPoolOption
       .await
       .expect("an event")
       .unwrap();
-    if event.kind != "test.ping" {
-      return (
-        event.kind.clone(),
-        event.data["change"].as_str().unwrap_or_default().to_owned(),
-      );
+    if event.data.get("ping").is_none() {
+      return (event.kind, event.data["change"].as_str().unwrap_or_default().to_owned());
     }
   };
 
   let key = p.app.location_key(&p.cookie, &p.slug, &p.location.to_string()).await;
-  assert_eq!(next().await, ("location.updated".to_owned(), "key_created".to_owned()));
+  assert_eq!(next().await, (EventKind::LocationUpdated, "key_created".to_owned()));
   let token = p.app.register(&key, "office-2").await;
-  assert_eq!(next().await, ("runner.updated".to_owned(), "registered".to_owned()));
-  assert_eq!(next().await, ("runner.updated".to_owned(), "connected".to_owned()));
+  assert_eq!(next().await, (EventKind::RunnerUpdated, "registered".to_owned()));
+  assert_eq!(next().await, (EventKind::RunnerUpdated, "connected".to_owned()));
   p.claim(&token).await;
   let runner: Uuid = sqlx::query_scalar!("SELECT id FROM runners WHERE name = 'office-2'")
     .fetch_one(&p.app.state.db)
@@ -730,19 +734,19 @@ async fn runner_and_location_changes_reach_the_web_app_as_events(_: PgPoolOption
     Some(json!({ "paused": true })),
   )
   .await;
-  assert_eq!(next().await, ("runner.updated".to_owned(), "paused".to_owned()));
+  assert_eq!(next().await, (EventKind::RunnerUpdated, "paused".to_owned()));
   p.send(
     Method::PATCH,
     &format!("runners/{runner}"),
     Some(json!({ "name": "office-two" })),
   )
   .await;
-  assert_eq!(next().await, ("runner.updated".to_owned(), "renamed".to_owned()));
+  assert_eq!(next().await, (EventKind::RunnerUpdated, "renamed".to_owned()));
   p.silent_for("3 minutes").await;
   check_locations(&p.app.state).await.unwrap();
-  assert_eq!(next().await, ("runner.updated".to_owned(), "disconnected".to_owned()));
+  assert_eq!(next().await, (EventKind::RunnerUpdated, "disconnected".to_owned()));
   p.send(Method::DELETE, &format!("runners/{runner}"), None).await;
-  assert_eq!(next().await, ("runner.updated".to_owned(), "removed".to_owned()));
+  assert_eq!(next().await, (EventKind::RunnerUpdated, "removed".to_owned()));
 
   p.send(
     Method::PATCH,
@@ -750,9 +754,9 @@ async fn runner_and_location_changes_reach_the_web_app_as_events(_: PgPoolOption
     Some(json!({ "paused": true })),
   )
   .await;
-  assert_eq!(next().await, ("location.updated".to_owned(), "paused".to_owned()));
+  assert_eq!(next().await, (EventKind::LocationUpdated, "paused".to_owned()));
   p.send(Method::DELETE, &format!("locations/{}", p.location), None).await;
-  assert_eq!(next().await, ("location.updated".to_owned(), "deleted".to_owned()));
+  assert_eq!(next().await, (EventKind::LocationUpdated, "deleted".to_owned()));
 }
 
 /// Runners join with a location key; adding one by hand with a token of
@@ -1199,9 +1203,15 @@ async fn keys_and_registrations_reach_the_web_app_as_events(_: PgPoolOptions, co
   ferricheck_server::engine::spawn_hub(&p.app.state);
   let mut events = p.app.state.hub.subscribe();
   loop {
-    ferricheck_server::events::publish(&p.app.state.db, p.org, None, "test.ping", json!({}))
-      .await
-      .unwrap();
+    ferricheck_server::events::publish(
+      &p.app.state.db,
+      p.org,
+      None,
+      EventKind::ConfigUpdated,
+      json!({ "ping": true }),
+    )
+    .await
+    .unwrap();
     if tokio::time::timeout(Duration::from_millis(200), events.recv())
       .await
       .is_ok()
@@ -1214,14 +1224,11 @@ async fn keys_and_registrations_reach_the_web_app_as_events(_: PgPoolOptions, co
       .await
       .expect("an event")
       .unwrap();
-    if event.kind != "test.ping" {
-      return (
-        event.kind.clone(),
-        event.data["change"].as_str().unwrap_or_default().to_owned(),
-      );
+    if event.data.get("ping").is_none() {
+      return (event.kind, event.data["change"].as_str().unwrap_or_default().to_owned());
     }
   };
-  let event = |kind: &str, change: &str| (kind.to_owned(), change.to_owned());
+  let event = |kind: &str, change: &str| (serde_json::from_value(json!(kind)).unwrap(), change.to_owned());
 
   let (key, token) = p.key("default", &[]).await;
   assert_eq!(next().await, event("location.updated", "key_created"));

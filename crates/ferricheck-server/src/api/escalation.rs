@@ -14,6 +14,7 @@ use crate::api::audit;
 use crate::api::types::required;
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Json, Path};
 use crate::state::AppState;
@@ -335,7 +336,7 @@ async fn create_policy(
     &mut *tx,
     access.org_id,
     None,
-    "alerting.updated",
+    EventKind::AlertingUpdated,
     json!({ "policyId": id }),
   )
   .await?;
@@ -381,7 +382,7 @@ async fn update_policy(
     &mut *tx,
     access.org_id,
     None,
-    "alerting.updated",
+    EventKind::AlertingUpdated,
     json!({ "policyId": id }),
   )
   .await?;
@@ -434,7 +435,7 @@ async fn delete_policy(
     &mut *tx,
     access.org_id,
     None,
-    "alerting.updated",
+    EventKind::AlertingUpdated,
     json!({ "policyId": id }),
   )
   .await?;

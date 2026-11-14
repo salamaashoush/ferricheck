@@ -20,6 +20,7 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::api::escalation::{self, Target};
+use crate::events::EventKind;
 
 /// Whom a step of a run pages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -799,7 +800,7 @@ pub async fn escalate_due(state: &AppState) -> anyhow::Result<usize> {
         &mut *tx,
         row.org_id,
         Some(row.project_id),
-        "incident.updated",
+        EventKind::IncidentUpdated,
         json!({ "incidentId": row.incident_id }),
       )
       .await?;

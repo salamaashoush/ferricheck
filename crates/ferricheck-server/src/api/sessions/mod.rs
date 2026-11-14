@@ -44,6 +44,7 @@ use crate::api::wait::{self, Wait};
 use crate::auth::{Actor, OrgAccess, ProjectAccess, Within};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::{publish, wake_location};
 use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
@@ -1351,7 +1352,7 @@ pub(crate) async fn open(state: &AppState, access: &ProjectAccess, new: NewSessi
     &mut *tx,
     access.org_id,
     Some(project),
-    "session.updated",
+    EventKind::SessionUpdated,
     json!({ "sessionId": id, "status": "queued" }),
   )
   .await?;
@@ -1581,7 +1582,7 @@ pub(crate) async fn stop(state: &AppState, access: &ProjectAccess, session: &Bro
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "session.updated",
+    EventKind::SessionUpdated,
     json!({ "sessionId": session.id, "status": stopped, "stopRequested": true }),
   )
   .await?;
@@ -1621,7 +1622,7 @@ pub(crate) async fn cancel(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "session.updated",
+    EventKind::SessionUpdated,
     json!({ "sessionId": session.id, "status": "cancelled" }),
   )
   .await?;
@@ -1731,7 +1732,7 @@ async fn keepalive(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "session.updated",
+    EventKind::SessionUpdated,
     json!({ "sessionId": id, "touched": true }),
   )
   .await?;
@@ -1804,7 +1805,7 @@ async fn extend(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "session.updated",
+    EventKind::SessionUpdated,
     json!({ "sessionId": id, "maxSeconds": max }),
   )
   .await?;
@@ -1892,7 +1893,7 @@ async fn take_control(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "session.updated",
+    EventKind::SessionUpdated,
     json!({ "sessionId": id, "driver": me }),
   )
   .await?;
@@ -1977,7 +1978,7 @@ pub(crate) async fn release(
       &mut *tx,
       org,
       Some(project),
-      "session.updated",
+      EventKind::SessionUpdated,
       json!({ "sessionId": id, "driver": null }),
     )
     .await?;
@@ -2188,7 +2189,7 @@ async fn save_state(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "session.updated",
+    EventKind::SessionUpdated,
     json!({ "sessionId": id, "saveState": request }),
   )
   .await?;
@@ -2352,7 +2353,7 @@ async fn ask_for_a_person(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "session.updated",
+    EventKind::SessionUpdated,
     json!({ "sessionId": id, "humanRequest": request.id }),
   )
   .await?;
@@ -2491,7 +2492,7 @@ async fn answer_person(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "session.updated",
+    EventKind::SessionUpdated,
     json!({ "sessionId": id, "humanAnswer": request }),
   )
   .await?;
@@ -2500,7 +2501,7 @@ async fn answer_person(
 }
 
 pub(crate) fn names(event: &crate::events::Event, id: Uuid) -> bool {
-  event.kind == "session.updated" && event.data["sessionId"].as_str() == Some(id.to_string().as_str())
+  event.kind == EventKind::SessionUpdated && event.data["sessionId"].as_str() == Some(id.to_string().as_str())
 }
 
 #[cfg(test)]

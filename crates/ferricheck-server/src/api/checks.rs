@@ -21,6 +21,7 @@ use crate::api::types::{ProjectFacet, non_empty};
 use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::{publish, wake_location};
 use crate::extract::{Json, Path, Query};
 use crate::plans;
@@ -1428,7 +1429,7 @@ async fn create(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "check.updated",
+    EventKind::CheckUpdated,
     json!({ "checkId": id }),
   )
   .await?;
@@ -1465,7 +1466,7 @@ async fn update(
       &mut *tx,
       access.org_id,
       Some(access.project_id),
-      "check.updated",
+      EventKind::CheckUpdated,
       json!({ "checkId": id }),
     )
     .await?;
@@ -1503,7 +1504,7 @@ async fn delete(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "check.updated",
+    EventKind::CheckUpdated,
     json!({ "checkId": id, "deleted": true }),
   )
   .await?;
@@ -1654,7 +1655,7 @@ async fn mute(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "check.updated",
+    EventKind::CheckUpdated,
     json!({ "checkId": id }),
   )
   .await?;

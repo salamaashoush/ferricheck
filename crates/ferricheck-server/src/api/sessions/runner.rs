@@ -18,6 +18,7 @@ use uuid::Uuid;
 use super::{OPEN, timeline};
 use crate::api::runner::JobToken;
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Path, Reported};
 use crate::notify::channels::WebhookEvent;
@@ -122,7 +123,7 @@ pub(crate) async fn end_all(state: &AppState, ended: &[(Uuid, SessionEnd, &str)]
         &mut *tx,
         session.org_id,
         Some(session.project_id),
-        "session.updated",
+        EventKind::SessionUpdated,
         json!({ "sessionId": id, "status": status_for(*how) }),
       )
       .await?;
@@ -153,7 +154,7 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
     &mut *tx,
     row.org_id,
     Some(row.project_id),
-    "session.updated",
+    EventKind::SessionUpdated,
     json!({ "sessionId": id, "status": "starting" }),
   )
   .await?;
@@ -391,7 +392,7 @@ pub async fn finish(
       &mut *tx,
       leased.org,
       Some(leased.project),
-      "session.updated",
+      EventKind::SessionUpdated,
       json!({ "sessionId": id, "status": status_for(outcome.end) }),
     )
     .await?;
@@ -472,7 +473,7 @@ pub async fn saved_state(
     &mut *tx,
     leased.org,
     Some(leased.project),
-    "session.updated",
+    EventKind::SessionUpdated,
     json!({ "sessionId": id, "stateSaved": outcome }),
   )
   .await?;

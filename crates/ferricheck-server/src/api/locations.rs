@@ -31,6 +31,7 @@ use crate::crypto::{hash_token, new_token};
 use crate::engine::locations::{CONTROL_PLANE_VERSION, CalledOff, Waiting, call_off, unsupported};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::{nudge_runners, publish, wake_location};
 use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
@@ -701,7 +702,7 @@ async fn set_grant(
     &mut *tx,
     access.org_id,
     None,
-    "location.updated",
+    EventKind::LocationUpdated,
     json!({ "locationId": id, "change": "grant" }),
   )
   .await?;
@@ -874,7 +875,7 @@ async fn create(
     &mut *tx,
     access.org_id,
     None,
-    "location.updated",
+    EventKind::LocationUpdated,
     json!({ "locationId": id, "change": "created" }),
   )
   .await?;
@@ -1062,7 +1063,7 @@ async fn update(
     &mut *tx,
     access.org_id,
     None,
-    "location.updated",
+    EventKind::LocationUpdated,
     json!({ "locationId": id, "change": change }),
   )
   .await?;
@@ -1302,7 +1303,7 @@ async fn delete(
     &mut *tx,
     access.org_id,
     None,
-    "location.updated",
+    EventKind::LocationUpdated,
     json!({ "locationId": id, "change": "deleted" }),
   )
   .await?;
@@ -1311,7 +1312,7 @@ async fn delete(
       &mut *tx,
       check.org_id,
       Some(check.project_id),
-      "check.updated",
+      EventKind::CheckUpdated,
       json!({ "checkId": check.id }),
     )
     .await?;
@@ -1706,7 +1707,7 @@ async fn update_runner(
     &mut *tx,
     access.org_id,
     None,
-    "runner.updated",
+    EventKind::RunnerUpdated,
     json!({ "locationId": current.location_id, "runnerId": id, "change": change }),
   )
   .await?;
@@ -1807,7 +1808,7 @@ async fn remove_runners(
         &mut **tx,
         org,
         None,
-        "runner.updated",
+        EventKind::RunnerUpdated,
         json!({ "locationId": runner.location_id, "runnerId": runner.id, "change": "removed" }),
       )
       .await?;
@@ -1855,7 +1856,7 @@ async fn drain_runner(
       &mut *tx,
       access.org_id,
       None,
-      "runner.updated",
+      EventKind::RunnerUpdated,
       json!({ "locationId": current.location_id, "runnerId": id, "change": "draining" }),
     )
     .await?;
@@ -2102,7 +2103,7 @@ async fn create_key(
     &mut *tx,
     access.org_id,
     None,
-    "location.updated",
+    EventKind::LocationUpdated,
     json!({ "locationId": location, "keyId": id, "change": "key_created" }),
   )
   .await?;
@@ -2169,7 +2170,7 @@ async fn revoke_key(
     &mut *tx,
     access.org_id,
     None,
-    "location.updated",
+    EventKind::LocationUpdated,
     json!({ "locationId": location, "keyId": key, "change": "key_revoked" }),
   )
   .await?;

@@ -21,6 +21,7 @@ use crate::api::types::required;
 use crate::auth::{API_KEY_PREFIX, Client, ProjectAccess};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Json, Path};
 use crate::federation::{self, CiProvider, Condition, Match, Refusal, Summary};
@@ -429,7 +430,14 @@ async fn create_trust_policy(
   let mut data = described(&input, &valid);
   data["projectId"] = json!(project);
   audit::record(&mut *tx, &access, "trust_policy.created", &valid.name, data).await?;
-  publish(&mut *tx, access.org_id, Some(project), "config.updated", json!({})).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(project),
+    EventKind::ConfigUpdated,
+    json!({}),
+  )
+  .await?;
   tx.commit().await?;
   let policy = policies(&state, project, Some(id))
     .await?
@@ -499,7 +507,14 @@ async fn update_trust_policy(
     json!({ "projectId": project, "changes": audit::diff(&previous, &next) }),
   )
   .await?;
-  publish(&mut *tx, access.org_id, Some(project), "config.updated", json!({})).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(project),
+    EventKind::ConfigUpdated,
+    json!({}),
+  )
+  .await?;
   tx.commit().await?;
   let policy = policies(&state, project, Some(id))
     .await?
@@ -547,7 +562,14 @@ async fn delete_trust_policy(
     json!({ "projectId": project, "revokedTokens": revoked }),
   )
   .await?;
-  publish(&mut *tx, access.org_id, Some(project), "config.updated", json!({})).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    Some(project),
+    EventKind::ConfigUpdated,
+    json!({}),
+  )
+  .await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }

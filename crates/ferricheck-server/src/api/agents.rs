@@ -28,6 +28,7 @@ use crate::api::audit::{self, Scope as AuditScope};
 use crate::auth::{Actor, Auth, Client, OrgAccess, SessionMethod};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::extract::{Json, Path};
 use crate::limiter::{self, Quota};
 use crate::oauth_client::{self, Kind};
@@ -674,7 +675,7 @@ async fn record_orgs(
       &mut **tx,
       picked.org,
       None,
-      "agent.updated",
+      EventKind::AgentUpdated,
       json!({ "grantId": granted.grant }),
     )
     .await?;
@@ -1144,7 +1145,7 @@ async fn put_policy(
       &mut *tx,
       access.org_id,
       None,
-      "agent.updated",
+      EventKind::AgentUpdated,
       json!({ "policy": true }),
     )
     .await?;
@@ -1250,7 +1251,14 @@ pub(crate) async fn leave_org(
   if let Some(removed) = removed {
     announce_revoked(tx, grant, org, actor, &removed.client_id, &removed.client_name, reason).await?;
     // The agent's own event stream reads its access again at once.
-    crate::events::publish(&mut **tx, org, None, "access.updated", json!({ "grantId": grant })).await?;
+    crate::events::publish(
+      &mut **tx,
+      org,
+      None,
+      EventKind::AccessUpdated,
+      json!({ "grantId": grant }),
+    )
+    .await?;
   }
   Ok(())
 }
@@ -1273,5 +1281,12 @@ async fn announce_revoked(
     json!({ "clientId": client_id, "clientName": client_name, "reason": reason }),
   )
   .await?;
-  crate::events::publish(&mut **tx, org, None, "agent.updated", json!({ "grantId": grant })).await
+  crate::events::publish(
+    &mut **tx,
+    org,
+    None,
+    EventKind::AgentUpdated,
+    json!({ "grantId": grant }),
+  )
+  .await
 }

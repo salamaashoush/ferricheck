@@ -12,6 +12,7 @@ use futures::Stream;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::auth::{Actor, OrgAccess};
+use crate::events::EventKind;
 use crate::state::AppState;
 
 /// How often a stream confirms its credentials still grant access, so a
@@ -51,20 +52,20 @@ async fn stream(
           let reached = event.project_id.is_some_and(|project| access.role_in(project).is_some());
           // A membership that went or was suspended ends the stream now,
           // not at the next recheck.
-          if event.kind == "access.updated" && !still_allowed(&state, &access).await {
+          if event.kind == EventKind::AccessUpdated && !still_allowed(&state, &access).await {
             break;
           }
           // Who reaches what may have changed. Those who reached the
           // project before still hear of the change, so their pages learn
           // they lost it.
-          if (event.kind == "access.updated" || event.kind == "project.updated")
+          if (event.kind == EventKind::AccessUpdated || event.kind == EventKind::ProjectUpdated)
             && let Err(error) = access.refresh(&state).await
           {
             tracing::debug!(%error, "refreshing a stream's access failed");
           }
           let shown = match event.project_id {
             Some(project) => reached || access.role_in(project).is_some(),
-            None => access.org_wide() || event.kind == "access.updated",
+            None => access.org_wide() || event.kind == EventKind::AccessUpdated,
           };
           if !shown {
             continue;

@@ -1,5 +1,9 @@
 import type { QueryKey } from "@tanstack/react-query";
 import { keys } from "#/api/keys";
+import type { Schemas } from "#/api/client";
+
+/** What an event says changed, as the server's schema names it. */
+export type EventKind = Schemas["EventKind"];
 
 export type Payload = {
   checkId?: string;
@@ -15,7 +19,7 @@ export type Payload = {
 };
 
 /** What each event makes stale. */
-export function stale(org: string, type: string, data: Payload): QueryKey[] {
+export function stale(org: string, type: EventKind, data: Payload): QueryKey[] {
   const check = data.checkId ? [keys.check(org, data.checkId)] : [];
   switch (type) {
     case "run.completed":

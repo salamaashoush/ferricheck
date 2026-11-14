@@ -21,6 +21,7 @@ use crate::api::runs::{live, read_network_log, serve_artifact, serve_entry};
 use crate::api::wait::{self, Wait};
 use crate::auth::ProjectAccess;
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
@@ -175,7 +176,7 @@ async fn cancel(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "job.completed",
+    EventKind::JobCompleted,
     json!({ "jobId": id, "status": "cancelled" }),
   )
   .await?;

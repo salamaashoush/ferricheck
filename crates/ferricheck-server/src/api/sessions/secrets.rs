@@ -25,6 +25,7 @@ use crate::api::variables::{Variable, VariableInput, VariableKind};
 use crate::auth::ProjectAccess;
 use crate::crypto::Purpose;
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Json, Path};
 use crate::state::AppState;
@@ -169,7 +170,7 @@ async fn updated(tx: &mut sqlx::PgConnection, access: &ProjectAccess, id: Uuid) 
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "session.updated",
+    EventKind::SessionUpdated,
     json!({ "sessionId": id }),
   )
   .await

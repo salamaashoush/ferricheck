@@ -9,6 +9,7 @@ mod common;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use common::TestApp;
+use ferricheck_server::events::EventKind;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt as _;
@@ -792,7 +793,7 @@ async fn one_person_drives_at_a_time(pool: PgPool) {
   let published = tokio::time::timeout(std::time::Duration::from_secs(5), async {
     loop {
       let event = events.recv().await.unwrap();
-      if event.kind == "session.updated" && event.data.get("driver").is_some() {
+      if event.kind == EventKind::SessionUpdated && event.data.get("driver").is_some() {
         return event;
       }
     }

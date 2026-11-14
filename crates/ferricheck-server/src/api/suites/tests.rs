@@ -20,6 +20,7 @@ use crate::api::audit;
 use crate::auth::ProjectAccess;
 use crate::engine::results;
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
@@ -854,7 +855,7 @@ async fn mute_test(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "suite.updated",
+    EventKind::SuiteUpdated,
     json!({ "suiteId": suite, "testId": id }),
   )
   .await?;
@@ -889,7 +890,7 @@ async fn unmute_test(
     &mut *tx,
     access.org_id,
     Some(access.project_id),
-    "suite.updated",
+    EventKind::SuiteUpdated,
     json!({ "suiteId": suite, "testId": id }),
   )
   .await?;

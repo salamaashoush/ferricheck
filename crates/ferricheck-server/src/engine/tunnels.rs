@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::api::tunnels::LIVE;
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::notify::platform::{self, PlatformAlert, Subject};
 use crate::state::AppState;
@@ -68,7 +69,7 @@ async fn lost(tx: &mut Tx<'_>) -> anyhow::Result<()> {
       &mut **tx,
       agent.org_id,
       Some(agent.project_id),
-      "tunnel.updated",
+      EventKind::TunnelUpdated,
       json!({ "tunnelId": agent.tunnel_id, "agentId": agent.agent_id, "change": "agent_lost" }),
     )
     .await?;
@@ -143,7 +144,7 @@ async fn offline(tx: &mut Tx<'_>) -> anyhow::Result<usize> {
       &mut **tx,
       tunnel.org_id,
       Some(tunnel.project_id),
-      "tunnel.updated",
+      EventKind::TunnelUpdated,
       json!({ "tunnelId": tunnel.id, "change": "offline" }),
     )
     .await?;
@@ -204,7 +205,7 @@ async fn recovered(tx: &mut Tx<'_>) -> anyhow::Result<usize> {
       &mut **tx,
       tunnel.org_id,
       Some(tunnel.project_id),
-      "tunnel.updated",
+      EventKind::TunnelUpdated,
       json!({ "tunnelId": tunnel.id, "change": "recovered" }),
     )
     .await?;

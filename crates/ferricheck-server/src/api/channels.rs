@@ -14,6 +14,7 @@ use crate::api::audit;
 use crate::api::types::required;
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::{Json, Path, Query};
 use crate::notify::channels::{ChannelConfig, ChannelPatch, ChannelSettings, Message, WebhookEvent};
@@ -301,7 +302,7 @@ async fn create(
     &mut *tx,
     access.org_id,
     None,
-    "alerting.updated",
+    EventKind::AlertingUpdated,
     json!({ "channelId": channel.id }),
   )
   .await?;
@@ -617,7 +618,7 @@ async fn update(
     &mut *tx,
     access.org_id,
     None,
-    "alerting.updated",
+    EventKind::AlertingUpdated,
     json!({ "channelId": id }),
   )
   .await?;
@@ -709,7 +710,7 @@ async fn delete(
     &mut *tx,
     access.org_id,
     None,
-    "alerting.updated",
+    EventKind::AlertingUpdated,
     json!({ "channelId": id }),
   )
   .await?;
@@ -754,7 +755,7 @@ async fn restore(
     &mut *tx,
     access.org_id,
     None,
-    "alerting.updated",
+    EventKind::AlertingUpdated,
     json!({ "channelId": id }),
   )
   .await?;
@@ -913,7 +914,7 @@ async fn rotate_secret(
     &mut *tx,
     access.org_id,
     None,
-    "alerting.updated",
+    EventKind::AlertingUpdated,
     json!({ "channelId": id }),
   )
   .await?;
@@ -990,7 +991,7 @@ async fn record_test(
     &mut *tx,
     access.org_id,
     None,
-    "alerting.updated",
+    EventKind::AlertingUpdated,
     json!({ "channelId": id }),
   )
   .await?;

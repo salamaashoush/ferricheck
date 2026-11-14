@@ -3,31 +3,33 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { QueryKey } from "@tanstack/react-query";
 import { keys } from "#/api/queries";
 import { stale } from "#/lib/live-events";
-import type { Payload } from "#/lib/live-events";
+import type { EventKind, Payload } from "#/lib/live-events";
 
-const EVENTS = [
-  "run.completed",
-  "run.diagnosed",
-  "incident.opened",
-  "incident.updated",
-  "incident.resolved",
-  "check.updated",
-  "draft.updated",
-  "session.updated",
-  "job.completed",
-  "location.updated",
-  "runner.updated",
-  "observability.updated",
-  "config.updated",
-  "agent.updated",
-  "suite.updated",
-  "tunnel.updated",
-  "visual.updated",
-  "project.updated",
-  "access.updated",
-  "alerting.updated",
-  "status_page.updated",
-];
+// Every kind the server publishes, keyed so a kind the schema adds and
+// this list lacks fails the type check.
+const EVENTS: Record<EventKind, true> = {
+  "run.completed": true,
+  "run.diagnosed": true,
+  "incident.opened": true,
+  "incident.updated": true,
+  "incident.resolved": true,
+  "check.updated": true,
+  "draft.updated": true,
+  "session.updated": true,
+  "job.completed": true,
+  "location.updated": true,
+  "runner.updated": true,
+  "observability.updated": true,
+  "config.updated": true,
+  "agent.updated": true,
+  "suite.updated": true,
+  "tunnel.updated": true,
+  "visual.updated": true,
+  "project.updated": true,
+  "access.updated": true,
+  "alerting.updated": true,
+  "status_page.updated": true,
+};
 
 /**
  * How often a burst of events may refetch what it makes stale. The first
@@ -55,7 +57,7 @@ export function useLiveEvents(org: string): boolean {
       for (const key of pending.values()) void queryClient.invalidateQueries({ queryKey: key });
       pending.clear();
     };
-    const handle = (type: string) => (event: MessageEvent<string>) => {
+    const handle = (type: EventKind) => (event: MessageEvent<string>) => {
       let data: Payload = {};
       try {
         data = JSON.parse(event.data) as Payload;
@@ -65,7 +67,7 @@ export function useLiveEvents(org: string): boolean {
       for (const key of stale(org, type, data)) pending.set(JSON.stringify(key), key);
       if (!timer) timer = setTimeout(flush, Math.max(0, flushed + REFETCH_INTERVAL_MS - Date.now()));
     };
-    for (const type of EVENTS) source.addEventListener(type, handle(type));
+    for (const type of Object.keys(EVENTS) as EventKind[]) source.addEventListener(type, handle(type));
     // Missed events (a lagging stream or a reconnect) mean anything may be stale.
     const resync = () => void queryClient.invalidateQueries({ queryKey: keys.org(org) });
     source.addEventListener("resync", resync);

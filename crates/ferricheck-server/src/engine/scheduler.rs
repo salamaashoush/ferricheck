@@ -12,6 +12,7 @@ use ferricheck_core::{ErrorCause, HeartbeatConfig, RunStatus, Trigger};
 use uuid::Uuid;
 
 use crate::engine::record::{CONTROL_PLANE_LOCATION, JobHolder, RunInput, RunJob, record_in};
+use crate::events::EventKind;
 use crate::events::{publish, wake_location};
 use crate::state::AppState;
 
@@ -299,7 +300,7 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
       &mut *tx,
       *org,
       Some(*project),
-      "job.completed",
+      EventKind::JobCompleted,
       serde_json::json!({ "jobId": id, "status": "cancelled" }),
     )
     .await?;
@@ -710,7 +711,7 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
       &mut *tx,
       job.org_id,
       Some(job.project_id),
-      "job.completed",
+      EventKind::JobCompleted,
       serde_json::json!({ "jobId": job.id, "status": "cancelled" }),
     )
     .await?;

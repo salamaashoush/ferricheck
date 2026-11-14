@@ -16,6 +16,7 @@ use crate::api::types::{non_empty, slugify};
 use crate::auth::{Actor, Auth, Client, OrgAccess};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::extract::{Json, Path};
 use crate::mail::Mail;
 use crate::state::AppState;
@@ -567,7 +568,7 @@ async fn update_member(
     &mut *tx,
     access.org_id,
     None,
-    "access.updated",
+    EventKind::AccessUpdated,
     json!({ "userId": user }),
   )
   .await?;
@@ -645,7 +646,14 @@ pub(crate) async fn cut_off(tx: &mut Transaction<'_, Postgres>, org: Uuid, user:
   )
   .execute(&mut **tx)
   .await?;
-  crate::events::publish(&mut **tx, org, None, "access.updated", json!({ "userId": user })).await
+  crate::events::publish(
+    &mut **tx,
+    org,
+    None,
+    EventKind::AccessUpdated,
+    json!({ "userId": user }),
+  )
+  .await
 }
 
 pub(crate) async fn ensure_another_owner(

@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { stale } from "#/lib/live-events";
+import type { EventKind } from "#/lib/live-events";
 
 const ORG = "acme";
-const keys = (type: string, data = {}) => stale(ORG, type, data).map((key) => JSON.stringify(key));
+const keys = (type: EventKind, data = {}) => stale(ORG, type, data).map((key) => JSON.stringify(key));
 
 describe("what each live event makes stale", () => {
   test("a completed run refreshes the check, its lists and its screenshots", () => {
@@ -22,7 +23,7 @@ describe("what each live event makes stale", () => {
   });
 
   test("every incident event refreshes incidents, follow-ups and deliveries", () => {
-    for (const type of ["incident.opened", "incident.updated", "incident.resolved"]) {
+    for (const type of ["incident.opened", "incident.updated", "incident.resolved"] as const) {
       const incident = keys(type, { checkId: "c1" });
       expect(incident).toContain(JSON.stringify(["org", ORG, "incidents"]));
       expect(incident).toContain(JSON.stringify(["org", ORG, "follow-ups"]));
@@ -75,6 +76,6 @@ describe("what each live event makes stale", () => {
   });
 
   test("an unknown event makes nothing stale", () => {
-    expect(keys("something.else")).toEqual([]);
+    expect(keys("something.else" as EventKind)).toEqual([]);
   });
 });

@@ -17,6 +17,7 @@ use crate::access::OrgAction;
 use crate::api::audit;
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventKind;
 use crate::events::publish;
 use crate::extract::Json;
 use crate::state::AppState;
@@ -287,7 +288,14 @@ async fn put_settings(
     }),
   )
   .await?;
-  publish(&mut *tx, access.org_id, None, "observability.updated", json!({})).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    None,
+    EventKind::ObservabilityUpdated,
+    json!({}),
+  )
+  .await?;
   tx.commit().await?;
   Ok(Json(load(&state, access.org_id).await?))
 }
