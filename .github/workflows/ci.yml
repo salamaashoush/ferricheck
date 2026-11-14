@@ -44,8 +44,8 @@ jobs:
         run: |
           version=$(sed -n 's/^ferridriver-types = "=\([0-9.]*\)"$/\1/p' Cargo.toml)
           test -n "$version" || { echo "::error file=Cargo.toml::no ferridriver release pinned"; exit 1; }
-          for file in Cargo.toml Dockerfile Dockerfile.sandbox; do
-            other=$(grep -oE '(^ferridriver-[a-z]+ = (\{ version = )?"=|FERRIDRIVER_VERSION=)[0-9.]+' "$file" | grep -v "=$version$" || true)
+          for file in Cargo.toml Dockerfile Dockerfile.sandbox web/src/lib/ferridriver.ts; do
+            other=$(grep -oE '(^ferridriver-[a-z]+ = (\{ version = )?"=|FERRIDRIVER_VERSION=|FERRIDRIVER_VERSION = ")[0-9.]+' "$file" | sed 's/ = "/=/' | grep -v "=$version$" || true)
             test -z "$other" || { echo "::error file=$file::$other here, but Cargo.toml pins $version"; exit 1; }
           done
       - uses: EmbarkStudios/cargo-deny-action@v2
@@ -276,6 +276,7 @@ jobs:
       - run: bun run lint
       - run: bun run format:check
       - run: bun run contrast
+      - run: bun run test
       # The router CLI and the vite build both write the route tree; the
       # committed file must be what each of them produces.
       - run: bun run generate-routes && git diff --exit-code -- src/routeTree.gen.ts
