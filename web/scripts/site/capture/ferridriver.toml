@@ -1,0 +1,14 @@
+# Retakes the marketing site's product screenshots from a stack seed.ts filled:
+#   cd web/scripts/site/capture
+#   FERRICHECK_URL=http://localhost:3193 SHOTS_DIR=/tmp/shots ferridriver test --no-inherit
+# then `bun scripts/site/optimize.ts /tmp/shots` writes them under public/site/shots.
+[test]
+testMatch = ["*.shots.js"]
+timeout = 600000
+workers = 1
+
+[test.browser]
+headless = true
+
+[scripting]
+allowEnv = ["FERRICHECK_URL", "SHOTS_DIR", "SHOTS_ONLY"]

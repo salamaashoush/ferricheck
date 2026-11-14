@@ -1,0 +1,7 @@
+[test]
+testMatch = ["tests/*.spec.js"]
+retries = 1
+timeout = 15000
+
+[test.browser]
+headless = true

@@ -1,0 +1,71 @@
+# The checks the marketing screenshots show, deployed by scripts/site/seed.ts.
+project = "storefront"
+
+[variables]
+BASE_URL = "http://shop.acme.localhost:4193"
+
+[[check]]
+key = "api-health"
+name = "API health"
+kind = "http"
+intervalSeconds = 60
+locations = ["eu-central", "us-east"]
+tags = ["api"]
+config = { url = "{{BASE_URL}}/api/health", assertions = [
+  { source = "status_code", comparison = "equals", target = "200" },
+  { source = "json_body", property = "$.status", comparison = "equals", target = "ok" },
+] }
+
+[[check]]
+key = "payments"
+name = "Payments provider"
+kind = "http"
+intervalSeconds = 60
+locations = ["eu-central", "us-east"]
+tags = ["api", "checkout"]
+config = { url = "{{BASE_URL}}/api/payments/health", assertions = [
+  { source = "status_code", comparison = "equals", target = "200" },
+] }
+
+[[check]]
+key = "catalogue"
+name = "Catalogue API"
+kind = "http"
+intervalSeconds = 60
+locations = ["us-east"]
+tags = ["api"]
+config = { url = "{{BASE_URL}}/api/products", assertions = [
+  { source = "status_code", comparison = "equals", target = "200" },
+] }
+
+[[check]]
+key = "checkout"
+name = "Checkout"
+kind = "browser"
+intervalSeconds = 60
+locations = ["eu-central"]
+tags = ["checkout"]
+config = { scriptFile = "checks/checkout.js", style = "script", browsers = ["chromium", "firefox", "webkit"] }
+
+[[check]]
+key = "sign-in"
+name = "Sign in"
+kind = "browser"
+intervalSeconds = 120
+locations = ["us-east"]
+config = { scriptFile = "checks/sign-in.js", style = "script" }
+
+[[check]]
+key = "nightly-export"
+name = "Nightly order export"
+kind = "heartbeat"
+intervalSeconds = 60
+config = { periodSeconds = 3600 }
+
+[[check]]
+key = "storefront-port"
+name = "Storefront port"
+kind = "tcp"
+intervalSeconds = 60
+locations = ["eu-central"]
+config = { host = "shop.acme.localhost", port = 4193 }
