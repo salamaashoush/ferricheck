@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE periodic_work SET due_at = now() + interval '1 hour'\n     WHERE name = 'maintenance' AND due_at <= now()\n     RETURNING name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "periodic_work",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "55942556be88f41ecf543cca6c5030b60d19c5ea89afd3da6f8e7d2b473b4223"
+}

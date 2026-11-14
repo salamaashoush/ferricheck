@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO artifact_expiry (key, expires_at) SELECT DISTINCT key, now() FROM unnest($1::text[]) AS key\n     ON CONFLICT (key) DO UPDATE SET expires_at = least(artifact_expiry.expires_at, now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f048c0928baae786f9b1b291dcffc63d1eb65b1c59e9e9a4c5c301c966349896"
+}

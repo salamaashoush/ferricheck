@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM jobs WHERE status IN ('done', 'cancelled') AND scheduled_at < now() - interval '2 days'\n       AND (metered_at IS NOT NULL OR finished_at IS NULL OR scheduled_at < now() - interval '7 days')\n     RETURNING id, org_id, check_id, kind",
+  "query": "DELETE FROM jobs WHERE id IN (\n         SELECT id FROM jobs WHERE status IN ('done', 'cancelled') AND scheduled_at < now() - interval '2 days'\n           AND (metered_at IS NOT NULL OR finished_at IS NULL OR scheduled_at < now() - interval '7 days')\n         LIMIT $1 FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, check_id, kind",
   "describe": {
     "columns": [
       {
@@ -49,7 +49,9 @@
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Int8"
+      ]
     },
     "nullable": [
       false,
@@ -58,5 +60,5 @@
       false
     ]
   },
-  "hash": "5bdf32b1e763248cf596eeb13dc770f9f4f0bad6ef8fba97bc230e4467a54dac"
+  "hash": "02189c2d15eb6fcd274cf71c144c9570d686f1c39ecdf207480fdfedc2f29696"
 }

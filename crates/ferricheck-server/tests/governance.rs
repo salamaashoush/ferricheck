@@ -1314,3 +1314,103 @@ async fn a_failing_channel_says_so_on_its_page_the_incident_and_to_admins(pool: 
     "a delivery that arrives ends the streak"
   );
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn one_replica_runs_each_hour_s_maintenance(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let claim = || ferricheck_server::engine::maintenance::claim_maintenance(&app.state);
+  assert!(claim().await.unwrap(), "the first to look runs it");
+  assert!(!claim().await.unwrap(), "the others leave it");
+  sqlx::query("UPDATE periodic_work SET due_at = now() WHERE name = 'maintenance'")
+    .execute(&pool)
+    .await
+    .unwrap();
+  assert!(claim().await.unwrap(), "due again an hour on");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_failing_maintenance_step_holds_up_none_after_it(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  app.signup("salama@example.com", "Acme").await;
+  sqlx::query("UPDATE sessions SET expires_at = now() - interval '1 minute'")
+    .execute(&pool)
+    .await
+    .unwrap();
+  for statement in [
+    "INSERT INTO artifact_expiry (key, expires_at) VALUES ('orgs/x/gone.zip', now() - interval '1 minute')",
+    "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$",
+    "CREATE TRIGGER refuse BEFORE DELETE ON artifact_expiry FOR EACH ROW EXECUTE FUNCTION refuse()",
+  ] {
+    sqlx::query(statement).execute(&pool).await.unwrap();
+  }
+
+  let failed = ferricheck_server::engine::maintenance::maintain(&app.state)
+    .await
+    .unwrap_err()
+    .to_string();
+  assert!(failed.contains("expired artifacts"), "{failed}");
+  let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  assert_eq!(sessions, 0, "the steps after the failure still ran");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_artifact_the_store_would_not_delete_comes_round_again(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  // A key the store holds a directory under cannot be deleted as an object.
+  app
+    .state
+    .storage
+    .put("orgs/x/stuck/inside.zip", b"kept".to_vec().into())
+    .await
+    .unwrap();
+  sqlx::query("INSERT INTO artifact_expiry (key, expires_at) VALUES ('orgs/x/stuck', now() - interval '1 minute')")
+    .execute(&pool)
+    .await
+    .unwrap();
+  let deleted = ferricheck_server::engine::maintenance::delete_expired_artifacts(&app.state)
+    .await
+    .unwrap();
+  assert_eq!(deleted, 0);
+  let later: bool = sqlx::query_scalar("SELECT expires_at > now() FROM artifact_expiry WHERE key = 'orgs/x/stuck'")
+    .fetch_one(&pool)
+    .await
+    .expect("still queued");
+  assert!(later, "tried again later, not at once");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_expired_partition_in_use_is_dropped_next_time(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  sqlx::query("SELECT ensure_runs_partition('2020-01-01')")
+    .execute(&pool)
+    .await
+    .unwrap();
+  let exists = || async {
+    sqlx::query_scalar::<_, bool>("SELECT to_regclass('runs_2020_01') IS NOT NULL")
+      .fetch_one(&pool)
+      .await
+      .unwrap()
+  };
+  let mut reading = pool.begin().await.unwrap();
+  sqlx::query("LOCK TABLE runs_2020_01 IN ACCESS SHARE MODE")
+    .execute(&mut *reading)
+    .await
+    .unwrap();
+  let maintained = tokio::time::timeout(
+    std::time::Duration::from_secs(30),
+    ferricheck_server::engine::maintenance::maintain(&app.state),
+  )
+  .await
+  .expect("maintenance waited on the query reading the month");
+  maintained.unwrap();
+  assert!(exists().await, "left for next time");
+
+  reading.commit().await.unwrap();
+  ferricheck_server::engine::maintenance::maintain(&app.state)
+    .await
+    .unwrap();
+  assert!(!exists().await);
+}

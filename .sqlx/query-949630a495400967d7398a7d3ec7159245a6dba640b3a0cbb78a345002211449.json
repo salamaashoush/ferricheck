@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.id FROM organizations o\n       WHERE o.deletion_requested_at IS NOT NULL\n         AND (o.deletion_requested_at < now() - interval '1 hour'\n              OR NOT EXISTS (SELECT 1 FROM notifications n WHERE n.org_id = o.id AND n.status = 'pending'))\n       ORDER BY o.deletion_requested_at LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "949630a495400967d7398a7d3ec7159245a6dba640b3a0cbb78a345002211449"
+}

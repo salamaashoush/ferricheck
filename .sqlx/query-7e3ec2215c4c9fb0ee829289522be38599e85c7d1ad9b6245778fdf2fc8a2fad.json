@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE variable_versions SET ciphertext = NULL\n       WHERE ciphertext IS NOT NULL AND superseded_at < now() - interval '30 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "7e3ec2215c4c9fb0ee829289522be38599e85c7d1ad9b6245778fdf2fc8a2fad"
+}

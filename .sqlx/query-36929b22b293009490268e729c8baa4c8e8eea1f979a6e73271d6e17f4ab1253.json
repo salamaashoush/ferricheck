@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT key FROM artifact_expiry WHERE expires_at <= now() ORDER BY expires_at LIMIT 500 FOR UPDATE SKIP LOCKED",
+  "query": "UPDATE artifact_expiry SET expires_at = now() + interval '1 hour'\n       WHERE key IN (\n         SELECT key FROM artifact_expiry WHERE expires_at <= now() ORDER BY expires_at LIMIT 500 FOR UPDATE SKIP LOCKED\n       )\n       RETURNING key",
   "describe": {
     "columns": [
       {
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "1de6d03573aeba531f387f5c9052857de53c6110646aec75ec359443d1916ce1"
+  "hash": "36929b22b293009490268e729c8baa4c8e8eea1f979a6e73271d6e17f4ab1253"
 }

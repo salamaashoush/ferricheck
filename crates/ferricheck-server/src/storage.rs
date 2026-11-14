@@ -232,9 +232,12 @@ impl Storage {
     Ok(Some(crate::zip_index::decompress(entry, data)?))
   }
 
+  /// Deletes `key`; one already gone is deleted.
   pub async fn delete(&self, key: &str) -> anyhow::Result<()> {
-    self.store.delete(&self.path(key)?).await?;
-    Ok(())
+    match self.store.delete(&self.path(key)?).await {
+      Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
+      Err(error) => Err(error.into()),
+    }
   }
 
   /// Every key stored under `prefix`.

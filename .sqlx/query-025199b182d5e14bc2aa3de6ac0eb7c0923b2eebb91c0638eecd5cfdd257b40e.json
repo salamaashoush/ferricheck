@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, org_id FROM projects WHERE deleted_at < now() - make_interval(days => $1)\n       ORDER BY deleted_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+  "query": "SELECT id, org_id FROM projects WHERE deleted_at < now() - make_interval(days => $1)\n       ORDER BY deleted_at LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -36,5 +36,5 @@
       false
     ]
   },
-  "hash": "d3420a962e4d9be1b6a1d482a7fefc8928062fb3199a12b0b10c8f3c8e7a07a3"
+  "hash": "025199b182d5e14bc2aa3de6ac0eb7c0923b2eebb91c0638eecd5cfdd257b40e"
 }

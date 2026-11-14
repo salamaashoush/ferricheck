@@ -12,135 +12,282 @@ use crate::plans::{self, DataControls};
 use crate::state::AppState;
 use crate::storage::Storage;
 
+/// Rows a delete takes at a time.
+const BATCH: i64 = 1000;
+/// How long dropping a runs partition waits for a query reading it before
+/// it gives up until the next hour.
+const DROP_LOCK_TIMEOUT: &str = "5s";
+
+/// Every replica looks each minute; the one that claims the hour runs it.
 pub async fn run_maintenance(state: AppState) {
-  let mut tick = tokio::time::interval(Duration::from_secs(3600));
+  let mut tick = tokio::time::interval(Duration::from_mins(1));
+  tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   loop {
     tick.tick().await;
-    if let Err(error) = maintain(&state).await {
-      tracing::error!(%error, "maintenance failed");
+    match claim_maintenance(&state).await {
+      Ok(true) => {
+        if let Err(error) = maintain(&state).await {
+          tracing::error!(error = %format!("{error:#}"), "maintenance failed");
+        }
+      },
+      Ok(false) => {},
+      Err(error) => tracing::error!(%error, "claiming maintenance failed"),
     }
+  }
+}
+
+/// Whether this replica runs this hour's maintenance: whichever moves it
+/// on to the next hour does.
+pub async fn claim_maintenance(state: &AppState) -> sqlx::Result<bool> {
+  let claimed = sqlx::query_scalar!(
+    "UPDATE periodic_work SET due_at = now() + interval '1 hour'
+     WHERE name = 'maintenance' AND due_at <= now()
+     RETURNING name"
+  )
+  .fetch_optional(&state.db)
+  .await?;
+  Ok(claimed.is_some())
+}
+
+/// Notes a step's failure, which leaves the steps after it to run.
+fn step<T, E: Into<anyhow::Error>>(failed: &mut Vec<&'static str>, name: &'static str, outcome: Result<T, E>) {
+  if let Err(error) = outcome {
+    let error: anyhow::Error = error.into();
+    tracing::error!(step = name, error = %format!("{error:#}"), "a maintenance step failed");
+    metrics::counter!("ferricheck_maintenance_failures_total", "step" => name).increment(1);
+    failed.push(name);
   }
 }
 
 /// Usage is kept as long as the hourly rollups; tokens CI exchanged and
 /// hours already closed only until nobody will look them up.
-async fn sweep_usage(state: &AppState) -> sqlx::Result<()> {
-  sqlx::query!("DELETE FROM usage_hourly WHERE hour < now() - interval '400 days'")
-    .execute(&state.db)
-    .await?;
-  sqlx::query!("DELETE FROM usage_pool_hourly WHERE hour < now() - interval '400 days'")
-    .execute(&state.db)
-    .await?;
-  sqlx::query!("DELETE FROM usage_org_hourly WHERE hour < now() - interval '400 days'")
-    .execute(&state.db)
-    .await?;
-  sqlx::query!("DELETE FROM usage_hours WHERE closed_at IS NOT NULL AND hour < now() - interval '7 days'")
-    .execute(&state.db)
-    .await?;
-  sqlx::query!("DELETE FROM api_keys WHERE oidc_claims IS NOT NULL AND expires_at < now() - interval '30 days'")
-    .execute(&state.db)
-    .await?;
-  Ok(())
+async fn sweep_usage(state: &AppState, failed: &mut Vec<&'static str>) {
+  step(
+    failed,
+    "usage",
+    sqlx::query!("DELETE FROM usage_hourly WHERE hour < now() - interval '400 days'")
+      .execute(&state.db)
+      .await,
+  );
+  step(
+    failed,
+    "pool usage",
+    sqlx::query!("DELETE FROM usage_pool_hourly WHERE hour < now() - interval '400 days'")
+      .execute(&state.db)
+      .await,
+  );
+  step(
+    failed,
+    "organization usage",
+    sqlx::query!("DELETE FROM usage_org_hourly WHERE hour < now() - interval '400 days'")
+      .execute(&state.db)
+      .await,
+  );
+  step(
+    failed,
+    "usage hours",
+    sqlx::query!("DELETE FROM usage_hours WHERE closed_at IS NOT NULL AND hour < now() - interval '7 days'")
+      .execute(&state.db)
+      .await,
+  );
+  step(
+    failed,
+    "exchanged CI tokens",
+    sqlx::query!("DELETE FROM api_keys WHERE oidc_claims IS NOT NULL AND expires_at < now() - interval '30 days'")
+      .execute(&state.db)
+      .await,
+  );
 }
 
+/// Runs every step, each whatever became of the others, and fails naming
+/// the ones that failed.
 pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
-  ensure_partitions(state).await?;
-  drop_expired_partitions(state).await?;
-  delete_expired_artifacts(state).await?;
-  apply_org_retention(state).await?;
-  crate::limiter::sweep(&state.db).await?;
-  sweep_blobs(state).await?;
-  let trials = sqlx::query!(
-    "DELETE FROM jobs WHERE status IN ('done', 'cancelled') AND scheduled_at < now() - interval '2 days'
-       AND (metered_at IS NOT NULL OR finished_at IS NULL OR scheduled_at < now() - interval '7 days')
-     RETURNING id, org_id, check_id, kind"
-  )
-  .fetch_all(&state.db)
-  .await?;
-  // A test's evidence belongs to its job, so it goes with it. A suite unit's
-  // belongs to its run, which outlives the job.
-  for job in trials
-    .into_iter()
-    .filter(|job| job.check_id.is_none() && job.kind != "suite")
-  {
-    let prefix = crate::storage::Storage::artifact_key(job.org_id, None, job.id, "");
-    if let Err(error) = state.storage.delete_prefix(&prefix).await {
-      tracing::warn!(%error, prefix, "deleting a test's artifacts failed");
+  let failed = &mut Vec::new();
+  step(failed, "partitions", ensure_partitions(state).await);
+  step(failed, "expired partitions", drop_expired_partitions(state).await);
+  step(failed, "organization retention", apply_org_retention(state).await);
+  step(failed, "expired artifacts", delete_expired_artifacts(state).await);
+  step(failed, "rate limits", crate::limiter::sweep(&state.db).await);
+  step(failed, "blobs", sweep_blobs(state).await);
+  step(failed, "finished jobs", delete_finished_jobs(state).await);
+  step(failed, "browser sessions", delete_ended_sessions(state).await);
+  sweep_credentials(state, failed).await;
+  sweep_history(state, failed).await;
+  sweep_usage(state, failed).await;
+  step(failed, "idempotency keys", crate::api::idempotency::sweep(state).await);
+  step(failed, "authorizations", crate::api::authorize::sweep(state).await);
+  sweep_tunnels(state, failed).await;
+  if failed.is_empty() {
+    Ok(())
+  } else {
+    anyhow::bail!("maintenance steps failed: {}", failed.join(", "))
+  }
+}
+
+/// Sign-ins, tokens and challenges past their use, and secrets past
+/// restoring.
+async fn sweep_credentials(state: &AppState, failed: &mut Vec<&'static str>) {
+  step(
+    failed,
+    "browser session tokens",
+    sqlx::query!("DELETE FROM browser_session_tokens WHERE expires_at < now()")
+      .execute(&state.db)
+      .await,
+  );
+  step(
+    failed,
+    "sign-in sessions",
+    sqlx::query!("DELETE FROM sessions WHERE expires_at < now()")
+      .execute(&state.db)
+      .await,
+  );
+  // A replaced secret can be restored for 30 days; then only who set it
+  // and when is kept.
+  step(
+    failed,
+    "replaced secrets",
+    sqlx::query!(
+      "UPDATE variable_versions SET ciphertext = NULL
+       WHERE ciphertext IS NOT NULL AND superseded_at < now() - interval '30 days'"
+    )
+    .execute(&state.db)
+    .await,
+  );
+  step(
+    failed,
+    "email tokens",
+    sqlx::query!("DELETE FROM email_tokens WHERE expires_at < now() - interval '7 days'")
+      .execute(&state.db)
+      .await,
+  );
+  step(
+    failed,
+    "SSO logins",
+    sqlx::query!("DELETE FROM sso_logins WHERE expires_at < now() - interval '1 day'")
+      .execute(&state.db)
+      .await,
+  );
+  step(
+    failed,
+    "MFA challenges",
+    sqlx::query!("DELETE FROM mfa_challenges WHERE expires_at < now()")
+      .execute(&state.db)
+      .await,
+  );
+  step(
+    failed,
+    "respond tokens",
+    sqlx::query!("DELETE FROM respond_tokens WHERE expires_at < now()")
+      .execute(&state.db)
+      .await,
+  );
+}
+
+/// Sent mail and notifications, deleted channels and schedules, and
+/// rollups past keeping.
+async fn sweep_history(state: &AppState, failed: &mut Vec<&'static str>) {
+  step(
+    failed,
+    "mail outbox",
+    sqlx::query!("DELETE FROM mail_outbox WHERE status <> 'pending' AND created_at < now() - interval '30 days'")
+      .execute(&state.db)
+      .await,
+  );
+  step(
+    failed,
+    "notifications",
+    sqlx::query!("DELETE FROM notifications WHERE status <> 'pending' AND created_at < now() - interval '30 days'")
+      .execute(&state.db)
+      .await,
+  );
+  // A channel deleted 30 days ago is past restoring, and so are its
+  // deliveries. Nothing references it: deleting it was refused while
+  // anything did, and nothing can name a deleted channel since.
+  step(
+    failed,
+    "deleted channels",
+    sqlx::query!("DELETE FROM alert_channels WHERE deleted_at < now() - interval '30 days'")
+      .execute(&state.db)
+      .await,
+  );
+  // The same for a schedule: deleting one was refused while a policy paged it.
+  step(
+    failed,
+    "deleted schedules",
+    sqlx::query!("DELETE FROM on_call_schedules WHERE deleted_at < now() - interval '30 days'")
+      .execute(&state.db)
+      .await,
+  );
+  // One span per run adds up, and a heartbeat a minute; once sent, neither
+  // has anything left to show.
+  step(
+    failed,
+    "sent spans and heartbeats",
+    sqlx::query!(
+      "DELETE FROM notifications WHERE event IN ('otlp.span', 'operator.heartbeat') AND status <> 'pending'
+         AND created_at < now() - interval '1 day'"
+    )
+    .execute(&state.db)
+    .await,
+  );
+  step(
+    failed,
+    "hourly stats",
+    sqlx::query!("DELETE FROM check_stats_hourly WHERE hour < now() - interval '400 days'")
+      .execute(&state.db)
+      .await,
+  );
+  step(
+    failed,
+    "hourly metrics",
+    sqlx::query!("DELETE FROM check_metrics_hourly WHERE hour < now() - interval '400 days'")
+      .execute(&state.db)
+      .await,
+  );
+}
+
+/// Finished jobs two days on, a batch at a time. A test's evidence belongs
+/// to its job, so it goes with it; a suite unit's belongs to its run, which
+/// outlives the job.
+async fn delete_finished_jobs(state: &AppState) -> anyhow::Result<()> {
+  loop {
+    let jobs = sqlx::query!(
+      "DELETE FROM jobs WHERE id IN (
+         SELECT id FROM jobs WHERE status IN ('done', 'cancelled') AND scheduled_at < now() - interval '2 days'
+           AND (metered_at IS NOT NULL OR finished_at IS NULL OR scheduled_at < now() - interval '7 days')
+         LIMIT $1 FOR UPDATE SKIP LOCKED
+       )
+       RETURNING id, org_id, check_id, kind",
+      BATCH,
+    )
+    .fetch_all(&state.db)
+    .await?;
+    for job in jobs.iter().filter(|job| job.check_id.is_none() && job.kind != "suite") {
+      let prefix = Storage::artifact_key(job.org_id, None, job.id, "");
+      if let Err(error) = state.storage.delete_prefix(&prefix).await {
+        tracing::warn!(%error, prefix, "deleting a test's artifacts failed");
+      }
+    }
+    if i64::try_from(jobs.len()).unwrap_or(i64::MAX) < BATCH {
+      return Ok(());
     }
   }
-  // What a recording made is kept in the check saved from it; a replay goes
-  // with its session, kept or not: a session whose runner went before
-  // the end may have put some of it up.
+}
+
+/// What a recording made is kept in the check saved from it; a replay goes
+/// with its session, kept or not: a session whose runner went before the
+/// end may have put some of it up.
+async fn delete_ended_sessions(state: &AppState) -> anyhow::Result<()> {
   let sessions =
     sqlx::query!("DELETE FROM browser_sessions WHERE ended_at < now() - interval '30 days' RETURNING org_id, id")
       .fetch_all(&state.db)
       .await?;
   for session in &sessions {
-    let prefix = crate::storage::Storage::session_prefix(session.org_id, session.id);
+    let prefix = Storage::session_prefix(session.org_id, session.id);
     if let Err(error) = state.storage.delete_prefix(&prefix).await {
       tracing::warn!(%error, prefix, "deleting a session's replay failed");
     }
   }
-  sqlx::query!("DELETE FROM browser_session_tokens WHERE expires_at < now()")
-    .execute(&state.db)
-    .await?;
-  sqlx::query!("DELETE FROM sessions WHERE expires_at < now()")
-    .execute(&state.db)
-    .await?;
-  // A replaced secret can be restored for 30 days; then only who set it
-  // and when is kept.
-  sqlx::query!(
-    "UPDATE variable_versions SET ciphertext = NULL
-     WHERE ciphertext IS NOT NULL AND superseded_at < now() - interval '30 days'"
-  )
-  .execute(&state.db)
-  .await?;
-  sqlx::query!("DELETE FROM email_tokens WHERE expires_at < now() - interval '7 days'")
-    .execute(&state.db)
-    .await?;
-  sqlx::query!("DELETE FROM sso_logins WHERE expires_at < now() - interval '1 day'")
-    .execute(&state.db)
-    .await?;
-  sqlx::query!("DELETE FROM mfa_challenges WHERE expires_at < now()")
-    .execute(&state.db)
-    .await?;
-  sqlx::query!("DELETE FROM respond_tokens WHERE expires_at < now()")
-    .execute(&state.db)
-    .await?;
-  sqlx::query!("DELETE FROM mail_outbox WHERE status <> 'pending' AND created_at < now() - interval '30 days'")
-    .execute(&state.db)
-    .await?;
-  sqlx::query!("DELETE FROM notifications WHERE status <> 'pending' AND created_at < now() - interval '30 days'")
-    .execute(&state.db)
-    .await?;
-  // A channel deleted 30 days ago is past restoring, and so are its
-  // deliveries. Nothing references it: deleting it was refused while
-  // anything did, and nothing can name a deleted channel since.
-  sqlx::query!("DELETE FROM alert_channels WHERE deleted_at < now() - interval '30 days'")
-    .execute(&state.db)
-    .await?;
-  // The same for a schedule: deleting one was refused while a policy paged it.
-  sqlx::query!("DELETE FROM on_call_schedules WHERE deleted_at < now() - interval '30 days'")
-    .execute(&state.db)
-    .await?;
-  // One span per run adds up, and a heartbeat a minute; once sent, neither
-  // has anything left to show.
-  sqlx::query!(
-    "DELETE FROM notifications WHERE event IN ('otlp.span', 'operator.heartbeat') AND status <> 'pending'
-       AND created_at < now() - interval '1 day'"
-  )
-  .execute(&state.db)
-  .await?;
-  sqlx::query!("DELETE FROM check_stats_hourly WHERE hour < now() - interval '400 days'")
-    .execute(&state.db)
-    .await?;
-  sqlx::query!("DELETE FROM check_metrics_hourly WHERE hour < now() - interval '400 days'")
-    .execute(&state.db)
-    .await?;
-  sweep_usage(state).await?;
-  crate::api::idempotency::sweep(state).await?;
-  crate::api::authorize::sweep(state).await?;
-  sweep_tunnels(state).await?;
   Ok(())
 }
 
@@ -148,13 +295,32 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
 /// replica died holding them, and ephemeral tunnels whose run's CLI went
 /// away without closing them, closed after an hour without an agent and
 /// deleted with their streams a week after.
-async fn sweep_tunnels(state: &AppState) -> anyhow::Result<()> {
-  sqlx::query!("DELETE FROM tunnel_streams WHERE last_at < now() - interval '7 days'")
-    .execute(&state.db)
-    .await?;
-  sqlx::query!("DELETE FROM tunnel_agents WHERE seen_at < now() - interval '10 minutes'")
-    .execute(&state.db)
-    .await?;
+async fn sweep_tunnels(state: &AppState, failed: &mut Vec<&'static str>) {
+  step(
+    failed,
+    "tunnel streams",
+    sqlx::query!("DELETE FROM tunnel_streams WHERE last_at < now() - interval '7 days'")
+      .execute(&state.db)
+      .await,
+  );
+  step(
+    failed,
+    "tunnel agents",
+    sqlx::query!("DELETE FROM tunnel_agents WHERE seen_at < now() - interval '10 minutes'")
+      .execute(&state.db)
+      .await,
+  );
+  step(failed, "abandoned tunnels", close_abandoned_tunnels(state).await);
+  step(
+    failed,
+    "closed tunnels",
+    sqlx::query!("DELETE FROM tunnels WHERE closed_at < now() - interval '7 days'")
+      .execute(&state.db)
+      .await,
+  );
+}
+
+async fn close_abandoned_tunnels(state: &AppState) -> anyhow::Result<()> {
   let mut tx = state.db.begin().await?;
   let abandoned = sqlx::query!(
     "UPDATE tunnels t SET closed_at = now()
@@ -183,9 +349,6 @@ async fn sweep_tunnels(state: &AppState) -> anyhow::Result<()> {
     .await?;
   }
   tx.commit().await?;
-  sqlx::query!("DELETE FROM tunnels WHERE closed_at < now() - interval '7 days'")
-    .execute(&state.db)
-    .await?;
   Ok(())
 }
 
@@ -226,18 +389,20 @@ pub async fn apply_org_retention(state: &AppState) -> anyhow::Result<()> {
   Ok(())
 }
 
-/// Deletes an organization's runs from before `cutoff`, and the artifacts
-/// they point at, a batch at a time.
+/// Deletes an organization's runs from before `cutoff` a batch at a time,
+/// and queues the artifacts they point at for [`delete_expired_artifacts`],
+/// which deletes them from the store outside any transaction.
 pub async fn delete_runs_before(state: &AppState, org: Uuid, cutoff: DateTime<Utc>) -> anyhow::Result<usize> {
   let mut deleted = 0;
   loop {
     let mut tx = state.db.begin().await?;
     let runs = sqlx::query!(
       "DELETE FROM runs WHERE id IN (
-         SELECT id FROM runs WHERE org_id = $1 AND id < uuid_floor($2) LIMIT 1000 FOR UPDATE SKIP LOCKED
+         SELECT id FROM runs WHERE org_id = $1 AND id < uuid_floor($2) LIMIT $3 FOR UPDATE SKIP LOCKED
        ) RETURNING id, artifacts",
       org,
       cutoff,
+      BATCH,
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -254,17 +419,22 @@ pub async fn delete_runs_before(state: &AppState, org: Uuid, cutoff: DateTime<Ut
       .flatten()
       .filter_map(|artifact| artifact["key"].as_str().map(str::to_owned))
       .collect();
-    for key in &keys {
-      if let Err(error) = state.storage.delete(key).await {
-        tracing::warn!(%error, key, "artifact delete failed");
-      }
-    }
-    sqlx::query!("DELETE FROM artifact_expiry WHERE key = ANY($1)", &keys)
-      .execute(&mut *tx)
-      .await?;
+    expire_now(&mut tx, &keys).await?;
     tx.commit().await?;
     deleted += runs.len();
   }
+}
+
+/// Queues artifacts for deletion from the store at once.
+async fn expire_now(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, keys: &[String]) -> sqlx::Result<()> {
+  sqlx::query!(
+    "INSERT INTO artifact_expiry (key, expires_at) SELECT DISTINCT key, now() FROM unnest($1::text[]) AS key
+     ON CONFLICT (key) DO UPDATE SET expires_at = least(artifact_expiry.expires_at, now())",
+    keys,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
 }
 
 /// Deletes an organization's suite runs from before `cutoff`, their units,
@@ -380,40 +550,43 @@ pub async fn run_purges(state: AppState) {
 /// storage first, then
 /// their rows. Storage that cannot be cleared leaves the project for the
 /// next pass. Shipped files and screenshots are the organization's, shared
-/// by digest, and go once nothing names them (`sweep_blobs`).
+/// by digest, and go once nothing names them (`sweep_blobs`). The store is
+/// cleared before the transaction that deletes the rows begins, so no
+/// transaction waits on it; a project past restoring gains nothing
+/// meanwhile, and another replica clearing it too deletes nothing twice.
 pub async fn purge_deleted_projects(state: &AppState) -> anyhow::Result<usize> {
+  let restore_days = i32::try_from(crate::api::lifecycle::RESTORE_DAYS).unwrap_or(i32::MAX);
   let mut purged = 0;
   loop {
-    let mut tx = state.db.begin().await?;
     let Some(project) = sqlx::query!(
       "SELECT id, org_id FROM projects WHERE deleted_at < now() - make_interval(days => $1)
-       ORDER BY deleted_at LIMIT 1 FOR UPDATE SKIP LOCKED",
-      i32::try_from(crate::api::lifecycle::RESTORE_DAYS).unwrap_or(i32::MAX),
+       ORDER BY deleted_at LIMIT 1",
+      restore_days,
     )
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&state.db)
     .await?
     else {
       return Ok(purged);
     };
     let (id, org) = (project.id, project.org_id);
     let checks = sqlx::query_scalar!("SELECT id FROM checks WHERE project_id = $1", id)
-      .fetch_all(&mut *tx)
+      .fetch_all(&state.db)
       .await?;
     let suite_runs = sqlx::query_scalar!("SELECT id FROM suite_runs WHERE project_id = $1", id)
-      .fetch_all(&mut *tx)
+      .fetch_all(&state.db)
       .await?;
     let sessions = sqlx::query_scalar!(
       "SELECT id FROM browser_sessions WHERE project_id = $1 AND evidence IS NOT NULL",
       id
     )
-    .fetch_all(&mut *tx)
+    .fetch_all(&state.db)
     .await?;
     let trials = sqlx::query_scalar!(
       "SELECT j.id FROM jobs j WHERE j.org_id = $1 AND j.check_id IS NULL AND j.kind <> 'suite' AND j.project_id = $2",
       org,
       id,
     )
-    .fetch_all(&mut *tx)
+    .fetch_all(&state.db)
     .await?;
     let prefixes: Vec<String> = checks
       .iter()
@@ -424,6 +597,19 @@ pub async fn purge_deleted_projects(state: &AppState) -> anyhow::Result<usize> {
       .collect();
     for prefix in &prefixes {
       state.storage.delete_prefix(prefix).await?;
+    }
+    let mut tx = state.db.begin().await?;
+    let held = sqlx::query_scalar!(
+      "SELECT id FROM projects WHERE id = $1 AND deleted_at < now() - make_interval(days => $2)
+       FOR UPDATE SKIP LOCKED",
+      id,
+      restore_days,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if held.is_none() {
+      // Another replica is deleting its rows.
+      return Ok(purged);
     }
     sqlx::query!(
       "DELETE FROM artifact_expiry e USING unnest($1::text[]) p WHERE starts_with(e.key, p)",
@@ -471,25 +657,36 @@ pub async fn purge_deleted_projects(state: &AppState) -> anyhow::Result<usize> {
 /// storage first, then their rows. One waits until its pending deliveries
 /// are out, so the audit stream carries the deletion request, for at most
 /// an hour. Storage that cannot be cleared leaves the organization for the
-/// next pass.
+/// next pass. As for a project, the store is cleared before the
+/// transaction that deletes the rows begins.
 pub async fn purge_deleted_orgs(state: &AppState) -> anyhow::Result<usize> {
   let mut purged = 0;
   loop {
-    let mut tx = state.db.begin().await?;
     let Some(org) = sqlx::query_scalar!(
       "SELECT o.id FROM organizations o
        WHERE o.deletion_requested_at IS NOT NULL
          AND (o.deletion_requested_at < now() - interval '1 hour'
               OR NOT EXISTS (SELECT 1 FROM notifications n WHERE n.org_id = o.id AND n.status = 'pending'))
-       ORDER BY o.deletion_requested_at LIMIT 1 FOR UPDATE SKIP LOCKED"
+       ORDER BY o.deletion_requested_at LIMIT 1"
     )
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&state.db)
     .await?
     else {
       return Ok(purged);
     };
     let prefix = format!("orgs/{org}");
     state.storage.delete_prefix(&prefix).await?;
+    let mut tx = state.db.begin().await?;
+    let held = sqlx::query_scalar!(
+      "SELECT id FROM organizations WHERE id = $1 AND deletion_requested_at IS NOT NULL FOR UPDATE SKIP LOCKED",
+      org
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if held.is_none() {
+      // Another replica is deleting its rows.
+      return Ok(purged);
+    }
     sqlx::query!(
       "DELETE FROM artifact_expiry WHERE starts_with(key, $1)",
       format!("{prefix}/")
@@ -522,8 +719,10 @@ pub async fn ensure_partitions(state: &AppState) -> sqlx::Result<()> {
   Ok(())
 }
 
-/// Drops whole months older than the retention period, after deleting the
-/// artifacts their runs point at.
+/// Drops whole months older than the retention period, queueing the
+/// artifacts their runs point at for deletion in the same transaction. A
+/// month a query is still reading is left for the next hour rather than
+/// queueing every query on the table behind the drop.
 async fn drop_expired_partitions(state: &AppState) -> anyhow::Result<()> {
   let cutoff = Utc::now().date_naive() - chrono::Days::new(u64::from(state.config.retention_days));
   let partitions = sqlx::query_scalar!(
@@ -540,61 +739,85 @@ async fn drop_expired_partitions(state: &AppState) -> anyhow::Result<()> {
     if add_months(month, 1) > cutoff {
       continue;
     }
-    let keys = sqlx::query_scalar!(
-      r#"SELECT a->>'key' AS "key!" FROM runs, jsonb_array_elements(artifacts) AS a
-         WHERE id >= uuid_floor($1::date) AND id < uuid_floor($2::date) AND a ? 'key'"#,
-      month,
-      add_months(month, 1),
-    )
-    .fetch_all(&state.db)
-    .await?;
-    for key in keys {
-      if let Err(error) = state.storage.delete(&key).await {
-        tracing::warn!(%error, key, "artifact delete failed");
-      }
-    }
-    sqlx::query!(
-      "DELETE FROM test_results WHERE run_id >= uuid_floor($1::date) AND run_id < uuid_floor($2::date)",
-      month,
-      add_months(month, 1),
-    )
-    .execute(&state.db)
-    .await?;
     // Rebuilt from the parsed date rather than the catalog string, so the
     // statement can only ever name a runs partition.
     let table = format!("runs_{:04}_{:02}", month.year(), month.month());
-    sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE IF EXISTS {table}")))
-      .execute(&state.db)
-      .await?;
-    tracing::info!(partition = table, "dropped expired runs partition");
+    match drop_partition(state, month, &table).await {
+      Ok(()) => tracing::info!(partition = table, "dropped expired runs partition"),
+      Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some(LOCK_NOT_AVAILABLE) => {
+        tracing::warn!(
+          partition = table,
+          "an expired runs partition is in use; dropping it next hour"
+        );
+      },
+      Err(error) => return Err(error.into()),
+    }
   }
   Ok(())
 }
 
-/// Traces, videos and screenshots past their plan's expiry. Their runs keep
-/// the manifest, marked expired, so the page can say what was there.
+const LOCK_NOT_AVAILABLE: &str = "55P03";
+
+async fn drop_partition(state: &AppState, month: NaiveDate, table: &str) -> sqlx::Result<()> {
+  let mut tx = state.db.begin().await?;
+  sqlx::query!("SELECT FROM set_config('lock_timeout', $1, true)", DROP_LOCK_TIMEOUT)
+    .execute(&mut *tx)
+    .await?;
+  sqlx::query!(
+    r#"INSERT INTO artifact_expiry (key, expires_at)
+       SELECT DISTINCT a->>'key', now() FROM runs, jsonb_array_elements(artifacts) AS a
+       WHERE id >= uuid_floor($1::date) AND id < uuid_floor($2::date) AND a ? 'key'
+       ON CONFLICT (key) DO UPDATE SET expires_at = least(artifact_expiry.expires_at, now())"#,
+    month,
+    add_months(month, 1),
+  )
+  .execute(&mut *tx)
+  .await?;
+  sqlx::query!(
+    "DELETE FROM test_results WHERE run_id >= uuid_floor($1::date) AND run_id < uuid_floor($2::date)",
+    month,
+    add_months(month, 1),
+  )
+  .execute(&mut *tx)
+  .await?;
+  sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE IF EXISTS {table}")))
+    .execute(&mut *tx)
+    .await?;
+  tx.commit().await
+}
+
+/// Traces, videos and screenshots past their plan's expiry, and whatever
+/// else was queued for deletion. Their runs keep the manifest, marked
+/// expired, so the page can say what was there. Each batch is claimed for
+/// an hour and deleted from the store outside any transaction; a key the
+/// store would not delete, or a replica that died holding the batch, comes
+/// round again then.
 pub async fn delete_expired_artifacts(state: &AppState) -> anyhow::Result<usize> {
   let mut deleted = 0;
   loop {
-    let mut tx = state.db.begin().await?;
     let keys = sqlx::query_scalar!(
-      "SELECT key FROM artifact_expiry WHERE expires_at <= now() ORDER BY expires_at LIMIT 500 FOR UPDATE SKIP LOCKED"
+      "UPDATE artifact_expiry SET expires_at = now() + interval '1 hour'
+       WHERE key IN (
+         SELECT key FROM artifact_expiry WHERE expires_at <= now() ORDER BY expires_at LIMIT 500 FOR UPDATE SKIP LOCKED
+       )
+       RETURNING key"
     )
-    .fetch_all(&mut *tx)
+    .fetch_all(&state.db)
     .await?;
     if keys.is_empty() {
       return Ok(deleted);
     }
-    for key in &keys {
-      if let Err(error) = state.storage.delete(key).await {
-        tracing::warn!(%error, key, "artifact delete failed");
+    let mut gone = Vec::with_capacity(keys.len());
+    for key in keys {
+      match state.storage.delete(&key).await {
+        Ok(()) => gone.push(key),
+        Err(error) => tracing::warn!(%error, key, "artifact delete failed; trying again in an hour"),
       }
     }
-    sqlx::query!("DELETE FROM artifact_expiry WHERE key = ANY($1)", &keys)
-      .execute(&mut *tx)
+    sqlx::query!("DELETE FROM artifact_expiry WHERE key = ANY($1)", &gone)
+      .execute(&state.db)
       .await?;
-    tx.commit().await?;
-    deleted += keys.len();
+    deleted += gone.len();
   }
 }
 
