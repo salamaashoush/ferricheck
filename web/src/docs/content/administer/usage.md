@@ -15,6 +15,10 @@ Settings, Billing shows the plan and its limits:
   the average held over the period.
 - Runs and test results recorded, and the most browser sessions open at
   once against the plan's limit.
+- What AI drafts and failure diagnoses cost this month at the model's list
+  prices, against the plan's monthly AI allowance, with each feature's
+  model calls and tokens ([Draft with AI](/docs/monitor/recording-and-ai)).
+  Each call is counted as it returns.
 
 Usage is counted within a minute of a job ending; concurrency and results
 are written when each hour closes, five minutes after it ends, by
