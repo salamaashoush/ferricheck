@@ -90,6 +90,7 @@ async fn sweep_usage(state: &AppState, failed: &mut Vec<&'static str>) {
       .execute(&state.db)
       .await,
   );
+  step(failed, "daily usage", fold_daily_usage(state).await);
   step(
     failed,
     "exchanged CI tokens",
@@ -97,6 +98,26 @@ async fn sweep_usage(state: &AppState, failed: &mut Vec<&'static str>) {
       .execute(&state.db)
       .await,
   );
+}
+
+/// Folds the rows recordings spread a day's usage over into one, once the
+/// day is over.
+async fn fold_daily_usage(state: &AppState) -> sqlx::Result<()> {
+  sqlx::query!(
+    "WITH folded AS (
+       DELETE FROM usage_daily WHERE shard <> 0 AND day < (now() AT TIME ZONE 'utc')::date
+       RETURNING org_id, day, api_runs, browser_runs, browser_seconds
+     )
+     INSERT INTO usage_daily (org_id, day, shard, api_runs, browser_runs, browser_seconds)
+     SELECT org_id, day, 0, sum(api_runs), sum(browser_runs), sum(browser_seconds) FROM folded GROUP BY org_id, day
+     ON CONFLICT (org_id, day, shard) DO UPDATE SET
+       api_runs = usage_daily.api_runs + EXCLUDED.api_runs,
+       browser_runs = usage_daily.browser_runs + EXCLUDED.browser_runs,
+       browser_seconds = usage_daily.browser_seconds + EXCLUDED.browser_seconds"
+  )
+  .execute(&state.db)
+  .await?;
+  Ok(())
 }
 
 /// Runs every step, each whatever became of the others, and fails naming

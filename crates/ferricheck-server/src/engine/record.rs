@@ -894,6 +894,13 @@ async fn announce_run(
   crate::notify::emit(&mut **tx, input.org_id, event, data).await
 }
 
+/// Which of a day's usage rows a check and location add to. Recordings of
+/// one check at one location wait on each other for its state anyway.
+#[must_use]
+pub fn usage_shard(check: Uuid, location: Uuid) -> i16 {
+  i16::try_from((check.as_u128() ^ location.as_u128()) % 16).unwrap_or(0)
+}
+
 async fn usage(
   tx: &mut Transaction<'_, Postgres>,
   input: &RunInput,
@@ -902,9 +909,9 @@ async fn usage(
 ) -> sqlx::Result<()> {
   let browser = check.kind.parse::<CheckKind>().is_ok_and(CheckKind::uses_browser);
   sqlx::query!(
-    r#"INSERT INTO usage_daily (org_id, day, api_runs, browser_runs, browser_seconds)
-       VALUES ($1, (now() AT TIME ZONE 'utc')::date, $2, $3, $4)
-       ON CONFLICT (org_id, day) DO UPDATE SET
+    r#"INSERT INTO usage_daily (org_id, day, shard, api_runs, browser_runs, browser_seconds)
+       VALUES ($1, (now() AT TIME ZONE 'utc')::date, $5, $2, $3, $4)
+       ON CONFLICT (org_id, day, shard) DO UPDATE SET
          api_runs = usage_daily.api_runs + EXCLUDED.api_runs,
          browser_runs = usage_daily.browser_runs + EXCLUDED.browser_runs,
          browser_seconds = usage_daily.browser_seconds + EXCLUDED.browser_seconds"#,
@@ -912,6 +919,7 @@ async fn usage(
     i32::from(!browser),
     i32::from(browser),
     if browser { (i64::from(duration) + 999) / 1000 } else { 0 },
+    usage_shard(input.check_id, input.judged_location()),
   )
   .execute(&mut **tx)
   .await?;

@@ -681,8 +681,10 @@ async fn usage(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Js
   .await?;
   let days = sqlx::query_as!(
     UsageDay,
-    "SELECT day, api_runs, browser_runs, browser_seconds FROM usage_daily
-     WHERE org_id = $1 AND day >= current_date - 30 ORDER BY day",
+    r#"SELECT day, sum(api_runs)::int AS "api_runs!", sum(browser_runs)::int AS "browser_runs!",
+              sum(browser_seconds)::bigint AS "browser_seconds!"
+       FROM usage_daily
+       WHERE org_id = $1 AND day >= current_date - 30 GROUP BY day ORDER BY day"#,
     access.org_id
   )
   .fetch_all(&state.db)
