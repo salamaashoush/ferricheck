@@ -67,12 +67,7 @@ function UnitsTab() {
             header: "Took",
             align: "end",
             hideBelow: "sm",
-            cell: (unit) =>
-              unit.startedAt ? (
-                <SuiteDuration
-                  run={{ createdAt: unit.startedAt, startedAt: unit.startedAt, finishedAt: unit.finishedAt }}
-                />
-              ) : null,
+            cell: (unit) => (unit.startedAt ? <SuiteDuration run={unit} /> : null),
           },
         ]}
       />

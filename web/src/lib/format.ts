@@ -128,7 +128,20 @@ export function interval(seconds: number): string {
   return `every ${seconds} seconds`;
 }
 
+/** Wall-clock time to the whole second: 0 s, 42 s, 2 min 5 s, 3 h 40 min. */
+export function seconds(value: number): string {
+  const whole = Math.max(0, Math.floor(value / 1000)) * 1000;
+  return whole < 60_000 ? `${whole / 1000} s` : ms(whole);
+}
+
+/**
+ * How long something lasted, or has lasted so far when `to` is empty, to the
+ * whole second: a span measured between two clocks is never exact enough
+ * for milliseconds to mean anything.
+ */
 export function duration(from: string, to: string | null | undefined, now = Date.now()): string {
-  const end = to ? new Date(to).getTime() : now;
-  return ms(end - new Date(from).getTime());
+  const end = to ? Date.parse(to) : now;
+  const span = end - Date.parse(from);
+  if (span < 1000) return to ? "under 1 s" : "just now";
+  return seconds(span);
 }

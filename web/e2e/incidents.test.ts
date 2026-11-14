@@ -460,7 +460,7 @@ test("a status page takes a logo, an accent and a time zone, and a custom domain
   await expect(appearance.getByText(/it needs 4.5:1/)).toBeVisible();
   await appearance.getByLabel("Accent colour").fill("#1d4ed8");
   await appearance.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Saved")).toBeVisible();
+  await expect(page.getByText("Appearance saved")).toBeVisible();
 
   const domain = page.getByRole("form", { name: "Custom domain" });
   await domain.getByLabel("Domain").fill(`status.${created.slug}.invalid`);
@@ -547,4 +547,16 @@ test("an unknown status page says so and is ready to use", async ({ page }) => {
   const response = await open(page, "/status/no-such-page");
   expect(response?.status()).toBe(404);
   await expect(page.getByText("This status page does not exist")).toBeVisible();
+});
+
+test("an open incident's duration counts whole seconds, never milliseconds", async ({ page }) => {
+  const org = await signUp(page, "Durations");
+  const incident = await send(page, "post", `/api/v1/orgs/${org}/projects/web/incidents`, { title: "Search is slow" });
+  await open(page, `/${org}/web/incidents/${incident.id}`);
+  const lasted = page.locator("dl > div").filter({ hasText: "Open for" }).locator("dd").first();
+  await expect(lasted).toHaveText(/^(just now|\d+ s|\d+ min( \d+ s)?)$/);
+  await open(page, `/${org}/web/incidents`);
+  const row = page.getByRole("row").filter({ hasText: "Search is slow" });
+  await expect(row).toBeVisible();
+  await expect(row).not.toContainText(/\d ms\b/);
 });

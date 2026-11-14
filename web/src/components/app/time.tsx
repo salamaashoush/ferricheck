@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { cn } from "cn";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
-import { ago, duration, ms, when } from "#/lib/format";
+import { ago, duration, seconds, when } from "#/lib/format";
 
 /** Re-renders every `ms`, so relative times stay true on a page left open. */
 function useNow(ms = 30_000) {
@@ -51,7 +51,7 @@ export function Remaining({ until, className }: { until: number; className?: str
   const now = useNow(1_000);
   return (
     <span className={cn("tabular-nums", className)} suppressHydrationWarning>
-      {ms(Math.max(0, Math.floor((until - now) / 1000) * 1000))}
+      {seconds(until - now)}
     </span>
   );
 }

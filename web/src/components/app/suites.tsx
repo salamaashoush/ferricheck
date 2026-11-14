@@ -149,13 +149,17 @@ function Tally({ value, tone }: { value: number; tone?: "bad" | "warn" }) {
   return <span className={tone ? TEXT[tone] : undefined}>{count(value)}</span>;
 }
 
-export function SuiteDuration({ run }: { run: Pick<SuiteRunSummary, "createdAt" | "startedAt" | "finishedAt"> }) {
-  return <Elapsed from={run.startedAt ?? run.createdAt} to={run.finishedAt ?? null} />;
+/** How long a run took or has taken; nothing for one no runner started. */
+export function SuiteDuration({ run }: { run: Pick<SuiteRunSummary, "startedAt" | "finishedAt"> }) {
+  if (!run.startedAt) return <span className="text-faint">—</span>;
+  return <Elapsed from={run.startedAt} to={run.finishedAt ?? null} />;
 }
 
-/** A run's status as shown: Failing while it runs with a test failed. */
-export function suiteRunStatus(run: Pick<SuiteRunSummary, "status" | "failing">): string {
-  return run.status === "running" && run.failing ? "failing" : run.status;
+/** A run's status as shown: queued until a runner starts it, Failing while it runs with a test failed. */
+export function suiteRunStatus(run: Pick<SuiteRunSummary, "status" | "failing" | "startedAt">): string {
+  if (run.status !== "running") return run.status;
+  if (!run.startedAt) return "queued";
+  return run.failing ? "failing" : "running";
 }
 
 /**
