@@ -18,7 +18,8 @@ import {
   variableImpactQuery,
   variableQuery,
 } from "#/api/queries";
-import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
+import { DataTable, LoadMore, SelectionBar, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
+import { useEachAction } from "#/components/app/bulk";
 import type { Column } from "#/components/app/data-table";
 import { PanelToolbar } from "#/components/app/detail-tabs";
 import { DetailSheet, SheetField, SheetFields } from "#/components/app/detail-sheet";
@@ -882,6 +883,27 @@ export function VariablesPanel({
   // Inside a project the organization's own are read-only: they change for
   // every project, at organization level.
   const changes = (row: Variable) => row.can.includes("edit") && !(project && row.level === "organization");
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [confirming, setConfirming] = useState(false);
+  const deletable = (rows ?? []).filter((row) => selected.has(row.id) && changes(row));
+  const chosenCount = (rows ?? []).filter((row) => selected.has(row.id)).length;
+  // Without `fallback`, the API keeps a value that checks still read: a
+  // bulk delete never silently moves a check onto a broader value.
+  const removeEach = useEachAction(
+    (row: Variable) =>
+      row.projectSlug
+        ? unwrap(
+            api.DELETE("/api/v1/orgs/{org}/projects/{project}/variables/{id}", {
+              params: { path: { org, project: row.projectSlug, id: row.id }, query: { fallback: false } },
+            }),
+          )
+        : unwrap(
+            api.DELETE("/api/v1/orgs/{org}/variables/{id}", {
+              params: { path: { org, id: row.id }, query: { fallback: false } },
+            }),
+          ),
+    { noun: ["variable", "variables"], done: "deleted", invalidates: invalidatesValues(org) },
+  );
   const active = (search.kind ? 1 : 0) + (query ? 1 : 0) + (search.environment ? 1 : 0) + facet.length;
   const clear = () => onSearch({ kind: undefined, q: undefined, environment: undefined, project: undefined });
   const columns: Column<Variable>[] = [
@@ -1045,6 +1067,7 @@ export function VariablesPanel({
         error={list.error}
         onRetry={() => void list.refetch()}
         rowKey={(row) => row.id}
+        selection={editable ? { selected, onChange: setSelected } : undefined}
         activeKey={search.value}
         columns={columns}
         footer={
@@ -1085,6 +1108,33 @@ export function VariablesPanel({
             />
           )
         }
+      />
+      <SelectionBar
+        label="Selected variables"
+        count={chosenCount}
+        noun={["variable", "variables"]}
+        onClear={() => setSelected(new Set())}
+      >
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={removeEach.isPending || deletable.length === 0}
+          onClick={() => setConfirming(true)}
+        >
+          <Trash2 /> Delete
+        </Button>
+      </SelectionBar>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={`Delete ${plural(deletable.length, "variable")}?`}
+        description="One a check still reads is kept; open it to see what reads it and delete it there. This cannot be undone."
+        action={`Delete ${plural(deletable.length, "variable")}`}
+        onConfirm={async () => {
+          // A refusal is reported in a toast naming how many went; the dialog closes either way.
+          await removeEach.mutateAsync(deletable).catch(() => undefined);
+          setSelected(new Set());
+        }}
       />
       <VariableSheet
         org={org}

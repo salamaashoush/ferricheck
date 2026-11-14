@@ -1,12 +1,15 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Bot, MonitorPlay, Plug, Plus, User } from "lucide-react";
+import { Bot, MonitorPlay, Plug, Plus, Square, User } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { useState } from "react";
 import { z } from "zod";
-import { browserSessionsQuery, locationNamesQuery, projectLocationsQuery } from "#/api/queries";
+import { api, unwrap } from "#/api/client";
+import { browserSessionsQuery, keys, locationNamesQuery, projectLocationsQuery } from "#/api/queries";
+import { useEachAction } from "#/components/app/bulk";
 import type { SessionFilter } from "#/api/queries";
 import { CopyButton } from "#/components/app/code-block";
-import { DataTable, LoadMore, TableNote, aboveRowLink, rowLink } from "#/components/app/data-table";
+import { DataTable, LoadMore, SelectionBar, TableNote, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FacetFilter, FilterBar } from "#/components/app/filter-bar";
@@ -29,7 +32,7 @@ import { Button } from "#/components/ui/button";
 import { Toggle } from "#/components/ui/toggle";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { useRights } from "#/hooks/use-rights";
-import { endedWhy, isOpen, kindLabel, sessionTitle, startedBy } from "#/lib/browser-sessions";
+import { endedWhy, isOpen, kindLabel, may, sessionTitle, startedBy } from "#/lib/browser-sessions";
 import type { BrowserSession } from "#/lib/browser-sessions";
 
 const KINDS = ["live", "recording", "cdp", "mcp"] as const;
@@ -125,6 +128,19 @@ export function SessionsSection({
       }
     />
   );
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const chosen = (rows ?? []).filter((session) => selected.has(session.id));
+  const endable = chosen.filter((session) => isOpen(session) && may(session, "end"));
+  const end = useEachAction(
+    (session: BrowserSession) =>
+      unwrap(
+        api.POST("/api/v1/orgs/{org}/projects/{project}/sessions/{id}/end", {
+          params: { path: { org, project: session.projectSlug, id: session.id } },
+          body: {},
+        }),
+      ),
+    { noun: ["session", "sessions"], done: "ended", invalidates: [keys.sessions(org)] },
+  );
   const shown = columns(org);
   if (!project)
     shown.splice(
@@ -213,6 +229,7 @@ export function SessionsSection({
         error={sessions.error}
         onRetry={() => void sessions.refetch()}
         rowKey={(session) => session.id}
+        selection={run ? { selected, onChange: setSelected } : undefined}
         columns={shown}
         footer={
           rows && (
@@ -270,6 +287,21 @@ export function SessionsSection({
           )
         }
       />
+      <SelectionBar
+        label="Selected sessions"
+        count={chosen.length}
+        noun={["session", "sessions"]}
+        onClear={() => setSelected(new Set())}
+      >
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={end.isPending || endable.length === 0}
+          onClick={() => end.mutate(endable, { onSuccess: () => setSelected(new Set()) })}
+        >
+          <Square /> End
+        </Button>
+      </SelectionBar>
     </Page>
   );
 }

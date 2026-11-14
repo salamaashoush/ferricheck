@@ -1,12 +1,13 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { CircleCheck, CornerDownRight, Link2, Plus } from "lucide-react";
+import { BellOff, CircleCheck, CornerDownRight, Link2, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { checksQuery, incidentsQuery, keys, projectAccessQuery, projectsQuery } from "#/api/queries";
-import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
+import { DataTable, LoadMore, SelectionBar, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
+import { useEachAction } from "#/components/app/bulk";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FormDialog } from "#/components/app/dialog";
@@ -419,6 +420,34 @@ export function IncidentList({
     set({ q: undefined, severity: undefined, project: undefined });
   };
   const reach = projects.length === 1 ? "the project you reach" : `the ${projects.length} projects you reach`;
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  // Only what is on screen stays selected, so a filter never hides a target.
+  const chosen = (items ?? []).filter((i) => selected.has(i.id));
+  const invalidates = [keys.incidents(org), keys.checks(org), [...keys.org(org), "overview"]];
+  const acknowledge = useEachAction(
+    (i: Schemas["IncidentBrief"]) =>
+      unwrap(
+        api.POST("/api/v1/orgs/{org}/projects/{project}/incidents/{id}/acknowledge", {
+          params: { path: { org, project: i.projectSlug, id: i.id } },
+        }),
+      ),
+    { noun: ["incident", "incidents"], done: "acknowledged", invalidates },
+  );
+  const resolve = useEachAction(
+    (i: Schemas["IncidentBrief"]) =>
+      unwrap(
+        api.POST("/api/v1/orgs/{org}/projects/{project}/incidents/{id}/resolve", {
+          params: { path: { org, project: i.projectSlug, id: i.id } },
+          body: {},
+        }),
+      ),
+    { noun: ["incident", "incidents"], done: "resolved", invalidates },
+  );
+  const mine = chosen.filter((i) => can.project(i.projectSlug, "incidents.respond"));
+  const unacknowledged = mine.filter((i) => i.status === "open");
+  const unresolved = mine.filter((i) => i.status !== "resolved");
+  const busy = acknowledge.isPending || resolve.isPending;
+  const after = { onSuccess: () => setSelected(new Set()) };
   return (
     <>
       <PanelToolbar
@@ -473,6 +502,7 @@ export function IncidentList({
       </FilterBar>
       <DataTable
         label="Incidents"
+        selection={responders.length > 0 ? { selected, onChange: setSelected } : undefined}
         rows={items}
         rowKey={(i) => i.id}
         loading={incidents.isPending}
@@ -515,7 +545,33 @@ export function IncidentList({
             />
           )
         }
-      />
+      />{" "}
+      <SelectionBar
+        label="Selected incidents"
+        count={chosen.length}
+        noun={["incident", "incidents"]}
+        onClear={() => setSelected(new Set())}
+      >
+        {" "}
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy || unacknowledged.length === 0}
+          onClick={() => acknowledge.mutate(unacknowledged, after)}
+        >
+          {" "}
+          <BellOff /> Acknowledge{" "}
+        </Button>{" "}
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy || unresolved.length === 0}
+          onClick={() => resolve.mutate(unresolved, after)}
+        >
+          {" "}
+          <CircleCheck /> Resolve{" "}
+        </Button>{" "}
+      </SelectionBar>
     </>
   );
 }
