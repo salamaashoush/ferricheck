@@ -14,6 +14,8 @@ export const mailUrl = `http://127.0.0.1:${Number(mailPort) + 1}`;
 export const agentUrl = `http://127.0.0.1:${Number(mailPort) + 2}`;
 /** The stand-in language model AI drafts are written by (`scripts/fake-model.ts`). */
 export const modelUrl = `http://127.0.0.1:${Number(mailPort) + 3}`;
+/** What the operator does on the control plane's host, such as changing a plan (`scripts/operator.ts`). */
+export const operatorUrl = `http://127.0.0.1:${Number(mailPort) + 4}`;
 /** The web app, the origin every spec drives and every cookie belongs to. */
 export const webUrl = `http://localhost:${webPort}`;
 /**

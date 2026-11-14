@@ -1,0 +1,75 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH scoped AS (\n         SELECT c.kind, c.tags, check_status(c.id, c.enabled) AS status\n         FROM checks c JOIN projects p ON p.id = c.project_id\n         WHERE ($1::uuid IS NULL OR p.org_id = $1) AND p.deleted_at IS NULL\n           AND ($2::uuid[] IS NULL OR c.project_id = ANY($2))\n           AND ($3::uuid IS NULL OR c.environment_id = $3)\n           AND ($4::uuid IS NULL OR c.tunnel_id = $4)\n       )\n       SELECT count(*) AS \"all!\",\n              count(*) FILTER (WHERE status = 'failing') AS \"failing!\",\n              count(*) FILTER (WHERE status = 'degraded') AS \"degraded!\",\n              count(*) FILTER (WHERE status = 'pending') AS \"pending!\",\n              count(*) FILTER (WHERE status = 'passing') AS \"passing!\",\n              count(*) FILTER (WHERE status = 'paused') AS \"paused!\",\n              (SELECT coalesce(jsonb_object_agg(kind, n), '{}')\n               FROM (SELECT kind, count(*) AS n FROM scoped GROUP BY kind) k) AS \"kinds!\",\n              (SELECT coalesce(jsonb_object_agg(tag, n), '{}')\n               FROM (SELECT tag, count(*) AS n FROM scoped, unnest(tags) AS tag GROUP BY tag) g) AS \"tags!\"\n       FROM scoped",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "all!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "failing!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "degraded!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "pending!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "passing!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "paused!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "kinds!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "tags!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "f02941d94107916b5be773601180d6fe7eb6f09cc5dbde68f90758d696f85ca6"
+}

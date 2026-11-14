@@ -249,7 +249,7 @@ async fn checks_validate_and_respect_the_plan(pool: PgPool) {
       &cookie,
     )
     .await;
-  assert_eq!(filtered.body.as_array().unwrap().len(), 1);
+  assert_eq!(filtered.body["items"].as_array().unwrap().len(), 1);
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -553,7 +553,7 @@ async fn checks_change_in_part_in_bulk_and_keep_their_history(pool: PgPool) {
     .await;
   assert_eq!(tagged.body["checks"].as_array().unwrap().len(), 2);
   let smoke = app.get(&format!("{checks}?tag=smoke"), &cookie).await;
-  assert_eq!(smoke.body.as_array().unwrap().len(), 2);
+  assert_eq!(smoke.body["items"].as_array().unwrap().len(), 2);
   let foreign = app
     .post(
       &format!("{checks}/bulk"),
@@ -721,7 +721,11 @@ async fn deploy_syncs_declared_checks(pool: PgPool) {
   let none = app
     .get(&format!("/api/v1/orgs/{org}/projects/web/checks"), &cookie)
     .await;
-  assert_eq!(none.body.as_array().unwrap().len(), 0, "a dry run changes nothing");
+  assert_eq!(
+    none.body["items"].as_array().unwrap().len(),
+    0,
+    "a dry run changes nothing"
+  );
 
   let first = deploy(json!([home("https://example.com/"), api.clone()]), false).await;
   assert_eq!(first.body["created"], json!(["home", "api"]));
@@ -755,15 +759,14 @@ async fn deploy_syncs_declared_checks(pool: PgPool) {
   let checks = app
     .get(&format!("/api/v1/orgs/{org}/projects/web/checks"), &cookie)
     .await;
-  let names: Vec<&str> = checks
-    .body
+  let names: Vec<&str> = checks.body["items"]
     .as_array()
     .unwrap()
     .iter()
     .map(|c| c["name"].as_str().unwrap())
     .collect();
   assert_eq!(names, ["Home", "Manual"]);
-  assert_eq!(checks.body[0]["version"], 2);
+  assert_eq!(checks.body["items"][0]["version"], 2);
 
   let bad = deploy(
     json!([{ "key": "x", "name": "x", "kind": "http", "config": { "url": "https://example.com" },
@@ -826,7 +829,7 @@ async fn export_round_trips_through_deploy(pool: PgPool) {
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
   }
   let versions = |body: &serde_json::Value| -> Vec<(String, i64)> {
-    body
+    body["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -881,8 +884,7 @@ async fn export_round_trips_through_deploy(pool: PgPool) {
     .await;
   assert_eq!(versions(&after.body), before, "nothing was rewritten");
   assert!(
-    after
-      .body
+    after.body["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -1725,7 +1727,10 @@ async fn mcp_tools_pass_on_the_old_slug_warning(pool: PgPool) {
     "Warning: project web is now storefront; update ferricheck.toml",
     "{old}"
   );
-  assert_eq!(old["result"]["structuredContent"], json!({ "items": [] }));
+  assert_eq!(
+    old["result"]["structuredContent"],
+    json!({ "items": [], "nextCursor": null })
+  );
   let current = call("storefront").await;
   assert_eq!(current["result"]["content"].as_array().unwrap().len(), 1, "{current}");
 }
@@ -2473,7 +2478,7 @@ async fn keys_confirm_deletes_and_wide_pauses(pool: PgPool) {
   let checks = app
     .get(&format!("/api/v1/orgs/{org}/projects/web/checks"), &cookie)
     .await;
-  assert_eq!(checks.body.as_array().unwrap().len(), 2, "nothing was deleted");
+  assert_eq!(checks.body["items"].as_array().unwrap().len(), 2, "nothing was deleted");
   let confirmation = error["confirmation"]["token"].as_str().unwrap().to_owned();
 
   // The token is for this key and this plan only.
@@ -3663,4 +3668,158 @@ async fn ai_on_a_server_without_a_model_is_not_configured(pool: PgPool) {
     .await;
   assert_eq!(drafted.status, StatusCode::NOT_IMPLEMENTED, "{}", drafted.body);
   assert_eq!(drafted.body["error"]["code"], "not_configured");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_checks_list_pages_in_every_order_and_filters_on_the_server(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
+  let mut made = Vec::new();
+  for (name, tags, enabled) in [
+    ("Checkout", vec!["shop"], true),
+    ("billing", vec!["shop", "money"], true),
+    ("Search", vec![], true),
+    ("Status page", vec![], false),
+    ("Login", vec!["auth"], true),
+    ("API", vec!["shop-api"], true),
+    ("Nightly export", vec![], true),
+  ] {
+    let created = app
+      .post(
+        &checks,
+        &cookie,
+        json!({ "name": name, "kind": "heartbeat", "config": { "periodSeconds": 3600 }, "intervalSeconds": 60,
+                "tags": tags, "enabled": enabled }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    made.push((
+      name,
+      created.body["id"].as_str().unwrap().parse::<uuid::Uuid>().unwrap(),
+    ));
+  }
+  let id = |name: &str| made.iter().find(|(n, _)| *n == name).unwrap().1;
+  for (name, status, minutes) in [
+    ("Checkout", "failed", 3),
+    ("billing", "degraded", 2),
+    ("Search", "passed", 1),
+    ("Login", "passed", 5),
+  ] {
+    sqlx::query(
+      "INSERT INTO check_state (check_id, location_id, status, last_run_id, last_run_at, last_duration_ms)
+       VALUES ($1, '00000000-0000-0000-0000-000000000001', $2, $3, now() - make_interval(mins => $4), 10)",
+    )
+    .bind(id(name))
+    .bind(status)
+    .bind(uuid::Uuid::now_v7())
+    .bind(minutes)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  }
+  let walk = |query: &'static str| {
+    let (app, checks, cookie) = (&app, &checks, &cookie);
+    async move {
+      let mut names = Vec::new();
+      let mut cursor: Option<String> = None;
+      loop {
+        let at = cursor
+          .as_ref()
+          .map_or(String::new(), |cursor| format!("&cursor={cursor}"));
+        let page = app.get(&format!("{checks}?limit=2&{query}{at}"), cookie).await;
+        assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+        let items = page.body["items"].as_array().unwrap();
+        assert!(items.len() <= 2);
+        names.extend(items.iter().map(|c| c["name"].as_str().unwrap().to_owned()));
+        match page.body["nextCursor"].as_str() {
+          Some(next) => cursor = Some(next.to_owned()),
+          None => break,
+        }
+      }
+      names
+    }
+  };
+  assert_eq!(
+    walk("").await,
+    [
+      "Checkout",
+      "billing",
+      "API",
+      "Nightly export",
+      "Login",
+      "Search",
+      "Status page"
+    ],
+    "worst first, then by name"
+  );
+  assert_eq!(
+    walk("sort=name&desc=true").await,
+    [
+      "Status page",
+      "Search",
+      "Nightly export",
+      "Login",
+      "Checkout",
+      "billing",
+      "API"
+    ]
+  );
+  assert_eq!(
+    walk("sort=last").await,
+    [
+      "API",
+      "Nightly export",
+      "Status page",
+      "Login",
+      "Checkout",
+      "billing",
+      "Search"
+    ],
+    "never run first, then the oldest run"
+  );
+  assert_eq!(
+    walk("sort=status&desc=true").await,
+    [
+      "Status page",
+      "Login",
+      "Search",
+      "API",
+      "Nightly export",
+      "billing",
+      "Checkout"
+    ]
+  );
+  assert_eq!(
+    walk("q=shop").await,
+    ["Checkout", "billing", "API"],
+    "a tag matches too"
+  );
+  assert_eq!(
+    walk("tag=shop&tag=auth&sort=name").await,
+    ["billing", "Checkout", "Login"]
+  );
+  assert_eq!(walk("status=passing&sort=name").await, ["Login", "Search"]);
+
+  let page = app.get(&format!("{checks}?status=failing"), &cookie).await;
+  let counts = &page.body["counts"];
+  assert_eq!(counts["all"], 7, "counts ignore the filters: {counts}");
+  assert_eq!(
+    [
+      &counts["failing"],
+      &counts["degraded"],
+      &counts["pending"],
+      &counts["passing"],
+      &counts["paused"]
+    ],
+    [1, 1, 2, 2, 1]
+  );
+  assert_eq!(counts["kinds"], json!({ "heartbeat": 7 }));
+  assert_eq!(
+    counts["tags"],
+    json!({ "shop": 2, "money": 1, "auth": 1, "shop-api": 1 })
+  );
+
+  let bad = app.get(&format!("{checks}?cursor=nonsense"), &cookie).await;
+  assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", bad.body);
 }

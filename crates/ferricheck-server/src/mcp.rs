@@ -175,8 +175,12 @@ pub struct ListChecks {
   pub project: String,
   /// `passing`, `degraded`, `failing`, `pending` or `paused`.
   pub status: Option<String>,
-  /// Matches check names.
+  /// Matches check names and tags.
   pub q: Option<String>,
+  /// How many, worst first; 50 when left out, at most 200.
+  pub limit: Option<u32>,
+  /// The `nextCursor` an earlier page answered, for the checks after it.
+  pub cursor: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -678,7 +682,8 @@ fn check_summaries() -> Arc<JsonObject> {
         "uptime24h": { "type": ["number", "null"] },
         "openIncident": { "type": ["string", "null"], "format": "uuid" },
       },
-    } } },
+    } },
+    "nextCursor": { "type": ["string", "null"], "description": "Pass as cursor for the next page; null at the end." } },
   }))
 }
 
@@ -2491,7 +2496,7 @@ fn query(pairs: &[(&str, Option<&str>)]) -> String {
 #[tool_router]
 impl Mcp {
   #[tool(
-    description = "List a project's checks with their current status and last-day uptime.",
+    description = "List a project's checks, worst first, with their current status and last-day uptime; page on with cursor set to the nextCursor answered.",
     output_schema = check_summaries(),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -2503,18 +2508,23 @@ impl Mcp {
     plain(
       async {
         let base = self.in_project(&parts, &p.project).await?;
-        let path = format!(
-          "{base}/checks{}",
-          query(&[("status", p.status.as_deref()), ("q", p.q.as_deref())])
+        let path = with_query(
+          format!("{base}/checks"),
+          &[
+            ("status", p.status.clone()),
+            ("q", p.q.clone()),
+            ("limit", p.limit.map(|limit| limit.to_string())),
+            ("cursor", p.cursor.clone()),
+          ],
         );
-        let checks = self.call(&parts, Method::GET, &path, None).await?;
-        let summary: Vec<Value> = checks
+        let page = self.call(&parts, Method::GET, &path, None).await?;
+        let summary: Vec<Value> = page["items"]
           .as_array()
           .into_iter()
           .flatten()
           .map(|c| json!({ "id": c["id"], "name": c["name"], "kind": c["kind"], "status": c["status"], "uptime24h": c["uptime24h"], "openIncident": c["openIncident"] }))
           .collect();
-        Ok(items(Value::Array(summary)))
+        Ok(json!({ "items": summary, "nextCursor": page["nextCursor"] }))
       }
       .await,
     )

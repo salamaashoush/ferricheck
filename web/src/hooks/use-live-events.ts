@@ -30,9 +30,16 @@ const EVENTS = [
 ];
 
 /**
- * Keeps an organization's queries fresh from the server's event stream.
- * Invalidations are batched per animation frame, so a burst of results
- * refetches each list once rather than once per run.
+ * How often a burst of events may refetch what it makes stale. The first
+ * event after a quiet spell refetches at once; the rest of a burst waits
+ * out the interval and refetches each query once.
+ */
+const REFETCH_INTERVAL_MS = 2000;
+
+/**
+ * Keeps an organization's queries fresh from the server's event stream,
+ * refetching each stale query at most once per `REFETCH_INTERVAL_MS`
+ * however many results arrive.
  */
 export function useLiveEvents(org: string): boolean {
   const queryClient = useQueryClient();
@@ -40,9 +47,11 @@ export function useLiveEvents(org: string): boolean {
   useEffect(() => {
     const source = new EventSource(`/api/v1/orgs/${org}/events`);
     const pending = new Map<string, QueryKey>();
-    let frame = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let flushed = 0;
     const flush = () => {
-      frame = 0;
+      timer = undefined;
+      flushed = Date.now();
       for (const key of pending.values()) void queryClient.invalidateQueries({ queryKey: key });
       pending.clear();
     };
@@ -54,7 +63,7 @@ export function useLiveEvents(org: string): boolean {
         return;
       }
       for (const key of stale(org, type, data)) pending.set(JSON.stringify(key), key);
-      if (!frame) frame = requestAnimationFrame(flush);
+      if (!timer) timer = setTimeout(flush, Math.max(0, flushed + REFETCH_INTERVAL_MS - Date.now()));
     };
     for (const type of EVENTS) source.addEventListener(type, handle(type));
     // Missed events (a lagging stream or a reconnect) mean anything may be stale.
@@ -70,7 +79,7 @@ export function useLiveEvents(org: string): boolean {
     return () => {
       source.close();
       setLive(false);
-      if (frame) cancelAnimationFrame(frame);
+      if (timer) clearTimeout(timer);
     };
   }, [org, queryClient]);
   return live;

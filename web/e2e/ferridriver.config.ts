@@ -6,6 +6,7 @@ import {
   mailPort,
   mailUrl,
   modelUrl,
+  operatorUrl,
   sitePort,
   siteUrl,
   webPort,
@@ -50,6 +51,15 @@ export default {
         url: `${modelUrl}/health`,
         reuseExistingServer: true,
         timeout: 30000,
+      },
+      {
+        name: "operator",
+        command: `bun scripts/operator.ts ${Number(mailPort) + 4}`,
+        cwd: "..",
+        url: `${operatorUrl}/health`,
+        reuseExistingServer: true,
+        timeout: 30000,
+        env: { DATABASE_URL: databaseUrl ?? "" },
       },
       {
         name: "control plane",

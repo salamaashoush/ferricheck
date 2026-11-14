@@ -1229,7 +1229,7 @@ export interface paths {
         };
         /**
          * List checks across projects
-         * @description The checks of every project the caller reaches, or of those `project` names, by name.
+         * @description The checks of every project the caller reaches, or of those `project` names, worst first unless `sort` says otherwise, a page at a time.
          */
         get: operations["checks_list_org"];
         put?: never;
@@ -2331,7 +2331,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List checks */
+        /**
+         * List checks
+         * @description A project's checks, worst first unless `sort` says otherwise, a page at a time, with how many the project holds by status, kind and tag.
+         */
         get: operations["checks_list"];
         put?: never;
         /** Create a check */
@@ -7425,6 +7428,30 @@ export interface components {
             /** @enum {string} */
             kind: "accessibility";
         };
+        /**
+         * @description The checks in scope by status, kind and tag, before any filter but the
+         *     project, environment and tunnel.
+         */
+        CheckCounts: {
+            /** Format: int64 */
+            all: number;
+            /** Format: int64 */
+            failing: number;
+            /** Format: int64 */
+            degraded: number;
+            /** Format: int64 */
+            pending: number;
+            /** Format: int64 */
+            passing: number;
+            /** Format: int64 */
+            paused: number;
+            kinds: {
+                [key: string]: number;
+            };
+            tags: {
+                [key: string]: number;
+            };
+        };
         CheckInput: components["schemas"]["CheckConfig"] & components["schemas"]["RunPolicy"] & {
             /**
              * Format: uuid
@@ -7492,6 +7519,16 @@ export interface components {
             warnings: string[];
             refused?: string | null;
         };
+        /**
+         * @description One page of a list of checks, with how many of them the scope holds
+         *     whatever the filters, for the filters' own counts.
+         */
+        CheckPage: {
+            items: components["schemas"]["Check"][];
+            /** @description Pass as `cursor` for the page after this one; none on the last. */
+            nextCursor?: string | null;
+            counts: components["schemas"]["CheckCounts"];
+        };
         /** @description The fields to change; everything absent keeps its value. */
         CheckPatch: {
             /**
@@ -7556,6 +7593,11 @@ export interface components {
             projectSlug: string;
             tags: string[];
         };
+        /**
+         * @description The order of a list of checks.
+         * @enum {string}
+         */
+        CheckSort: "status" | "name" | "uptime" | "last";
         CheckState: {
             /** Format: uuid */
             locationId: string;
@@ -7572,6 +7614,11 @@ export interface components {
             locations: components["schemas"]["LocationStats"][];
             series: components["schemas"]["Point"][];
         };
+        /**
+         * @description A check's status across its locations (`check_status`).
+         * @enum {string}
+         */
+        CheckStatus: "passing" | "degraded" | "failing" | "pending" | "paused";
         /** @description A browser check's test with how it has gone lately. */
         CheckTest: {
             /** Format: uuid */
@@ -17166,14 +17213,22 @@ export interface operations {
         parameters: {
             query?: {
                 environment?: string;
-                kind?: components["schemas"]["CheckKind"];
-                /** @description `passing`, `degraded`, `failing`, `pending`, `paused`. */
-                status?: string;
-                tag?: string;
-                /** @description Matches the name, case-insensitively. */
+                /** @description Only these kinds; repeat it for more than one. */
+                kind?: components["schemas"]["CheckKind"][];
+                status?: components["schemas"]["CheckStatus"];
+                /** @description Only checks with any of these tags; repeat it for more than one. */
+                tag?: string[];
+                /** @description Matches the name or a tag, case-insensitively. */
                 q?: string;
                 /** @description The checks going through this tunnel. */
                 tunnel?: string;
+                sort?: components["schemas"]["CheckSort"];
+                /** @description Reverses `sort`. Checks it ranks alike stay in name order. */
+                desc?: boolean;
+                /** @description The `nextCursor` the page before answered. */
+                cursor?: string;
+                /** @description At most this many, 50 unless given, 200 at most. */
+                limit?: number;
                 /**
                  * @description Only these projects', each by slug or id; repeat it for more than
                  *     one. A project the caller does not reach is not found.
@@ -17193,7 +17248,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Check"][];
+                    "application/json": components["schemas"]["CheckPage"];
                 };
             };
         };
@@ -19168,14 +19223,22 @@ export interface operations {
         parameters: {
             query?: {
                 environment?: string;
-                kind?: components["schemas"]["CheckKind"];
-                /** @description `passing`, `degraded`, `failing`, `pending`, `paused`. */
-                status?: string;
-                tag?: string;
-                /** @description Matches the name, case-insensitively. */
+                /** @description Only these kinds; repeat it for more than one. */
+                kind?: components["schemas"]["CheckKind"][];
+                status?: components["schemas"]["CheckStatus"];
+                /** @description Only checks with any of these tags; repeat it for more than one. */
+                tag?: string[];
+                /** @description Matches the name or a tag, case-insensitively. */
                 q?: string;
                 /** @description The checks going through this tunnel. */
                 tunnel?: string;
+                sort?: components["schemas"]["CheckSort"];
+                /** @description Reverses `sort`. Checks it ranks alike stay in name order. */
+                desc?: boolean;
+                /** @description The `nextCursor` the page before answered. */
+                cursor?: string;
+                /** @description At most this many, 50 unless given, 200 at most. */
+                limit?: number;
             };
             header?: never;
             path: {
@@ -19191,7 +19254,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Check"][];
+                    "application/json": components["schemas"]["CheckPage"];
                 };
             };
         };

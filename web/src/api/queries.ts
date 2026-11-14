@@ -1,6 +1,7 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import { api, load, unwrap } from "./client";
 import type { Schemas } from "./client";
+import type { paths } from "./schema";
 import { keys } from "./keys";
 
 export { keys };
@@ -306,12 +307,7 @@ export const tunnelTrafficQuery = (org: string, project: string, id: string, fil
 export const tunnelChecksQuery = (org: string, project: string, id: string) =>
   queryOptions({
     queryKey: [...keys.checks(org), "list", project, "tunnel", id],
-    queryFn: () =>
-      load(
-        api.GET("/api/v1/orgs/{org}/projects/{project}/checks", {
-          params: { path: { org, project }, query: { tunnel: id } },
-        }),
-      ),
+    queryFn: () => everyCheck(org, project, [], { tunnel: id }),
   });
 
 export const runTrafficQuery = (org: string, project: string, id: string) =>
@@ -326,22 +322,59 @@ export const runTrafficQuery = (org: string, project: string, id: string) =>
     staleTime: 30_000,
   });
 
+type CheckListQuery = NonNullable<paths["/api/v1/orgs/{org}/projects/{project}/checks"]["get"]["parameters"]["query"]>;
+
+/** One page of a project's checks, or with `project` null of every project's the caller reaches. */
+function checksPage(org: string, project: string | null, projects: readonly string[], query: Partial<CheckListQuery>) {
+  return project
+    ? load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/checks", {
+          params: { path: { org, project }, query },
+        }),
+      )
+    : load(
+        api.GET("/api/v1/orgs/{org}/checks", {
+          params: { path: { org }, query: { ...query, project: [...projects] } },
+        }),
+      );
+}
+
+/** Every check a scope holds, page after page, for the pages that pick from all of them. */
+async function everyCheck(
+  org: string,
+  project: string | null,
+  projects: readonly string[],
+  query: Partial<CheckListQuery> = {},
+) {
+  const checks: Schemas["Check"][] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await checksPage(org, project, projects, { ...query, sort: "name", limit: 200, cursor });
+    checks.push(...page.items);
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  return checks;
+}
+
 /** A project's checks, or with `project` null every project's the caller reaches, narrowed to the `projects` facet. */
 export const checksQuery = (org: string, project: string | null, projects: readonly string[] = []) =>
   queryOptions({
     queryKey: [...keys.checks(org), "list", project ?? "all", projects],
-    queryFn: () =>
-      project
-        ? load(
-            api.GET("/api/v1/orgs/{org}/projects/{project}/checks", {
-              params: { path: { org, project } },
-            }),
-          )
-        : load(
-            api.GET("/api/v1/orgs/{org}/checks", {
-              params: { path: { org }, query: { project: [...projects] } },
-            }),
-          ),
+    queryFn: () => everyCheck(org, project, projects),
+  });
+
+/** The checks list a page at a time: searched, filtered and sorted by the server, with its counts. */
+export const checksPageQuery = (
+  org: string,
+  project: string | null,
+  projects: readonly string[],
+  query: Omit<Partial<CheckListQuery>, "cursor" | "limit">,
+) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.checks(org), "page", project ?? "all", projects, query],
+    queryFn: ({ pageParam }) => checksPage(org, project, projects, { ...query, cursor: pageParam, limit: 50 }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
 /** Every check of every project the caller reaches, for the organization's pages that name checks. */

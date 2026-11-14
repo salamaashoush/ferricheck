@@ -40,6 +40,18 @@ export const checksSearch = z.object({
 });
 export type ChecksSearch = z.infer<typeof checksSearch>;
 
+/** What the server filters, searches and sorts a checks list by. */
+export function checksPageFilter(search: ChecksSearch) {
+  return {
+    status: search.status === "all" ? undefined : search.status,
+    kind: search.kind,
+    tag: search.tag,
+    q: search.q,
+    sort: search.sort,
+    desc: search.desc,
+  };
+}
+
 export const runsSearch = z.object({
   status: z.enum(["all", "failures", "flaky"]).default("failures"),
   project: projectFacet,

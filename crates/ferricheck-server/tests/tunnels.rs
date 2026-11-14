@@ -541,8 +541,7 @@ async fn checks_sessions_and_runs_name_only_their_project_s_tunnels(pool: PgPool
     .await;
   assert_eq!(elsewhere_check.status, StatusCode::CREATED, "{}", elsewhere_check.body);
   let through = app.get(&format!("{checks}?tunnel={office}"), &acme.cookie).await;
-  let names: Vec<&str> = through
-    .body
+  let names: Vec<&str> = through.body["items"]
     .as_array()
     .unwrap()
     .iter()

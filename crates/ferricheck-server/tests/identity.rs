@@ -728,10 +728,7 @@ async fn guests_reach_only_their_memberships(pool: PgPool) {
   assert_eq!(promoted.status, StatusCode::NO_CONTENT, "{}", promoted.body);
   for at in [&mine_at, &theirs_at] {
     assert_eq!(
-      app
-        .get(&format!("{at}/checks"), &pat)
-        .await
-        .body
+      app.get(&format!("{at}/checks"), &pat).await.body["items"]
         .as_array()
         .unwrap()
         .len(),

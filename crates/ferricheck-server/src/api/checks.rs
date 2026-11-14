@@ -103,19 +103,156 @@ pub struct Check {
   pub updated_at: DateTime<Utc>,
 }
 
+/// A check's status across its locations (`check_status`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckStatus {
+  Passing,
+  Degraded,
+  Failing,
+  Pending,
+  Paused,
+}
+
+impl CheckStatus {
+  const fn as_str(self) -> &'static str {
+    match self {
+      Self::Passing => "passing",
+      Self::Degraded => "degraded",
+      Self::Failing => "failing",
+      Self::Pending => "pending",
+      Self::Paused => "paused",
+    }
+  }
+}
+
+/// The order of a list of checks.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckSort {
+  /// Worst first: failing, degraded, pending, passing, paused.
+  #[default]
+  Status,
+  Name,
+  /// The last day's uptime, lowest first; none counts as lowest.
+  Uptime,
+  /// The latest run at any location, oldest first; none counts as oldest.
+  Last,
+}
+
+impl CheckSort {
+  const fn as_str(self) -> &'static str {
+    match self {
+      Self::Status => "status",
+      Self::Name => "name",
+      Self::Uptime => "uptime",
+      Self::Last => "last",
+    }
+  }
+}
+
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
 pub struct CheckFilter {
   pub environment: Option<Uuid>,
-  pub kind: Option<CheckKind>,
-  /// `passing`, `degraded`, `failing`, `pending`, `paused`.
-  pub status: Option<String>,
-  pub tag: Option<String>,
-  /// Matches the name, case-insensitively.
+  /// Only these kinds; repeat it for more than one.
+  #[serde(default)]
+  pub kind: Vec<CheckKind>,
+  pub status: Option<CheckStatus>,
+  /// Only checks with any of these tags; repeat it for more than one.
+  #[serde(default)]
+  pub tag: Vec<String>,
+  /// Matches the name or a tag, case-insensitively.
   pub q: Option<String>,
   /// The checks going through this tunnel.
   pub tunnel: Option<Uuid>,
+  #[serde(default)]
+  pub sort: CheckSort,
+  /// Reverses `sort`. Checks it ranks alike stay in name order.
+  #[serde(default)]
+  pub desc: bool,
+  /// The `nextCursor` the page before answered.
+  pub cursor: Option<String>,
+  /// At most this many, 50 unless given, 200 at most.
+  pub limit: Option<u32>,
+}
+
+/// One page of a list of checks, with how many of them the scope holds
+/// whatever the filters, for the filters' own counts.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckPage {
+  pub items: Vec<Check>,
+  /// Pass as `cursor` for the page after this one; none on the last.
+  pub next_cursor: Option<String>,
+  pub counts: CheckCounts,
+}
+
+/// The checks in scope by status, kind and tag, before any filter but the
+/// project, environment and tunnel.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckCounts {
+  pub all: i64,
+  pub failing: i64,
+  pub degraded: i64,
+  pub pending: i64,
+  pub passing: i64,
+  pub paused: i64,
+  pub kinds: BTreeMap<String, i64>,
+  pub tags: BTreeMap<String, i64>,
+}
+
+/// Where a page ends in the list's order: the last check's sort key, the
+/// tie-breaking name, and its id. Opaque to callers.
+#[derive(Debug, Serialize, Deserialize)]
+struct Position(f64, String, String, Uuid);
+
+impl Position {
+  fn encode(&self) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).unwrap_or_default())
+  }
+
+  fn decode(cursor: &str) -> ApiResult<Self> {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+      .decode(cursor)
+      .ok()
+      .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+      .ok_or_else(|| ApiError::invalid("cursor", "not a cursor this list answered"))
+  }
+}
+
+/// A page of the list: its size, and where it starts.
+pub(crate) struct Paging {
+  limit: i64,
+  after: Option<Position>,
+}
+
+impl Paging {
+  /// Given one row more than the page holds, drops it and says where the
+  /// next page starts.
+  fn cut(&self, rows: &mut Vec<CheckRow>) -> Option<String> {
+    let limit = usize::try_from(self.limit).unwrap_or(usize::MAX);
+    if rows.len() <= limit {
+      return None;
+    }
+    rows.truncate(limit);
+    rows
+      .last()
+      .map(|row| Position(row.sort_key, row.sort_name.clone(), row.name_key.clone(), row.id).encode())
+  }
+
+  fn of(filter: &CheckFilter) -> ApiResult<Self> {
+    Ok(Self {
+      limit: crate::api::types::Cursor {
+        before: None,
+        limit: filter.limit,
+      }
+      .limit(),
+      after: filter.cursor.as_deref().map(Position::decode).transpose()?,
+    })
+  }
 }
 
 struct CheckRow {
@@ -153,93 +290,176 @@ struct CheckRow {
   created_at: DateTime<Utc>,
   updated_at: DateTime<Utc>,
   locations: Vec<Uuid>,
+  status: String,
   states: serde_json::Value,
   open_incident: Option<Uuid>,
   uptime_24h: Option<f64>,
   flake_rate_7d: Option<f64>,
+  sort_key: f64,
+  sort_name: String,
+  name_key: String,
 }
 
 /// One query for everything a list or detail page shows: the check, its
-/// locations, per-location state, open incident and last-day uptime.
-pub(crate) async fn fetch(
+/// locations, per-location state, open incident and last-day uptime. With
+/// `paging`, one page of the filtered, sorted list and where the next
+/// starts; without, every check the filter keeps.
+///
+/// Search, filters and the order are applied here, before the page is
+/// cut, so a page holds what the whole list would show there. Each sort
+/// keys on a number (none for `name`), then the name, so one keyset
+/// condition pages them all.
+async fn fetch(
   state: &AppState,
   within: &Within,
   id: Option<Uuid>,
   filter: &CheckFilter,
-) -> ApiResult<Vec<Check>> {
+  paging: Option<&Paging>,
+) -> ApiResult<(Vec<Check>, Option<String>)> {
+  let kinds: Vec<&str> = filter.kind.iter().map(|kind| kind.as_str()).collect();
+  let after = paging.and_then(|paging| paging.after.as_ref());
+  let limit = paging.map(|paging| paging.limit + 1);
   let rows = sqlx::query_as!(
     CheckRow,
-    r#"SELECT c.id, c.project_id, p.slug AS project_slug, c.environment_id, c.tunnel_id, c.name, c.kind, c.config, c.variables, c.reads,
-              c.enabled, c.interval_seconds, c.timeout_ms, c.retries,
-              c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.retry_delay_seconds, c.retry_backoff,
-              c.retry_elsewhere, c.location_quorum, c.run_strategy, c.severity, c.tags, c.runner_labels, c.muted_until,
-              CASE WHEN c.muted_until > now() THEN coalesce(mu.name, mk.name) END AS muted_by,
-              CASE WHEN c.muted_until > now() THEN c.mute_reason END AS mute_reason, c.ping_token, c.version,
-              c.key, c.created_at, c.updated_at,
-              coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations cl WHERE cl.check_id = c.id), '{}') AS "locations!",
+    r#"WITH listed AS (
+         SELECT c.*, p.slug AS project_slug, check_status(c.id, c.enabled) AS status,
+                CASE WHEN h.runs > 0 THEN 100.0 * (h.runs - h.failures) / h.runs END::float8 AS uptime_24h,
+                CASE WHEN w.runs > 0 THEN 100.0 * w.flaky / w.runs END::float8 AS flake_rate_7d,
+                (SELECT max(s.last_run_at) FROM check_state s WHERE s.check_id = c.id) AS last_run_at
+         FROM checks c
+         JOIN projects p ON p.id = c.project_id
+         LEFT JOIN LATERAL (
+           SELECT sum(runs)::bigint AS runs, sum(failures)::bigint AS failures FROM check_stats_hourly
+           WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '24 hours')
+         ) h ON true
+         LEFT JOIN LATERAL (
+           SELECT sum(runs)::bigint AS runs, sum(flaky)::bigint AS flaky FROM check_stats_hourly
+           WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '7 days')
+         ) w ON true
+         WHERE ($8::uuid IS NULL OR p.org_id = $8) AND p.deleted_at IS NULL
+           AND ($1::uuid[] IS NULL OR c.project_id = ANY($1))
+           AND ($2::uuid IS NULL OR c.id = $2)
+           AND (cardinality($3::text[]) = 0 OR c.kind = ANY($3))
+           AND (cardinality($4::text[]) = 0 OR c.tags && $4)
+           AND ($5::text IS NULL OR c.name ILIKE '%' || $5 || '%'
+                OR EXISTS (SELECT 1 FROM unnest(c.tags) t WHERE t ILIKE '%' || $5 || '%'))
+           AND ($6::uuid IS NULL OR c.environment_id = $6)
+           AND ($7::uuid IS NULL OR c.tunnel_id = $7)
+       ),
+       keyed AS (
+         SELECT l.*,
+                (CASE $10::text
+                   WHEN 'status' THEN check_status_rank(l.status)
+                   WHEN 'uptime' THEN coalesce(l.uptime_24h, -1)
+                   WHEN 'last' THEN coalesce(extract(epoch FROM l.last_run_at), 0)
+                   ELSE 0 END * CASE WHEN $11 THEN -1 ELSE 1 END)::float8 AS sort_key,
+                CASE WHEN $10 = 'name' THEN lower(l.name) ELSE '' END AS sort_name,
+                lower(l.name) AS name_key
+         FROM listed l
+         WHERE $9::text IS NULL OR l.status = $9
+       )
+       SELECT k.id, k.project_id, k.project_slug, k.environment_id, k.tunnel_id, k.name, k.kind, k.config, k.variables, k.reads,
+              k.enabled, k.interval_seconds, k.timeout_ms, k.retries,
+              k.degraded_ms, k.failure_threshold, k.recovery_threshold, k.retry_delay_seconds, k.retry_backoff,
+              k.retry_elsewhere, k.location_quorum, k.run_strategy, k.severity, k.tags, k.runner_labels, k.muted_until,
+              CASE WHEN k.muted_until > now() THEN coalesce(mu.name, mk.name) END AS muted_by,
+              CASE WHEN k.muted_until > now() THEN k.mute_reason END AS mute_reason, k.ping_token, k.version,
+              k.key, k.created_at, k.updated_at,
+              coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations cl WHERE cl.check_id = k.id), '{}') AS "locations!",
+              k.status AS "status!",
               coalesce((SELECT jsonb_agg(jsonb_build_object(
                   'locationId', s.location_id, 'status', s.status, 'lastRunId', s.last_run_id,
                   'lastRunAt', s.last_run_at, 'lastDurationMs', s.last_duration_ms))
-                FROM check_state s WHERE s.check_id = c.id), '[]') AS "states!",
-              (SELECT i.id FROM incidents i WHERE i.check_id = c.id AND i.status <> 'resolved') AS open_incident,
-              CASE WHEN h.runs > 0 THEN 100.0 * (h.runs - h.failures) / h.runs END::float8 AS uptime_24h,
-              CASE WHEN w.runs > 0 THEN 100.0 * w.flaky / w.runs END::float8 AS flake_rate_7d
-       FROM checks c
-       JOIN projects p ON p.id = c.project_id
-       LEFT JOIN users mu ON mu.id = c.muted_by_user
-       LEFT JOIN api_keys mk ON mk.id = c.muted_by_key
-       LEFT JOIN LATERAL (
-         SELECT sum(runs)::bigint AS runs, sum(failures)::bigint AS failures FROM check_stats_hourly
-         WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '24 hours')
-       ) h ON true
-       LEFT JOIN LATERAL (
-         SELECT sum(runs)::bigint AS runs, sum(flaky)::bigint AS flaky FROM check_stats_hourly
-         WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '7 days')
-       ) w ON true
-       WHERE ($8::uuid IS NULL OR p.org_id = $8) AND p.deleted_at IS NULL
-         AND ($1::uuid[] IS NULL OR c.project_id = ANY($1))
-         AND ($2::uuid IS NULL OR c.id = $2)
-         AND ($3::text IS NULL OR c.kind = $3)
-         AND ($4::text IS NULL OR $4 = ANY(c.tags))
-         AND ($5::text IS NULL OR c.name ILIKE '%' || $5 || '%')
-         AND ($6::uuid IS NULL OR c.environment_id = $6)
-         AND ($7::uuid IS NULL OR c.tunnel_id = $7)
-       ORDER BY c.name, c.id"#,
+                FROM check_state s WHERE s.check_id = k.id), '[]') AS "states!",
+              (SELECT i.id FROM incidents i WHERE i.check_id = k.id AND i.status <> 'resolved') AS open_incident,
+              k.uptime_24h, k.flake_rate_7d, k.sort_key AS "sort_key!", k.sort_name AS "sort_name!", k.name_key AS "name_key!"
+       FROM keyed k
+       LEFT JOIN users mu ON mu.id = k.muted_by_user
+       LEFT JOIN api_keys mk ON mk.id = k.muted_by_key
+       WHERE $12::float8 IS NULL
+          OR k.sort_key > $12
+          OR (k.sort_key = $12 AND CASE WHEN $11 THEN k.sort_name < $13 ELSE k.sort_name > $13 END)
+          OR (k.sort_key = $12 AND k.sort_name = $13 AND (k.name_key, k.id) > ($14, $15))
+       ORDER BY k.sort_key, CASE WHEN $11 THEN k.sort_name END DESC, k.sort_name, k.name_key, k.id
+       LIMIT $16"#,
     within.projects(),
     id,
-    filter.kind.map(CheckKind::as_str),
-    filter.tag,
+    &kinds as &[&str],
+    &filter.tag,
     filter.q,
     filter.environment,
     filter.tunnel,
     within.org(),
+    filter.status.map(CheckStatus::as_str),
+    filter.sort.as_str(),
+    filter.desc,
+    after.map(|at| at.0),
+    after.map(|at| at.1.as_str()),
+    after.map(|at| at.2.as_str()),
+    after.map(|at| at.3),
+    limit,
   )
   .fetch_all(&state.db)
   .await?;
-  let mut checks = Vec::with_capacity(rows.len());
-  for row in rows {
-    let check = to_check(state, row)?;
-    if filter.status.as_ref().is_none_or(|status| *status == check.status) {
-      checks.push(check);
-    }
-  }
-  Ok(checks)
+  let mut rows = rows;
+  let next = paging.and_then(|paging| paging.cut(&mut rows));
+  let checks = rows
+    .into_iter()
+    .map(|row| to_check(state, row))
+    .collect::<ApiResult<_>>()?;
+  Ok((checks, next))
+}
+
+/// How many checks `within` holds by status, kind and tag, narrowed only by
+/// the filter's environment and tunnel.
+async fn count(state: &AppState, within: &Within, filter: &CheckFilter) -> ApiResult<CheckCounts> {
+  let row = sqlx::query!(
+    r#"WITH scoped AS (
+         SELECT c.kind, c.tags, check_status(c.id, c.enabled) AS status
+         FROM checks c JOIN projects p ON p.id = c.project_id
+         WHERE ($1::uuid IS NULL OR p.org_id = $1) AND p.deleted_at IS NULL
+           AND ($2::uuid[] IS NULL OR c.project_id = ANY($2))
+           AND ($3::uuid IS NULL OR c.environment_id = $3)
+           AND ($4::uuid IS NULL OR c.tunnel_id = $4)
+       )
+       SELECT count(*) AS "all!",
+              count(*) FILTER (WHERE status = 'failing') AS "failing!",
+              count(*) FILTER (WHERE status = 'degraded') AS "degraded!",
+              count(*) FILTER (WHERE status = 'pending') AS "pending!",
+              count(*) FILTER (WHERE status = 'passing') AS "passing!",
+              count(*) FILTER (WHERE status = 'paused') AS "paused!",
+              (SELECT coalesce(jsonb_object_agg(kind, n), '{}')
+               FROM (SELECT kind, count(*) AS n FROM scoped GROUP BY kind) k) AS "kinds!",
+              (SELECT coalesce(jsonb_object_agg(tag, n), '{}')
+               FROM (SELECT tag, count(*) AS n FROM scoped, unnest(tags) AS tag GROUP BY tag) g) AS "tags!"
+       FROM scoped"#,
+    within.org(),
+    within.projects(),
+    filter.environment,
+    filter.tunnel,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  Ok(CheckCounts {
+    all: row.all,
+    failing: row.failing,
+    degraded: row.degraded,
+    pending: row.pending,
+    passing: row.passing,
+    paused: row.paused,
+    kinds: serde_json::from_value(row.kinds).map_err(anyhow::Error::from)?,
+    tags: serde_json::from_value(row.tags).map_err(anyhow::Error::from)?,
+  })
+}
+
+/// Every check `filter` keeps, in its order.
+pub(crate) async fn fetch_all(state: &AppState, within: &Within, filter: &CheckFilter) -> ApiResult<Vec<Check>> {
+  Ok(fetch(state, within, None, filter, None).await?.0)
 }
 
 fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
   let kind: CheckKind = row.kind.parse()?;
   let per_location: Vec<CheckState> = serde_json::from_value(row.states).map_err(anyhow::Error::from)?;
-  let status = if !row.enabled {
-    "paused"
-  } else if per_location.iter().any(|s| s.status == "failed" || s.status == "error") {
-    "failing"
-  } else if per_location.iter().any(|s| s.status == "degraded") {
-    "degraded"
-  } else if per_location.is_empty() {
-    "pending"
-  } else {
-    "passing"
-  };
   Ok(Check {
     id: row.id,
     project_id: row.project_id,
@@ -276,7 +496,7 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
       .filter(|l| *l != CONTROL_PLANE_LOCATION)
       .collect(),
     ping_url: row.ping_token.map(|token| state.config.link(&format!("/ping/{token}"))),
-    status: status.to_owned(),
+    status: row.status,
     states: per_location,
     open_incident: row.open_incident,
     uptime_24h: row.uptime_24h,
@@ -290,38 +510,52 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
 
 /// A check of `project`.
 pub async fn load(state: &AppState, project: Uuid, id: Uuid) -> ApiResult<Check> {
-  fetch(state, &Within::one(project), Some(id), &CheckFilter::default())
+  fetch(state, &Within::one(project), Some(id), &CheckFilter::default(), None)
     .await?
+    .0
     .into_iter()
     .next()
     .ok_or(ApiError::NotFound("check"))
 }
 
+async fn page(state: &AppState, within: &Within, filter: &CheckFilter) -> ApiResult<CheckPage> {
+  let paging = Paging::of(filter)?;
+  let (items, next_cursor) = fetch(state, within, None, filter, Some(&paging)).await?;
+  Ok(CheckPage {
+    items,
+    next_cursor,
+    counts: count(state, within, filter).await?,
+  })
+}
+
 /// List checks.
+///
+/// A project's checks, worst first unless `sort` says otherwise, a page at
+/// a time, with how many the project holds by status, kind and tag.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks", tag = "checks", params(("org" = String, Path), ("project" = String, Path), CheckFilter),
-  responses((status = 200, body = Vec<Check>)))]
+  responses((status = 200, body = CheckPage)))]
 async fn list(
   State(state): State<AppState>,
   access: ProjectAccess,
   Query(filter): Query<CheckFilter>,
-) -> ApiResult<Json<Vec<Check>>> {
-  Ok(Json(fetch(&state, &Within::project(&access), None, &filter).await?))
+) -> ApiResult<Json<CheckPage>> {
+  Ok(Json(page(&state, &Within::project(&access), &filter).await?))
 }
 
 /// List checks across projects.
 ///
 /// The checks of every project the caller reaches, or of those `project`
-/// names, by name.
+/// names, worst first unless `sort` says otherwise, a page at a time.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/checks", tag = "checks", params(("org" = String, Path), CheckFilter, ProjectFacet),
-  responses((status = 200, body = Vec<Check>)))]
+  responses((status = 200, body = CheckPage)))]
 async fn list_org(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(filter): Query<CheckFilter>,
   crate::extract::Query(facet): crate::extract::Query<ProjectFacet>,
-) -> ApiResult<Json<Vec<Check>>> {
+) -> ApiResult<Json<CheckPage>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
-  Ok(Json(fetch(&state, &within, None, &filter).await?))
+  Ok(Json(page(&state, &within, &filter).await?))
 }
 
 /// Get a check.

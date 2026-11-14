@@ -1,10 +1,10 @@
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ListChecks, Plus } from "lucide-react";
-import { checksQuery, environmentsQuery } from "#/api/queries";
+import { checksPageQuery, environmentsQuery } from "#/api/queries";
 import { CheckBulkBar } from "#/components/app/check-bulk";
-import { checkColumns, sortChecks } from "#/components/app/check-columns";
-import { DataTable } from "#/components/app/data-table";
+import { checkColumns } from "#/components/app/check-columns";
+import { DataTable, LoadMore } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FacetFilter, FilterBar } from "#/components/app/filter-bar";
 import { Page, PageHeader } from "#/components/app/page";
@@ -15,7 +15,7 @@ import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { useRights } from "#/hooks/use-rights";
 import { CHECK_KINDS } from "#/lib/check-kinds";
 import { Button } from "#/components/ui/button";
-import { facetOf } from "#/lib/search";
+import { checksPageFilter, facetOf } from "#/lib/search";
 import type { ChecksSearch } from "#/lib/search";
 
 /** Checks: a project's, or with `project` null every project's the caller reaches, with a Project facet. */
@@ -31,7 +31,12 @@ export function ChecksSection({
   onSearch: (patch: Partial<ChecksSearch>) => void;
 }) {
   const facet = facetOf(project, filters.project);
-  const { data: checks } = useSuspenseQuery(checksQuery(org, project, facet));
+  const pages = useInfiniteQuery({
+    ...checksPageQuery(org, project, facet, checksPageFilter(filters)),
+    placeholderData: keepPreviousData,
+  });
+  const visible = useMemo(() => pages.data?.pages.flatMap((page) => page.items) ?? [], [pages.data]);
+  const counts = pages.data?.pages[0]?.counts;
   const [query, setQuery] = useState(filters.q ?? "");
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const can = useRights(org);
@@ -39,29 +44,11 @@ export function ChecksSection({
   const environments = useQuery({ ...environmentsQuery(org, project ?? ""), enabled: Boolean(project) }).data;
   const environmentName = useMemo(() => new Map((environments ?? []).map((e) => [e.id, e.name])), [environments]);
 
-  const visible = useMemo(() => {
-    const q = filters.q?.toLowerCase();
-    const matching = checks
-      .filter((check) => filters.status === "all" || check.status === filters.status)
-      .filter((check) => !filters.kind?.length || filters.kind.includes(check.kind))
-      .filter((check) => !filters.tag?.length || check.tags.some((tag) => filters.tag!.includes(tag)))
-      .filter((check) => !q || check.name.toLowerCase().includes(q) || check.tags.some((tag) => tag.includes(q)));
-    return sortChecks(matching, filters.sort && { id: filters.sort, desc: filters.desc ?? false });
-  }, [checks, filters]);
-
   // Only what is on screen stays selected, so a filter never hides a target.
   const chosen = useMemo(() => visible.filter((check) => selected.has(check.id)), [visible, selected]);
 
-  const counts = useMemo(() => {
-    const result: Record<string, number> = { all: checks.length };
-    for (const check of checks) {
-      result[check.status] = (result[check.status] ?? 0) + 1;
-      result[`kind:${check.kind}`] = (result[`kind:${check.kind}`] ?? 0) + 1;
-      for (const tag of check.tags) result[`tag:${tag}`] = (result[`tag:${tag}`] ?? 0) + 1;
-    }
-    return result;
-  }, [checks]);
-  const tags = useMemo(() => [...new Set(checks.flatMap((check) => check.tags))].sort(), [checks]);
+  const total = counts?.all ?? 0;
+  const tags = useMemo(() => Object.keys(counts?.tags ?? {}).sort(), [counts]);
 
   const active = [filters.kind?.length, filters.tag?.length, filters.q, facet.length].filter(Boolean).length;
   const filtered = active > 0 || filters.status !== "all";
@@ -105,18 +92,18 @@ export function ChecksSection({
         actions={newCheck}
       />
 
-      {(checks.length > 0 || facet.length > 0) && (
+      {(total > 0 || facet.length > 0) && (
         <FilterBar active={active} onClear={clear}>
           <SegmentedControl
             label="Status"
             value={filters.status === "pending" ? "all" : filters.status}
             onChange={(status) => set({ status })}
             items={[
-              { value: "all", label: "All", count: counts.all },
-              { value: "failing", label: "Failing", count: counts.failing ?? 0, tone: "bad" },
-              { value: "degraded", label: "Degraded", count: counts.degraded ?? 0, tone: "warn" },
-              { value: "passing", label: "Passing", count: counts.passing ?? 0, tone: "ok" },
-              { value: "paused", label: "Paused", count: counts.paused ?? 0, tone: "neutral" },
+              { value: "all", label: "All", count: total },
+              { value: "failing", label: "Failing", count: counts?.failing ?? 0, tone: "bad" },
+              { value: "degraded", label: "Degraded", count: counts?.degraded ?? 0, tone: "warn" },
+              { value: "passing", label: "Passing", count: counts?.passing ?? 0, tone: "ok" },
+              { value: "paused", label: "Paused", count: counts?.paused ?? 0, tone: "neutral" },
             ]}
           />
           <SearchField
@@ -131,10 +118,10 @@ export function ChecksSection({
           {!project && <ProjectFilter org={org} value={facet} onChange={(value) => set({ project: value })} />}
           <FacetFilter
             title="Kind"
-            options={CHECK_KINDS.filter((kind) => counts[`kind:${kind}`]).map((kind) => ({
+            options={CHECK_KINDS.filter((kind) => counts?.kinds[kind]).map((kind) => ({
               value: kind,
               label: kindLabel(kind),
-              count: counts[`kind:${kind}`],
+              count: counts?.kinds[kind],
               icon: <KindIcon kind={kind} />,
             }))}
             value={filters.kind ?? []}
@@ -143,7 +130,7 @@ export function ChecksSection({
           {tags.length > 0 && (
             <FacetFilter
               title="Tag"
-              options={tags.map((tag) => ({ value: tag, label: tag, count: counts[`tag:${tag}`] }))}
+              options={tags.map((tag) => ({ value: tag, label: tag, count: counts?.tags[tag] }))}
               value={filters.tag ?? []}
               onChange={(tag) => set({ tag: many(tag) })}
             />
@@ -154,13 +141,26 @@ export function ChecksSection({
       <DataTable
         label="Checks"
         selection={selectable ? { selected, onChange: setSelected } : undefined}
-        rows={visible}
+        rows={pages.data ? visible : undefined}
+        loading={pages.isPending}
+        error={pages.error}
+        onRetry={() => void pages.refetch()}
         rowKey={(check) => check.id}
         columns={columns}
         sort={filters.sort && { id: filters.sort, desc: filters.desc ?? false }}
         onSort={(sort) => set({ sort: sort.id as ChecksSearch["sort"], desc: sort.desc })}
+        footer={
+          pages.data && (
+            <LoadMore
+              shown={visible.length}
+              hasMore={!!pages.hasNextPage}
+              loading={pages.isFetchingNextPage}
+              onLoad={() => void pages.fetchNextPage()}
+            />
+          )
+        }
         empty={
-          checks.length === 0 && !filtered ? (
+          total === 0 && !filtered ? (
             <EmptyState
               icon={ListChecks}
               title="No checks yet"

@@ -105,6 +105,8 @@ use crate::state::AppState;
     ferricheck_core::recording::RecorderCommand,
     ferricheck_core::recording::RecorderUpdate,
     sessions::SessionFilter,
+    checks::CheckStatus,
+    checks::CheckSort,
   )),
   tags(
     (name = "auth"), (name = "organizations"), (name = "projects"), (name = "checks"), (name = "runs"),

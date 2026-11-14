@@ -1028,7 +1028,7 @@ async fn checks_move_with_their_history_or_are_refused_with_why(pool: PgPool) {
   let managed: Uuid = app
     .get(&format!("{}/checks?q=Managed", project("web")), &cookie)
     .await
-    .body[0]["id"]
+    .body["items"][0]["id"]
     .as_str()
     .unwrap()
     .parse()

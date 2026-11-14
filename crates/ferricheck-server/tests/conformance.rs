@@ -780,8 +780,7 @@ async fn deploys_and_agents_set_the_same_options(_: PgPoolOptions, connect: PgCo
       .await;
     assert_eq!(deployed.status, StatusCode::OK, "{}", deployed.body);
     let checks = stack.app.get(&stack.url("checks"), &stack.cookie).await;
-    let deployed = checks
-      .body
+    let deployed = checks.body["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -838,8 +837,7 @@ async fn deploys_and_agents_set_the_same_options(_: PgPoolOptions, connect: PgCo
     .await;
     assert_ne!(created["result"]["isError"], true, "{created}");
     let checks = stack.app.get(&stack.url("checks"), &stack.cookie).await;
-    let agent = checks
-      .body
+    let agent = checks.body["items"]
       .as_array()
       .unwrap()
       .iter()

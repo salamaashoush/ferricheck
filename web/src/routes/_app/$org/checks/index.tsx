@@ -1,14 +1,14 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { checksQuery } from "#/api/queries";
+import { checksPageQuery } from "#/api/queries";
 import { ChecksSection } from "#/components/app/sections/checks";
 import { PageSkeleton } from "#/components/app/skeletons";
-import { checksSearch } from "#/lib/search";
+import { checksPageFilter, checksSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/checks/")({
   validateSearch: checksSearch,
-  loaderDeps: ({ search }) => ({ project: search.project ?? [] }),
+  loaderDeps: ({ search }) => ({ project: search.project ?? [], filter: checksPageFilter(search) }),
   loader: ({ context, params, deps }) =>
-    context.queryClient.ensureQueryData(checksQuery(params.org, null, deps.project)),
+    context.queryClient.ensureInfiniteQueryData(checksPageQuery(params.org, null, deps.project, deps.filter)),
   pendingComponent: () => <PageSkeleton template="list" />,
   component: Checks,
 });

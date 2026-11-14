@@ -543,9 +543,19 @@ async fn open(args: OpenArgs, out: Output) -> anyhow::Result<Value> {
   let project = args.project.resolve(&args.remote).await?;
   let check = match &args.check {
     Some(wanted) => {
-      let checks = args.remote.send(Method::GET, &path(&project, "checks"), None).await?;
+      let named = format!("checks?q={}&limit=200", encode(wanted));
+      let checks = match wanted.parse::<uuid::Uuid>() {
+        Ok(id) => {
+          let found = args
+            .remote
+            .send(Method::GET, &path(&project, &format!("checks/{id}")), None)
+            .await;
+          json!({ "items": found.ok().into_iter().collect::<Vec<_>>() })
+        },
+        Err(_) => args.remote.send(Method::GET, &path(&project, &named), None).await?,
+      };
       Some(
-        checks
+        checks["items"]
           .as_array()
           .into_iter()
           .flatten()

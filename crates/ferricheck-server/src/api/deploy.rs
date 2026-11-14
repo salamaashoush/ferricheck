@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use crate::access::ProjectAction;
 use crate::api::check_edits::record_version;
-use crate::api::checks::{CheckFilter, CheckInput, Declared, FirstRun, Validated, fetch, store, validate_with};
+use crate::api::checks::{CheckFilter, CheckInput, Declared, FirstRun, Validated, fetch_all, store, validate_with};
 use crate::api::deploy_alerts::{self, Changes, DeployAlerts, DeployWindow};
 use crate::api::variables::{self, Scope};
 use crate::api::{audit, confirm};
@@ -836,7 +836,7 @@ async fn export(
   }
   tx.commit().await?;
 
-  let checks: Vec<_> = fetch(&state, &Within::one(project), None, &CheckFilter::default())
+  let checks: Vec<_> = fetch_all(&state, &Within::one(project), &CheckFilter::default())
     .await?
     .into_iter()
     .filter(|check| check.environment_id == environment)

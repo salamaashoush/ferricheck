@@ -80,7 +80,15 @@ for the platform it is deployed on; the control plane never calls it.
   no extra column, and retention drops whole partitions instead of deleting
   rows.
 - **Live updates.** One `LISTEN` connection per replica fans out through a
-  broadcast channel to SSE clients, filtered by organization.
+  broadcast channel to SSE clients, filtered by organization. The web app
+  refetches what an event makes stale at once after a quiet spell and at
+  most every two seconds during a burst, so a pool finishing a thousand
+  runs a minute costs each open list one read every two seconds.
+- **Lists of checks.** Searched, filtered, sorted and cut into pages of 50
+  on the server (`checks::fetch`), with an opaque cursor carrying the last
+  row's sort key, so a project of thousands of checks answers its first
+  page as fast as one of ten. Status comes from `check_status`, which the
+  filters, the counts and every sort read alike.
 - **Waiting on work.** `GET` on a job or batch with `waitSeconds` holds the
   request on the same broadcast channel. It reads again only when a
   `job.completed` or `run.completed` event names one of its jobs, or every

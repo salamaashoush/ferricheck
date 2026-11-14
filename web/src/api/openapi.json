@@ -2888,7 +2888,7 @@
           "checks"
         ],
         "summary": "List checks across projects",
-        "description": "The checks of every project the caller reaches, or of those `project` names, by name.",
+        "description": "The checks of every project the caller reaches, or of those `project` names, worst first unless `sort` says otherwise, a page at a time.",
         "operationId": "checks_list_org",
         "parameters": [
           {
@@ -2911,32 +2911,39 @@
           {
             "name": "kind",
             "in": "query",
+            "description": "Only these kinds; repeat it for more than one.",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/CheckKind"
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/CheckKind"
+              }
             }
           },
           {
             "name": "status",
             "in": "query",
-            "description": "`passing`, `degraded`, `failing`, `pending`, `paused`.",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/CheckStatus"
             }
           },
           {
             "name": "tag",
             "in": "query",
+            "description": "Only checks with any of these tags; repeat it for more than one.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           {
             "name": "q",
             "in": "query",
-            "description": "Matches the name, case-insensitively.",
+            "description": "Matches the name or a tag, case-insensitively.",
             "required": false,
             "schema": {
               "type": "string"
@@ -2950,6 +2957,43 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CheckSort"
+            }
+          },
+          {
+            "name": "desc",
+            "in": "query",
+            "description": "Reverses `sort`. Checks it ranks alike stay in name order.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` the page before answered.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many, 50 unless given, 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
             }
           },
           {
@@ -2970,10 +3014,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Check"
-                  }
+                  "$ref": "#/components/schemas/CheckPage"
                 }
               }
             }
@@ -7325,6 +7366,7 @@
           "checks"
         ],
         "summary": "List checks",
+        "description": "A project's checks, worst first unless `sort` says otherwise, a page at a time, with how many the project holds by status, kind and tag.",
         "operationId": "checks_list",
         "parameters": [
           {
@@ -7355,32 +7397,39 @@
           {
             "name": "kind",
             "in": "query",
+            "description": "Only these kinds; repeat it for more than one.",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/CheckKind"
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/CheckKind"
+              }
             }
           },
           {
             "name": "status",
             "in": "query",
-            "description": "`passing`, `degraded`, `failing`, `pending`, `paused`.",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/CheckStatus"
             }
           },
           {
             "name": "tag",
             "in": "query",
+            "description": "Only checks with any of these tags; repeat it for more than one.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           {
             "name": "q",
             "in": "query",
-            "description": "Matches the name, case-insensitively.",
+            "description": "Matches the name or a tag, case-insensitively.",
             "required": false,
             "schema": {
               "type": "string"
@@ -7395,6 +7444,43 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CheckSort"
+            }
+          },
+          {
+            "name": "desc",
+            "in": "query",
+            "description": "Reverses `sort`. Checks it ranks alike stay in name order.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` the page before answered.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many, 50 unless given, 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -7402,10 +7488,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Check"
-                  }
+                  "$ref": "#/components/schemas/CheckPage"
                 }
               }
             }
@@ -26649,6 +26732,66 @@
           }
         ]
       },
+      "CheckCounts": {
+        "type": "object",
+        "description": "The checks in scope by status, kind and tag, before any filter but the\nproject, environment and tunnel.",
+        "required": [
+          "all",
+          "failing",
+          "degraded",
+          "pending",
+          "passing",
+          "paused",
+          "kinds",
+          "tags"
+        ],
+        "properties": {
+          "all": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failing": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "degraded": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pending": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "passing": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "paused": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kinds": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "tags": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "CheckInput": {
         "allOf": [
           {
@@ -26832,6 +26975,32 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "CheckPage": {
+        "type": "object",
+        "description": "One page of a list of checks, with how many of them the scope holds\nwhatever the filters, for the filters' own counts.",
+        "required": [
+          "items",
+          "counts"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Check"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the page after this one; none on the last."
+          },
+          "counts": {
+            "$ref": "#/components/schemas/CheckCounts"
           }
         }
       },
@@ -27074,6 +27243,16 @@
           }
         ]
       },
+      "CheckSort": {
+        "type": "string",
+        "description": "The order of a list of checks.",
+        "enum": [
+          "status",
+          "name",
+          "uptime",
+          "last"
+        ]
+      },
       "CheckState": {
         "type": "object",
         "required": [
@@ -27129,6 +27308,17 @@
             }
           }
         }
+      },
+      "CheckStatus": {
+        "type": "string",
+        "description": "A check's status across its locations (`check_status`).",
+        "enum": [
+          "passing",
+          "degraded",
+          "failing",
+          "pending",
+          "paused"
+        ]
       },
       "CheckTest": {
         "type": "object",
