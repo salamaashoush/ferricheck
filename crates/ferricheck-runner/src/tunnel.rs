@@ -424,19 +424,12 @@ async fn keep(shared: Arc<Shared>, index: u8) -> anyhow::Result<()> {
     }
     // Spread reconnections so a control plane restarting is not met by
     // every agent's connections at once.
-    let half = u64::try_from(backoff.as_millis() / 2).unwrap_or(u64::MAX);
-    let jitter = Duration::from_millis(u64::from(rand_jitter()) % (half + 1));
     tokio::select! {
-      () = tokio::time::sleep(backoff + jitter) => {},
+      () = tokio::time::sleep(crate::jittered(backoff)) => {},
       () = shared.close.cancelled() => return Ok(()),
     }
     backoff = (backoff * 2).min(MAX_BACKOFF);
   }
-}
-
-fn rand_jitter() -> u16 {
-  let bytes = Uuid::new_v4().into_bytes();
-  u16::from_be_bytes([bytes[0], bytes[1]])
 }
 
 /// Serves one connection until it drops.

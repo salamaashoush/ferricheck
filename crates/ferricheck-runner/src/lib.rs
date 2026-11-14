@@ -627,7 +627,7 @@ async fn claims(runner: &Arc<Runner>, shutdown: &CancellationToken) {
         runner.health.claim_failed();
         tracing::warn!(error = %format!("{error:#}"), retry_in = ?backoff, "claim failed");
         tokio::select! {
-          () = tokio::time::sleep(backoff) => {},
+          () = tokio::time::sleep(jittered(backoff)) => {},
           () = shutdown.cancelled() => break,
         }
         backoff = (backoff * 2).min(Duration::from_secs(30));
@@ -685,7 +685,7 @@ async fn register_at_start(runner: &Runner, shutdown: &CancellationToken) -> boo
         }
         tracing::warn!(error = %format!("{error:#}"), retry_in = ?backoff, "registering failed");
         tokio::select! {
-          () = tokio::time::sleep(backoff) => {},
+          () = tokio::time::sleep(jittered(backoff)) => {},
           () = shutdown.cancelled() => return false,
         }
         backoff = (backoff * 2).min(Duration::from_secs(30));
@@ -824,7 +824,7 @@ async fn heartbeats(runner: Arc<Runner>, stop: CancellationToken) {
         }
         tracing::warn!(error = %format!("{error:#}"), retry_in = ?backoff, "heartbeat failed");
         tokio::select! {
-          () = tokio::time::sleep(backoff) => {},
+          () = tokio::time::sleep(jittered(backoff)) => {},
           () = stop.cancelled() => break,
         }
         backoff = (backoff * 2).min(Duration::from_secs(10));
@@ -1514,9 +1514,31 @@ async fn run_listing(
   }
 }
 
+/// `backoff` and up to half again, so runners turned away together by a
+/// control plane restarting do not all come back at the same instant.
+pub(crate) fn jittered(backoff: Duration) -> Duration {
+  let half = u64::try_from(backoff.as_millis() / 2).unwrap_or(u64::MAX);
+  let bytes = Uuid::new_v4().into_bytes();
+  let random = u64::from(u16::from_be_bytes([bytes[0], bytes[1]]));
+  backoff + Duration::from_millis(random % (half + 1))
+}
+
 #[cfg(test)]
 mod tests {
-  use super::{instance, labels};
+  use std::time::Duration;
+
+  use super::{instance, jittered, labels};
+
+  #[test]
+  fn retries_spread_over_half_again_their_backoff() {
+    let backoff = Duration::from_secs(2);
+    let waits: std::collections::BTreeSet<Duration> = (0..50).map(|_| jittered(backoff)).collect();
+    assert!(
+      waits.iter().all(|wait| (backoff..=backoff * 3 / 2).contains(wait)),
+      "{waits:?}"
+    );
+    assert!(waits.len() > 10, "runners retry at different moments: {waits:?}");
+  }
 
   #[test]
   fn labels_are_checked_and_deduplicated() {
