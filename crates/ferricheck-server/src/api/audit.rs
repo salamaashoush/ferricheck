@@ -470,6 +470,8 @@ async fn export_lines(
   let db = state.db.clone();
   let org = org.org_id;
   let lines = async_stream::try_stream! {
+    let mut tx = db.begin().await?;
+    crate::allow_long(&mut *tx, crate::api::data::EXPORT_TIMEOUT).await?;
     let mut rows = sqlx::query_scalar!(
       r#"SELECT audit_entry_json(a)::text AS "line!" FROM audit_log a
          WHERE a.org_id = $1
@@ -492,7 +494,7 @@ async fn export_lines(
       f.to,
       projects.as_deref(),
     )
-    .fetch(&db);
+    .fetch(&mut *tx);
     while let Some(line) = rows.try_next().await? {
       yield line;
     }

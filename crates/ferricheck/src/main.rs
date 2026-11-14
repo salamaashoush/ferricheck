@@ -458,7 +458,7 @@ mod embedded {
   /// Without a sandbox that is for a single-binary install only, so it is
   /// refused while other replicas use the database.
   pub async fn register(config: &ServerConfig, isolation: ferricheck_core::Isolation) -> anyhow::Result<String> {
-    let pool = ferricheck_server::connect(config).await?;
+    let pool = ferricheck_server::connect_unbounded(config).await?;
     ferricheck_server::migrate(&pool).await?;
     let location = sqlx::query_scalar!(
       "INSERT INTO locations (slug, name, region) VALUES ('local', 'Local', 'self-hosted')

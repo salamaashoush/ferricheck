@@ -69,6 +69,17 @@ for the platform it is deployed on; the control plane never calls it.
   location (more than it had room for, or work it does not fit). One job
   wakes one runner rather than every runner parked there, and a burst
   wakes as many as it needs.
+- **Connections.** Each replica holds two pools: the API's, whose
+  statements Postgres cancels after 30 seconds, and the background
+  loops', with five minutes, so a maintenance pass cannot take the
+  connections requests wait for, nor a burst of requests the
+  scheduler's. Both end a session left idle in a transaction after a
+  minute and run with JIT off: the planner cannot estimate how many jobs a
+  runner fits, so the claim passed the JIT threshold and compiling it
+  took longer than running it. Work long by nature raises its own limit
+  inside its transaction (`allow_long`): an export streams for an hour at
+  most, a purge deletes for 30 minutes; migrations run on a connection
+  with none.
 - **Recording a result.** One transaction: insert the run, upsert the hourly
   rollup, update the check's state, open or resolve an incident, enqueue
   notifications. No read-modify-write outside it.

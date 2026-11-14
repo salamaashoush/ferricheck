@@ -9,11 +9,17 @@ use crate::events::EventHub;
 use crate::mail::Mailer;
 use crate::storage::Storage;
 
+/// What every request and background loop shares, and the pool it reads
+/// and writes through: the API's in a request, the background loops' in
+/// a loop (`AppState::background`).
 #[derive(Clone)]
-pub struct AppState(Arc<Inner>);
+pub struct AppState {
+  pub db: PgPool,
+  inner: Arc<Inner>,
+}
 
 pub struct Inner {
-  pub db: PgPool,
+  background: PgPool,
   pub config: ServerConfig,
   pub crypto: Crypto,
   /// Each organization's data key, which seals its values.
@@ -46,12 +52,27 @@ pub struct Inner {
 impl std::ops::Deref for AppState {
   type Target = Inner;
   fn deref(&self) -> &Inner {
-    &self.0
+    &self.inner
   }
 }
 
 impl AppState {
+  /// One pool for requests and background loops alike, as tests run.
   pub fn new(db: PgPool, config: ServerConfig) -> anyhow::Result<Self> {
+    Self::with_pools(db.clone(), db, config)
+  }
+
+  /// The same state reading and writing through the background loops'
+  /// pool.
+  #[must_use]
+  pub fn background(&self) -> Self {
+    Self {
+      db: self.inner.background.clone(),
+      inner: self.inner.clone(),
+    }
+  }
+
+  pub fn with_pools(db: PgPool, background: PgPool, config: ServerConfig) -> anyhow::Result<Self> {
     let crypto = Crypto::new(&config.secret_key, &config.secret_keys_previous)?;
     let keys = OrgKeys::new(db.clone(), crypto.clone());
     let storage = Storage::from_url(&config.storage)?;
@@ -65,25 +86,28 @@ impl AppState {
       .anthropic_api_key
       .clone()
       .map(|key| Ai::new(http.clone(), db.clone(), key, &config));
-    Ok(Self(Arc::new(Inner {
+    Ok(Self {
       db,
-      config,
-      crypto,
-      keys,
-      issuer: crate::issuer::Issuer::default(),
-      push: crate::notify::push::WebPush::default(),
-      stores: crate::stores::StoreCache::default(),
-      storage,
-      hub: EventHub::new(),
-      mailer,
-      http,
-      egress,
-      ai,
-      status_cache: parking_lot::Mutex::default(),
-      relay: crate::relay::Relay::new()?,
-      ci_keys: crate::federation::KeyCache::default(),
-      tunnels: crate::tunnel::Tunnels::default(),
-      shutdown: tokio_util::sync::CancellationToken::new(),
-    })))
+      inner: Arc::new(Inner {
+        background,
+        config,
+        crypto,
+        keys,
+        issuer: crate::issuer::Issuer::default(),
+        push: crate::notify::push::WebPush::default(),
+        stores: crate::stores::StoreCache::default(),
+        storage,
+        hub: EventHub::new(),
+        mailer,
+        http,
+        egress,
+        ai,
+        status_cache: parking_lot::Mutex::default(),
+        relay: crate::relay::Relay::new()?,
+        ci_keys: crate::federation::KeyCache::default(),
+        tunnels: crate::tunnel::Tunnels::default(),
+        shutdown: tokio_util::sync::CancellationToken::new(),
+      }),
+    })
   }
 }

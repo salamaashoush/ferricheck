@@ -37,6 +37,7 @@ pub mod tunnel;
 mod zip_index;
 
 use std::net::SocketAddr;
+use std::str::FromStr as _;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -73,14 +74,65 @@ pub async fn migrate(pool: &sqlx::PgPool) -> anyhow::Result<()> {
   Ok(())
 }
 
+/// The API's pool: its statements cancelled after
+/// `FERRICHECK_DATABASE_STATEMENT_TIMEOUT_SECONDS`.
 pub async fn connect(config: &ServerConfig) -> anyhow::Result<sqlx::PgPool> {
+  pool(config, config.database_pool, config.database_statement_timeout_seconds).await
+}
+
+/// The background loops' pool, apart from the API's, so a maintenance pass
+/// cannot take the connections requests wait for, nor a burst of requests
+/// the scheduler's.
+pub async fn connect_background(config: &ServerConfig) -> anyhow::Result<sqlx::PgPool> {
+  pool(
+    config,
+    config.database_background_pool,
+    config.database_background_statement_timeout_seconds,
+  )
+  .await
+}
+
+/// A connection for the schema's migrations and the data migrations after
+/// them, which take as long as the database's size asks and set no limit.
+pub async fn connect_unbounded(config: &ServerConfig) -> anyhow::Result<sqlx::PgPool> {
+  pool(config, 2, 0).await
+}
+
+async fn pool(config: &ServerConfig, size: u32, statement_timeout: u32) -> anyhow::Result<sqlx::PgPool> {
+  let options = sqlx::postgres::PgConnectOptions::from_str(&config.database_url)
+    .context("reading DATABASE_URL")?
+    .options([
+      ("statement_timeout", format!("{statement_timeout}s")),
+      (
+        "idle_in_transaction_session_timeout",
+        format!("{}s", config.database_idle_transaction_timeout_seconds),
+      ),
+      // The planner cannot tell how many queued jobs a runner fits, so the
+      // claim's estimate passes the JIT threshold, and compiling it took
+      // longer than running it (58 ms against 22 ms with 100,000 queued).
+      // No statement here runs long enough to repay a compile.
+      ("jit", "off".to_owned()),
+    ]);
   PgPoolOptions::new()
-    .max_connections(config.database_pool)
-    .min_connections(2)
+    .max_connections(size)
+    .min_connections(size.min(2))
     .acquire_timeout(Duration::from_secs(10))
-    .connect(&config.database_url)
+    .connect_with(options)
     .await
     .context("connecting to Postgres")
+}
+
+/// Raises the statement timeout for the rest of the transaction `executor`
+/// is in, for work that is long by nature: an export streaming an
+/// organization's data, a purge deleting it.
+pub async fn allow_long<'e, E>(executor: E, limit: &str) -> sqlx::Result<()>
+where
+  E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+  sqlx::query!("SELECT FROM set_config('statement_timeout', $1, true)", limit)
+    .execute(executor)
+    .await?;
+  Ok(())
 }
 
 /// Migrates, starts the background loops (unless API-only) and serves until
@@ -92,17 +144,20 @@ pub async fn serve(
   metrics: Option<metrics_exporter_prometheus::PrometheusHandle>,
   listening: Option<tokio::sync::oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
+  let unbounded = connect_unbounded(&config).await?;
+  migrate(&unbounded).await?;
   let pool = connect(&config).await?;
-  migrate(&pool).await?;
-  let state = AppState::new(pool.clone(), config.clone())?;
+  let background = connect_background(&config).await?;
+  let state = AppState::with_pools(pool.clone(), background, config.clone())?;
   state.mailer.require(config.email)?;
-  data_migrations::run(&pool, &state.crypto).await?;
+  data_migrations::run(&unbounded, &state.crypto).await?;
+  unbounded.close().await;
   engine::maintenance::ensure_partitions(&state).await?;
   engine::public_locations::declare(&pool, &config.public_locations).await?;
   engine::operator::bootstrap(&pool, &config).await?;
-  engine::spawn_hub(&state);
+  engine::spawn_hub(&state.background());
   if config.role == config::Role::All {
-    engine::spawn_all(&state);
+    engine::spawn_all(&state.background());
   }
   let shutdown = state.shutdown.clone();
   match (&metrics, config.metrics_bind) {

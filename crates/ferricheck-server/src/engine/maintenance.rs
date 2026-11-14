@@ -17,6 +17,9 @@ const BATCH: i64 = 1000;
 /// How long dropping a runs partition waits for a query reading it before
 /// it gives up until the next hour.
 const DROP_LOCK_TIMEOUT: &str = "5s";
+/// Deleting every run of a deleted project or organization is one
+/// statement as long as their history.
+const PURGE_TIMEOUT: &str = "30min";
 
 /// Every replica looks each minute; the one that claims the hour runs it.
 pub async fn run_maintenance(state: AppState) {
@@ -627,6 +630,7 @@ pub async fn purge_deleted_projects(state: &AppState) -> anyhow::Result<usize> {
       state.storage.delete_prefix(prefix).await?;
     }
     let mut tx = state.db.begin().await?;
+    crate::allow_long(&mut *tx, PURGE_TIMEOUT).await?;
     let held = sqlx::query_scalar!(
       "SELECT id FROM projects WHERE id = $1 AND deleted_at < now() - make_interval(days => $2)
        FOR UPDATE SKIP LOCKED",
@@ -705,6 +709,7 @@ pub async fn purge_deleted_orgs(state: &AppState) -> anyhow::Result<usize> {
     let prefix = format!("orgs/{org}");
     state.storage.delete_prefix(&prefix).await?;
     let mut tx = state.db.begin().await?;
+    crate::allow_long(&mut *tx, PURGE_TIMEOUT).await?;
     let held = sqlx::query_scalar!(
       "SELECT id FROM organizations WHERE id = $1 AND deletion_requested_at IS NOT NULL FOR UPDATE SKIP LOCKED",
       org

@@ -63,6 +63,10 @@ pub fn config(database_url: String) -> ServerConfig {
   ServerConfig {
     database_url,
     database_pool: 8,
+    database_background_pool: 4,
+    database_statement_timeout_seconds: 30,
+    database_background_statement_timeout_seconds: 300,
+    database_idle_transaction_timeout_seconds: 60,
     bind: "127.0.0.1:0".parse().unwrap(),
     public_url: ORIGIN.parse().unwrap(),
     releases_url: "https://example.com/releases".parse().unwrap(),

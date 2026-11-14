@@ -57,6 +57,7 @@ spec:
             - { name: FERRICHECK_PUBLIC_URL, value: {{ .Values.publicUrl | quote }} }
             - { name: FERRICHECK_STORAGE, value: {{ .Values.storage.url | quote }} }
             - { name: FERRICHECK_DATABASE_POOL, value: {{ .Values.controlPlane.databasePool | quote }} }
+            - { name: FERRICHECK_DATABASE_BACKGROUND_POOL, value: {{ .Values.controlPlane.databaseBackgroundPool | quote }} }
             - { name: FERRICHECK_TRUST_PROXY, value: {{ .Values.trustProxy | quote }} }
             {{- with .Values.operatorOrg }}
             - { name: FERRICHECK_OPERATOR_ORG, value: {{ . | quote }} }

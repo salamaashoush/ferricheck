@@ -81,9 +81,11 @@ extraEnv: []
 
 controlPlane:
   replicas: 2
-  # Connections each replica's pool holds; replicas times this must stay
-  # under Postgres's max_connections with room for migrations and psql.
+  # Connections each replica's API pool and background pool hold; replicas
+  # times their sum must stay under Postgres's max_connections with room
+  # for migrations and psql.
   databasePool: 20
+  databaseBackgroundPool: 10
   resources:
     requests: { cpu: 250m, memory: 256Mi }
     limits: { memory: 1Gi }

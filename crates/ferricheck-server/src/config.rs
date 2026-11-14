@@ -8,8 +8,39 @@ pub struct ServerConfig {
   #[arg(long, env = "DATABASE_URL")]
   pub database_url: String,
 
+  /// Connections the API holds in this replica.
   #[arg(long, env = "FERRICHECK_DATABASE_POOL", default_value_t = 32)]
   pub database_pool: u32,
+
+  /// Connections the background loops (scheduling, the reaper, alerting,
+  /// maintenance, retention) hold in this replica, apart from the API's,
+  /// so neither can take the other's.
+  #[arg(long, env = "FERRICHECK_DATABASE_BACKGROUND_POOL", default_value_t = 10)]
+  pub database_background_pool: u32,
+
+  /// The longest one statement of an API request runs before Postgres
+  /// cancels it, in seconds; 0 for no limit. Exports set their own.
+  #[arg(long, env = "FERRICHECK_DATABASE_STATEMENT_TIMEOUT_SECONDS", default_value_t = 30)]
+  pub database_statement_timeout_seconds: u32,
+
+  /// The same for the background loops, whose batches run longer; purging
+  /// a deleted project or organization sets its own.
+  #[arg(
+    long,
+    env = "FERRICHECK_DATABASE_BACKGROUND_STATEMENT_TIMEOUT_SECONDS",
+    default_value_t = 300
+  )]
+  pub database_background_statement_timeout_seconds: u32,
+
+  /// How long a connection may sit idle inside a transaction before
+  /// Postgres ends its session, releasing its locks, in seconds; 0 for no
+  /// limit.
+  #[arg(
+    long,
+    env = "FERRICHECK_DATABASE_IDLE_TRANSACTION_TIMEOUT_SECONDS",
+    default_value_t = 60
+  )]
+  pub database_idle_transaction_timeout_seconds: u32,
 
   #[arg(long, env = "FERRICHECK_BIND", default_value = "0.0.0.0:8080")]
   pub bind: SocketAddr,

@@ -21,6 +21,10 @@ use crate::extract::Json;
 use crate::plans::{self, Allowance, DataControls, Limits};
 use crate::state::AppState;
 
+/// A download streams from one statement, which lasts as long as the
+/// download does.
+pub const EXPORT_TIMEOUT: &str = "1h";
+
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(get_controls, set_controls))
@@ -193,6 +197,8 @@ async fn export(State(state): State<AppState>, access: OrgAccess) -> ApiResult<R
   let db = state.db.clone();
   let org = access.org_id;
   let lines = async_stream::try_stream! {
+    let mut tx = db.begin().await?;
+    crate::allow_long(&mut *tx, EXPORT_TIMEOUT).await?;
     // UNION ALL runs its branches in turn and streams each as it goes, so
     // the export is one query that never holds the organization in memory.
     let mut rows = sqlx::query_scalar!(
@@ -276,7 +282,7 @@ async fn export(State(state): State<AppState>, access: OrgAccess) -> ApiResult<R
          ) export"#,
       org,
     )
-    .fetch(&db);
+    .fetch(&mut *tx);
     while let Some(line) = rows.try_next().await? {
       yield line;
     }
