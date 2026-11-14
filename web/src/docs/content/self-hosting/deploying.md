@@ -48,6 +48,10 @@ docker compose up -d
   a certificate on its first visit once it is verified, and no other name
   does. It also balances the replicas on an internal port (8080) for the web
   app and the runner, which nothing outside reaches.
+- The replicas refuse to start without `FERRICHECK_SMTP_URL`, which sends
+  verification, invitation and password reset emails and email alerts.
+  Without an SMTP server, set `FERRICHECK_EMAIL=off` in `.env` instead, and
+  those emails stay unsent.
 - The stack's network has IPv6 (Docker 27 or newer gives it a unique
   local prefix), so Caddy sees an IPv6 client's own address and sign-in
   limits, sessions and the audit log name it. On a host whose kernel has
@@ -75,6 +79,7 @@ setting; a minimal install with a Secret of your own:
 kubectl create secret generic ferricheck-keys \
   --from-literal=secret-key="$(openssl rand -base64 32)" \
   --from-literal=database-url=postgres://ferricheck:...@postgres:5432/ferricheck \
+  --from-literal=smtp-url='smtp://user:password@smtp.example.com:587?tls=required' \
   --from-literal=aws-access-key-id=... --from-literal=aws-secret-access-key=...
 helm install ferricheck deploy/helm/ferricheck \
   --set secrets.existingSecret=ferricheck-keys \
@@ -97,6 +102,12 @@ helm install ferricheck deploy/helm/ferricheck \
   `secrets.existingSecret` in production; a Secret the chart makes is kept
   when the release is uninstalled, since the operator key opens every
   secret in the database.
+- **Email**: `email: required`, the default, needs an SMTP URL, since the
+  control plane will not start without one. The chart refuses to render
+  without `secrets.smtpUrl`, and with `secrets.existingSecret` the pods
+  wait, naming the missing `smtp-url` key, rather than crash. `email: off`
+  runs without email, and verification, invitation and reset emails and
+  email alerts stay unsent.
 - **Web**: a Deployment with its Service and an optional Ingress. Status
   page custom domains need a proxy that issues certificates on demand
   (Caddy, as in the compose file); an Ingress serves only the names it

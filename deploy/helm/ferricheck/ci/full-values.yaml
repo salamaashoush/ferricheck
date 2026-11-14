@@ -1,6 +1,7 @@
 secrets:
   secretKey: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
   databaseUrl: postgres://ferricheck:ferricheck@postgres:5432/ferricheck
+  smtpUrl: smtp://user:password@smtp.example.com:587?tls=required
 ingress:
   enabled: true
   host: ferricheck.example.com

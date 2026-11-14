@@ -28,6 +28,7 @@ secrets:
   # Earlier operator keys, comma separated, kept while a rotation runs.
   secretKeysPrevious: ""
   databaseUrl: ""
+  # smtp://user:password@host:587?tls=required, needed unless email is off.
   smtpUrl: ""
   anthropicApiKey: ""
   awsAccessKeyId: ""
@@ -59,6 +60,12 @@ storage:
   endpoint: ""
   region: us-east-1
   allowHttp: false
+
+# Verification, invitation and password reset emails and email alerts go
+# out through secrets.smtpUrl (FERRICHECK_EMAIL). `required` refuses to
+# render without it, and with secrets.existingSecret the pods wait for its
+# smtp-url key; `off` runs without email, and those messages stay unsent.
+email: required
 
 # The organization, by slug, that hears the platform's own alerts through
 # its infrastructure routes (FERRICHECK_OPERATOR_ORG).

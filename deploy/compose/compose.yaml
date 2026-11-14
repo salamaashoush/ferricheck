@@ -45,7 +45,11 @@ x-control-plane: &control-plane
     # outer one is set, so the password cannot be required here. Missing, it
     # reaches the control plane as an empty secret, which it refuses at start.
     AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-${STORAGE_PASSWORD:-}}
+    # The replicas refuse to start without an SMTP URL unless
+    # FERRICHECK_EMAIL=off. Compose cannot require one of two variables
+    # (see AWS_SECRET_ACCESS_KEY above), so .env.example sets the URL.
     FERRICHECK_SMTP_URL:
+    FERRICHECK_EMAIL:
     FERRICHECK_MAIL_FROM:
     FERRICHECK_SIGNUP: ${FERRICHECK_SIGNUP:-invite}
     FERRICHECK_OPERATOR_ORG:

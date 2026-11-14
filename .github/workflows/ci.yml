@@ -172,6 +172,18 @@ jobs:
         run: |
           helm template ferricheck deploy/helm/ferricheck -f deploy/helm/ferricheck/ci/full-values.yaml > manifests.yaml
           docker run --rm -i ghcr.io/yannh/kubeconform:latest -strict -summary -ignore-missing-schemas - < manifests.yaml
+      # The control plane refuses to start without SMTP unless email is off,
+      # so the chart refuses to render a release that could only crash loop.
+      - name: The chart's email setting
+        run: |
+          chart=deploy/helm/ferricheck
+          keys="--set secrets.secretKey=x --set secrets.databaseUrl=postgres://db/ferricheck"
+          if helm template ferricheck $chart $keys > /dev/null 2>&1; then
+            echo "the chart must refuse to render without secrets.smtpUrl"; exit 1
+          fi
+          helm template ferricheck $chart $keys --set email=off | grep -A1 'name: FERRICHECK_EMAIL' | grep -q '"off"'
+          helm template ferricheck $chart --set secrets.existingSecret=keys \
+            | grep -A5 'name: FERRICHECK_SMTP_URL' | grep -q 'optional: false'
       - name: The Prometheus rules and their tests
         working-directory: deploy/helm/ferricheck/files
         run: |

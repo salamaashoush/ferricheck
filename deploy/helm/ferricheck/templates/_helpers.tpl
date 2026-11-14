@@ -42,6 +42,23 @@ app.kubernetes.io/component: {{ .component }}
       optional: {{ .optional | default false }}
 {{- end -}}
 
+{{/*
+The control plane's FERRICHECK_EMAIL. It refuses to start without an SMTP
+URL unless email is off, so a release that could only crash loop fails here
+instead; an existingSecret's key is checked by the kubelet, which holds the
+pods until the key is there.
+*/}}
+{{- define "ferricheck.email" -}}
+{{- $email := .Values.email -}}
+{{- if not (has $email (list "required" "off")) -}}
+{{- fail (printf "email must be required or off, not %q" (toString $email)) -}}
+{{- end -}}
+{{- if and (eq $email "required") (not .Values.secrets.existingSecret) (not .Values.secrets.smtpUrl) -}}
+{{- fail "secrets.smtpUrl is required: without it no verification, invitation, password reset or alert email can be sent. Set it (or the smtp-url key of secrets.existingSecret), or set email=off to run without email" -}}
+{{- end -}}
+{{- $email -}}
+{{- end -}}
+
 {{/* What every control plane process and the migration Job read. */}}
 {{- define "ferricheck.controlPlaneEnv" -}}
 {{ include "ferricheck.secretEnv" (dict "root" . "name" "DATABASE_URL" "key" "databaseUrl") }}

@@ -42,7 +42,9 @@ spec:
             - { name: metrics, containerPort: 9464 }
           env:
             {{- include "ferricheck.controlPlaneEnv" . | nindent 12 }}
-            {{- include "ferricheck.secretEnv" (dict "root" . "name" "FERRICHECK_SMTP_URL" "key" "smtpUrl" "optional" true) | nindent 12 }}
+            {{- $email := include "ferricheck.email" . }}
+            {{- include "ferricheck.secretEnv" (dict "root" . "name" "FERRICHECK_SMTP_URL" "key" "smtpUrl" "optional" (eq $email "off")) | nindent 12 }}
+            - { name: FERRICHECK_EMAIL, value: {{ $email | quote }} }
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "ANTHROPIC_API_KEY" "key" "anthropicApiKey" "optional" true) | nindent 12 }}
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_ACCESS_KEY_ID" "key" "awsAccessKeyId" "optional" true) | nindent 12 }}
             {{- include "ferricheck.secretEnv" (dict "root" . "name" "AWS_SECRET_ACCESS_KEY" "key" "awsSecretAccessKey" "optional" true) | nindent 12 }}
