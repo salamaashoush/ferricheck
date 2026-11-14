@@ -5267,7 +5267,9 @@ test('reaches the office', async ({{ page }}) => {{
       .await;
     assert_eq!(detail.body["tunnel"]["name"], "office", "{}", detail.body);
     assert_eq!(detail.body["tunnel"]["id"], tunnel.as_str());
-    let traffic = eventually("the run's traffic", || async {
+    // Its items and totals are read apart, so totals can count a stream
+    // the items did not list yet: wait for the stream itself.
+    let traffic = eventually("the run's traffic shows the office had no agent", || async {
       let got = app
         .get(
           &format!(
@@ -5278,17 +5280,17 @@ test('reaches the office', async ({{ page }}) => {{
         )
         .await
         .body;
-      (got["totals"]["connections"].as_i64().unwrap_or(0) > 0).then_some(got)
+      got["items"]
+        .as_array()
+        .is_some_and(|items| {
+          items
+            .iter()
+            .any(|stream| stream["outcome"] == "no_agent" && stream["port"] == site.port())
+        })
+        .then_some(got)
     })
     .await;
-    assert!(
-      traffic["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|stream| stream["outcome"] == "no_agent" && stream["port"] == site.port()),
-      "the run's traffic shows the office had no agent: {traffic}"
-    );
+    assert!(traffic["totals"]["connections"].as_i64().unwrap_or(0) > 0, "{traffic}");
     let state = app
       .get(&format!("/api/v1/orgs/{org}/projects/web/checks/{check}"), &cookie)
       .await;
