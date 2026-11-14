@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.check_id FROM heartbeat_deadlines d\n       JOIN checks c ON c.id = d.check_id JOIN projects p ON p.id = c.project_id\n     WHERE d.deadline_at <= now() AND c.enabled AND p.archived_at IS NULL AND p.deleted_at IS NULL\n     ORDER BY d.deadline_at\n     LIMIT 500",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "check_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "heartbeat_deadlines",
+            "name": "check_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "97188beb700844fdff62da6e672b0131c5983b0aa8792fc3724ea32b5bc281a9"
+}

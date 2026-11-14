@@ -18,11 +18,65 @@ use crate::state::AppState;
 
 pub const CONTROL_PLANE_LOCATION: Uuid = Uuid::from_u128(1);
 
+/// What recording a result led to. A nil `run_id` means nothing was
+/// recorded: the check was deleted, or `superseded`.
 #[derive(Debug)]
 pub struct Outcome {
   pub run_id: Uuid,
   pub opened_incident: Option<Uuid>,
   pub resolved_incident: Option<Uuid>,
+  /// The job had been settled already, by an earlier delivery of the same
+  /// report or by a sweep, so this result changed nothing.
+  pub superseded: bool,
+  counted: Option<Counted>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Counted {
+  PlatformError,
+  Judged(RunStatus),
+}
+
+impl Outcome {
+  fn nothing(superseded: bool) -> Self {
+    Self {
+      run_id: Uuid::nil(),
+      opened_incident: None,
+      resolved_incident: None,
+      superseded,
+      counted: None,
+    }
+  }
+
+  /// Counts the run once its transaction has committed.
+  pub fn count(&self) {
+    match self.counted {
+      Some(Counted::PlatformError) => metrics::counter!("ferricheck_platform_errors_total").increment(1),
+      Some(Counted::Judged(status)) => {
+        metrics::counter!("ferricheck_runs_total", "status" => status.as_str()).increment(1);
+      },
+      None => {},
+    }
+  }
+}
+
+/// The job a result settles, and how the recorder knows it is the one to
+/// settle it: whichever transaction moves the job out of its live states
+/// records its run, and any other finds it settled and records nothing.
+#[derive(Debug)]
+pub struct RunJob {
+  pub id: Uuid,
+  pub holder: JobHolder,
+}
+
+#[derive(Debug)]
+pub enum JobHolder {
+  /// A runner's report, under the hash of the job token its lease was
+  /// given with.
+  Token(Vec<u8>),
+  /// The platform settling a job no runner will report: it records unless
+  /// the job has left its live states already.
+  Platform,
 }
 
 #[derive(Debug)]
@@ -32,7 +86,7 @@ pub struct RunInput {
   pub location_id: Uuid,
   /// The runner that ran it, whose name and builds the run keeps.
   pub runner_id: Option<Uuid>,
-  pub job_id: Option<Uuid>,
+  pub job: Option<RunJob>,
   pub trigger: Trigger,
   /// Which of the check's own attempts this is; retries count up from 0.
   pub attempt: u16,
@@ -59,6 +113,10 @@ impl RunInput {
   #[must_use]
   pub fn judged_location(&self) -> Uuid {
     self.judged_location_id.unwrap_or(self.location_id)
+  }
+
+  fn job_id(&self) -> Option<Uuid> {
+    self.job.as_ref().map(|job| job.id)
   }
 }
 
@@ -110,20 +168,50 @@ pub struct Retention {
   pub video_days: u32,
 }
 
-/// The run's job is done; one the platform failed is never billed.
-async fn finish_job(tx: &mut Transaction<'_, Postgres>, job: Uuid, platform: bool) -> sqlx::Result<()> {
-  sqlx::query!(
-    "UPDATE jobs SET status = 'done', lease_until = NULL, platform_error = $2 WHERE id = $1",
-    job,
-    platform
+/// Settles the run's job as `status`, `false` when it was settled already:
+/// a report sent again after its client gave up on the first, or a sweep
+/// that lost the job to its runner's report. One the platform failed is
+/// never billed.
+async fn settle_job(
+  tx: &mut Transaction<'_, Postgres>,
+  job: &RunJob,
+  status: &str,
+  platform: bool,
+) -> sqlx::Result<bool> {
+  let token = match &job.holder {
+    JobHolder::Token(hash) => Some(hash.as_slice()),
+    JobHolder::Platform => None,
+  };
+  let settled = sqlx::query_scalar!(
+    "UPDATE jobs SET status = $2, lease_until = NULL, platform_error = $3
+     WHERE id = $1 AND CASE WHEN $4::bytea IS NULL THEN status IN ('queued', 'offered', 'leased')
+                            ELSE status = 'leased' AND token_hash = $4 END
+     RETURNING id",
+    job.id,
+    status,
+    platform,
+    token,
   )
-  .execute(&mut **tx)
+  .fetch_optional(&mut **tx)
   .await?;
-  Ok(())
+  Ok(settled.is_some())
 }
 
-pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result<Outcome> {
+pub async fn record_run(state: &AppState, input: RunInput) -> anyhow::Result<Outcome> {
   let mut tx = state.db.begin().await?;
+  let outcome = record_in(&mut tx, state, input).await?;
+  tx.commit().await?;
+  outcome.count();
+  Ok(outcome)
+}
+
+/// Records a result in the caller's transaction; the caller commits it and
+/// then calls [`Outcome::count`].
+pub async fn record_in(
+  tx: &mut Transaction<'_, Postgres>,
+  state: &AppState,
+  mut input: RunInput,
+) -> anyhow::Result<Outcome> {
   let Some(check) = sqlx::query_as!(
     CheckFacts,
     r#"SELECT c.name, c.kind, c.project_id, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,
@@ -138,22 +226,22 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
     input.check_id,
     input.org_id,
   )
-  .fetch_optional(&mut *tx)
+  .fetch_optional(&mut **tx)
   .await?
   else {
     // Deleted while the run was in flight.
-    if let Some(job) = input.job_id {
-      sqlx::query!("UPDATE jobs SET status = 'cancelled' WHERE id = $1", job)
-        .execute(&mut *tx)
-        .await?;
-    }
-    tx.commit().await?;
-    return Ok(Outcome {
-      run_id: Uuid::nil(),
-      opened_incident: None,
-      resolved_incident: None,
-    });
+    let superseded = match &input.job {
+      Some(job) => !settle_job(tx, job, "cancelled", false).await?,
+      None => false,
+    };
+    return Ok(Outcome::nothing(superseded));
   };
+  let platform = input.report.is_platform_error();
+  if let Some(job) = &input.job
+    && !settle_job(tx, job, "done", platform).await?
+  {
+    return Ok(Outcome::nothing(true));
+  }
 
   // Slow but correct is degraded, judged here so one threshold rules every runner.
   if input.report.status == RunStatus::Passed
@@ -168,18 +256,13 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   let run_id = Uuid::now_v7();
   let duration = i32::try_from(input.report.duration_ms).unwrap_or(i32::MAX);
   let manual = matches!(input.trigger, Trigger::Manual | Trigger::Api);
-  let platform = input.report.is_platform_error();
   let retry_left = !platform && status.is_failure() && i32::from(input.attempt) < i32::from(check.retries) && !manual;
-  expire_artifacts(&mut tx, &mut input.report.artifacts, check.retention()).await?;
-  let flaky_tests = record_tests(&mut tx, &input, &check, run_id, !retry_left).await?;
-  let flaky = (flaky_tests > 0 && !status.is_failure()) || passed_after_failing(&mut tx, &input, status).await?;
-  let in_maintenance = insert_run(&mut tx, &input, run_id, status, duration, check.version, flaky).await?;
+  expire_artifacts(tx, &mut input.report.artifacts, check.retention()).await?;
+  let flaky_tests = record_tests(tx, &input, &check, run_id, !retry_left).await?;
+  let flaky = (flaky_tests > 0 && !status.is_failure()) || passed_after_failing(tx, &input, status).await?;
+  let in_maintenance = insert_run(tx, &input, run_id, status, duration, check.version, flaky).await?;
   if matches!(check.kind.as_str(), "browser" | "performance" | "accessibility") {
-    note_capture(&mut tx, &input, status).await?;
-  }
-
-  if let Some(job) = input.job_id {
-    finish_job(&mut tx, job, platform).await?;
+    note_capture(tx, &input, status).await?;
   }
 
   if retry_left || platform {
@@ -188,51 +271,47 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
     // says nothing about the target: it is shown and retried, but never
     // judged, so it cannot open or hold an incident or cost uptime.
     if retry_left {
-      queue_retry(&mut tx, &input, &check, run_id).await?;
+      queue_retry(tx, &input, &check, run_id).await?;
     } else if !manual && !input.missed_deadline && input.report.cause.is_some_and(ErrorCause::retried_elsewhere) {
-      retry_platform_error(&mut tx, &input, run_id).await?;
+      retry_platform_error(tx, &input, run_id).await?;
     }
-    export_span(&mut tx, state, &input, &check, run_id, status).await?;
-    publish_run(&mut tx, &input, check.project_id, run_id, status).await?;
-    tx.commit().await?;
-    if platform {
-      metrics::counter!("ferricheck_platform_errors_total").increment(1);
-    }
+    export_span(tx, state, &input, &check, run_id, status).await?;
+    publish_run(tx, &input, check.project_id, run_id, status).await?;
     return Ok(Outcome {
       run_id,
       opened_incident: None,
       resolved_incident: None,
+      superseded: false,
+      counted: platform.then_some(Counted::PlatformError),
     });
   }
 
-  rollup(&mut tx, &input, status, duration, in_maintenance, flaky).await?;
-  let streak = advance_state(&mut tx, &input, run_id, status, duration).await?;
+  rollup(tx, &input, status, duration, in_maintenance, flaky).await?;
+  let streak = advance_state(tx, &input, run_id, status, duration).await?;
   let (failures, passes) = (streak.failures, streak.passes);
-  usage(&mut tx, &input, &check, duration).await?;
+  usage(tx, &input, &check, duration).await?;
 
-  heartbeat(&mut tx, state, &input, &check.org_slug, run_id, status).await?;
+  heartbeat(tx, state, &input, &check.org_slug, run_id, status).await?;
   let silenced = in_maintenance || check.muted_until.is_some_and(|until| until > Utc::now());
   if !silenced {
-    announce_run(&mut tx, &input, &check, run_id, status, &streak).await?;
+    announce_run(tx, &input, &check, run_id, status, &streak).await?;
   }
   let mut outcome = Outcome {
     run_id,
     opened_incident: None,
     resolved_incident: None,
+    superseded: false,
+    counted: Some(Counted::Judged(status)),
   };
-  if status.is_failure()
-    && failures >= i32::from(check.failure_threshold)
-    && quorum_reached(&mut tx, &input, &check).await?
+  if status.is_failure() && failures >= i32::from(check.failure_threshold) && quorum_reached(tx, &input, &check).await?
   {
-    outcome.opened_incident = open_or_extend(&mut tx, &input, &check, run_id).await?;
+    outcome.opened_incident = open_or_extend(tx, &input, &check, run_id).await?;
   } else if !status.is_failure() && passes >= i32::from(check.recovery_threshold) {
-    outcome.resolved_incident = recover(&mut tx, &input, check.project_id, run_id).await?;
+    outcome.resolved_incident = recover(tx, &input, check.project_id, run_id).await?;
   }
 
-  export_span(&mut tx, state, &input, &check, run_id, status).await?;
-  publish_run(&mut tx, &input, check.project_id, run_id, status).await?;
-  tx.commit().await?;
-  metrics::counter!("ferricheck_runs_total", "status" => status.as_str()).increment(1);
+  export_span(tx, state, &input, &check, run_id, status).await?;
+  publish_run(tx, &input, check.project_id, run_id, status).await?;
   Ok(outcome)
 }
 
@@ -509,7 +588,7 @@ async fn insert_run(
     input.org_id,
     input.check_id,
     input.location_id,
-    input.job_id,
+    input.job_id(),
     input.trigger.as_str(),
     status.as_str(),
     i16::try_from(input.attempt).unwrap_or(i16::MAX),
@@ -668,7 +747,7 @@ async fn publish_run(
     "run.completed",
     json!({
       "runId": run_id,
-      "jobId": input.job_id,
+      "jobId": input.job_id(),
       "checkId": input.check_id,
       "locationId": input.location_id,
       "status": status,

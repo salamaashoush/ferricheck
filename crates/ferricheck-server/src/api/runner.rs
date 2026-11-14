@@ -31,7 +31,7 @@ use crate::api::types::required;
 use crate::config::{MAX_CLAIM_WAIT, OFFER_TIMEOUT, RUNNER_LEASE, RUNNER_SESSION_TTL};
 use crate::crypto::{hash_token, new_token};
 use crate::engine::locations::{connected, unsupported};
-use crate::engine::record::{RunInput, record_run};
+use crate::engine::record::{JobHolder, RunInput, RunJob, record_run};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{publish, wake_location};
 use crate::extract::{Json, Path, Reported};
@@ -1090,7 +1090,10 @@ async fn unrunnable(state: &AppState, row: &Claimed, error: &anyhow::Error) -> A
         check_id,
         location_id: row.location_id,
         runner_id: row.runner_id,
-        job_id: Some(row.id),
+        job: Some(RunJob {
+          id: row.id,
+          holder: JobHolder::Platform,
+        }),
         trigger: row.trigger.parse().unwrap_or(Trigger::Schedule),
         attempt: u16::try_from(row.attempt).unwrap_or(0),
         delivery: u16::try_from(row.delivery).unwrap_or(0),
@@ -1508,7 +1511,28 @@ async fn leased_job(state: &AppState, token: &JobToken, job: Uuid) -> ApiResult<
   )
   .fetch_optional(&state.db)
   .await?
-  .ok_or(ApiError::Conflict("the job is not leased with this token".to_owned()))
+  .ok_or_else(lease_lost)
+}
+
+fn lease_lost() -> ApiError {
+  ApiError::Conflict("the job is not leased with this token".to_owned())
+}
+
+/// Whether the job ended with a report sent under this token before, one
+/// that was the `platform`'s failure or not, rather than settled by a
+/// sweep. A trial's report never marks it the platform's failure.
+async fn reported(state: &AppState, token: &JobToken, job: Uuid, platform: bool) -> ApiResult<bool> {
+  Ok(
+    sqlx::query_scalar!(
+      r#"SELECT EXISTS (SELECT 1 FROM jobs WHERE id = $1 AND token_hash = $2 AND status = 'done'
+                          AND platform_error = ($3 AND kind <> 'trial')) AS "reported!""#,
+      job,
+      token.hash(),
+      platform,
+    )
+    .fetch_one(&state.db)
+    .await?,
+  )
 }
 
 impl LeasedJob {
@@ -1710,7 +1734,14 @@ async fn report(
   Path(job): Path<Uuid>,
   Reported(mut report): Reported<RunReport>,
 ) -> ApiResult<StatusCode> {
-  let leased = leased_job(&state, &token, job).await?;
+  let leased = match leased_job(&state, &token, job).await {
+    Ok(leased) => leased,
+    // A report sent again after the first landed but its answer was lost.
+    Err(ApiError::Conflict(_)) if reported(&state, &token, job, report.is_platform_error()).await? => {
+      return Ok(StatusCode::NO_CONTENT);
+    },
+    Err(error) => return Err(error),
+  };
   // Artifacts must be ones this job uploaded.
   let prefix = leased.artifact_key(job, "");
   if report.artifacts.iter().any(|a| !a.key.starts_with(&prefix)) {
@@ -1718,37 +1749,7 @@ async fn report(
   }
   settle_artifacts(&state, leased.org_id, &mut report).await?;
   match leased.kind.parse::<JobKind>()? {
-    JobKind::Run => {
-      let check_id = leased
-        .check_id
-        .ok_or(ApiError::Conflict("job has no check".to_owned()))?;
-      let outcome = record_run(
-        &state,
-        RunInput {
-          org_id: leased.org_id,
-          check_id,
-          location_id: leased.location_id,
-          runner_id: leased.runner_id,
-          job_id: Some(job),
-          trigger: leased.trigger.parse().unwrap_or(Trigger::Schedule),
-          attempt: u16::try_from(leased.attempt).unwrap_or(0),
-          delivery: u16::try_from(leased.delivery).unwrap_or(0),
-          retry_of: leased.retry_of,
-          judged_location_id: leased.judged_location_id,
-          missed_deadline: false,
-          report,
-        },
-      )
-      .await?;
-      if outcome.opened_incident.is_some() && state.ai.is_some() {
-        let (state, org, run) = (state.clone(), leased.org_id, outcome.run_id);
-        tokio::spawn(async move {
-          if let Err(error) = crate::api::runs::diagnose_run(&state, org, run, None).await {
-            tracing::warn!(%error, "automatic diagnosis failed");
-          }
-        });
-      }
-    },
+    JobKind::Run => report_run(&state, &token, job, &leased, report).await?,
     JobKind::Session => {
       return Err(ApiError::BadRequest(
         "a session reports how it ended through its finish endpoint".to_owned(),
@@ -1764,32 +1765,96 @@ async fn report(
         "a listing reports what it listed through its listing endpoint".to_owned(),
       ));
     },
-    JobKind::Trial => {
-      let mut tx = state.db.begin().await?;
-      let project = sqlx::query_scalar!(
-        r#"UPDATE jobs SET status = 'done', lease_until = NULL, result = $2, payload = payload - $3::text WHERE id = $1
-           RETURNING project_id"#,
-        job,
-        serde_json::to_value(&report).map_err(anyhow::Error::from)?,
-        TRIAL_ENV,
-      )
-      .fetch_one(&mut *tx)
-      .await?;
-      publish(
-        &mut *tx,
-        leased.org_id,
-        Some(project),
-        "job.completed",
-        json!({ "jobId": job, "status": report.status }),
-      )
-      .await?;
-      tx.commit().await?;
-      if let Some(draft) = leased.draft_id {
-        crate::api::drafts::advance(state.clone(), draft, job);
-      }
-    },
+    JobKind::Trial => report_trial(&state, &token, job, &leased, &report).await?,
   }
   Ok(StatusCode::NO_CONTENT)
+}
+
+async fn report_run(
+  state: &AppState,
+  token: &JobToken,
+  job: Uuid,
+  leased: &LeasedJob,
+  report: RunReport,
+) -> ApiResult<()> {
+  let check_id = leased
+    .check_id
+    .ok_or(ApiError::Conflict("job has no check".to_owned()))?;
+  let platform = report.is_platform_error();
+  let outcome = record_run(
+    state,
+    RunInput {
+      org_id: leased.org_id,
+      check_id,
+      location_id: leased.location_id,
+      runner_id: leased.runner_id,
+      job: Some(RunJob {
+        id: job,
+        holder: JobHolder::Token(token.hash().to_vec()),
+      }),
+      trigger: leased.trigger.parse().unwrap_or(Trigger::Schedule),
+      attempt: u16::try_from(leased.attempt).unwrap_or(0),
+      delivery: u16::try_from(leased.delivery).unwrap_or(0),
+      retry_of: leased.retry_of,
+      judged_location_id: leased.judged_location_id,
+      missed_deadline: false,
+      report,
+    },
+  )
+  .await?;
+  if outcome.superseded && !reported(state, token, job, platform).await? {
+    return Err(lease_lost());
+  }
+  if outcome.opened_incident.is_some() && state.ai.is_some() {
+    let (state, org, run) = (state.clone(), leased.org_id, outcome.run_id);
+    tokio::spawn(async move {
+      if let Err(error) = crate::api::runs::diagnose_run(&state, org, run, None).await {
+        tracing::warn!(%error, "automatic diagnosis failed");
+      }
+    });
+  }
+  Ok(())
+}
+
+async fn report_trial(
+  state: &AppState,
+  token: &JobToken,
+  job: Uuid,
+  leased: &LeasedJob,
+  report: &RunReport,
+) -> ApiResult<()> {
+  let mut tx = state.db.begin().await?;
+  let project = sqlx::query_scalar!(
+    r#"UPDATE jobs SET status = 'done', lease_until = NULL, result = $2, payload = payload - $3::text
+       WHERE id = $1 AND status = 'leased' AND token_hash = $4
+       RETURNING project_id"#,
+    job,
+    serde_json::to_value(report).map_err(anyhow::Error::from)?,
+    TRIAL_ENV,
+    token.hash(),
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+  let Some(project) = project else {
+    return if reported(state, token, job, report.is_platform_error()).await? {
+      Ok(())
+    } else {
+      Err(lease_lost())
+    };
+  };
+  publish(
+    &mut *tx,
+    leased.org_id,
+    Some(project),
+    "job.completed",
+    json!({ "jobId": job, "status": report.status }),
+  )
+  .await?;
+  tx.commit().await?;
+  if let Some(draft) = leased.draft_id {
+    crate::api::drafts::advance(state.clone(), draft, job);
+  }
+  Ok(())
 }
 
 /// The tree a suite unit runs in.

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH due AS (\n         SELECT d.check_id, d.deadline_at FROM heartbeat_deadlines d\n         WHERE d.deadline_at <= now()\n         LIMIT 500\n         FOR UPDATE SKIP LOCKED\n       )\n       UPDATE heartbeat_deadlines d\n       SET deadline_at = now() + make_interval(secs => (c.config->>'periodSeconds')::int)\n       FROM due JOIN checks c ON c.id = due.check_id JOIN projects p ON p.id = c.project_id\n       WHERE d.check_id = due.check_id AND c.enabled AND p.archived_at IS NULL AND p.deleted_at IS NULL\n       RETURNING c.id, c.org_id, c.config, d.last_ping_at, due.deadline_at AS overdue_since",
+  "query": "WITH due AS (\n         SELECT check_id FROM heartbeat_deadlines WHERE check_id = $1 AND deadline_at <= now()\n         FOR UPDATE SKIP LOCKED\n       )\n       UPDATE heartbeat_deadlines d\n       SET deadline_at = now() + make_interval(secs => (c.config->>'periodSeconds')::int)\n       FROM due JOIN checks c ON c.id = due.check_id\n       WHERE d.check_id = due.check_id\n       RETURNING c.id, c.org_id, c.config, d.last_ping_at, old.deadline_at AS \"overdue_since!\"",
   "describe": {
     "columns": [
       {
@@ -49,7 +49,7 @@
       },
       {
         "ordinal": 4,
-        "name": "overdue_since",
+        "name": "overdue_since!",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
@@ -60,7 +60,9 @@
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Uuid"
+      ]
     },
     "nullable": [
       false,
@@ -70,5 +72,5 @@
       false
     ]
   },
-  "hash": "3a3691c628707dc3287e7a59ba9aae9fc4f3524e954f90a9044a6f0b6ce85c9d"
+  "hash": "9c1df005eb8bcd1e1f25763d450cbe536808d0f1c953a496b004ef3b829f07a5"
 }

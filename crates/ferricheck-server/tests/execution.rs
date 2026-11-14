@@ -696,6 +696,205 @@ async fn a_platform_error_is_delivered_again_as_the_same_attempt(pool: PgPool) {
   );
 }
 
+async fn scheduled_job(r: &Retrying) -> Uuid {
+  sqlx::query_scalar(
+    "INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger)
+     SELECT $1, c.project_id, c.id, $3, 'run', 'schedule' FROM checks c WHERE c.id = $2 RETURNING id",
+  )
+  .bind(r.place.org)
+  .bind(r.check)
+  .bind(r.place.location)
+  .fetch_one(&r.place.app.state.db)
+  .await
+  .unwrap()
+}
+
+async fn count(app: &TestApp, sql: &'static str, id: Uuid) -> i64 {
+  sqlx::query_scalar(sql).bind(id).fetch_one(&app.state.db).await.unwrap()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_report_sent_again_records_one_run(pool: PgPool) {
+  let r = retrying(pool).await;
+  let p = &r.place;
+  let app = &p.app;
+  let job = scheduled_job(&r).await;
+  let (_, token) = start(p, job).await;
+  let report = json!({ "status": "failed", "startedAt": "2026-10-22T10:00:00Z", "durationMs": 80, "error": "503" });
+  let path = format!("/runner/v1/jobs/{job}/report");
+  let send = || app.post(&path, &token, report.clone());
+
+  // Both reports are past the lease check before either records: the
+  // check's row is held, so each waits at the start of its recording.
+  let mut hold = app.state.db.begin().await.unwrap();
+  sqlx::query("SELECT 1 FROM checks WHERE id = $1 FOR UPDATE")
+    .bind(r.check)
+    .execute(&mut *hold)
+    .await
+    .unwrap();
+  let release = async {
+    loop {
+      let waiting: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FOR SHARE OF c%'",
+      )
+      .fetch_one(&app.state.db)
+      .await
+      .unwrap();
+      if waiting == 2 {
+        break;
+      }
+      tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    hold.commit().await.unwrap();
+  };
+  let (first, second, ()) = tokio::join!(send(), send(), release);
+  assert_eq!(first.status, StatusCode::NO_CONTENT, "{}", first.body);
+  assert_eq!(second.status, StatusCode::NO_CONTENT, "{}", second.body);
+  let again = send().await;
+  assert_eq!(
+    again.status,
+    StatusCode::NO_CONTENT,
+    "a report whose answer was lost is taken again: {}",
+    again.body
+  );
+
+  assert_eq!(count(app, "SELECT count(*) FROM runs WHERE job_id = $1", job).await, 1);
+  assert_eq!(
+    count(
+      app,
+      "SELECT count(*) FROM jobs WHERE check_id = $1 AND trigger = 'retry'",
+      r.check
+    )
+    .await,
+    1,
+    "one retry queued"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_report_after_the_platform_settled_the_job_is_refused(pool: PgPool) {
+  let r = retrying(pool).await;
+  let p = &r.place;
+  let app = &p.app;
+  let job = scheduled_job(&r).await;
+  let (_, token) = start(p, job).await;
+  sqlx::query("UPDATE jobs SET lease_until = now() - interval '1 second', delivery = 3 WHERE id = $1")
+    .bind(job)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  reap(&app.state).await.unwrap();
+  let late = app
+    .post(
+      &format!("/runner/v1/jobs/{job}/report"),
+      &token,
+      json!({ "status": "passed", "startedAt": "2026-10-22T10:00:00Z", "durationMs": 80 }),
+    )
+    .await;
+  assert_eq!(late.status, StatusCode::CONFLICT, "{}", late.body);
+  let error: String = sqlx::query_scalar("SELECT error FROM runs WHERE job_id = $1")
+    .bind(job)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert!(error.contains("stopped responding"), "{error}");
+}
+
+/// Makes recording any run fail, as a database error part way through would.
+async fn refuse_runs(app: &TestApp, refuse: bool) {
+  let statements: &[&'static str] = if refuse {
+    &[
+      "CREATE FUNCTION refuse_run() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$",
+      "CREATE TRIGGER refuse_run BEFORE INSERT ON runs FOR EACH ROW EXECUTE FUNCTION refuse_run()",
+    ]
+  } else {
+    &["DROP TRIGGER refuse_run ON runs"]
+  };
+  for statement in statements {
+    sqlx::query(*statement).execute(&app.state.db).await.unwrap();
+  }
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_sweep_that_cannot_record_leaves_the_job_for_the_next(pool: PgPool) {
+  let r = retrying(pool).await;
+  let p = &r.place;
+  let app = &p.app;
+  let abandoned = scheduled_job(&r).await;
+  start(p, abandoned).await;
+  sqlx::query("UPDATE jobs SET lease_until = now() - interval '1 second', delivery = 3 WHERE id = $1")
+    .bind(abandoned)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let late: Uuid = sqlx::query_scalar(
+    "INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, deadline)
+     SELECT $1, c.project_id, c.id, $3, 'run', 'schedule', now() - interval '1 second' FROM checks c WHERE c.id = $2
+     RETURNING id",
+  )
+  .bind(p.org)
+  .bind(r.check)
+  .bind(r.other)
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap();
+
+  refuse_runs(app, true).await;
+  reap(&app.state).await.unwrap();
+  assert_eq!(status(app, abandoned).await, "leased", "not done without its run");
+  assert_eq!(status(app, late).await, "queued", "not done without its run");
+
+  refuse_runs(app, false).await;
+  reap(&app.state).await.unwrap();
+  for job in [abandoned, late] {
+    assert_eq!(status(app, job).await, "done");
+    assert_eq!(count(app, "SELECT count(*) FROM runs WHERE job_id = $1", job).await, 1);
+  }
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_missed_heartbeat_that_cannot_be_recorded_stays_due(pool: PgPool) {
+  let p = place(pool).await;
+  let app = &p.app;
+  let check = app
+    .post(
+      &format!("/api/v1/orgs/{}/projects/web/checks", p.slug),
+      &p.cookie,
+      json!({ "name": "Nightly backup", "kind": "heartbeat",
+              "config": { "periodSeconds": 3600, "graceSeconds": 300 }, "intervalSeconds": 60 }),
+    )
+    .await;
+  assert_eq!(check.status, StatusCode::CREATED, "{}", check.body);
+  let check: Uuid = check.body["id"].as_str().unwrap().parse().unwrap();
+  sqlx::query("UPDATE heartbeat_deadlines SET deadline_at = now() - interval '1 second' WHERE check_id = $1")
+    .bind(check)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+  refuse_runs(app, true).await;
+  let missed = ferricheck_server::engine::scheduler::missed_heartbeats(&app.state)
+    .await
+    .unwrap();
+  assert_eq!(missed, 0);
+  let due: bool = sqlx::query_scalar("SELECT deadline_at <= now() FROM heartbeat_deadlines WHERE check_id = $1")
+    .bind(check)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert!(due, "the miss is still to be recorded");
+
+  refuse_runs(app, false).await;
+  let missed = ferricheck_server::engine::scheduler::missed_heartbeats(&app.state)
+    .await
+    .unwrap();
+  assert_eq!(missed, 1);
+  assert_eq!(
+    count(app, "SELECT count(*) FROM runs WHERE check_id = $1", check).await,
+    1
+  );
+}
+
 async fn upload(
   app: &TestApp,
   token: &str,

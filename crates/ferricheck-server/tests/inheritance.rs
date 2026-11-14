@@ -124,7 +124,7 @@ impl Org {
         check_id: check,
         location_id: location,
         runner_id: None,
-        job_id: None,
+        job: None,
         trigger: Trigger::Schedule,
         attempt: 0,
         delivery: 0,

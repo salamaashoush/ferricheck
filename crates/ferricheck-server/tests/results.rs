@@ -129,7 +129,7 @@ async fn record(setup: &Setup, attempt: Report) -> Uuid {
       check_id: setup.check,
       location_id: setup.location,
       runner_id: None,
-      job_id: None,
+      job: None,
       trigger: if attempt.retry_of.is_some() {
         Trigger::Retry
       } else {

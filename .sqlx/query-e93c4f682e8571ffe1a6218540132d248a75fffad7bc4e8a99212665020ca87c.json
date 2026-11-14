@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET status = 'done', lease_until = NULL\n       WHERE id IN (\n         SELECT id FROM jobs WHERE status = 'queued' AND deadline <= now() AND kind = 'run'\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, check_id AS \"check_id!\", location_id, trigger, attempt, delivery, retry_of,\n                 judged_location_id",
+  "query": "SELECT id, org_id, check_id AS \"check_id!\", location_id, runner_id, trigger, attempt, delivery, retry_of,\n              judged_location_id\n       FROM jobs\n       WHERE id = $1 AND kind = 'run' AND check_id IS NOT NULL AND CASE $2\n         WHEN 'late' THEN status = 'queued' AND deadline <= now()\n         WHEN 'abandoned' THEN status = 'leased' AND lease_until < now() AND delivery >= $3\n         ELSE status = 'queued' END\n       FOR UPDATE SKIP LOCKED",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,17 @@
       },
       {
         "ordinal": 4,
+        "name": "runner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "runner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "trigger",
         "type_info": "Text",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "attempt",
         "type_info": "Int2",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "delivery",
         "type_info": "Int2",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "retry_of",
         "type_info": "Uuid",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "judged_location_id",
         "type_info": "Uuid",
         "origin": {
@@ -104,13 +115,18 @@
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int2"
+      ]
     },
     "nullable": [
       false,
       false,
       true,
       false,
+      true,
       false,
       false,
       false,
@@ -118,5 +134,5 @@
       true
     ]
   },
-  "hash": "ccfc7b2e5a8d7e0fa76c8b9721e63f7fc3adba82e7f819ed90864bc86860ff65"
+  "hash": "e93c4f682e8571ffe1a6218540132d248a75fffad7bc4e8a99212665020ca87c"
 }

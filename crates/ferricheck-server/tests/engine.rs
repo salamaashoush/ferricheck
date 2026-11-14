@@ -71,7 +71,7 @@ async fn report_at(setup: &Setup, location: Uuid, status: RunStatus, retry: Opti
       check_id: setup.check,
       location_id: location,
       runner_id: None,
-      job_id: None,
+      job: None,
       trigger: if retry.is_some() {
         Trigger::Retry
       } else {
@@ -112,7 +112,7 @@ async fn error_at(setup: &Setup, location: Uuid, cause: ErrorCause, retry_of: Op
       check_id: setup.check,
       location_id: location,
       runner_id: None,
-      job_id: None,
+      job: None,
       trigger: if retry_of.is_some() {
         Trigger::Retry
       } else {
@@ -1454,7 +1454,7 @@ async fn attempt(setup: &Setup, status: RunStatus, attempt: u16, retry_of: Optio
       org_id: setup.org,
       check_id: setup.check,
       location_id: setup.locations[0],
-      job_id: None,
+      job: None,
       trigger: if retry_of.is_some() {
         Trigger::Retry
       } else {
@@ -1622,7 +1622,7 @@ async fn an_accessibility_run_that_kept_its_trace_is_the_baseline(pool: PgPool) 
       org_id: setup.org,
       check_id: setup.check,
       location_id: setup.locations[0],
-      job_id: None,
+      job: None,
       trigger: Trigger::Schedule,
       attempt: 0,
       delivery: 0,

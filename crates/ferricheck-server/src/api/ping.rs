@@ -87,7 +87,7 @@ async fn ping(state: &AppState, token: &str, status: RunStatus, from: Ping, body
       check_id: check.id,
       location_id: CONTROL_PLANE_LOCATION,
       runner_id: None,
-      job_id: None,
+      job: None,
       trigger: Trigger::Api,
       attempt: 0,
       delivery: 0,

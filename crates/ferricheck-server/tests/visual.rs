@@ -749,7 +749,7 @@ async fn a_monitor_adopts_its_first_screenshot_and_its_images_outlive_the_sweep(
     check_id,
     location_id: location.parse().unwrap(),
     runner_id: None,
-    job_id: None,
+    job: None,
     trigger: Trigger::Schedule,
     attempt: 0,
     delivery: 1,

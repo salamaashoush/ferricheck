@@ -77,7 +77,7 @@ async fn run(app: &TestApp, org: &Org, trigger: Trigger, status: RunStatus) {
       check_id: org.check,
       location_id: org.location,
       runner_id: None,
-      job_id: None,
+      job: None,
       trigger,
       attempt: u16::from(trigger == Trigger::Retry),
       delivery: 0,
