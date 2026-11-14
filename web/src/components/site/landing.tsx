@@ -140,7 +140,11 @@ function Step({
 function Steps() {
   return (
     <Section labelledBy="steps">
-      <SectionHeading id="steps" eyebrow="End to end" title="From a prompt to a paged engineer, all from the editor.">
+      <SectionHeading
+        id="steps"
+        eyebrow="End to end"
+        title="From a prompt to a paged engineer, without leaving the editor."
+      >
         The agent does each step with the same tools you have in the web app and the CLI, inside the scopes you granted
         it when it signed in.
       </SectionHeading>
@@ -151,8 +155,8 @@ function Steps() {
         artefact={<SiteCode title="checks/checkout.ts" language="typescript" code={CHECK_SCRIPT} />}
       >
         A browser check is a plain script against a Playwright-shaped API. The agent picks a location with{" "}
-        <C>list_locations</C>, tries the script with <C>test_check</C> before anything is saved, then saves it with{" "}
-        <C>create_check</C>. Secrets are read by name and stay on the server.
+        <C>list_locations</C>, tries the script with <C>test_check</C> without saving anything, and saves it with{" "}
+        <C>create_check</C>. Secrets are read by name and never pass through the agent.
       </Step>
       <Step
         number="02"
@@ -184,12 +188,12 @@ const TEST_FACTS: Facts = [
   ["Suites", "JS and TS specs, Cucumber features"],
   ["Workers", "spread across a location's runners"],
   ["Flaky tests", "counted across runs, muted with a reason"],
-  ["Re-attempts", "rerun what failed"],
+  ["Re-attempts", "rerun only what failed"],
   ["Pull requests", "commit status and one comment"],
   ["Reports", "JUnit, JSON, blob"],
   ["Visual", "screenshot baselines per branch"],
   ["Network", "a private location or a tunnel"],
-  ["Exit codes", "0 passed, 1 failed, 3 inconclusive"],
+  ["Exit codes", "0 passed, 1 failed, 3 not judged"],
 ];
 
 const SESSION_FACTS: Facts = [
@@ -264,7 +268,7 @@ function Pillars() {
       <div className="grid lg:grid-cols-3">
         <Pillar to="/product/monitoring" label="Monitor" title="Nine kinds of check, three browsers" facts={KINDS}>
           Alert routes, escalation policies, on-call schedules, incidents, postmortems and public status pages come with
-          it, in the same product.
+          it, not as a second product.
         </Pillar>
         <Pillar
           to="/product/test-suites"
@@ -274,7 +278,7 @@ function Pillars() {
           facts={TEST_FACTS}
         >
           <C>ferricheck run</C> ships a Playwright-style suite to a location&rsquo;s workers and exits with its verdict.
-          The engine runs TypeScript natively.
+          The engine runs TypeScript without Node.
         </Pillar>
         <Pillar
           to="/product/browser-sessions"
@@ -341,11 +345,11 @@ function Differences({ origin }: { origin: string }) {
             </ul>
           }
         >
-          Checks, incidents, on-call, status pages, suites and sessions are all tools, for reading and for changing,
-          each gated by a scope you tick at sign-in. A change that deletes checks answers with a plan and waits for you.
+          Not a read-only integration. Checks, incidents, on-call, status pages, suites and sessions are all tools, each
+          gated by a scope you tick at sign-in. A change that deletes checks answers with a plan and waits for you.
         </Cell>
         <Cell
-          title="One binary for all of it"
+          title="One binary, no Node"
           className="lg:border-l"
           more={<MoreLink path="/docs/get-started/from-code">Quickstart from code</MoreLink>}
           artefact={
@@ -358,15 +362,15 @@ function Differences({ origin }: { origin: string }) {
           }
         >
           <C>ferricheck</C> is the CLI, the runner, the tunnel agent and the control plane in one file. Suites run on
-          ferridriver, which runs TypeScript specs and Cucumber features natively.
+          ferridriver, which runs TypeScript specs and Cucumber features natively, without a Node runtime.
         </Cell>
         <Cell
           title="Three browsers, one check"
           more={<MoreLink path="/docs/monitor/browser-checks">Browser checks</MoreLink>}
           artefact={<SiteCode title="ferricheck.toml" language="toml" code={DECLARATION} />}
         >
-          Name Chromium, Firefox and WebKit on a check and each run reports a result per browser. Every emulation option
-          is checked against the browsers you chose when you save, naming the field.
+          Name Chromium, Firefox and WebKit on a check and each run reports a result per browser. Emulation the chosen
+          browser cannot do is refused when you save, naming the field, instead of being skipped silently.
         </Cell>
         <Cell
           title="Tunnels to localhost and staging"
@@ -381,8 +385,8 @@ function Differences({ origin }: { origin: string }) {
             />
           }
         >
-          An agent inside your network connects out and opens the connections its allowlist admits. Checks, suite runs
-          and sessions reach a staging app or a laptop through it.
+          An agent inside your network connects out and opens only the connections its allowlist admits. Checks, suite
+          runs and sessions reach a staging app or a laptop through it, with nothing opened inbound.
         </Cell>
         <Cell
           title="Run all of it yourself"
@@ -400,7 +404,7 @@ function Differences({ origin }: { origin: string }) {
           needs Postgres and an S3-compatible bucket or a volume.
         </Cell>
         <Cell
-          title="Evidence with every failure"
+          title="Evidence, not a red dot"
           className="lg:border-l"
           more={<MoreLink path="/docs/monitor/checks">Checks and runs</MoreLink>}
           artefact={
@@ -421,7 +425,7 @@ function Differences({ origin }: { origin: string }) {
             </ul>
           }
         >
-          Each kept by a policy you set per check: always, on failure or on retry. Secrets and the cookies of a
+          Each kept by a policy you set per check: always, on failure, on retry or never. Secrets and the cookies of a
           signed-in state are redacted from all of it before it leaves the runner.
         </Cell>
       </div>

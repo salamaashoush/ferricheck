@@ -113,12 +113,12 @@ ferricheck tunnel --name office`;
       opening: { shot: "checks" },
       features: [
         {
-          title: "A browser check is a script you can read and review",
+          title: "A browser check is a script, not a recording you cannot read",
           body: (
             <>
               <p>
                 Write the journey by hand, record it in a remote browser, or describe it and let AI draft it. Whichever
-                way it starts, what runs on the schedule is that plain script, the same on every run.
+                way it starts, what runs on the schedule is a plain script: a model never sits in the path of a run.
               </p>
               <p>
                 Each browser call is a step on the run page with its timing. <C>check.metric()</C> records a number and
@@ -130,7 +130,7 @@ ferricheck tunnel --name office`;
           more: { path: "/docs/monitor/browser-checks", label: "Browser checks" },
         },
         {
-          title: "When it fails, you get the whole run",
+          title: "When it fails, you get the run, not a guess",
           body: (
             <p>
               A failed run keeps the step that failed, a screenshot, the trace, a video of each attempt and the network
@@ -141,13 +141,12 @@ ferricheck tunnel --name office`;
           more: { path: "/docs/monitor/checks", label: "Runs and evidence" },
         },
         {
-          title: "From inside your network, over outbound connections",
+          title: "From inside your network, with nothing opened inbound",
           body: (
             <>
               <p>
                 A private location is a set of runners you start with one key. They call out over HTTPS and take work,
-                so a check reaches the services inside your network. A location can be kept to the projects that belong
-                there.
+                so a check reaches what the internet cannot. A location can be kept to the projects that belong there.
               </p>
               <p>
                 A tunnel is the lighter way in: the check runs at a shared location and its connections leave through an
@@ -167,13 +166,13 @@ ferricheck tunnel --name office`;
           title: "A failure has to earn its incident",
           body: (
             <p>
-              A failed attempt can be retried, after a delay and from another location. An incident opens once the
-              failure threshold is reached, at as many locations as the quorum asks. A run the platform itself
-              interrupted, by a lost runner for example, is retried elsewhere and kept out of the check&rsquo;s record.
+              A failed attempt can be retried, after a delay and from another location. An incident opens only after the
+              failure threshold, at as many locations as the quorum asks. A run the platform could not judge, a lost
+              runner or a browser that did not start, is retried elsewhere and never counts against the check.
             </p>
           ),
           artefact: { code: { title: "ferricheck.toml", language: "toml", code: RUN_POLICY } },
-          more: { path: "/docs/monitor/unjudged-runs", label: "How runs are judged" },
+          more: { path: "/docs/monitor/unjudged-runs", label: "Runs not judged" },
         },
       ],
       specsTitle: "What a check can be told.",
@@ -202,7 +201,8 @@ ferricheck tunnel --name office`;
         },
         {
           name: "Evidence",
-          value: "Trace, video and screenshot, each kept always, on failure or on retry, and a HAR archive of the run.",
+          value:
+            "Trace, video and screenshot, each kept always, on failure, on retry or never, and a HAR archive of the run.",
         },
         {
           name: "Visual comparisons",
@@ -216,7 +216,7 @@ ferricheck tunnel --name office`;
         {
           name: "Scheduling",
           value:
-            "At each location in turn or all at once, with maintenance windows and mutes that hold alerts until they end.",
+            "At each location in turn or all at once, with maintenance windows and mutes that hold alerts rather than drop them.",
         },
       ],
 
@@ -229,7 +229,7 @@ ferricheck tunnel --name office`;
         "Alert routes, escalation policies, on-call schedules, incidents with postmortems and public status pages, in the same product as the checks that open them.",
       eyebrow: "Incidents and on-call",
       title: "From a failing check to a customer who knows, in one product.",
-      lede: "A check that keeps failing opens an incident, pages by your escalation policy and can say so on a status page. On-call comes in the same product.",
+      lede: "A check that keeps failing opens an incident, pages by your escalation policy and can say so on a status page. The on-call tool is not a second subscription.",
       docs: { path: "/docs/respond/alerts", label: "How alerting works" },
       opening: { shot: "incident" },
       features: [
@@ -239,8 +239,8 @@ ferricheck tunnel --name office`;
             <>
               <p>
                 A route sends a project&rsquo;s incidents, the checks with a tag, or one check, at the severities you
-                choose, to a channel or an escalation policy. Every other incident goes to a fallback route, so each one
-                reaches someone.
+                choose, to a channel or an escalation policy. What no route covers goes to a fallback, so nothing is
+                silently dropped.
               </p>
               <p>
                 A policy pages in steps: people, whoever is on call in a schedule, or channels. It can repeat, and an
@@ -253,7 +253,7 @@ ferricheck tunnel --name office`;
               title: "Terminal",
               language: "shell",
               prompt: true,
-              code: `ferricheck oncall list\nferricheck incidents list\nferricheck incidents get 42\nferricheck incidents attach 42 --to 43\nferricheck incidents resolve 42`,
+              code: `ferricheck oncall list\nferricheck incidents list\nferricheck incidents get 42\nferricheck incidents attach 42 --to 43\nferricheck incidents resolve 42 --not-an-incident`,
             },
           },
           more: { path: "/docs/respond/alerts", label: "Routes, policies and schedules" },
@@ -262,9 +262,9 @@ ferricheck tunnel --name office`;
           title: "Acknowledge from wherever the page reached you",
           body: (
             <p>
-              The link in an email, a push notification or a chat message acknowledges or resolves straight from the
-              link, for the person it was sent to. An acknowledgement in PagerDuty, Jira Service Management or
-              incident.io comes back and stops the escalation here.
+              The link in an email, a push notification or a chat message acknowledges or resolves without signing in,
+              for the person it was sent to. An acknowledgement in PagerDuty, Jira Service Management or incident.io
+              comes back and stops the escalation here.
             </p>
           ),
           artefact: {
@@ -354,13 +354,13 @@ ferricheck tunnel --name office`;
       path: "/product/test-suites",
       metaTitle: "Run your Playwright-style suite on hosted workers · ferricheck",
       description:
-        "ferricheck run ships a suite of specs or Cucumber features to a location's workers, tracks flaky tests across runs, reruns what failed and posts the verdict to the pull request.",
+        "ferricheck run ships a suite of specs or Cucumber features to a location's workers, tracks flaky tests across runs, reruns only what failed and posts the verdict to the pull request.",
       eyebrow: "Test suites",
-      title: "The suite you already have, run on our workers.",
+      title: "The suite you already have, on workers you do not have to run.",
       lede: (
         <>
           <C>ferricheck run</C> takes a suite of specs or Cucumber features as it is, spreads it across a
-          location&rsquo;s workers and exits with its verdict. The engine runs TypeScript natively.
+          location&rsquo;s workers and exits with its verdict. The engine runs TypeScript without Node.
         </>
       ),
       docs: { path: "/docs/automate/test-suites", label: "How suites run" },
@@ -371,25 +371,23 @@ ferricheck tunnel --name office`;
           body: (
             <>
               <p>
-                It lists the suite locally, uploads the files that are new to the project, starts the run and prints
-                each result as it is recorded. A spec is a ferridriver test file, unchanged from what Playwright runs.
+                It lists the suite locally, uploads only the files the project does not have yet, starts the run and
+                prints each result as it is recorded. A spec is a ferridriver test file, unchanged from what Playwright
+                runs.
               </p>
-              <p>
-                The exit code is the verdict: 0 passed, 1 failed, 3 inconclusive. Ctrl-C, or a CI job being cancelled,
-                cancels the run.
-              </p>
+              <p>Exit 0 passed, 1 failed, 3 not judged. Ctrl-C, or a CI job being cancelled, cancels the run.</p>
             </>
           ),
           artefact: { code: { title: "ferricheck run", code: SUITE_OUTPUT } },
           more: { path: "/docs/automate/test-suites", label: "ferricheck run" },
         },
         {
-          title: "Flaky tests are counted across runs",
+          title: "Flaky tests are counted, not argued about",
           body: (
             <p>
               A test that passed on a retry is marked flaky, and its flake rate is read across runs of the default
-              branch. Mute one with a reason and it keeps running while its result stops counting toward the verdict. A
-              pull request&rsquo;s failures are marked new or already failing on the default branch.
+              branch. Mute one with a reason and it still runs but fails nothing. A pull request&rsquo;s failures are
+              marked new or already failing on the default branch.
             </p>
           ),
           artefact: { shot: "suite-run" },
@@ -399,13 +397,13 @@ ferricheck tunnel --name office`;
           title: "A retried job reruns what failed",
           body: (
             <p>
-              On GitHub Actions and Buildkite a re-attempt of a build reruns the tests that failed in the attempt
-              before. The run posts a commit status and keeps one comment on the pull request, with a JUnit report for
-              the CI&rsquo;s test tab.
+              On GitHub Actions and Buildkite a re-attempt of a build runs only the tests the attempt before left
+              without a final pass. The run posts a commit status and keeps one comment on the pull request, with a
+              JUnit report for the CI&rsquo;s test tab.
             </p>
           ),
           artefact: { code: { title: ".github/workflows/e2e.yml", language: "yaml", code: CI_JOB } },
-          more: { path: "/docs/automate/ci-without-api-keys", label: "CI with OIDC" },
+          more: { path: "/docs/automate/ci-without-api-keys", label: "CI without API keys" },
         },
         {
           title: "Against staging, or a laptop",
@@ -449,8 +447,7 @@ ferricheck tunnel --name office`;
         },
         {
           name: "CI identity",
-          value:
-            "GitHub Actions, GitLab CI and Buildkite can exchange the job's OIDC token, so the job signs in with its own identity.",
+          value: "GitHub Actions, GitLab CI and Buildkite can exchange the job's OIDC token, so no API key sits in CI.",
         },
         {
           name: "Visual testing",
@@ -462,7 +459,7 @@ ferricheck tunnel --name office`;
         },
         {
           name: "From an agent",
-          value: "run_suite_files runs specs an agent wrote inline, on a worker.",
+          value: "run_suite_files runs specs an agent wrote inline, with no checkout and no local browser.",
         },
       ],
 
@@ -487,7 +484,7 @@ ferricheck tunnel --name office`;
                 <C>create_session</C> over MCP, <C>ferricheck session open</C>, or one POST. The answer is a connect
                 URL: a DevTools endpoint for Playwright-compatible clients, or an MCP server for that one browser.
               </p>
-              <p>A session starts at once. When every browser is busy, the answer says when to try again.</p>
+              <p>A request is answered within seconds: a session opens, or the answer says when to try again.</p>
             </>
           ),
           artefact: {
@@ -530,8 +527,8 @@ ferricheck tunnel --name office`;
           body: (
             <p>
               Start a session from a sealed storage state, or save a live session&rsquo;s sign-in as one for checks and
-              later sessions. The agent names the file, and the cookies stay sealed on the server. Name a tunnel and the
-              browser reaches staging or a laptop through it.
+              later sessions. The agent names the file and never handles the cookies. Name a tunnel and the browser
+              reaches staging or a laptop through it.
             </p>
           ),
           artefact: {
@@ -591,7 +588,7 @@ ferricheck tunnel --name office`;
         "The whole product is an MCP server and a CLI: Claude Code, Cursor or any MCP client writes checks, runs suites and works incidents, inside the scopes you grant.",
       eyebrow: "Operated by your coding agent",
       title: "Every button in the product is also a tool call.",
-      lede: "ferricheck serves an MCP server, a CLI and a REST API over the same roles and scopes. Anything one can do, the others can too, so the agent in your editor operates monitoring end to end.",
+      lede: "ferricheck serves an MCP server, a CLI and a REST API over the same roles and scopes. Anything one can do, the others can too, so the agent in your editor operates monitoring instead of reading a dashboard.",
       docs: { path: "/docs/get-started/with-an-agent", label: "Quickstart with an agent" },
       opening: {
         codes: [
@@ -634,16 +631,16 @@ ferricheck tunnel --name office`;
           more: { path: "/docs/get-started/with-an-agent", label: "Connect your client" },
         },
         {
-          title: "It acts inside the scopes you grant",
+          title: "It cannot do what you did not grant",
           body: (
             <>
               <p>
-                The agent is offered exactly the tools its scopes cover. A change that deletes checks answers with a
-                plan and a confirmation token, and goes ahead once you approve it.
+                A tool outside the agent&rsquo;s scopes is not offered to it at all. A change that deletes checks
+                answers with a plan and a confirmation token, and goes ahead only once you approve it.
               </p>
               <p>
-                Admins can switch agents on or off, cap their scopes or choose which clients are allowed, and the change
-                applies to agents already connected.
+                Admins can turn agents off, cap their scopes or allow only some clients, and the change applies to
+                agents already connected.
               </p>
             </>
           ),
@@ -672,7 +669,7 @@ ferricheck tunnel --name office`;
           body: (
             <p>
               With <C>--output json</C> every command prints one document when it ends and logs to standard error. Exit
-              0 is success, 1 failure, and 2 means a confirmation is wanted before anything changes.{" "}
+              0 is success, 1 failure, and 2 means nothing changed and a confirmation is wanted.{" "}
               <C>ferricheck skills</C> prints what an agent needs to drive it, as Markdown.
             </p>
           ),
@@ -691,7 +688,8 @@ ferricheck tunnel --name office`;
       specs: [
         {
           name: "Checks",
-          value: "List, try before saving, create, change, run, pause, mute and move checks, and explain a failed run.",
+          value:
+            "List, try without saving, create, change, run, pause, mute and move checks, and explain a failed run.",
         },
         {
           name: "Incidents",
@@ -708,7 +706,7 @@ ferricheck tunnel --name office`;
         { name: "Sessions", value: "Open a browser, connect to it, extend it, ask a person for help and end it." },
         {
           name: "Retries",
-          value: "Tools that start work take an idempotency key, so a retried call does its work once.",
+          value: "Tools that start work take an idempotency key, so a call that timed out is not done twice.",
         },
         {
           name: "Docs for agents",
@@ -728,10 +726,10 @@ ferricheck tunnel --name office`;
       path: "/self-hosting",
       metaTitle: "Self-host ferricheck with Compose or Helm · ferricheck",
       description:
-        "Run the control plane, the web app and the runners yourself with Docker Compose or the Helm chart, or keep the hosted control plane and put runners and tunnels inside your network.",
+        "Run the control plane, the web app and the runners yourself with Docker Compose or the Helm chart, or keep the hosted control plane and put only runners and tunnels inside your network.",
       eyebrow: "Self-hosting",
-      title: "Run all of it yourself, or just the part that touches your network.",
-      lede: "Three images, a Compose file and a Helm chart. Or keep the hosted control plane and start runners and tunnel agents inside your network, which connect out to it.",
+      title: "Run all of it yourself, or only the part that touches your network.",
+      lede: "Three images, a Compose file and a Helm chart. Or keep the hosted control plane and start only runners and tunnel agents inside your network: they call out, and nothing is opened inbound.",
       docs: { path: "/docs/self-hosting/overview", label: "The pieces of an install" },
       opening: {
         codes: [
@@ -756,7 +754,7 @@ ferricheck tunnel --name office`;
             <>
               <p>
                 The control plane is stateless apart from Postgres and the artifact store, so it runs as many replicas
-                as you like and shares background work between them. Runners reach it over outbound HTTPS.
+                as you like and shares background work between them. Runners make only outbound HTTPS requests.
               </p>
               <p>
                 It needs Postgres 18 or newer, and an S3-compatible bucket or a volume for artifacts. One binary is the
@@ -806,15 +804,15 @@ ferricheck tunnel --name office`;
           more: { path: "/docs/self-hosting/deploying", label: "The Helm chart" },
         },
         {
-          title: "Just the runners, inside your network",
+          title: "Only the runners, inside your network",
           body: (
             <>
               <p>
                 A private location is runners you start with a location key, as many as you like with one key. Rotate
-                the key while everything keeps running, drain a runner before an upgrade, and scale on the queue length
-                it reports to Prometheus.
+                the key without stopping anything, drain a runner before an upgrade, and scale on the queue length it
+                reports to Prometheus.
               </p>
-              <p>A tunnel agent is lighter still: one process that opens the connections its allowlist admits.</p>
+              <p>A tunnel agent is lighter still: one process that opens only the connections its allowlist admits.</p>
             </>
           ),
           artefact: {
