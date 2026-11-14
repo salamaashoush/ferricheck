@@ -63,7 +63,10 @@ const sidebarEntries = (page: Page) =>
     .locator("[data-sidebar=content] a")
     .evaluateAll((links: Element[]) => links.map((link) => link.textContent?.trim() ?? ""));
 
-const expectedEntries = (inProject: boolean) => [...SIDEBAR, ...FOOT].map((entry) => entryLabel(entry, inProject));
+const expectedEntries = (inProject: boolean) => [
+  ...[...SIDEBAR, ...FOOT].map((entry) => entryLabel(entry, inProject)),
+  "Docs",
+];
 
 /** Every entry of the sidebar, the sections then the foot. */
 const ENTRIES = [...SIDEBAR, ...FOOT.filter((entry) => entry !== SETTINGS)];

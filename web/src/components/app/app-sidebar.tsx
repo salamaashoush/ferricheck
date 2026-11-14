@@ -166,7 +166,7 @@ function Sections({ org, project }: { org: string; project?: Schemas["Project"] 
           {entries.map((entry, index) => (
             <Fragment key={entry.key}>
               {index > 0 && entries[index - 1]!.group !== entry.group && (
-                <SidebarSeparator aria-hidden className="mx-2 my-0.5 w-auto" />
+                <SidebarSeparator aria-hidden className="mx-2 my-0 w-auto" />
               )}
               <NavEntry
                 entry={entry}
@@ -290,6 +290,14 @@ export function AppSidebar({ me, org, project }: { me: Schemas["Me"]; org: strin
                 active={section === entry.key}
               />
             ))}
+            <SidebarMenuItem>
+              <SidebarMenuButton asChild tooltip="Docs">
+                <Link to="/docs">
+                  <BookOpen />
+                  <span>Docs</span>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
       </SidebarContent>

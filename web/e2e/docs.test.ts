@@ -1,6 +1,6 @@
 import { docsEntries } from "../src/docs/nav";
 import type { Response } from "@ferridriver/test";
-import { expect, open, ready, signUp, test } from "./support";
+import { expect, open, ready, sidebarOf, signUp, test } from "./support";
 
 /** Every page the sidebar declares, and the docs' home. */
 const PATHS = ["/docs", ...docsEntries().map((entry) => entry.path)];
@@ -308,6 +308,14 @@ test("the account menu opens the documentation", async ({ page }) => {
   await open(page, `/${org}/web`);
   await page.getByRole("button", { name: /account menu/ }).click();
   await page.getByRole("menuitem", { name: "Documentation" }).click();
+  await expect(page).toHaveURL(/\/docs$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Docs" })).toBeVisible();
+});
+
+test("the sidebar's foot opens the documentation beside Usage and Settings", async ({ page }) => {
+  const org = await signUp(page, "Docs sidebar");
+  await open(page, `/${org}/web`);
+  await sidebarOf(page).getByRole("link", { name: "Docs", exact: true }).click();
   await expect(page).toHaveURL(/\/docs$/);
   await expect(page.getByRole("heading", { level: 1, name: "Docs" })).toBeVisible();
 });
