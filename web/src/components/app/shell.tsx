@@ -1,13 +1,15 @@
 import { useLocation } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Schemas } from "#/api/client";
+import { Announcer, LiveChanges, RouteFocus } from "#/components/app/announcer";
 import { AppSidebar } from "#/components/app/app-sidebar";
 import { CommandMenu, FindProvider } from "#/components/app/command-menu";
 import { ArchivedBanner } from "#/components/app/project-lifecycle";
 import { ThemeSync } from "#/components/app/theme";
 import { TopBar } from "#/components/app/top-bar";
 import { SidebarInset, SidebarProvider, useSidebar } from "#/components/ui/sidebar";
+import { Spinner } from "#/components/ui/spinner";
 import { useLiveEvents } from "#/hooks/use-live-events";
 import { rememberPath } from "#/lib/session";
 
@@ -23,6 +25,32 @@ function CloseSheetOnNavigate() {
   const { setOpenMobile } = useSidebar();
   useEffect(() => setOpenMobile(false), [pathname, setOpenMobile]);
   return null;
+}
+
+/** How long the event stream may be gone before the page says so: a reconnect usually takes a moment. */
+const GRACE_MS = 10_000;
+
+/** A strip under the top bar, at every width, once live updates have stopped for a while. */
+function Reconnecting({ live }: { live: boolean }) {
+  const [lost, setLost] = useState(false);
+  useEffect(() => {
+    if (live) {
+      setLost(false);
+      return;
+    }
+    const timer = setTimeout(() => setLost(true), GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [live]);
+  if (!lost) return null;
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-2 border-b bg-warn-subtle px-4 py-1.5 type-meta text-warn-foreground md:px-8"
+    >
+      <Spinner className="size-3.5 shrink-0" />
+      Reconnecting to live updates. Until then, pages show what they had when they opened.
+    </div>
+  );
 }
 
 /**
@@ -59,12 +87,16 @@ export function AppShell({
         <AppSidebar me={me} org={org} project={project} />
         <SidebarInset className="min-w-0">
           <TopBar org={org} project={project} live={live} />
+          <Reconnecting live={live} />
           {project?.archivedAt && <ArchivedBanner org={org} project={project} />}
           <div id="main" tabIndex={-1} className="flex-1 outline-none">
             {children}
           </div>
         </SidebarInset>
         <CommandMenu org={org} project={project} />
+        <Announcer />
+        <RouteFocus />
+        <LiveChanges org={org} />
       </SidebarProvider>
     </FindProvider>
   );
