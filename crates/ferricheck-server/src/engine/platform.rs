@@ -99,6 +99,10 @@ const CONNECTIONS_PERCENT: i64 = 80;
 /// draws up an invoice an hour after its period ends unless the account
 /// allows longer; one waiting this long is at risk of missing it.
 const USAGE_REPORT_WAIT: f64 = 1800.0;
+/// A deleted organization's subscription is cancelled once its last
+/// reports are out, or after six hours whatever they did; one still
+/// waiting after this has met a failing Stripe.
+const CANCELLATION_WAIT: f64 = 7.0 * 3600.0;
 const CLOCK_SKEW_MS: i32 = 2000;
 
 /// What the database says about the platform's health, read at once.
@@ -343,7 +347,25 @@ fn usage_reports(reports: &crate::billing::report::Backlog) -> Option<Bad> {
     .last_error
     .as_deref()
     .map_or_else(String::new, |error| format!(" The latest answer: {error}"));
-  if reports.rejected > 0 {
+  if reports.cancellations_rejected > 0 {
+    Some(Bad {
+      title: format!(
+        "Stripe refused to cancel {} subscriptions of deleted organizations, which are still being charged: \
+         cancel them in Stripe.",
+        reports.cancellations_rejected
+      ),
+      severity: "critical",
+    })
+  } else if reports.cancellations_oldest_seconds > CANCELLATION_WAIT {
+    Some(Bad {
+      title: format!(
+        "{} subscriptions of deleted organizations have waited {:.0} hours to be cancelled in Stripe.",
+        reports.cancellations_pending,
+        reports.cancellations_oldest_seconds / 3600.0
+      ),
+      severity: "major",
+    })
+  } else if reports.rejected > 0 {
     Some(Bad {
       title: format!(
         "Stripe refused {} usage reports, so that browser time is on no invoice: \
@@ -714,10 +736,16 @@ fn render_usage_reports(text: &mut String, reports: &crate::billing::report::Bac
      ferricheck_billing_reports{{state=\"rejected\"}} {}\n\
      # HELP ferricheck_billing_reports_oldest_seconds How long the oldest undelivered usage report has waited.\n\
      # TYPE ferricheck_billing_reports_oldest_seconds gauge\n\
-     ferricheck_billing_reports_oldest_seconds {}",
+     ferricheck_billing_reports_oldest_seconds {}\n\
+     # HELP ferricheck_billing_cancellations Subscriptions of deleted organizations to cancel in Stripe: not yet \
+     cancelled, and refused by Stripe.\n# TYPE ferricheck_billing_cancellations gauge\n\
+     ferricheck_billing_cancellations{{state=\"pending\"}} {}\n\
+     ferricheck_billing_cancellations{{state=\"rejected\"}} {}",
     count(reports.pending),
     count(reports.rejected),
     reports.oldest_seconds,
+    count(reports.cancellations_pending),
+    count(reports.cancellations_rejected),
   );
 }
 

@@ -92,6 +92,7 @@ impl PlanPrice {
 /// The meter the usage prices bill from, and how its events are shaped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Meter {
+  pub id: String,
   pub event_name: String,
   pub customer_key: String,
   pub value_key: String,
@@ -179,6 +180,7 @@ fn meter_of(id: &str, meter: &Value) -> Result<Meter, String> {
   }
   let text = |value: &Value, default: &str| value.as_str().unwrap_or(default).to_owned();
   Ok(Meter {
+    id: id.to_owned(),
     event_name: meter["event_name"]
       .as_str()
       .ok_or_else(|| format!("meter {id} has no event name"))?

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE billing_cancellations\n         SET attempts = attempts + 1, next_attempt_at = now() + make_interval(secs => $2), last_error = $3\n         WHERE subscription = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Float8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fd20051eb6c2224401cf5ab014f35b154aaab78e1e0c2f2576b9498faed06c89"
+}

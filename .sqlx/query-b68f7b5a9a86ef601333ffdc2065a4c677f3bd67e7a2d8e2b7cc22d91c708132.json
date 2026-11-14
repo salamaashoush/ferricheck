@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE billing_cancellations SET status = 'done', done_at = now(), last_error = NULL WHERE subscription = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b68f7b5a9a86ef601333ffdc2065a4c677f3bd67e7a2d8e2b7cc22d91c708132"
+}

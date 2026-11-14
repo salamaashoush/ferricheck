@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE billing_cancellations SET status = 'rejected', attempts = attempts + 1, last_error = $2\n         WHERE subscription = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e9a651079deefce5ea9dac17b12651459d5bb76c925deab35d3f8657e7c2befe"
+}

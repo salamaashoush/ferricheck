@@ -150,7 +150,7 @@ pub async fn apply(state: &AppState, org: Uuid, snapshot: &Snapshot, event: &str
   let mut tx = state.db.begin().await?;
   let Some(before) = sqlx::query!(
     "SELECT plan, billing_plan, stripe_subscription_id, billing_status, billing_cancel_at, billing_usage_from,
-            billing_usage_until, billing_past_due_since
+            billing_usage_until, billing_billable_from, billing_past_due_since
      FROM organizations WHERE id = $1 FOR UPDATE",
     org
   )
@@ -185,6 +185,13 @@ pub async fn apply(state: &AppState, org: Uuid, snapshot: &Snapshot, event: &str
   } else {
     before.billing_usage_from
   };
+  // A trial's usage is never billed: billing begins with the first hour
+  // that starts once the trial is over, however the trial ended.
+  let billable_from = if entitled {
+    usage_from.max(snapshot.trial_end)
+  } else {
+    before.billing_billable_from
+  };
   let usage_until = if entitled {
     None
   } else {
@@ -198,7 +205,8 @@ pub async fn apply(state: &AppState, org: Uuid, snapshot: &Snapshot, event: &str
     "UPDATE organizations SET
        billing_plan = $2, stripe_customer_id = $3, stripe_subscription_id = $4, billing_status = $5,
        billing_period_start = $6, billing_period_end = $7, billing_trial_end = $8, billing_cancel_at = $9,
-       billing_usage_from = $10, billing_usage_until = $11, billing_past_due_since = $12
+       billing_usage_from = $10, billing_usage_until = $11, billing_past_due_since = $12,
+       billing_billable_from = $13
      WHERE id = $1 RETURNING plan",
     org,
     plan,
@@ -212,6 +220,7 @@ pub async fn apply(state: &AppState, org: Uuid, snapshot: &Snapshot, event: &str
     usage_from,
     usage_until,
     past_due_since,
+    billable_from,
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -256,6 +265,7 @@ mod tests {
         overage: Rate::parse("0.15").unwrap(),
       }],
       meter: Meter {
+        id: "mtr_1".to_owned(),
         event_name: "browser_minutes".to_owned(),
         customer_key: "stripe_customer_id".to_owned(),
         value_key: "value".to_owned(),

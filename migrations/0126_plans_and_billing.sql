@@ -20,6 +20,10 @@ ALTER TABLE organizations
   -- wholly inside it are reported.
   ADD COLUMN billing_usage_from timestamptz,
   ADD COLUMN billing_usage_until timestamptz,
+  -- From when usage is billed: the subscription's start, or its trial's
+  -- end when that is later. Only hours that begin at or after it are
+  -- reported, so nothing used during a trial is ever billed.
+  ADD COLUMN billing_billable_from timestamptz,
   ADD COLUMN billing_past_due_since timestamptz,
   -- The most usage beyond the included minutes may cost in one period, in
   -- the price's minor units; none when null.
@@ -31,7 +35,7 @@ ALTER TABLE organizations
     CHECK (browser_block_reason IN ('allowance', 'trial_allowance', 'spend_limit')),
   ADD CHECK ((browser_blocked_until IS NULL) = (browser_block_reason IS NULL));
 
-UPDATE organizations SET billing_plan = 'team', billing_usage_from = now()
+UPDATE organizations SET billing_plan = 'team', billing_usage_from = now(), billing_billable_from = now()
   WHERE plan = 'team' AND stripe_subscription_id IS NOT NULL;
 UPDATE organizations SET assigned_plan = plan
   WHERE plan IN ('team', 'enterprise') AND billing_plan IS NULL;
@@ -69,6 +73,21 @@ CREATE TABLE billing_usage_reports (
 );
 CREATE INDEX billing_usage_reports_due ON billing_usage_reports (next_attempt_at) WHERE status = 'pending';
 CREATE INDEX billing_usage_reports_rejected ON billing_usage_reports (hour) WHERE status = 'rejected';
+
+-- Subscriptions to cancel in Stripe because their organization was
+-- deleted. No foreign key: the cancellation outlives the organization's
+-- rows and is retried until Stripe has done it.
+CREATE TABLE billing_cancellations (
+  subscription    text PRIMARY KEY,
+  org_id          uuid NOT NULL,
+  status          text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done', 'rejected')),
+  attempts        integer NOT NULL DEFAULT 0,
+  next_attempt_at timestamptz NOT NULL DEFAULT now(),
+  last_error      text,
+  requested_at    timestamptz NOT NULL DEFAULT now(),
+  done_at         timestamptz
+);
+CREATE INDEX billing_cancellations_due ON billing_cancellations (next_attempt_at) WHERE status = 'pending';
 
 -- The pace every replica sends reports at, shared so that all of them slow
 -- down when Stripe says one was too fast.

@@ -85,6 +85,10 @@ impl Stripe {
     self.send(self.http.get(format!("{}/v1/{path}", self.base))).await
   }
 
+  pub async fn delete(&self, path: &str) -> Result<Value, Failure> {
+    self.send(self.http.delete(format!("{}/v1/{path}", self.base))).await
+  }
+
   /// `idempotency_key` makes a retry of the same request answer what the
   /// first did rather than act twice.
   pub async fn post(

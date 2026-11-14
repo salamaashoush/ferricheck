@@ -4,17 +4,27 @@
 //! not handed over before (`usage_hourly.reported_ms` marks how far each
 //! row got), as one outbox row per organization and hour. Time a long job
 //! adds to an hour that already closed is above the mark and goes out with
-//! the next hour. Only hours wholly inside a subscription are billable, so
-//! nothing accrued before one existed, on the Free plan or on a plan an
-//! operator assigned is ever reported.
+//! the next hour. Only hours wholly inside a subscription and after its
+//! trial are billable, so nothing accrued before one existed, during a
+//! trial, on the Free plan or on a plan an operator assigned is ever
+//! reported.
 //!
 //! Every replica sends: each claims one row with `FOR UPDATE SKIP LOCKED`,
 //! holding a lock on its organization so that two replicas never call
 //! Stripe for one customer at once, which Stripe refuses. The event carries
 //! an identifier made of the organization and the hour, which Stripe holds
-//! unique, so a send whose answer was lost is retried without counting
-//! twice. A row is retried with backoff until Stripe takes or refuses it;
-//! a refused row stays, marked, for an operator.
+//! unique for at least a day, so a send whose answer was lost does not
+//! count twice when it is sent again. Only a 2xx answer is a delivery. What
+//! Stripe answers to an identifier it already has is not documented, so
+//! nothing here depends on recognizing it: before a row is sent a second
+//! time, Stripe's own summary of that customer's hour is read, and a row
+//! whose minutes are already there is delivered without another send. A
+//! row is retried with backoff until Stripe takes or refuses it; a refused
+//! row stays, marked, for an operator.
+//!
+//! Deleting an organization cancels its subscription through the same
+//! loop (`billing_cancellations`), after the reports of its closed hours
+//! have gone, so the final invoice Stripe draws up carries them.
 //!
 //! Stripe publishes limits but no header saying how much of them is left;
 //! it answers 429 with `Stripe-Rate-Limited-Reason` and sometimes
@@ -42,16 +52,28 @@ const BACKOFF_MAX: f64 = 3600.0;
 /// Meter events are refused when older than 35 days; a call that takes
 /// longer than this is abandoned and retried.
 const SEND_TIMEOUT: Duration = Duration::from_secs(15);
+/// Attempts after which a row Stripe keeps refusing, and whose minutes its
+/// summary still lacks, is given up on. With the backoff that is about six
+/// hours, inside the day Stripe holds an identifier unique for.
+const UNCERTAIN_ATTEMPTS: i32 = 12;
+/// How long a deleted organization's subscription waits for its last
+/// reports before it is cancelled regardless.
+const CANCEL_WAIT_SECONDS: f64 = 6.0 * 3600.0;
 
 /// Hands billing the browser time on public locations that no close has
 /// handed over yet, up to and including `hour`, in the transaction that
-/// closes it.
-pub async fn enqueue(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, hour: DateTime<Utc>) -> sqlx::Result<u64> {
+/// closes it. With `org`, only that organization's, as when it is deleted.
+pub async fn enqueue(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  hour: DateTime<Utc>,
+  org: Option<Uuid>,
+) -> sqlx::Result<u64> {
   let queued = sqlx::query!(
     r#"WITH due AS (
          SELECT u.org_id, u.hour, u.location_id, u.kind, u.browser, u.worker_ms - u.reported_ms AS delta
          FROM usage_hourly u
          WHERE u.hour <= $1 AND u.public AND u.browser <> '' AND u.worker_ms > u.reported_ms
+           AND ($2::uuid IS NULL OR u.org_id = $2)
            -- An hour closed again whose report already went: its time waits for the next hour.
            AND NOT EXISTS (SELECT 1 FROM billing_usage_reports r
                            WHERE r.org_id = u.org_id AND r.hour = $1 AND r.status <> 'pending')
@@ -67,7 +89,7 @@ pub async fn enqueue(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, hour: DateT
          SELECT d.org_id, o.stripe_customer_id AS customer, round(sum(d.delta) / 1000.0)::bigint AS seconds
          FROM due d JOIN organizations o ON o.id = d.org_id
          WHERE o.assigned_plan IS NULL AND o.stripe_customer_id IS NOT NULL
-           AND d.hour >= o.billing_usage_from
+           AND d.hour >= o.billing_billable_from
            AND (o.billing_usage_until IS NULL OR d.hour + interval '1 hour' <= o.billing_usage_until)
          GROUP BY d.org_id, o.stripe_customer_id
        )
@@ -75,10 +97,52 @@ pub async fn enqueue(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, hour: DateT
        SELECT org_id, $1, seconds, customer FROM billable WHERE seconds > 0
        ON CONFLICT (org_id, hour) DO UPDATE SET seconds = billing_usage_reports.seconds + EXCLUDED.seconds"#,
     hour,
+    org,
   )
   .execute(&mut **tx)
   .await?;
   Ok(queued.rows_affected())
+}
+
+/// Ends a deleted organization's subscription, in the transaction that
+/// deletes it: its browser time up to the last full hour is handed to
+/// billing, the subscription is queued for cancelling in Stripe, and the
+/// organization stops being a subscriber. Returns the subscription, if it
+/// had one.
+pub async fn end_subscription(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  org: Uuid,
+) -> sqlx::Result<Option<String>> {
+  let Some(subscription) = sqlx::query_scalar!(
+    "SELECT stripe_subscription_id FROM organizations WHERE id = $1 FOR UPDATE",
+    org
+  )
+  .fetch_one(&mut **tx)
+  .await?
+  else {
+    return Ok(None);
+  };
+  let last_full_hour = sqlx::query_scalar!(r#"SELECT date_trunc('hour', now()) - interval '1 hour' AS "hour!""#)
+    .fetch_one(&mut **tx)
+    .await?;
+  enqueue(tx, last_full_hour, Some(org)).await?;
+  sqlx::query!(
+    "INSERT INTO billing_cancellations (subscription, org_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+    subscription,
+    org,
+  )
+  .execute(&mut **tx)
+  .await?;
+  sqlx::query!(
+    "UPDATE organizations SET billing_plan = NULL, stripe_subscription_id = NULL, billing_status = 'canceled',
+       billing_period_start = NULL, billing_period_end = NULL, billing_trial_end = NULL, billing_cancel_at = NULL,
+       billing_past_due_since = NULL, billing_usage_until = coalesce(billing_usage_until, now())
+     WHERE id = $1",
+    org,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(Some(subscription))
 }
 
 pub async fn run_reporter(state: AppState) {
@@ -99,7 +163,118 @@ pub async fn run_reporter(state: AppState) {
         },
       }
     }
+    loop {
+      match cancel_next(&state).await {
+        Ok(true) => {},
+        Ok(false) => break,
+        Err(error) => {
+          tracing::error!(error = %format!("{error:#}"), "cancelling a deleted organization's subscription failed");
+          break;
+        },
+      }
+    }
   }
+}
+
+/// Cancels the subscription of a deleted organization that has waited
+/// longest, if one is due; returns whether it tried one. It waits for the
+/// organization's reports to go first, since the final invoice Stripe
+/// draws up on cancelling carries only usage it has by then.
+pub async fn cancel_next(state: &AppState) -> anyhow::Result<bool> {
+  let Some(stripe) = state.billing.stripe() else {
+    return Ok(false);
+  };
+  let mut tx = state.db.begin().await?;
+  let Some(row) = sqlx::query!(
+    r#"SELECT c.subscription, c.org_id, c.attempts,
+              c.requested_at > now() - make_interval(secs => $1)
+                AND EXISTS (SELECT 1 FROM billing_usage_reports r WHERE r.org_id = c.org_id AND r.status = 'pending')
+                AS "waiting!"
+       FROM billing_cancellations c
+       WHERE c.status = 'pending' AND c.next_attempt_at <= now()
+       ORDER BY c.next_attempt_at
+       LIMIT 1
+       FOR UPDATE OF c SKIP LOCKED"#,
+    CANCEL_WAIT_SECONDS,
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  else {
+    return Ok(false);
+  };
+  if row.waiting {
+    sqlx::query!(
+      "UPDATE billing_cancellations SET next_attempt_at = now() + interval '15 seconds' WHERE subscription = $1",
+      row.subscription
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    return Ok(false);
+  }
+  let cancelled = tokio::time::timeout(
+    SEND_TIMEOUT,
+    stripe.delete(&format!("subscriptions/{}?invoice_now=true", row.subscription)),
+  )
+  .await
+  .unwrap_or_else(|_| {
+    Err(Failure::Transient {
+      message: "Stripe did not answer in time".to_owned(),
+      replayed: false,
+    })
+  });
+  let failure = match cancelled {
+    // A subscription Stripe no longer has is cancelled already.
+    Ok(_) | Err(Failure::Refused { status: 404, .. }) => None,
+    Err(failure) => Some(failure),
+  };
+  match failure {
+    None => {
+      sqlx::query!(
+        "UPDATE billing_cancellations SET status = 'done', done_at = now(), last_error = NULL WHERE subscription = $1",
+        row.subscription
+      )
+      .execute(&mut *tx)
+      .await?;
+      // Recorded while the organization's rows are still there to hold it.
+      sqlx::query!(
+        "INSERT INTO audit_log (org_id, action, target, data)
+         SELECT o.id, 'billing.subscription_cancelled', $2, jsonb_build_object('reason', 'organization deleted')
+         FROM organizations o WHERE o.id = $1",
+        row.org_id,
+        row.subscription,
+      )
+      .execute(&mut *tx)
+      .await?;
+      tracing::info!(org = %row.org_id, subscription = row.subscription, "cancelled a deleted organization's subscription");
+    },
+    Some(Failure::Refused { status, message, .. }) => {
+      tracing::error!(org = %row.org_id, subscription = row.subscription, status, message, "Stripe refused to cancel a subscription");
+      sqlx::query!(
+        "UPDATE billing_cancellations SET status = 'rejected', attempts = attempts + 1, last_error = $2
+         WHERE subscription = $1",
+        row.subscription,
+        message,
+      )
+      .execute(&mut *tx)
+      .await?;
+    },
+    Some(failure) => {
+      let wait = (BACKOFF_BASE * 2f64.powi(row.attempts.min(10))).min(BACKOFF_MAX) * rand::rng().random_range(0.8..1.2);
+      sqlx::query!(
+        "UPDATE billing_cancellations
+         SET attempts = attempts + 1, next_attempt_at = now() + make_interval(secs => $2), last_error = $3
+         WHERE subscription = $1",
+        row.subscription,
+        wait,
+        failure.to_string(),
+      )
+      .execute(&mut *tx)
+      .await?;
+    },
+  }
+  tx.commit().await?;
+  Ok(true)
 }
 
 /// What a meter event says for one organization's hour.
@@ -267,6 +442,26 @@ async fn send(
   attempts: i32,
   key_generation: i32,
 ) -> Outcome {
+  let limited = |reason: Option<String>, retry_after| Outcome::Limited {
+    reason: reason.unwrap_or_else(|| "lock-timeout".to_owned()),
+    retry_after,
+  };
+  // An earlier attempt may have landed with its answer lost. Stripe's
+  // summary of the hour says so, whatever it would answer to the
+  // identifier sent again.
+  if attempts > 0 {
+    match landed(stripe, meter, event, customer).await {
+      Ok(true) => return Outcome::Sent,
+      Ok(false) => {},
+      Err(Failure::Limited { reason, retry_after }) => return limited(reason, retry_after),
+      Err(failure) => {
+        return Outcome::Retry {
+          message: failure.to_string(),
+          replayed: false,
+        };
+      },
+    }
+  }
   let customer_field = format!("payload[{}]", meter.customer_key);
   let value_field = format!("payload[{}]", meter.value_key);
   let form = [
@@ -285,14 +480,16 @@ async fn send(
   };
   match tokio::time::timeout(SEND_TIMEOUT, stripe.post("billing/meter_events", &form, Some(&key))).await {
     Ok(Ok(_)) => Outcome::Sent,
-    Ok(Err(Failure::Refused { code, message, .. })) if attempts > 0 && duplicate(code.as_deref(), &message) => {
-      Outcome::Sent
+    // Refused after an attempt whose outcome is unknown: the refusal may
+    // be for the identifier Stripe already holds, and its summary, which
+    // lags, will show the minutes. Until it does or the attempts run out,
+    // this is not a rejection.
+    Ok(Err(Failure::Refused { message, .. })) if (1..UNCERTAIN_ATTEMPTS).contains(&attempts) => Outcome::Retry {
+      message: format!("{message} (after an attempt whose answer was lost; waiting for Stripe's summary of the hour)"),
+      replayed: false,
     },
     Ok(Err(Failure::Refused { status, message, .. })) => Outcome::Rejected { status, message },
-    Ok(Err(Failure::Limited { reason, retry_after })) => Outcome::Limited {
-      reason: reason.unwrap_or_else(|| "lock-timeout".to_owned()),
-      retry_after,
-    },
+    Ok(Err(Failure::Limited { reason, retry_after })) => limited(reason, retry_after),
     Ok(Err(Failure::Transient { message, replayed })) => Outcome::Retry { message, replayed },
     Err(_) => Outcome::Retry {
       message: "Stripe did not answer in time".to_owned(),
@@ -301,11 +498,26 @@ async fn send(
   }
 }
 
-/// Stripe refusing an identifier because it already has the event: an
-/// earlier attempt landed and its answer was lost.
-fn duplicate(code: Option<&str>, message: &str) -> bool {
-  code.is_some_and(|code| code.contains("already_exists") || code.contains("duplicate"))
-    || (message.contains("identifier") && message.contains("already"))
+/// Whether Stripe's summary of the event's hour for the customer already
+/// holds its minutes. Each hour of a customer is one event, so the hour's
+/// sum is that event's value or nothing.
+async fn landed(stripe: &Stripe, meter: &Meter, event: &MeterEvent, customer: &str) -> Result<bool, Failure> {
+  let hour = event.timestamp - 3599;
+  let summaries = stripe
+    .get(&format!(
+      "billing/meters/{}/event_summaries?customer={customer}&start_time={hour}&end_time={}&value_grouping_window=hour",
+      meter.id,
+      hour + 3600,
+    ))
+    .await?;
+  let minutes: f64 = event.minutes.parse().unwrap_or(f64::INFINITY);
+  Ok(summaries["data"].as_array().is_some_and(|hours| {
+    hours.iter().any(|summary| {
+      summary["aggregated_value"]
+        .as_f64()
+        .is_some_and(|value| value + 0.0001 >= minutes)
+    })
+  }))
 }
 
 /// Takes the next turn at the shared pace; returns how long to wait for it.
@@ -350,13 +562,17 @@ async fn speed_up(db: &sqlx::PgPool) -> sqlx::Result<()> {
 }
 
 /// What operators watch: reports not yet delivered, how long the oldest
-/// has waited, and reports Stripe refused.
+/// has waited, reports Stripe refused, and the same for the subscriptions
+/// of deleted organizations still to cancel.
 #[derive(Debug, Clone, Default)]
 pub struct Backlog {
   pub pending: i64,
   pub oldest_seconds: f64,
   pub rejected: i64,
   pub last_error: Option<String>,
+  pub cancellations_pending: i64,
+  pub cancellations_oldest_seconds: f64,
+  pub cancellations_rejected: i64,
 }
 
 pub async fn backlog(db: &sqlx::PgPool) -> sqlx::Result<Backlog> {
@@ -370,11 +586,23 @@ pub async fn backlog(db: &sqlx::PgPool) -> sqlx::Result<Backlog> {
   )
   .fetch_one(db)
   .await?;
+  let cancellations = sqlx::query!(
+    r#"SELECT count(*) FILTER (WHERE status = 'pending') AS "pending!",
+              coalesce(extract(epoch FROM now() - min(requested_at) FILTER (WHERE status = 'pending')), 0)::float8
+                AS "oldest!",
+              count(*) FILTER (WHERE status = 'rejected') AS "rejected!"
+       FROM billing_cancellations WHERE status <> 'done'"#
+  )
+  .fetch_one(db)
+  .await?;
   Ok(Backlog {
     pending: row.pending,
     oldest_seconds: row.oldest.max(0.0),
     rejected: row.rejected,
     last_error: row.last_error,
+    cancellations_pending: cancellations.pending,
+    cancellations_oldest_seconds: cancellations.oldest.max(0.0),
+    cancellations_rejected: cancellations.rejected,
   })
 }
 
@@ -399,15 +627,5 @@ mod tests {
     assert_eq!(event.minutes, "12.5666");
     assert_eq!(MeterEvent::new(org, hour, 3600).minutes, "60.0000");
     assert_eq!(MeterEvent::new(org, hour, 1).minutes, "0.0166");
-  }
-
-  #[test]
-  fn a_refusal_for_an_identifier_stripe_has_is_a_delivery() {
-    assert!(duplicate(Some("resource_already_exists"), ""));
-    assert!(duplicate(
-      None,
-      "A meter event with identifier ferricheck-1 already exists"
-    ));
-    assert!(!duplicate(Some("resource_missing"), "No such customer"));
   }
 }

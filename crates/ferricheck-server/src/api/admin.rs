@@ -131,7 +131,8 @@ pub struct Requeued {
 /// Send refused usage reports again.
 ///
 /// Sets every usage report Stripe refused pending again, once what it
-/// named (a deleted customer, an inactive meter) is fixed.
+/// named (a deleted customer, an inactive meter) is fixed, and every
+/// cancellation of a deleted organization's subscription it refused.
 #[utoipa::path(post, path = "/api/v1/admin/billing/reports/retry", tag = "organizations",
   responses((status = 200, body = Requeued)))]
 async fn retry_reports(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Requeued>> {
@@ -143,6 +144,12 @@ async fn retry_reports(State(state): State<AppState>, auth: Auth) -> ApiResult<J
   .execute(&state.db)
   .await?
   .rows_affected();
+  sqlx::query!(
+    "UPDATE billing_cancellations SET status = 'pending', next_attempt_at = now(), attempts = 0
+     WHERE status = 'rejected'"
+  )
+  .execute(&state.db)
+  .await?;
   Ok(Json(Requeued {
     reports: i64::try_from(reports).unwrap_or(i64::MAX),
   }))

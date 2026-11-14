@@ -1,7 +1,8 @@
 //! The billable meter: browser time on public locations, in seconds, read
-//! from `usage_hourly`. For a subscribed organization it is what was
-//! reported to Stripe for the period plus what waits for the hour to close,
-//! so the figure on the billing page is the one the invoice will carry.
+//! from `usage_hourly`. For a paying organization it is what was reported
+//! to Stripe for the period plus what waits for the hour to close, so the
+//! figure on the billing page is the one the invoice will carry. A trial's
+//! usage is never reported, and its meter reads the rollup directly.
 //!
 //! The meter also decides when browser work on public locations is
 //! refused: a plan without a price has a hard monthly allowance, a trial
@@ -151,7 +152,7 @@ pub async fn standing(state: &AppState, org: Uuid) -> anyhow::Result<Option<Stan
   let Some(row) = sqlx::query!(
     "SELECT slug, name, plan, assigned_plan, billing_plan, stripe_customer_id, billing_status, billing_trial_end,
             billing_cancel_at, billing_past_due_since, billing_period_start, billing_period_end, billing_usage_from,
-            billing_usage_until, spend_limit_cents, browser_blocked_until, browser_block_reason
+            billing_usage_until, billing_billable_from, spend_limit_cents, browser_blocked_until, browser_block_reason
      FROM organizations WHERE id = $1",
     org
   )
@@ -174,7 +175,19 @@ pub async fn standing(state: &AppState, org: Uuid) -> anyhow::Result<Option<Stan
     Some(catalogue) if plan.purchasable() => catalogue.price(plan).cloned(),
     _ => None,
   };
-  let used_seconds = if subscribed {
+  let trialing = subscribed && row.billing_status.as_deref() == Some("trialing");
+  let used_seconds = if trialing {
+    // Nothing of a trial is reported, so its meter is the rollup itself.
+    sqlx::query_scalar!(
+      r#"SELECT (coalesce(sum(worker_ms), 0) / 1000)::bigint AS "seconds!" FROM usage_hourly
+         WHERE org_id = $1 AND public AND browser <> '' AND hour >= $2 AND hour < $3"#,
+      org,
+      row.billing_usage_from.unwrap_or(period_start),
+      period_end,
+    )
+    .fetch_one(&state.db)
+    .await?
+  } else if subscribed {
     sqlx::query_scalar!(
       r#"SELECT ((SELECT coalesce(sum(seconds), 0) FROM billing_usage_reports
                   WHERE org_id = $1 AND hour >= date_trunc('hour', $2::timestamptz)
@@ -185,7 +198,7 @@ pub async fn standing(state: &AppState, org: Uuid) -> anyhow::Result<Option<Stan
       org,
       period_start,
       period_end,
-      row.billing_usage_from.unwrap_or(period_start),
+      row.billing_billable_from.unwrap_or(period_start),
     )
     .fetch_one(&state.db)
     .await?

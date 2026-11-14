@@ -15,7 +15,7 @@ export interface paths {
         put?: never;
         /**
          * Send refused usage reports again
-         * @description Sets every usage report Stripe refused pending again, once what it named (a deleted customer, an inactive meter) is fixed.
+         * @description Sets every usage report Stripe refused pending again, once what it named (a deleted customer, an inactive meter) is fixed, and every cancellation of a deleted organization's subscription it refused.
          */
         post: operations["organizations_retry_reports"];
         delete?: never;
@@ -895,7 +895,7 @@ export interface paths {
         post?: never;
         /**
          * Delete an organization
-         * @description Deletes the organization and everything in it, artifacts included. It disappears at once: members lose access, keys and runner tokens stop working, nothing more runs, public status pages go dark and the slug is free. The maintenance loop then removes its artifacts from storage and its rows, once the audit stream has carried this request out (or after an hour, if that stream is failing).
+         * @description Deletes the organization and everything in it, artifacts included. It disappears at once: members lose access, keys and runner tokens stop working, nothing more runs, public status pages go dark and the slug is free. The maintenance loop then removes its artifacts from storage and its rows, once the audit stream has carried this request out (or after an hour, if that stream is failing). A Stripe subscription is cancelled at once: browser time up to the last full hour is reported first, and Stripe draws up the final invoice.
          */
         delete: operations["organizations_delete_org"];
         options?: never;

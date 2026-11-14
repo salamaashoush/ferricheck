@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE organizations SET billing_plan = NULL, stripe_subscription_id = NULL, billing_status = 'canceled',\n       billing_period_start = NULL, billing_period_end = NULL, billing_trial_end = NULL, billing_cancel_at = NULL,\n       billing_past_due_since = NULL, billing_usage_until = coalesce(billing_usage_until, now())\n     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8232355d2325c91f2d52c969306f4a0555973245de980534f9257f36435dd1d5"
+}

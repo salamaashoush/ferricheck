@@ -49,6 +49,13 @@ struct Fake {
   in_flight: HashSet<String>,
   overlaps: usize,
   unversioned: usize,
+  /// Summaries asked for while this is above zero come back empty, as
+  /// Stripe's do until it has aggregated an event.
+  summary_lag: usize,
+  /// Statuses the next cancellations are answered with instead of done.
+  cancel_script: VecDeque<u16>,
+  /// Each cancellation done, with its query.
+  cancelled: Vec<(String, String)>,
 }
 
 type Stripe = Arc<Mutex<Fake>>;
@@ -233,11 +240,9 @@ async fn meter_event(State(stripe): State<Stripe>, headers: HeaderMap, body: Str
     None => {},
   }
   if !stripe.identifiers.insert(form["identifier"].clone()) {
-    return refused(
-      400,
-      "resource_already_exists",
-      "A meter event with this identifier already exists",
-    );
+    // What Stripe answers here is not documented, and nothing may depend
+    // on it: a refusal that says nothing of why.
+    return refused(400, "invalid_request", "Invalid request");
   }
   let taken = json!({ "object": "billing.meter_event", "identifier": form["identifier"] });
   if let Some(key) = key {
@@ -245,6 +250,60 @@ async fn meter_event(State(stripe): State<Stripe>, headers: HeaderMap, body: Str
   }
   stripe.events.push(form);
   Json(taken).into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct SummaryQuery {
+  customer: String,
+  start_time: i64,
+  end_time: i64,
+}
+
+/// The sum of a customer's events in a window, once Stripe has aggregated
+/// them.
+async fn event_summaries(
+  State(stripe): State<Stripe>,
+  axum::extract::Query(query): axum::extract::Query<SummaryQuery>,
+) -> Json<Value> {
+  let mut stripe = stripe.lock().unwrap();
+  if stripe.summary_lag > 0 {
+    stripe.summary_lag -= 1;
+    return Json(json!({ "object": "list", "data": [] }));
+  }
+  let total: f64 = stripe
+    .events
+    .iter()
+    .filter(|event| {
+      let at: i64 = event["timestamp"].parse().unwrap();
+      event["payload[stripe_customer_id]"] == query.customer && (query.start_time..query.end_time).contains(&at)
+    })
+    .map(|event| event["payload[value]"].parse::<f64>().unwrap())
+    .sum();
+  let data = if total > 0.0 {
+    json!([{ "object": "billing.meter_event_summary", "aggregated_value": total,
+             "start_time": query.start_time, "end_time": query.end_time }])
+  } else {
+    json!([])
+  };
+  Json(json!({ "object": "list", "data": data }))
+}
+
+async fn subscription_cancel(
+  State(stripe): State<Stripe>,
+  Path(id): Path<String>,
+  RawQuery(query): RawQuery,
+) -> Response {
+  let mut stripe = stripe.lock().unwrap();
+  if let Some(status) = stripe.cancel_script.pop_front() {
+    return refused(status, "api_error", "An unexpected error occurred");
+  }
+  let Some(subscription) = stripe.subscriptions.get_mut(&id) else {
+    return refused(404, "resource_missing", "No such subscription");
+  };
+  subscription["status"] = json!("canceled");
+  let cancelled = subscription.clone();
+  stripe.cancelled.push((id, query.unwrap_or_default()));
+  Json(cancelled).into_response()
 }
 
 async fn fake_stripe() -> (SocketAddr, Stripe) {
@@ -256,8 +315,11 @@ async fn fake_stripe() -> (SocketAddr, Stripe) {
     .route("/v1/billing_portal/sessions", post(portal_session))
     .route(
       "/v1/subscriptions/{id}",
-      get(subscription_get).post(subscription_update),
+      get(subscription_get)
+        .post(subscription_update)
+        .delete(subscription_cancel),
     )
+    .route("/v1/billing/meters/{id}/event_summaries", get(event_summaries))
     .route("/v1/billing/meter_events", post(meter_event))
     .with_state(stripe.clone());
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -481,6 +543,16 @@ impl World {
       .await
       .unwrap();
     meter(&self.app.state).await.unwrap();
+  }
+
+  /// Makes every waiting report and cancellation due now.
+  async fn retry(&self) {
+    for statement in [
+      "UPDATE billing_usage_reports SET next_attempt_at = now() WHERE status = 'pending'",
+      "UPDATE billing_cancellations SET next_attempt_at = now() WHERE status = 'pending'",
+    ] {
+      sqlx::query(statement).execute(&self.app.state.db).await.unwrap();
+    }
   }
 
   async fn billing_mails(&self) -> i64 {
@@ -983,15 +1055,10 @@ async fn every_hour_is_reported_once_by_two_reporters_through_failures(pool: PgP
     "never two calls for one customer at once"
   );
 
-  // Their retries: the lost one is first answered from what Stripe kept
-  // for its key, then refused as a duplicate, which is a delivery.
-  for _ in 0..3 {
-    sqlx::query("UPDATE billing_usage_reports SET next_attempt_at = now() WHERE status = 'pending'")
-      .execute(&world.app.state.db)
-      .await
-      .unwrap();
-    tokio::join!(drain(&world.app), drain(&world.app));
-  }
+  // Their retries: one is sent again and taken. The lost one is found in
+  // Stripe's summary of its hour and is not sent a second time.
+  world.retry().await;
+  tokio::join!(drain(&world.app), drain(&world.app));
   let reports = world.reports().await;
   assert!(reports.iter().all(|report| report.3 == "sent"), "{reports:?}");
   {
@@ -1272,29 +1339,41 @@ async fn the_free_allowance_refuses_browser_work_until_the_next_month(pool: PgPo
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn a_spend_limit_stops_overage_and_a_trial_stops_at_its_minutes(pool: PgPool) {
+async fn a_trial_stops_at_its_minutes_and_none_of_its_usage_is_ever_billed(pool: PgPool) {
   let world = world(pool).await;
-  let started = this_hour() - Duration::days(10);
-  let free = world.limit(json!(100)).await;
-  assert_eq!(free.status, StatusCode::OK, "{}", free.body);
-  world.subscribe("sub_1", "pro", "trialing", started).await;
+  world
+    .subscribe("sub_1", "pro", "trialing", this_hour() - Duration::days(10))
+    .await;
 
-  // 1,600 minutes on a plan that includes 1,500, in hours since closed.
+  // 1,600 minutes on a plan that includes 1,500: most in hours since
+  // closed, the rest in hours still open when the trial ends.
   let earlier = this_hour() - Duration::hours(12);
   for _ in 0..4 {
-    world.work(world.public, Some("chromium"), earlier, 24_000).await;
+    world.work(world.public, Some("chromium"), earlier, 21_000).await;
   }
-  let spanned: Vec<DateTime<Utc>> = (0..7).map(|n| earlier + Duration::hours(n)).collect();
+  let spanned: Vec<DateTime<Utc>> = (0..6).map(|n| earlier + Duration::hours(n)).collect();
   world.close(&spanned).await;
+  for _ in 0..4 {
+    world
+      .work(
+        world.public,
+        Some("chromium"),
+        Utc::now() - Duration::seconds(3_000),
+        3_000,
+      )
+      .await;
+  }
+  meter(&world.app.state).await.unwrap();
   let summary = world.billing().await;
   assert_eq!(summary["usage"]["browserSeconds"], 96_000);
   assert_eq!(summary["blocked"]["reason"], "trial_allowance", "{summary}");
-  assert_eq!(summary["projected"]["overageMinor"], 0, "a trial's usage is not billed");
+  assert_eq!(summary["projected"]["overageMinor"], 0);
+  assert_eq!(world.reports().await, [], "a trial's hours are not handed to billing");
   let refused = world.test("browser", world.public).await;
   assert_eq!(refused.status, StatusCode::PAYMENT_REQUIRED, "{}", refused.body);
 
-  // Starting the subscription starts a period: the trial's minutes are
-  // behind it, and browsers run again.
+  // The trial ends early. Browsers run again, and what was used before,
+  // in closed hours and open ones alike, stays out of the paid period.
   let ended = world.act("end-trial", json!({})).await;
   assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
   assert_eq!(
@@ -1302,9 +1381,44 @@ async fn a_spend_limit_stops_overage_and_a_trial_stops_at_its_minutes(pool: PgPo
     (&json!("active"), &Value::Null)
   );
   assert_eq!(ended.body["usage"]["browserSeconds"], 0, "{}", ended.body);
+  assert_eq!(world.test("browser", world.public).await.status, StatusCode::ACCEPTED);
 
-  // 1,600 minutes again, now paid for: 100 over at 0.2 cents, under the
-  // limit of a dollar.
+  // The hours that were open close after the trial's end: still nothing
+  // to report, and nothing was sent.
+  world.close_again(this_hour() - Duration::hours(1)).await;
+  world.close_again(this_hour()).await;
+  drain(&world.app).await;
+  assert_eq!(world.reports().await, []);
+  assert_eq!(world.stripe.lock().unwrap().events.len(), 0);
+  let summary = world.billing().await;
+  assert_eq!(
+    (
+      &summary["usage"]["browserSeconds"],
+      &summary["projected"]["overageMinor"]
+    ),
+    (&json!(0), &json!(0)),
+    "{summary}"
+  );
+  assert!(
+    world
+      .audited()
+      .await
+      .iter()
+      .any(|action| action == "billing.trial_ended")
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_spend_limit_stops_usage_beyond_the_included_minutes(pool: PgPool) {
+  let world = world(pool).await;
+  let free = world.limit(json!(100)).await;
+  assert_eq!(free.status, StatusCode::OK, "{}", free.body);
+  world
+    .subscribe("sub_1", "pro", "active", this_hour() - Duration::days(10))
+    .await;
+
+  // 1,600 minutes on a plan that includes 1,500: 100 over at 0.2 cents,
+  // under the limit of a dollar.
   for _ in 0..4 {
     world
       .work(
@@ -1353,13 +1467,221 @@ async fn a_spend_limit_stops_overage_and_a_trial_stops_at_its_minutes(pool: PgPo
       .iter()
       .any(|action| action == "billing.spend_limit_set")
   );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_lost_answer_is_settled_by_stripes_summary_not_by_what_it_refuses(pool: PgPool) {
+  let world = world(pool).await;
+  let hour = this_hour() - Duration::hours(3);
+  world
+    .subscribe("sub_1", "pro", "active", hour - Duration::days(1))
+    .await;
+  world.work(world.public, Some("chromium"), hour, 90).await;
+  world.close(&[hour]).await;
+
+  // The event lands, its answer is lost, and Stripe's summary does not
+  // show it for a while.
+  {
+    let mut stripe = world.stripe.lock().unwrap();
+    stripe.script.push_back(Scripted::Lost);
+    stripe.summary_lag = 2;
+  }
+  drain(&world.app).await;
+  // Sent again under the same key: Stripe replays the failure it kept.
+  world.retry().await;
+  drain(&world.app).await;
+  // Sent under a new key: Stripe refuses the identifier it holds, in words
+  // of its own. That is neither a delivery nor a rejection yet.
+  world.retry().await;
+  drain(&world.app).await;
+  let waiting: (String, i32, String) = sqlx::query_as("SELECT status, attempts, last_error FROM billing_usage_reports")
+    .fetch_one(&world.app.state.db)
+    .await
+    .unwrap();
+  assert_eq!((waiting.0.as_str(), waiting.1), ("pending", 3), "{waiting:?}");
+  assert!(waiting.2.contains("waiting for Stripe's summary"), "{waiting:?}");
+
+  // The summary has caught up: the hour's minutes are there, so the report
+  // is delivered without being sent again.
+  world.retry().await;
+  drain(&world.app).await;
+  assert_eq!(world.reports().await[0].3, "sent");
+  let stripe = world.stripe.lock().unwrap();
+  assert_eq!(stripe.events.len(), 1, "counted once");
+  assert_eq!(stripe.events[0]["payload[value]"], "1.5000");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn deleting_an_organization_cancels_its_subscription_once_its_last_hours_are_reported(pool: PgPool) {
+  use ferricheck_server::billing::report::cancel_next;
+  let world = world(pool).await;
+  world
+    .subscribe("sub_1", "team", "active", this_hour() - Duration::days(2))
+    .await;
+  // Time in an hour long over and in the last full hour, neither closed,
+  // and in the hour the organization is deleted in.
+  world
+    .work(world.public, Some("chromium"), this_hour() - Duration::hours(3), 300)
+    .await;
+  world
+    .work(world.public, Some("chromium"), this_hour() - Duration::minutes(50), 120)
+    .await;
+  world
+    .work(world.public, Some("chromium"), Utc::now() - Duration::seconds(1), 1)
+    .await;
+  ferricheck_server::engine::metering::accrue_jobs(&world.app.state)
+    .await
+    .unwrap();
+
+  let deleted = world
+    .app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{}", world.slug),
+      Some(&world.cookie),
+      None,
+    )
+    .await;
+  assert_eq!(deleted.status, StatusCode::ACCEPTED, "{}", deleted.body);
+  assert_eq!(
+    world.reports().await,
+    [(
+      world.org,
+      this_hour() - Duration::hours(1),
+      420,
+      "pending".to_owned(),
+      0
+    )],
+    "every full hour before the deletion, in one report"
+  );
+  let held: (Option<String>, Option<String>, String) =
+    sqlx::query_as("SELECT billing_plan, stripe_subscription_id, plan FROM organizations WHERE id = $1")
+      .bind(world.org)
+      .fetch_one(&world.app.state.db)
+      .await
+      .unwrap();
+  assert_eq!(held, (None, None, "free".to_owned()));
   assert!(
     world
       .audited()
       .await
       .iter()
-      .any(|action| action == "billing.trial_ended")
+      .any(|action| action == "billing.cancellation_requested")
   );
+
+  // The subscription is not cancelled while a report waits: the final
+  // invoice carries only what Stripe has by then.
+  assert!(!cancel_next(&world.app.state).await.unwrap());
+  assert_eq!(world.stripe.lock().unwrap().cancelled.len(), 0);
+  drain(&world.app).await;
+  assert_eq!(world.stripe.lock().unwrap().events[0]["payload[value]"], "7.0000");
+
+  // Stripe fails the cancellation once; it is tried again and done.
+  world.stripe.lock().unwrap().cancel_script.push_back(500);
+  world.retry().await;
+  assert!(cancel_next(&world.app.state).await.unwrap());
+  let waiting: (String, i32, Option<String>) =
+    sqlx::query_as("SELECT status, attempts, last_error FROM billing_cancellations")
+      .fetch_one(&world.app.state.db)
+      .await
+      .unwrap();
+  assert_eq!((waiting.0.as_str(), waiting.1), ("pending", 1), "{waiting:?}");
+  assert!(waiting.2.is_some());
+  assert!(!cancel_next(&world.app.state).await.unwrap(), "not before its backoff");
+  world.retry().await;
+  assert!(cancel_next(&world.app.state).await.unwrap());
+  assert_eq!(
+    world.stripe.lock().unwrap().cancelled,
+    [("sub_1".to_owned(), "invoice_now=true".to_owned())]
+  );
+  assert!(
+    world
+      .audited()
+      .await
+      .iter()
+      .any(|action| action == "billing.subscription_cancelled")
+  );
+  assert!(!cancel_next(&world.app.state).await.unwrap(), "once");
+
+  // Stripe's own event about it, and the purge, leave the records of what
+  // was reported and cancelled.
+  assert_eq!(
+    world
+      .event("customer.subscription.deleted", json!({ "id": "sub_1" }))
+      .await,
+    StatusCode::NO_CONTENT
+  );
+  sqlx::query("UPDATE organizations SET deletion_requested_at = now() - interval '2 hours' WHERE id = $1")
+    .bind(world.org)
+    .execute(&world.app.state.db)
+    .await
+    .unwrap();
+  ferricheck_server::engine::maintenance::purge_deleted_orgs(&world.app.state)
+    .await
+    .unwrap();
+  let left: (i64, i64, i64) = sqlx::query_as(
+    "SELECT (SELECT count(*) FROM organizations WHERE id = $1),
+            (SELECT count(*) FROM billing_usage_reports WHERE org_id = $1 AND status = 'sent'),
+            (SELECT count(*) FROM billing_cancellations WHERE org_id = $1 AND status = 'done')",
+  )
+  .bind(world.org)
+  .fetch_one(&world.app.state.db)
+  .await
+  .unwrap();
+  assert_eq!(left, (0, 1, 1));
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_cancellation_stripe_refuses_alerts_the_operator(pool: PgPool) {
+  use ferricheck_server::billing::report::cancel_next;
+  use ferricheck_server::engine::platform::{Condition, judge, measure};
+  let world = world(pool).await;
+  world.subscribe("sub_1", "pro", "active", this_hour()).await;
+  // A second organization whose subscription Stripe no longer has.
+  let (cookie, slug) = world.app.signup("salama+gone@example.com", "Globex").await;
+  sqlx::query("UPDATE organizations SET stripe_subscription_id = 'sub_gone', billing_plan = 'pro' WHERE slug = $1")
+    .bind(&slug)
+    .execute(&world.app.state.db)
+    .await
+    .unwrap();
+  for (slug, cookie) in [(&world.slug, &world.cookie), (&slug, &cookie)] {
+    let deleted = world
+      .app
+      .request(Method::DELETE, &format!("/api/v1/orgs/{slug}"), Some(cookie), None)
+      .await;
+    assert_eq!(deleted.status, StatusCode::ACCEPTED, "{}", deleted.body);
+  }
+  world.stripe.lock().unwrap().cancel_script.push_back(403);
+  while cancel_next(&world.app.state).await.unwrap() {}
+  let states: Vec<(String, String)> =
+    sqlx::query_as("SELECT subscription, status FROM billing_cancellations ORDER BY subscription")
+      .fetch_all(&world.app.state.db)
+      .await
+      .unwrap();
+  assert_eq!(
+    states,
+    [
+      ("sub_1".to_owned(), "rejected".to_owned()),
+      ("sub_gone".to_owned(), "done".to_owned())
+    ],
+    "refused stays for the operator; a subscription already gone is cancelled"
+  );
+  let measured = measure(&world.app.state).await.unwrap();
+  let (bad, _) = judge(Condition::UsageReportsStuck, &measured, &Value::Null, Utc::now());
+  let bad = bad.expect("the platform alerts");
+  assert_eq!(bad.severity, "critical");
+  assert!(bad.title.contains("still being charged"), "{}", bad.title);
+
+  world.app.make_staff(&world.cookie).await;
+  let staff = world.app.signup("salama+staff@example.com", "Initech").await.0;
+  world.app.make_staff(&staff).await;
+  let retried = world
+    .app
+    .post("/api/v1/admin/billing/reports/retry", &staff, json!({}))
+    .await;
+  assert_eq!(retried.status, StatusCode::OK, "{}", retried.body);
+  assert!(cancel_next(&world.app.state).await.unwrap());
+  assert_eq!(world.stripe.lock().unwrap().cancelled.len(), 1);
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]

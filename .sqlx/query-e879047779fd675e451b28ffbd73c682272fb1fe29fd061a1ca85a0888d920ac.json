@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT slug, name, plan, assigned_plan, billing_plan, stripe_customer_id, billing_status, billing_trial_end,\n            billing_cancel_at, billing_past_due_since, billing_period_start, billing_period_end, billing_usage_from,\n            billing_usage_until, spend_limit_cents, browser_blocked_until, browser_block_reason\n     FROM organizations WHERE id = $1",
+  "query": "SELECT slug, name, plan, assigned_plan, billing_plan, stripe_customer_id, billing_status, billing_trial_end,\n            billing_cancel_at, billing_past_due_since, billing_period_start, billing_period_end, billing_usage_from,\n            billing_usage_until, billing_billable_from, spend_limit_cents, browser_blocked_until, browser_block_reason\n     FROM organizations WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -159,6 +159,17 @@
       },
       {
         "ordinal": 14,
+        "name": "billing_billable_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "billing_billable_from"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
         "name": "spend_limit_cents",
         "type_info": "Int8",
         "origin": {
@@ -169,7 +180,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "browser_blocked_until",
         "type_info": "Timestamptz",
         "origin": {
@@ -180,7 +191,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "browser_block_reason",
         "type_info": "Text",
         "origin": {
@@ -213,8 +224,9 @@
       true,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "2ca3bfbe230cb02c28444d97875afa15299e0cad835c534fa72da79a20cfc7a2"
+  "hash": "e879047779fd675e451b28ffbd73c682272fb1fe29fd061a1ca85a0888d920ac"
 }

@@ -378,7 +378,9 @@ async fn update_org(
 /// working, nothing more runs, public status pages go dark and the slug is
 /// free. The maintenance loop then removes its artifacts from storage and
 /// its rows, once the audit stream has carried this request out (or after
-/// an hour, if that stream is failing).
+/// an hour, if that stream is failing). A Stripe subscription is cancelled
+/// at once: browser time up to the last full hour is reported first, and
+/// Stripe draws up the final invoice.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}", tag = "organizations", params(("org" = String, Path)),
   responses((status = 202)))]
 async fn delete_org(State(state): State<AppState>, access: OrgAccess) -> ApiResult<StatusCode> {
@@ -392,6 +394,16 @@ async fn delete_org(State(state): State<AppState>, access: OrgAccess) -> ApiResu
     json!({}),
   )
   .await?;
+  if let Some(subscription) = crate::billing::report::end_subscription(&mut tx, access.org_id).await? {
+    audit::record(
+      &mut *tx,
+      &access,
+      "billing.cancellation_requested",
+      &access.slug,
+      json!({ "subscription": subscription, "reason": "organization deleted" }),
+    )
+    .await?;
+  }
   sqlx::query!(
     "UPDATE organizations SET deletion_requested_at = now(), slug = 'deleted-' || replace(id::text, '-', '')
      WHERE id = $1",
