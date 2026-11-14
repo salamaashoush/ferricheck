@@ -69,7 +69,7 @@ test("a published status page shows its components", async ({ page }) => {
   await page.getByRole("navigation", { name: "Status page" }).getByRole("link", { name: "Settings" }).click();
   await page.getByLabel("Published").click();
   await page.getByRole("form", { name: "Page" }).getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(page.getByText("Page saved", { exact: true })).toBeVisible();
 
   const address = await page.getByText(/^Served at \/status\//).innerText();
   await page.goto(address.replace("Served at ", ""));

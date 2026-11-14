@@ -1,5 +1,4 @@
 import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
-import { toast } from "sonner";
 import { membersQuery, orgQuery } from "#/api/queries";
 import { FormPage } from "#/components/app/form-page";
 import { ScheduleForm } from "#/components/app/schedule-form";
@@ -28,7 +27,6 @@ function NewSchedule() {
         org={org}
         onCancel={() => void navigate({ to: "/$org/alerts/on-call", params: { org } })}
         onSaved={(schedule) => {
-          toast.success(`Created ${schedule.name}`);
           void navigate({ to: "/$org/alerts/on-call/$scheduleId", params: { org, scheduleId: schedule.id } });
         }}
       />

@@ -60,7 +60,7 @@ function Manage() {
           body: { componentIds: all ? [] : [...chosen] },
         }),
       ),
-    { success: "Saved", onSuccess: () => void refresh() },
+    { success: "Subscription saved", onSuccess: () => void refresh() },
   );
   const leave = useAction(
     () => unwrap(api.POST("/api/v1/public/subscriptions/{token}/unsubscribe", { params: { path: { token } } })),

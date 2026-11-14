@@ -254,7 +254,7 @@ function SaveStateDialog({
           body: value,
         }),
       );
-      toast.success(`Saved as the browser file ${file.name}`);
+      toast.success(`Browser file ${file.name} saved`);
       onOpenChange(false);
     },
   });

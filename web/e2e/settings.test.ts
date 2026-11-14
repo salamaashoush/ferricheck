@@ -126,7 +126,7 @@ test("a status page takes a custom domain and can be deleted", async ({ page }) 
   const domain = page.getByRole("form", { name: "Custom domain" });
   await domain.getByLabel("Domain").fill(`Status-${id}.Example.com`);
   await domain.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved; verify it once its DNS record is in place")).toBeVisible();
+  await expect(page.getByText("Domain saved; verify it once its DNS record is in place")).toBeVisible();
   await expect(domain.getByLabel("Domain")).toHaveValue(`status-${id}.example.com`);
   // The CNAME record to add, named for the domain as saved.
   await expect(domain.getByText(`status-${id}.example.com`, { exact: true })).toBeVisible();

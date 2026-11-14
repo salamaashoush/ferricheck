@@ -63,12 +63,12 @@ function ReportPage() {
   const rename = useAction(
     (next: string) =>
       unwrap(api.PATCH("/api/v1/orgs/{org}/status-pages/{id}/reports/{report}", { params, body: { title: next } })),
-    { success: "Renamed", invalidates, inline: true },
+    { success: "Report renamed", invalidates, inline: true },
   );
   const remove = useAction(
     () => unwrap(api.DELETE("/api/v1/orgs/{org}/status-pages/{id}/reports/{report}", { params })),
     {
-      success: `Deleted ${report.title}`,
+      success: `${report.title} deleted`,
       inline: true,
       onSuccess: async () => {
         await navigate({ to: "/$org/status-pages/$pageId", params: { org, pageId } });

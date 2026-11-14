@@ -29,7 +29,7 @@ function WindowEditor() {
   const remove = useAction(
     () => unwrap(api.DELETE("/api/v1/orgs/{org}/maintenance/{id}", { params: { path: { org, id: windowId } } })),
     {
-      success: `Removed ${window.name}`,
+      success: `${window.name} removed`,
       onSuccess: async () => {
         await navigate({ to: "/$org/maintenance", params: { org } });
         queryClient.removeQueries({ queryKey: maintenanceWindowQuery(org, null, windowId).queryKey });
@@ -62,7 +62,7 @@ function WindowEditor() {
         initial={fromWindow(window)}
         onCancel={back}
         onSaved={(saved) => {
-          toast.success(`Saved ${saved.name}`);
+          toast.success(`${saved.name} saved`);
           back();
         }}
       />

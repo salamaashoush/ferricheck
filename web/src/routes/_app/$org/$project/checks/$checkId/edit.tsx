@@ -63,7 +63,7 @@ function EditCheck() {
             }),
           );
           await queryClient.invalidateQueries({ queryKey: keys.checks(org) });
-          toast.success("Saved");
+          toast.success(`${input.name} saved`);
           await navigate({ to: "/$org/$project/checks/$checkId", params: { org, project, checkId } });
         }}
       />

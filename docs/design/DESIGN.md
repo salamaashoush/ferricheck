@@ -1698,11 +1698,13 @@ is in the URL (`?entry=`), so a link lands on it.
   start rule in the tone colour on `card`. Tones `bad`, `warn`, `ok`,
   `info`, `neutral`. For page conditions and form errors about no one field.
   `bad` has `role="alert"`, the others `role="status"`.
-- **Toast** (sonner, top centre, over the top bar, where nothing a person
-  acts on lives): confirms one completed thing, named ("Key revoked",
-  "Invitation sent to jordan@example.com"), or reports the failure of an
-  action with no surface of its own (a menu's Run now). Never the only copy
-  of a form's error. One toast per action.
+- **Toast** (sonner, bottom right, clear of the top bar's project switcher
+  and Create menu): confirms one completed thing, named, object first
+  ("Key revoked", "Checkout API saved"), or reports the failure of an action
+  with no surface of its own (a menu's Run now). An action that lands on the
+  thing it made (a new check, project or schedule) confirms by landing
+  there, with no toast. Never the only copy of a form's error. One toast per
+  action.
 - **Skeleton**: shaped like the content it replaces, shown after 200ms and
   for at least 300ms. `PageSkeleton` has one per template (dashboard, list,
   detail, form, settings, review), used as each route's

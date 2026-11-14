@@ -34,7 +34,7 @@ function NewWindow() {
           initial={newWindow(zone)}
           onCancel={back}
           onSaved={(window) => {
-            toast.success(`Scheduled ${window.name}`);
+            toast.success(`${window.name} scheduled`);
             back();
           }}
         />

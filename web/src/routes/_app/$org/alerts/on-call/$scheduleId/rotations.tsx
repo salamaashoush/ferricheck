@@ -33,7 +33,7 @@ function Rotations() {
         schedule={schedule}
         onCancel={back}
         onSaved={(saved) => {
-          toast.success(`Saved ${saved.name}`);
+          toast.success(`${saved.name} saved`);
           back();
         }}
       />

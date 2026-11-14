@@ -1,7 +1,6 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { toast } from "sonner";
 import { z } from "zod";
 import { ApiError, api, unwrap } from "#/api/client";
 import { CircleDot } from "lucide-react";
@@ -171,7 +170,6 @@ function NewCheck() {
             }),
           );
           await queryClient.invalidateQueries({ queryKey: keys.checks(org) });
-          toast.success(`${check.name} created; its first run starts now`);
           await navigate({ to: "/$org/$project/checks/$checkId", params: { org, project, checkId: check.id } });
         }}
       />

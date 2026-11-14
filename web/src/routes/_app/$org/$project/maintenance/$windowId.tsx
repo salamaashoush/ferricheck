@@ -37,7 +37,7 @@ function WindowEditor() {
         }),
       ),
     {
-      success: `Removed ${window.name}`,
+      success: `${window.name} removed`,
       onSuccess: async () => {
         await navigate({ to: "/$org/$project/maintenance", params: { org, project } });
         queryClient.removeQueries({ queryKey: maintenanceWindowQuery(org, project, windowId).queryKey });
@@ -70,7 +70,7 @@ function WindowEditor() {
         initial={fromWindow(window)}
         onCancel={back}
         onSaved={(saved) => {
-          toast.success(`Saved ${saved.name}`);
+          toast.success(`${saved.name} saved`);
           back();
         }}
       />

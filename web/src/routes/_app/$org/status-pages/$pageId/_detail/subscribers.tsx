@@ -151,7 +151,7 @@ function SubscribersTab() {
           params: { path: { org, id: pageId, subscriber: subscriber.id } },
         }),
       ),
-    { success: (_, subscriber) => `Removed ${subscriber.address}`, invalidates: [[...keys.org(org), "status-pages"]] },
+    { success: (_, subscriber) => `${subscriber.address} removed`, invalidates: [[...keys.org(org), "status-pages"]] },
   );
   const rows = subscribers.data?.pages.flatMap((result) => result.items);
   const active = [q, state !== "all", kind?.length].filter(Boolean).length;

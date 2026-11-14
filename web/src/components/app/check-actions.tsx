@@ -38,7 +38,7 @@ export function useCheckActions(org: string, check: Check) {
   const duplicate = useAction(
     () => unwrap(api.POST("/api/v1/orgs/{org}/projects/{project}/checks/{id}/duplicate", { params })),
     {
-      success: (copy) => `Created ${copy.name}, paused`,
+      success: (copy) => `${copy.name} created, paused`,
       invalidates,
     },
   );

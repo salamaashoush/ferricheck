@@ -69,7 +69,6 @@ export function useNewProject(org: string, onCreated: (project: Schemas["Project
         }),
       ),
     {
-      success: (project) => `Created ${project.name}`,
       invalidates: [[...keys.org(org), "projects"]],
       onSuccess: (project) => void onCreated(project),
       inline: true,

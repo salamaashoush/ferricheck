@@ -354,7 +354,7 @@ export function Components({ org, page }: { org: string; page: string }) {
           params: { path: { org, id: page, component: component.id } },
         }),
       ),
-    { success: (_, component) => `Removed ${component.name}`, invalidates },
+    { success: (_, component) => `${component.name} removed`, invalidates },
   );
   const move = (index: number, by: number) => {
     const ids = components.map((component) => component.id);

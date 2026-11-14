@@ -51,7 +51,7 @@ export function Settings({ org, page }: { org: string; page: Schemas["StatusPage
         );
         await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "status-pages"] });
         form.reset({ ...value, slug: next.slug });
-        toast.success("Saved");
+        toast.success("Page saved");
       } catch (cause) {
         setError(placeError(form, cause));
       } finally {
@@ -141,7 +141,7 @@ function AppearanceCard({ org, page, edit }: { org: string; page: Schemas["Statu
         );
         await refresh();
         form.reset({ accent: next.accent ?? "", timezone: next.timezone });
-        toast.success("Saved");
+        toast.success("Appearance saved");
       } catch (cause) {
         setError(placeError(form, cause));
       }
@@ -311,7 +311,7 @@ function DomainCard({ org, page, edit }: { org: string; page: Schemas["StatusPag
         );
         await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "status-pages"] });
         form.reset({ customDomain: next.customDomain ?? "" });
-        toast.success(next.customDomain ? "Saved; verify it once its DNS record is in place" : "Domain removed");
+        toast.success(next.customDomain ? "Domain saved; verify it once its DNS record is in place" : "Domain removed");
       } catch (cause) {
         setError(placeError(form, cause));
       }
@@ -420,7 +420,7 @@ function SubscriptionsCard({ org, page, edit }: { org: string; page: Schemas["St
         );
         await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "status-pages"] });
         form.reset(value);
-        toast.success("Saved");
+        toast.success("Subscriptions saved");
       } catch (cause) {
         setError(placeError(form, cause));
       }
@@ -475,7 +475,7 @@ export function StatusPageActions({ org, page }: { org: string; page: Schemas["S
   const remove = useAction(
     () => unwrap(api.DELETE("/api/v1/orgs/{org}/status-pages/{id}", { params: { path: { org, id: page.id } } })),
     {
-      success: `Deleted ${page.title}`,
+      success: `${page.title} deleted`,
       inline: true,
       // Leave first: refetching the deleted page while it is on screen would show not-found.
       onSuccess: async () => {

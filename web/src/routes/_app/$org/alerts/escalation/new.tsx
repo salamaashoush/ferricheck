@@ -33,7 +33,7 @@ function NewPolicy() {
         org={org}
         onCancel={back}
         onSaved={(policy) => {
-          toast.success(`Created ${policy.name}`);
+          toast.success(`${policy.name} created`);
           back();
         }}
       />

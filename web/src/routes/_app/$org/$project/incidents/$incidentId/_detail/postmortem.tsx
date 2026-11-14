@@ -211,7 +211,7 @@ function PostmortemTab() {
           params: { path: { org, project, id: incidentId, follow_up: followUp.id } },
         }),
       ),
-    { success: (_, f) => `Removed ${f.title}`, invalidates },
+    { success: (_, f) => `${f.title} removed`, invalidates },
   );
   const locked = completed && state === "completed";
   return (

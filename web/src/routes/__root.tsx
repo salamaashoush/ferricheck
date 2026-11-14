@@ -59,7 +59,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           <TooltipProvider delayDuration={300}>
             {children}
-            <Toaster richColors closeButton position="top-center" />
+            <Toaster richColors closeButton position="bottom-right" />
           </TooltipProvider>
         </ThemeProvider>
         <Suspense>

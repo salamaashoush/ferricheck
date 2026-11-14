@@ -82,7 +82,7 @@ function Members() {
   );
   const remove = useAction(
     (user: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/members/{user}", { params: { path: { org, user } } })),
-    { success: "Removed", invalidates, inline: true },
+    { success: "Member removed", invalidates, inline: true },
   );
   const revoke = useAction(
     (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/invitations/{id}", { params: { path: { org, id } } })),

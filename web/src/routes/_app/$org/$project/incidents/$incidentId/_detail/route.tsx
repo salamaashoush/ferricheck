@@ -89,7 +89,7 @@ function IncidentDetail() {
   const rename = useAction(
     (title: string) =>
       unwrap(api.PATCH("/api/v1/orgs/{org}/projects/{project}/incidents/{id}", { params, body: { title } })),
-    { success: "Renamed", invalidates, inline: true },
+    { success: "Incident renamed", invalidates, inline: true },
   );
   const setSeverity = useAction(
     (severity: Severity) =>

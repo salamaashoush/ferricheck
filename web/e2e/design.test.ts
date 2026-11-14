@@ -94,6 +94,11 @@ test("a dialog keeps a refused submit open with the reason, and closes on succes
   await expect(dialog).toBeHidden();
   await expect(page.getByText(`Invitation sent to ${email}`)).toBeVisible();
   await expect(page.getByRole("table", { name: "Pending invitations" }).getByText(email)).toBeVisible();
+  // Toasts sit bottom right, clear of the top bar's switcher and Create menu.
+  const toast = await page.locator("[data-sonner-toast]").first().boundingBox();
+  const viewport = page.viewportSize()!;
+  expect(toast!.y).toBeGreaterThan(viewport.height / 2);
+  expect(toast!.x + toast!.width).toBeGreaterThan(viewport.width - 64);
 });
 
 test("a slug another project holds is refused under the slug field", async ({ page }) => {
@@ -118,6 +123,9 @@ test("a slug another project holds is refused under the slug field", async ({ pa
   await dialog.getByRole("button", { name: "Create project" }).click();
   await expect(dialog).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`/${org}/storefront-eu$`));
+  // Landing on the new project is the confirmation; no toast repeats it.
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
   await open(page, `/${org}?view=list`);
   await expect(
     page.getByRole("table", { name: "Projects" }).getByRole("link", { name: "Storefront", exact: true }),
