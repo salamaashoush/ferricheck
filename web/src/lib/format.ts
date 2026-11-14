@@ -1,3 +1,4 @@
+import { supportedTimeZone } from "#/lib/time-zone";
 const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 const number = new Intl.NumberFormat("en");
 
@@ -48,7 +49,9 @@ const readers = new Map<string, Intl.DateTimeFormat>();
  * against "Nov 14, 5:45 PM"), and a server-rendered time must match the one
  * the browser hydrates.
  */
-function fields(instant: Date, timeZone: string | undefined): Fields {
+function fields(instant: Date, requested: string | undefined): Fields {
+  // Only supported zones reach Intl and the cache; anything else reads in the runtime's zone.
+  const timeZone = supportedTimeZone(requested);
   const key = timeZone ?? "";
   let reader = readers.get(key);
   if (!reader) {

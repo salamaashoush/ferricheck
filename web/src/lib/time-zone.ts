@@ -51,3 +51,16 @@ export function timeZones(): string[] {
   const zones = Intl.supportedValuesOf("timeZone");
   return zones.includes("UTC") ? zones : ["UTC", ...zones];
 }
+
+let supported: ReadonlySet<string> | undefined;
+
+/**
+ * `value` when it names a zone this runtime supports, else undefined. A
+ * zone from outside (a cookie) passes here before Intl sees it: Intl throws
+ * on anything else, and formatters are cached per zone.
+ */
+export function supportedTimeZone(value: string | null | undefined): string | undefined {
+  if (!value) return undefined;
+  supported ??= new Set(timeZones());
+  return supported.has(value) ? value : undefined;
+}

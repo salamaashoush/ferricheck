@@ -2,7 +2,7 @@ import { createIsomorphicFn } from "@tanstack/react-start";
 import { setClockSource } from "#/lib/format";
 import type { Clock } from "#/lib/format";
 import { cookie } from "#/lib/session";
-import { localTimeZone } from "#/lib/time-zone";
+import { localTimeZone, supportedTimeZone } from "#/lib/time-zone";
 
 /** How a person reads times, kept in this browser: their own zone or UTC, a 12- or 24-hour clock. */
 export type ClockPreference = { zone: "local" | "utc"; hours: "12" | "24" };
@@ -47,7 +47,7 @@ export function rememberTimeZone() {
 }
 
 const ownZone = createIsomorphicFn()
-  .server(() => cookie(ZONE))
+  .server(() => supportedTimeZone(cookie(ZONE)))
   .client(() => localTimeZone());
 
 function resolve(): Clock {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fromZonedInput, localTimeZone, timeZones, toZonedInput } from "#/lib/time-zone";
+import { fromZonedInput, localTimeZone, supportedTimeZone, timeZones, toZonedInput } from "#/lib/time-zone";
 
 describe("datetime-local values in a named zone", () => {
   test("an instant reads as that zone's wall clock", () => {
@@ -27,6 +27,24 @@ describe("datetime-local values in a named zone", () => {
       const instant = "2026-05-17T06:45:00.000Z";
       expect(fromZonedInput(toZonedInput(instant, zone), zone)).toBe(instant);
     }
+  });
+});
+
+describe("a zone from outside", () => {
+  test("a garbage value is refused", () => {
+    expect(supportedTimeZone("not/a-zone")).toBeUndefined();
+    expect(supportedTimeZone("Europe/Berlin; drop")).toBeUndefined();
+  });
+
+  test("an empty value is no zone", () => {
+    expect(supportedTimeZone("")).toBeUndefined();
+    expect(supportedTimeZone(undefined)).toBeUndefined();
+    expect(supportedTimeZone(null)).toBeUndefined();
+  });
+
+  test("a supported zone is kept, UTC among them", () => {
+    expect(supportedTimeZone("Europe/Berlin")).toBe("Europe/Berlin");
+    expect(supportedTimeZone("UTC")).toBe("UTC");
   });
 });
 

@@ -159,6 +159,27 @@ test("a dialog puts a server error that names a field under that field", async (
   await expect(content).not.toHaveAttribute("aria-invalid", "true");
 });
 
+test("a time zone cookie naming no zone still renders, on the server's own clock", async ({ page }) => {
+  const org = await signUp(page, "Bad zone");
+  const headers = { origin: new URL(page.url()).origin };
+  const created = await page.request.post(`/api/v1/orgs/${org}/projects/web/checks`, {
+    headers,
+    data: { name: "Nightly export", kind: "heartbeat", config: { periodSeconds: 3600 }, intervalSeconds: 60 },
+  });
+  const { id } = (await created.json()) as { id: string };
+  await page.request.post(`/api/v1/orgs/${org}/projects/web/checks/${id}/mute`, {
+    headers,
+    data: { until: "2030-01-15T17:30:00Z" },
+  });
+  await page.context().addCookies([{ name: "tz", value: "not/a-zone", url: new URL(page.url()).origin }]);
+  const path = `/${org}/web/checks/${id}`;
+  const served = await page.request.get(path);
+  expect(served.status()).toBe(200);
+  expect(await served.text()).toContain("Alerts muted until Jan 15, 2030");
+  await open(page, path);
+  await expect(page.getByRole("heading", { level: 1, name: "Nightly export" })).toBeVisible();
+});
+
 test("times follow the reader's clock, UTC on 24 hours, from the server's first render on", async ({ page }) => {
   const org = await signUp(page, "Clock");
   await open(page, "/account");

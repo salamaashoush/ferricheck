@@ -72,6 +72,16 @@ describe("absolute times on the reader's clock", () => {
     expect(inZone(AFTERNOON, "Asia/Tokyo")).toBe("Oct 29, 2026, 22:35");
   });
 
+  test("a zone the runtime does not know reads in the runtime's own, never throwing", () => {
+    onClock(undefined, true);
+    const own = when(AFTERNOON);
+    onClock("not/a-zone", true);
+    expect(when(AFTERNOON)).toBe(own);
+    onClock("", true);
+    expect(when(AFTERNOON)).toBe(own);
+    expect(when(AFTERNOON, "not/a-zone")).toBe(`${own} ${exact(AFTERNOON).split(" ").at(-1)}`);
+  });
+
   test("nothing to show reads as a dash", () => {
     expect(when(null)).toBe("—");
     expect(when(undefined)).toBe("—");
