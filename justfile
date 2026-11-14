@@ -96,4 +96,13 @@ load *args:
   cargo build --release -p ferricheck -p ferricheck-load
   ./target/release/ferricheck-load {{args}}
 
+# The AI features against the real model (crates/ferricheck-server/examples/ai_eval.rs):
+# drafts written and failures diagnosed through a whole stack, each
+# scenario's verdict, repair rounds, time, tokens and cost printed. Billed to
+# ANTHROPIC_API_KEY, so never part of `test`; does nothing without it. It
+# makes and drops a database on the Postgres FERRICHECK_AI_EVAL_DATABASE_URL
+# names. `just ai-eval`, or name scenarios.
+ai-eval *scenarios:
+  cargo run -q -p ferricheck-server --example ai_eval -- {{scenarios}}
+
 ready: check test
