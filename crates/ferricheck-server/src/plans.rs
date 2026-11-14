@@ -30,7 +30,11 @@ pub struct Limits {
   pub org_requests_per_minute: u32,
   pub trace: Allowance,
   pub video: Allowance,
-  pub ai: bool,
+  /// What the organization's AI drafts and diagnoses may cost a month at
+  /// the model's list prices, in US cents; 0 turns AI off.
+  pub ai_monthly_cents: u32,
+  /// Model calls an hour for the whole organization.
+  pub ai_calls_per_hour: u32,
   /// Browser sessions (recordings, remote browsers, agents' browsers) open
   /// at once; each holds a browser on a runner.
   pub max_sessions: i64,
@@ -71,7 +75,8 @@ pub fn limits(plan: &str) -> Limits {
       org_requests_per_minute: 1200,
       trace: Allowance::Always,
       video: Allowance::OnFailure,
-      ai: true,
+      ai_monthly_cents: 2_000,
+      ai_calls_per_hour: 120,
       max_sessions: 20,
       max_session_seconds: 4 * 3600,
       max_tunnels: 10,
@@ -93,7 +98,8 @@ pub fn limits(plan: &str) -> Limits {
       org_requests_per_minute: 6000,
       trace: Allowance::Always,
       video: Allowance::Always,
-      ai: true,
+      ai_monthly_cents: 20_000,
+      ai_calls_per_hour: 600,
       max_sessions: 200,
       max_session_seconds: 12 * 3600,
       max_tunnels: 200,
@@ -115,7 +121,8 @@ pub fn limits(plan: &str) -> Limits {
       org_requests_per_minute: 600,
       trace: Allowance::OnFailure,
       video: Allowance::Never,
-      ai: true,
+      ai_monthly_cents: 100,
+      ai_calls_per_hour: 20,
       max_sessions: 5,
       max_session_seconds: 3600,
       max_tunnels: 2,
@@ -360,6 +367,16 @@ mod tests {
     assert!(free.max_session_seconds < team.max_session_seconds);
     assert!(team.max_session_seconds < enterprise.max_session_seconds);
     assert_eq!(limits("unknown").max_sessions, free.max_sessions);
+  }
+
+  #[test]
+  fn every_plan_bounds_what_ai_may_spend() {
+    let (free, team, enterprise) = (limits("free"), limits("team"), limits("enterprise"));
+    assert!(free.ai_monthly_cents > 0 && free.ai_monthly_cents < team.ai_monthly_cents);
+    assert!(team.ai_monthly_cents < enterprise.ai_monthly_cents);
+    assert!(free.ai_calls_per_hour < team.ai_calls_per_hour);
+    assert!(team.ai_calls_per_hour < enterprise.ai_calls_per_hour);
+    assert_eq!(limits("unknown").ai_monthly_cents, free.ai_monthly_cents);
   }
 
   #[test]

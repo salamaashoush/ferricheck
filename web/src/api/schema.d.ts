@@ -2689,7 +2689,10 @@ export interface paths {
          */
         get: operations["drafts_list"];
         put?: never;
-        /** Start an AI draft */
+        /**
+         * Start an AI draft
+         * @description Counts against the organization's monthly AI allowance.
+         */
         post: operations["drafts_create"];
         delete?: never;
         options?: never;
@@ -3375,7 +3378,7 @@ export interface paths {
         put?: never;
         /**
          * Diagnose a failed run
-         * @description Asks the model what went wrong with a failed run. Cached on the run.
+         * @description Asks the model what went wrong with a failed run. Cached on the run. Counts against the organization's monthly AI allowance.
          */
         post: operations["runs_diagnose"];
         delete?: never;
@@ -6264,6 +6267,49 @@ export interface components {
             p95Ms?: number | null;
             /** Format: double */
             p99Ms?: number | null;
+        };
+        AiFeatureUsage: {
+            /** @description `draft` or `diagnosis`. */
+            feature: string;
+            /** Format: int64 */
+            calls: number;
+            /** Format: int64 */
+            inputTokens: number;
+            /** Format: int64 */
+            outputTokens: number;
+            /** Format: int64 */
+            cacheReadTokens: number;
+            /** Format: int64 */
+            cacheWriteTokens: number;
+            /**
+             * Format: int64
+             * @description Millionths of a dollar.
+             */
+            costMicros: number;
+        };
+        /**
+         * @description The model's work for the organization: drafts and diagnoses, and what
+         *     they cost at the model's list prices against the plan's allowance.
+         */
+        AiUsage: {
+            /**
+             * Format: int32
+             * @description What the plan allows a calendar month, in US cents.
+             */
+            allowanceCents: number;
+            /**
+             * Format: int64
+             * @description Spent this calendar month, in millionths of a dollar: what the
+             *     allowance is held to, whatever the period asked.
+             */
+            monthMicros: number;
+            /**
+             * Format: int32
+             * @description Model calls the plan allows the organization an hour.
+             */
+            callsPerHour: number;
+            /** @description Over the period, by feature. */
+            features: components["schemas"]["AiFeatureUsage"][];
         };
         /**
          * @description How far a plan lets a check keep an artifact.
@@ -9329,7 +9375,17 @@ export interface components {
             orgRequestsPerMinute: number;
             trace: components["schemas"]["Allowance"];
             video: components["schemas"]["Allowance"];
-            ai: boolean;
+            /**
+             * Format: int32
+             * @description What the organization's AI drafts and diagnoses may cost a month at
+             *     the model's list prices, in US cents; 0 turns AI off.
+             */
+            aiMonthlyCents: number;
+            /**
+             * Format: int32
+             * @description Model calls an hour for the whole organization.
+             */
+            aiCallsPerHour: number;
             /**
              * Format: int64
              * @description Browser sessions (recordings, remote browsers, agents' browsers) open
@@ -9856,6 +9912,7 @@ export interface components {
             byKind: components["schemas"]["KindUsage"][];
             pools: components["schemas"]["PoolUsage"][];
             days: components["schemas"]["DayUsage"][];
+            ai: components["schemas"]["AiUsage"];
         };
         /**
          * @description A page-load measurement a budget can cap.
@@ -19771,6 +19828,13 @@ export interface operations {
                     "application/json": components["schemas"]["Draft"];
                 };
             };
+            /** @description `ai_allowance_spent`: the month's AI allowance is spent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     drafts_get_draft: {
@@ -20961,6 +21025,27 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Diagnosis"];
                 };
+            };
+            /** @description The model declined, or its answer was cut short or not a diagnosis */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `ai_allowance_spent`: the month's AI allowance is spent; `ai_rate_limited`: the hour's model calls are made */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The model could not be reached or refused this server's key */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

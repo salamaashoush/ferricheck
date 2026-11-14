@@ -21,6 +21,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::access::ProjectAction;
+use crate::ai::{Attempt, Caller, DraftContext, Feature, Written};
 use crate::api::audit;
 use crate::api::checks::{Trial, enqueue_trial};
 use crate::api::sessions::{self, NewSession};
@@ -138,19 +139,23 @@ pub struct DraftInput {
 }
 
 /// Start an AI draft.
+///
+/// Counts against the organization's monthly AI allowance.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/drafts", tag = "drafts", params(("org" = String, Path), ("project" = String, Path)),
-  request_body = DraftInput, responses((status = 202, body = Draft)))]
+  request_body = DraftInput, responses((status = 202, body = Draft),
+    (status = 429, description = "`ai_allowance_spent`: the month's AI allowance is spent")))]
 async fn create(
   State(state): State<AppState>,
   access: ProjectAccess,
   Json(input): Json<DraftInput>,
 ) -> ApiResult<(StatusCode, Json<Draft>)> {
   access.allow(ProjectAction::ChecksEdit)?;
-  if state.ai.is_none() {
+  let Some(ai) = &state.ai else {
     return Err(ApiError::NotConfigured(
       "AI is not configured on this server".to_owned(),
     ));
-  }
+  };
+  ai.allowance(access.org_id).await?;
   let goal = non_empty("goal", &input.goal, 2000)?;
   let url = url::Url::parse(input.url.trim()).map_err(|e| ApiError::Unprocessable(format!("invalid URL: {e}")))?;
   if !matches!(url.scheme(), "http" | "https") {
@@ -228,11 +233,12 @@ async fn retry(
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("draft"))?;
-  if state.ai.is_none() {
+  let Some(ai) = &state.ai else {
     return Err(ApiError::NotConfigured(
       "AI is not configured on this server".to_owned(),
     ));
-  }
+  };
+  ai.allowance(access.org_id).await?;
   if row.status != "failed" {
     return Err(ApiError::Conflict(format!(
       "only a failed draft can be retried; this one is {}",
@@ -363,7 +369,7 @@ pub(crate) async fn explored(state: &AppState, session: Uuid, snapshot: String) 
       let row = load_row(&state, draft).await?;
       let mut transcript = row.transcript.as_array().cloned().unwrap_or_default();
       transcript.push(json!({ "step": "explored", "at": Utc::now(), "snapshot": prefix_bytes(&snapshot, 60_000) }));
-      write(&state, draft, &row, &snapshot, None, &mut transcript).await
+      write(&state, draft, &row, &snapshot, &mut transcript).await
     }
     .await;
     if let Err(error) = result {
@@ -428,6 +434,7 @@ async fn tried(state: &AppState, draft_id: Uuid, job_id: Uuid) -> anyhow::Result
   let failure = failure_text(&report);
   transcript.push(json!({ "step": "failed", "at": Utc::now(), "error": failure }));
   if draft.attempts >= MAX_ATTEMPTS {
+    transcript.push(json!({ "step": "stopped", "at": Utc::now(), "reason": "attempts" }));
     update(
       state,
       &draft,
@@ -448,26 +455,82 @@ async fn tried(state: &AppState, draft_id: Uuid, job_id: Uuid) -> anyhow::Result
     .and_then(|entry| entry["snapshot"].as_str())
     .unwrap_or("")
     .to_owned();
-  write(
-    state,
-    draft_id,
-    &draft,
-    &snapshot,
-    Some((script.as_str(), failure.as_str())),
-    &mut transcript,
-  )
-  .await
+  write(state, draft_id, &draft, &snapshot, &mut transcript).await
 }
 
-/// Has the model write the draft's script from the page, or rewrite it from
-/// how it failed, and tries it as a test of an unsaved check at the
-/// location the draft explored from.
+/// The scripts written since the draft last explored its page, each with
+/// how its run failed, oldest first.
+fn attempts(transcript: &[serde_json::Value]) -> Vec<Attempt> {
+  let since = transcript
+    .iter()
+    .rposition(|entry| entry["step"] == "explore")
+    .map_or(0, |at| at + 1);
+  let text = |entry: &serde_json::Value, field: &str| entry[field].as_str().unwrap_or_default().to_owned();
+  let mut attempts = Vec::new();
+  let mut written = None;
+  for entry in &transcript[since..] {
+    match entry["step"].as_str() {
+      Some("wrote") => written = Some((text(entry, "script"), text(entry, "summary"))),
+      Some("failed") => {
+        if let Some((script, summary)) = written.take() {
+          attempts.push(Attempt {
+            script,
+            summary,
+            failure: text(entry, "error"),
+          });
+        }
+      },
+      _ => {},
+    }
+  }
+  attempts
+}
+
+/// What a draft does with what the model wrote.
+enum Next {
+  Try {
+    script: String,
+    summary: String,
+  },
+  /// The draft fails, with the transcript's step saying why.
+  Stop {
+    step: serde_json::Value,
+    error: String,
+    script: Option<String>,
+  },
+}
+
+/// Stops the draft when the model judges the goal cannot be checked, or
+/// writes a script it already tried, which would fail the same way.
+fn next(written: Written, attempts: &[Attempt]) -> Next {
+  match written {
+    Written::Impossible(why) => Next::Stop {
+      error: format!("The goal cannot be checked on this site: {why}"),
+      step: json!({ "step": "stopped", "at": Utc::now(), "reason": "impossible", "error": why }),
+      script: None,
+    },
+    Written::Script { script, summary } => match attempts.last() {
+      Some(last) if attempts.iter().any(|tried| tried.script.trim() == script.trim()) => Next::Stop {
+        error: format!(
+          "The model found no fix: it wrote a script it had already tried. The last run failed with: {}",
+          last.failure
+        ),
+        step: json!({ "step": "stopped", "at": Utc::now(), "reason": "repeated" }),
+        script: Some(script),
+      },
+      _ => Next::Try { script, summary },
+    },
+  }
+}
+
+/// Has the model write the draft's script from the page, or again from how
+/// the tries so far failed, and tries it as a test of an unsaved check at
+/// the location the draft explored from, unless [`next`] stops the draft.
 async fn write(
   state: &AppState,
   draft_id: Uuid,
   draft: &DraftRow,
   snapshot: &str,
-  previous: Option<(&str, &str)>,
   transcript: &mut Vec<serde_json::Value>,
 ) -> anyhow::Result<()> {
   let ai = state
@@ -497,10 +560,44 @@ async fn write(
     .into_iter()
     .map(|value| value.name)
     .collect();
-  let script = ai
-    .write_check(&draft.goal, &draft.url, snapshot, &names, previous)
+  let caller = Caller {
+    org: draft.org_id,
+    project: draft.project_id,
+    feature: Feature::Draft,
+    subject: draft_id,
+  };
+  let attempts = attempts(transcript);
+  let written = ai
+    .write_check(
+      &caller,
+      &DraftContext {
+        goal: &draft.goal,
+        url: &draft.url,
+        snapshot,
+        names: &names,
+        attempts: &attempts,
+      },
+    )
     .await?;
-  transcript.push(json!({ "step": "wrote", "at": Utc::now(), "script": script }));
+  let (script, summary) = match next(written, &attempts) {
+    Next::Try { script, summary } => (script, summary),
+    Next::Stop { step, error, script } => {
+      transcript.push(step);
+      let script = script.or_else(|| draft.script.clone());
+      update(
+        state,
+        draft,
+        draft_id,
+        "failed",
+        script.as_deref(),
+        Some(&error),
+        transcript,
+      )
+      .await?;
+      return Ok(());
+    },
+  };
+  transcript.push(json!({ "step": "wrote", "at": Utc::now(), "script": script, "summary": summary }));
   sqlx::query!(
     "UPDATE check_drafts SET attempts = attempts + 1 WHERE id = $1",
     draft_id
@@ -508,6 +605,19 @@ async fn write(
   .execute(&state.db)
   .await?;
   update(state, draft, draft_id, "trying", Some(&script), None, transcript).await?;
+  try_script(state, draft_id, draft, script, browser, location).await
+}
+
+/// Runs `script` as a test of an unsaved check at the location the draft
+/// explored from.
+async fn try_script(
+  state: &AppState,
+  draft_id: Uuid,
+  draft: &DraftRow,
+  script: String,
+  browser: BrowserName,
+  location: Uuid,
+) -> anyhow::Result<()> {
   let config = CheckConfig::Browser(Box::new(BrowserConfig {
     script,
     style: ferricheck_core::ScriptStyle::Script,
@@ -608,4 +718,58 @@ pub(crate) async fn fail(state: &AppState, id: Uuid, error: &str) -> anyhow::Res
   .await?;
   tx.commit().await?;
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn tries_count_from_the_latest_look_at_the_page() {
+    let transcript = vec![
+      json!({ "step": "explore" }),
+      json!({ "step": "explored" }),
+      json!({ "step": "wrote", "script": "first", "summary": "One." }),
+      json!({ "step": "failed", "error": "first failed" }),
+      json!({ "step": "explore" }),
+      json!({ "step": "explored" }),
+      json!({ "step": "wrote", "script": "second", "summary": "Two." }),
+      json!({ "step": "failed", "error": "second failed" }),
+      json!({ "step": "wrote", "script": "third", "summary": "Three." }),
+    ];
+    assert_eq!(
+      attempts(&transcript),
+      [Attempt {
+        script: "second".to_owned(),
+        summary: "Two.".to_owned(),
+        failure: "second failed".to_owned(),
+      }],
+      "a retry starts afresh, and a script still running has no failure yet"
+    );
+  }
+
+  #[test]
+  fn a_draft_stops_rather_than_repeat_itself() {
+    let tried = [Attempt {
+      script: "await page.goto('https://shop.example.com/');\n".to_owned(),
+      summary: String::new(),
+      failure: "Step 1 failed".to_owned(),
+    }];
+    let again = Written::Script {
+      script: "await page.goto('https://shop.example.com/');".to_owned(),
+      summary: String::new(),
+    };
+    assert!(matches!(next(again, &tried), Next::Stop { step, .. } if step["reason"] == "repeated"));
+    let new = Written::Script {
+      script: "await page.goto('https://shop.example.com/cart');\n".to_owned(),
+      summary: String::new(),
+    };
+    assert!(matches!(next(new, &tried), Next::Try { .. }));
+    let Next::Stop { error, step, script } = next(Written::Impossible("No checkout here.".to_owned()), &[]) else {
+      panic!("an impossible goal stops the draft");
+    };
+    assert_eq!(error, "The goal cannot be checked on this site: No checkout here.");
+    assert_eq!(step["reason"], "impossible");
+    assert!(script.is_none());
+  }
 }

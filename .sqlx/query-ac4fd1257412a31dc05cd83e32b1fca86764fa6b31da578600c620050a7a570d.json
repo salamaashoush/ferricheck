@@ -1,0 +1,72 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT feature, count(*) AS \"calls!\", sum(input_tokens)::bigint AS \"input_tokens!\",\n              sum(output_tokens)::bigint AS \"output_tokens!\", sum(cache_read_tokens)::bigint AS \"cache_read_tokens!\",\n              sum(cache_write_tokens)::bigint AS \"cache_write_tokens!\", sum(cost_micros)::bigint AS \"cost_micros!\"\n       FROM ai_calls WHERE org_id = $1 AND at >= $2::date AND at < $3::date + 1\n       GROUP BY feature ORDER BY feature",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "feature",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_calls",
+            "name": "feature"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "calls!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "input_tokens!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "output_tokens!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "cache_read_tokens!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "cache_write_tokens!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "cost_micros!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Date",
+        "Date"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "ac4fd1257412a31dc05cd83e32b1fca86764fa6b31da578600c620050a7a570d"
+}

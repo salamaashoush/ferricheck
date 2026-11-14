@@ -85,6 +85,13 @@ async fn sweep_usage(state: &AppState, failed: &mut Vec<&'static str>) {
   );
   step(
     failed,
+    "model calls",
+    sqlx::query!("DELETE FROM ai_calls WHERE at < now() - interval '400 days'")
+      .execute(&state.db)
+      .await,
+  );
+  step(
+    failed,
     "usage hours",
     sqlx::query!("DELETE FROM usage_hours WHERE closed_at IS NOT NULL AND hour < now() - interval '7 days'")
       .execute(&state.db)

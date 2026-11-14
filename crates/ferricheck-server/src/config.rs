@@ -1,6 +1,8 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use crate::ai::messages::Effort;
+
 #[derive(Debug, Clone, clap::Args)]
 pub struct ServerConfig {
   #[arg(long, env = "DATABASE_URL")]
@@ -89,6 +91,15 @@ pub struct ServerConfig {
   /// The Messages API's base URL (a proxy or gateway in front of it).
   #[arg(long, env = "FERRICHECK_AI_URL", default_value = "https://api.anthropic.com")]
   pub ai_url: url::Url,
+
+  /// How much the model thinks while it writes and repairs a draft's
+  /// script, the main lever on what a draft costs.
+  #[arg(long, env = "FERRICHECK_AI_DRAFT_EFFORT", value_enum, default_value_t = Effort::Low)]
+  pub ai_draft_effort: Effort,
+
+  /// How much the model thinks while it diagnoses a failed run.
+  #[arg(long, env = "FERRICHECK_AI_DIAGNOSIS_EFFORT", value_enum, default_value_t = Effort::Low)]
+  pub ai_diagnosis_effort: Effort,
 
   #[arg(long, env = "FERRICHECK_GITHUB_CLIENT_ID")]
   pub github_client_id: Option<String>,

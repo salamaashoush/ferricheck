@@ -1814,11 +1814,11 @@ async fn report_run(
   if outcome.superseded && !reported(state, token, job, platform).await? {
     return Err(lease_lost());
   }
-  if outcome.opened_incident.is_some() && state.ai.is_some() {
+  if outcome.opened_incident.is_some() && !outcome.silenced && state.ai.is_some() {
     let (state, org, run) = (state.clone(), leased.org_id, outcome.run_id);
     tokio::spawn(async move {
       if let Err(error) = crate::api::runs::diagnose_run(&state, org, run, None).await {
-        tracing::warn!(%error, "automatic diagnosis failed");
+        tracing::info!(%error, %run, "no automatic diagnosis");
       }
     });
   }

@@ -14,7 +14,7 @@ use ferricheck_core::detail::{NETWORK_LOG, NetworkLog};
 use ferricheck_core::protocol::{Artifact, ArtifactKind, RunDetail};
 
 use crate::access::ProjectAction;
-use crate::ai::{Diagnosis, DiagnosisInput};
+use crate::ai::{Caller, Diagnosis, DiagnosisInput, Feature};
 use crate::api::audit;
 use crate::api::suites::{SuiteTest, chain_tests};
 use crate::api::types::{Cursor, Page, ProjectFacet};
@@ -852,8 +852,12 @@ async fn attempts(state: &AppState, place: Place, retry_of: Option<Uuid>) -> Api
 /// Diagnose a failed run.
 ///
 /// Asks the model what went wrong with a failed run. Cached on the run.
+/// Counts against the organization's monthly AI allowance.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/runs/{id}/diagnose", tag = "runs",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Diagnosis)))]
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Diagnosis),
+    (status = 429, description = "`ai_allowance_spent`: the month's AI allowance is spent; `ai_rate_limited`: the hour's model calls are made"),
+    (status = 422, description = "The model declined, or its answer was cut short or not a diagnosis"),
+    (status = 503, description = "The model could not be reached or refused this server's key")))]
 async fn diagnose(
   State(state): State<AppState>,
   access: ProjectAccess,
@@ -939,8 +943,15 @@ pub async fn diagnose_run(
   .fetch_all(&state.db)
   .await?;
   let screenshot = failure_frame(state, &run).await;
+  let caller = Caller {
+    org,
+    project: run.summary.project_id,
+    feature: Feature::Diagnosis,
+    subject: run_id,
+  };
   let diagnosis = ai
     .diagnose(
+      &caller,
       &DiagnosisInput {
         check_name: &check.name,
         kind: &check.kind,
@@ -952,8 +963,7 @@ pub async fn diagnose_run(
       },
       screenshot.as_deref(),
     )
-    .await
-    .map_err(|e| ApiError::Unavailable(format!("the model call failed: {e:#}")))?;
+    .await?;
   let value = serde_json::to_value(&diagnosis).map_err(anyhow::Error::from)?;
   let mut tx = state.db.begin().await?;
   sqlx::query!(

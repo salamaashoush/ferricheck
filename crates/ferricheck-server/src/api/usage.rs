@@ -99,6 +99,67 @@ pub struct MeteredUsage {
   pub by_kind: Vec<KindUsage>,
   pub pools: Vec<PoolUsage>,
   pub days: Vec<DayUsage>,
+  pub ai: AiUsage,
+}
+
+/// The model's work for the organization: drafts and diagnoses, and what
+/// they cost at the model's list prices against the plan's allowance.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AiUsage {
+  /// What the plan allows a calendar month, in US cents.
+  pub allowance_cents: u32,
+  /// Spent this calendar month, in millionths of a dollar: what the
+  /// allowance is held to, whatever the period asked.
+  pub month_micros: i64,
+  /// Model calls the plan allows the organization an hour.
+  pub calls_per_hour: u32,
+  /// Over the period, by feature.
+  pub features: Vec<AiFeatureUsage>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AiFeatureUsage {
+  /// `draft` or `diagnosis`.
+  pub feature: String,
+  pub calls: i64,
+  pub input_tokens: i64,
+  pub output_tokens: i64,
+  pub cache_read_tokens: i64,
+  pub cache_write_tokens: i64,
+  /// Millionths of a dollar.
+  pub cost_micros: i64,
+}
+
+async fn ai_usage(state: &AppState, org: Uuid, plan: &str, from: NaiveDate, to: NaiveDate) -> ApiResult<AiUsage> {
+  let features = sqlx::query_as!(
+    AiFeatureUsage,
+    r#"SELECT feature, count(*) AS "calls!", sum(input_tokens)::bigint AS "input_tokens!",
+              sum(output_tokens)::bigint AS "output_tokens!", sum(cache_read_tokens)::bigint AS "cache_read_tokens!",
+              sum(cache_write_tokens)::bigint AS "cache_write_tokens!", sum(cost_micros)::bigint AS "cost_micros!"
+       FROM ai_calls WHERE org_id = $1 AND at >= $2::date AND at < $3::date + 1
+       GROUP BY feature ORDER BY feature"#,
+    org,
+    from,
+    to,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let month_micros = sqlx::query_scalar!(
+    r#"SELECT coalesce(sum(cost_micros), 0)::bigint AS "spent!" FROM ai_calls
+       WHERE org_id = $1 AND at >= date_trunc('month', now(), 'UTC')"#,
+    org
+  )
+  .fetch_one(&state.db)
+  .await?;
+  let limits = crate::plans::limits(plan);
+  Ok(AiUsage {
+    allowance_cents: limits.ai_monthly_cents,
+    month_micros,
+    calls_per_hour: limits.ai_calls_per_hour,
+    features,
+  })
 }
 
 fn period(given: &Period) -> ApiResult<(NaiveDate, NaiveDate)> {
@@ -151,6 +212,7 @@ async fn metered(
   )
   .fetch_one(&state.db)
   .await?;
+  let ai = ai_usage(&state, org, &sessions.plan, from, to).await?;
   let public = by_kind.iter().filter(|usage| usage.public);
   Ok(Json(MeteredUsage {
     from,
@@ -166,6 +228,7 @@ async fn metered(
     by_kind,
     pools,
     days,
+    ai,
   }))
 }
 

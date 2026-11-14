@@ -234,6 +234,74 @@
           "values": []
         },
         {
+          "default": "low",
+          "env": "FERRICHECK_AI_DRAFT_EFFORT",
+          "help": "How much the model thinks while it writes and repairs a draft's script, the main lever on what a draft costs.",
+          "long": "ai-draft-effort",
+          "name": "--ai-draft-effort",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "AI_DRAFT_EFFORT",
+          "values": [
+            {
+              "help": null,
+              "name": "low"
+            },
+            {
+              "help": null,
+              "name": "medium"
+            },
+            {
+              "help": null,
+              "name": "high"
+            },
+            {
+              "help": null,
+              "name": "xhigh"
+            },
+            {
+              "help": null,
+              "name": "max"
+            }
+          ]
+        },
+        {
+          "default": "low",
+          "env": "FERRICHECK_AI_DIAGNOSIS_EFFORT",
+          "help": "How much the model thinks while it diagnoses a failed run.",
+          "long": "ai-diagnosis-effort",
+          "name": "--ai-diagnosis-effort",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "AI_DIAGNOSIS_EFFORT",
+          "values": [
+            {
+              "help": null,
+              "name": "low"
+            },
+            {
+              "help": null,
+              "name": "medium"
+            },
+            {
+              "help": null,
+              "name": "high"
+            },
+            {
+              "help": null,
+              "name": "xhigh"
+            },
+            {
+              "help": null,
+              "name": "max"
+            }
+          ]
+        },
+        {
           "default": null,
           "env": "FERRICHECK_GITHUB_CLIENT_ID",
           "help": null,

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM ai_calls WHERE at < now() - interval '400 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "e02df8c528d15bc56e7d08749aa69f4ce6f4ed65e098aa369937ee63caf3f6b7"
+}

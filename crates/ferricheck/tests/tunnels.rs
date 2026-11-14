@@ -33,6 +33,8 @@ fn config(storage: &Path) -> ServerConfig {
     anthropic_api_key: None,
     ai_model: "test".to_owned(),
     ai_url: "https://api.anthropic.com".parse().unwrap(),
+    ai_draft_effort: ferricheck_server::ai::messages::Effort::Low,
+    ai_diagnosis_effort: ferricheck_server::ai::messages::Effort::Low,
     retention_days: 90,
     github_client_id: None,
     github_client_secret: None,

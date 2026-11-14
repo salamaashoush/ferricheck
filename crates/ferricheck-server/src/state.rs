@@ -64,7 +64,7 @@ impl AppState {
     let ai = config
       .anthropic_api_key
       .clone()
-      .map(|key| Ai::new(http.clone(), &config.ai_url, key, config.ai_model.clone()));
+      .map(|key| Ai::new(http.clone(), db.clone(), key, &config));
     Ok(Self(Arc::new(Inner {
       db,
       config,

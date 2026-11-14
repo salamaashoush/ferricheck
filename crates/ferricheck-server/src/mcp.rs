@@ -2659,7 +2659,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Ask the model what went wrong with a failed run: users affected, check drift, network or flaky.",
+    description = "Ask the model what went wrong with a failed run: users affected (app_regression), the check out of date (check_drift, with the repaired script for a browser check), network or flaky, citing the evidence. The answer is kept on the run, so asking again returns it; the run that opens an incident is diagnosed without asking. Each answer counts against the organization's monthly AI allowance, and once it is spent the call is refused with ai_allowance_spent.",
     output_schema = output("Diagnosis"),
     annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
   )]

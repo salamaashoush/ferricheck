@@ -8969,6 +8969,7 @@
           "drafts"
         ],
         "summary": "Start an AI draft",
+        "description": "Counts against the organization's monthly AI allowance.",
         "operationId": "drafts_create",
         "parameters": [
           {
@@ -9017,6 +9018,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`ai_allowance_spent`: the month's AI allowance is spent"
           }
         },
         "security": [
@@ -11891,7 +11895,7 @@
           "runs"
         ],
         "summary": "Diagnose a failed run",
-        "description": "Asks the model what went wrong with a failed run. Cached on the run.",
+        "description": "Asks the model what went wrong with a failed run. Cached on the run. Counts against the organization's monthly AI allowance.",
         "operationId": "runs_diagnose",
         "parameters": [
           {
@@ -11929,6 +11933,15 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "The model declined, or its answer was cut short or not a diagnosis"
+          },
+          "429": {
+            "description": "`ai_allowance_spent`: the month's AI allowance is spent; `ai_rate_limited`: the hour's model calls are made"
+          },
+          "503": {
+            "description": "The model could not be reached or refused this server's key"
           }
         },
         "security": [
@@ -23171,6 +23184,85 @@
           }
         }
       },
+      "AiFeatureUsage": {
+        "type": "object",
+        "required": [
+          "feature",
+          "calls",
+          "inputTokens",
+          "outputTokens",
+          "cacheReadTokens",
+          "cacheWriteTokens",
+          "costMicros"
+        ],
+        "properties": {
+          "feature": {
+            "type": "string",
+            "description": "`draft` or `diagnosis`."
+          },
+          "calls": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "inputTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "outputTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cacheReadTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cacheWriteTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "costMicros": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Millionths of a dollar."
+          }
+        }
+      },
+      "AiUsage": {
+        "type": "object",
+        "description": "The model's work for the organization: drafts and diagnoses, and what\nthey cost at the model's list prices against the plan's allowance.",
+        "required": [
+          "allowanceCents",
+          "monthMicros",
+          "callsPerHour",
+          "features"
+        ],
+        "properties": {
+          "allowanceCents": {
+            "type": "integer",
+            "format": "int32",
+            "description": "What the plan allows a calendar month, in US cents.",
+            "minimum": 0
+          },
+          "monthMicros": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Spent this calendar month, in millionths of a dollar: what the\nallowance is held to, whatever the period asked."
+          },
+          "callsPerHour": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Model calls the plan allows the organization an hour.",
+            "minimum": 0
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiFeatureUsage"
+            },
+            "description": "Over the period, by feature."
+          }
+        }
+      },
       "Allowance": {
         "type": "string",
         "description": "How far a plan lets a check keep an artifact.",
@@ -31846,7 +31938,8 @@
           "orgRequestsPerMinute",
           "trace",
           "video",
-          "ai",
+          "aiMonthlyCents",
+          "aiCallsPerHour",
           "maxSessions",
           "maxSessionSeconds",
           "maxTunnels",
@@ -31926,8 +32019,17 @@
           "video": {
             "$ref": "#/components/schemas/Allowance"
           },
-          "ai": {
-            "type": "boolean"
+          "aiMonthlyCents": {
+            "type": "integer",
+            "format": "int32",
+            "description": "What the organization's AI drafts and diagnoses may cost a month at\nthe model's list prices, in US cents; 0 turns AI off.",
+            "minimum": 0
+          },
+          "aiCallsPerHour": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Model calls an hour for the whole organization.",
+            "minimum": 0
           },
           "maxSessions": {
             "type": "integer",
@@ -33063,7 +33165,8 @@
           "maxSessions",
           "byKind",
           "pools",
-          "days"
+          "days",
+          "ai"
         ],
         "properties": {
           "from": {
@@ -33126,6 +33229,9 @@
             "items": {
               "$ref": "#/components/schemas/DayUsage"
             }
+          },
+          "ai": {
+            "$ref": "#/components/schemas/AiUsage"
           }
         }
       },

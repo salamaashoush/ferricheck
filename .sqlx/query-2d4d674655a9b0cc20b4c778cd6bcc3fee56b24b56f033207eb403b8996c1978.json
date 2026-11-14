@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO ai_calls (org_id, project_id, feature, subject_id, model, input_tokens, output_tokens,\n                               cache_read_tokens, cache_write_tokens, cost_micros, stop_reason, request_id, latency_ms)\n         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Text",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Text",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2d4d674655a9b0cc20b4c778cd6bcc3fee56b24b56f033207eb403b8996c1978"
+}

@@ -29,6 +29,9 @@ pub struct Outcome {
   /// The job had been settled already, by an earlier delivery of the same
   /// report or by a sweep, so this result changed nothing.
   pub superseded: bool,
+  /// The check was muted or in maintenance: its failures tell nobody, and
+  /// nobody asks the model about them.
+  pub silenced: bool,
   counted: Option<Counted>,
 }
 
@@ -45,6 +48,7 @@ impl Outcome {
       opened_incident: None,
       resolved_incident: None,
       superseded,
+      silenced: false,
       counted: None,
     }
   }
@@ -283,6 +287,7 @@ pub async fn record_in(
       opened_incident: None,
       resolved_incident: None,
       superseded: false,
+      silenced: false,
       counted: platform.then_some(Counted::PlatformError),
     });
   }
@@ -302,6 +307,7 @@ pub async fn record_in(
     opened_incident: None,
     resolved_incident: None,
     superseded: false,
+    silenced,
     counted: Some(Counted::Judged(status)),
   };
   if status.is_failure() && failures >= i32::from(check.failure_threshold) && quorum_reached(tx, &input, &check).await?
