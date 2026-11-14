@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { onCreateShortcut } from "#/components/app/shortcuts";
 import { cn } from "cn";
 import type { Schemas } from "#/api/client";
 import { orgQuery, projectsQuery, statusPagesQuery } from "#/api/queries";
@@ -269,6 +270,8 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
   const can = useRights(org);
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const [creating, setCreating] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => onCreateShortcut(() => setMenuOpen(true)), []);
   const connectAgent = useConnectAgent();
   const checks = useProjectsWhere(org, "checks.edit");
   const responders = useProjectsWhere(org, "incidents.respond");
@@ -507,7 +510,7 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
   else groups.splice(Math.min(1, groups.length), 0, { label: "Testing", items: [agent] });
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
           <Button size="sm">
             <Plus />

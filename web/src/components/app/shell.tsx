@@ -6,6 +6,7 @@ import { Announcer, LiveChanges, RouteFocus } from "#/components/app/announcer";
 import { AppSidebar } from "#/components/app/app-sidebar";
 import { CommandMenu, FindProvider } from "#/components/app/command-menu";
 import { ArchivedBanner } from "#/components/app/project-lifecycle";
+import { Shortcuts } from "#/components/app/shortcuts";
 import { ThemeSync } from "#/components/app/theme";
 import { TopBar } from "#/components/app/top-bar";
 import { SidebarInset, SidebarProvider, useSidebar } from "#/components/ui/sidebar";
@@ -97,6 +98,7 @@ export function AppShell({
         <Announcer />
         <RouteFocus />
         <LiveChanges org={org} />
+        <Shortcuts org={org} project={project?.slug} />
       </SidebarProvider>
     </FindProvider>
   );

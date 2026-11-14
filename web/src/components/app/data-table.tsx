@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, CircleAlert, X } from "lucide-react";
 import { useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { cn } from "cn";
 import { sentence } from "#/api/client";
 import { EmptyState } from "#/components/app/empty-state";
@@ -58,6 +58,28 @@ export const rowLink =
 
 /** Puts a cell's own buttons and menus above the row link. */
 export const aboveRowLink = "relative z-10";
+
+const FOCUSABLE = 'a[href], button:not([disabled]), [role="checkbox"], input:not([disabled]), [tabindex="0"]';
+
+/**
+ * Up and down arrows move focus to the row above or below, onto the control
+ * in the same place, so a long list is walked without tabbing through every
+ * link of every row.
+ */
+function moveBetweenRows(event: KeyboardEvent<HTMLTableSectionElement>) {
+  if ((event.key !== "ArrowDown" && event.key !== "ArrowUp") || event.altKey || event.metaKey || event.ctrlKey) return;
+  const target = event.target as HTMLElement;
+  if (target.closest('input:not([type="checkbox"]), textarea, select, [contenteditable], [role="combobox"]')) return;
+  const row = target.closest("tr");
+  const next = event.key === "ArrowDown" ? row?.nextElementSibling : row?.previousElementSibling;
+  if (!row || !next) return;
+  const here = [...row.querySelectorAll<HTMLElement>(FOCUSABLE)];
+  const there = [...next.querySelectorAll<HTMLElement>(FOCUSABLE)];
+  const destination = there[Math.max(0, here.indexOf(target))] ?? there[0];
+  if (!destination) return;
+  event.preventDefault();
+  destination.focus();
+}
 
 /**
  * Text that keeps to one line in a cell and shows itself in full in a
@@ -215,7 +237,7 @@ export function DataTable<T>({
             })}
           </TableRow>
         </TableHeader>
-        <TableBody>
+        <TableBody onKeyDown={moveBetweenRows}>
           {loading || !rows
             ? Array.from({ length: skeletonRows }, (_, i) => (
                 <TableRow key={i} className={cn(height, "hover:bg-transparent")}>
