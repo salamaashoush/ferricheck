@@ -1,6 +1,7 @@
 //! The model writes checks and explains failures; it never runs in a
 //! scheduled run. Calls go to the Anthropic Messages API.
 
+use ferricheck_core::text::prefix_bytes;
 use std::fmt::Write as _;
 
 use anyhow::{Context, bail};
@@ -147,7 +148,7 @@ impl Ai {
   ) -> anyhow::Result<String> {
     let mut prompt = format!(
       "Goal: {goal}\nStart URL: {url}\n\nAccessibility snapshot of the start page:\n{}\n",
-      truncate(snapshot, 60_000)
+      prefix_bytes(snapshot, 60_000)
     );
     // Names only: the values never leave the server except inside a run.
     if !names.is_empty() {
@@ -161,7 +162,7 @@ impl Ai {
       let _ = write!(
         prompt,
         "\nYour previous script:\n```ts\n{script}\n```\nIt failed when run:\n{}\nFix it.",
-        truncate(error, 8_000)
+        prefix_bytes(error, 8_000)
       );
     }
     let reply = self
@@ -232,17 +233,6 @@ impl Ai {
     diagnosis.model.clone_from(&self.model);
     Ok(diagnosis)
   }
-}
-
-fn truncate(text: &str, max: usize) -> &str {
-  if text.len() <= max {
-    return text;
-  }
-  let mut end = max;
-  while !text.is_char_boundary(end) {
-    end -= 1;
-  }
-  &text[..end]
 }
 
 /// The body of the first fenced code block.
@@ -323,11 +313,5 @@ mod tests {
       "import { test } from '@ferridriver/test';\n"
     );
     assert!(extract_code("no code").is_none());
-  }
-
-  #[test]
-  fn truncates_on_char_boundaries() {
-    assert_eq!(truncate("héllo", 2), "h");
-    assert_eq!(truncate("hi", 10), "hi");
   }
 }

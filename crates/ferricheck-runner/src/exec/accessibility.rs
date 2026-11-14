@@ -14,10 +14,11 @@ use std::time::{Duration, Instant};
 use ferricheck_core::accessibility::{
   AccessibilityAudit, AccessibilityConfig, AccessibilityNode, AccessibilityReview, AccessibilityViolation, Impact,
   ImpactCounts, MAX_ITEMS_PER_AUDIT, MAX_NODES_PER_RULE, MAX_RULES, MAX_SNIPPET_CHARS, MAX_SUMMARY_CHARS,
-  PageQualityAudit, PageQualityItem, PageQualityResult, QualityCategory, clip, sort_violations,
+  PageQualityAudit, PageQualityItem, PageQualityResult, QualityCategory, sort_violations,
 };
 use ferricheck_core::capture::{CaptureDirective, Keep};
 use ferricheck_core::protocol::{ArtifactKind, RunDetail};
+use ferricheck_core::text::clip;
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;

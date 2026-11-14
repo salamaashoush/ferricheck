@@ -76,6 +76,8 @@ mod tests {
     assert_eq!(prefix(text, 40), text);
     assert_eq!(prefix_bytes(text, 4), "caf");
     assert_eq!(prefix_bytes(text, 8), "café ");
+    assert_eq!(prefix_bytes("héllo", 2), "h");
+    assert_eq!(prefix_bytes("hi", 10), "hi");
     assert_eq!(suffix(text, 2), "東京");
     assert_eq!(suffix("ab", 4), "ab");
     assert_eq!(suffix("", 4), "");

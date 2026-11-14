@@ -39,6 +39,14 @@ tokio::task_local! {
 /// ferridriver to close its browser rather than leave it behind.
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
 
+/// A time in milliseconds from a trace, rounded to a whole one.
+// The value is clamped to `u32`'s range before the cast, so it can neither
+// truncate nor lose a sign; the lints cannot see the clamp.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub(crate) fn whole_ms(value: f64) -> u32 {
+  value.round().clamp(0.0, f64::from(u32::MAX)) as u32
+}
+
 /// What a job produced, before artifacts are uploaded.
 #[derive(Debug)]
 pub struct Outcome {

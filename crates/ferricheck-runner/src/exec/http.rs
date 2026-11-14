@@ -13,6 +13,7 @@ use chrono::{DateTime, Utc};
 use ferricheck_core::assertion::{Observed, Source};
 use ferricheck_core::detail::{FailureKind, HttpExchange, HttpHop, HttpRequest, TlsDetails, Verdict};
 use ferricheck_core::protocol::{ResponseSummary, RunDetail, Timings};
+use ferricheck_core::text::prefix_bytes;
 use ferricheck_core::{HttpConfig, TlsOptions, TraceContext};
 use http::{HeaderName, HeaderValue, Method, Request, Uri};
 use http_body_util::{BodyExt, Full, Limited};
@@ -171,12 +172,12 @@ pub async fn run_raw(
 
   // Redacted whole, then cut: a secret the cut runs through would leave
   // what comes before the cut in clear.
-  let preview = truncate(&secrets.redact(&body_text), PREVIEW).to_owned();
+  let preview = prefix_bytes(&secrets.redact(&body_text), PREVIEW).to_owned();
   let total = last.timings.total;
   let error = assertions.iter().find(|a| !a.passed).map(|a| {
     let got = a.actual.as_deref().map_or_else(
       || "nothing".to_owned(),
-      |v| truncate(&secrets.redact(v), 200).to_owned(),
+      |v| prefix_bytes(&secrets.redact(v), 200).to_owned(),
     );
     secrets.redact(&format!("Expected {}, got {got}", a.assertion))
   });
@@ -246,7 +247,7 @@ fn assertion_verdict(failed: &ferricheck_core::AssertionResult, secrets: &Secret
   let got = failed
     .actual
     .as_deref()
-    .map_or_else(|| "nothing".to_owned(), |v| truncate(v, 200).to_owned());
+    .map_or_else(|| "nothing".to_owned(), |v| prefix_bytes(v, 200).to_owned());
   let summary = match failed.assertion.source {
     Source::StatusCode => format!("The server answered {got}; the check expects {}.", failed.assertion),
     Source::ResponseTime => match (got.parse::<u64>(), failed.assertion.target.parse::<u64>()) {
@@ -334,7 +335,7 @@ fn request_record(config: &HttpConfig, secrets: &Secrets, trace: Option<&TraceCo
     body: config
       .body
       .as_deref()
-      .map(|b| truncate(&secrets.redact(&secrets.render(b)), PREVIEW).to_owned()),
+      .map(|b| prefix_bytes(&secrets.redact(&secrets.render(b)), PREVIEW).to_owned()),
   }
 }
 
@@ -869,17 +870,6 @@ fn not_after(der: &[u8]) -> Option<DateTime<Utc>> {
 #[must_use]
 pub fn elapsed_ms(since: Instant) -> u32 {
   u32::try_from(since.elapsed().as_millis()).unwrap_or(u32::MAX)
-}
-
-fn truncate(text: &str, max: usize) -> &str {
-  if text.len() <= max {
-    return text;
-  }
-  let mut end = max;
-  while !text.is_char_boundary(end) {
-    end -= 1;
-  }
-  &text[..end]
 }
 
 #[cfg(test)]

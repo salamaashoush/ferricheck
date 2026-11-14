@@ -12,6 +12,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::protocol::RunReport;
+use ferricheck_core::text::prefix_bytes;
 use ferricheck_core::{BrowserConfig, BrowserName, CheckConfig, RunStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -361,7 +362,7 @@ pub(crate) async fn explored(state: &AppState, session: Uuid, snapshot: String) 
     let result = async {
       let row = load_row(&state, draft).await?;
       let mut transcript = row.transcript.as_array().cloned().unwrap_or_default();
-      transcript.push(json!({ "step": "explored", "at": Utc::now(), "snapshot": truncate(&snapshot, 60_000) }));
+      transcript.push(json!({ "step": "explored", "at": Utc::now(), "snapshot": prefix_bytes(&snapshot, 60_000) }));
       write(&state, draft, &row, &snapshot, None, &mut transcript).await
     }
     .await;
@@ -551,20 +552,9 @@ fn failure_text(report: &RunReport) -> String {
   }
   if let Some(log) = &report.detail.log {
     text.push_str("\n\nOutput:\n");
-    text.push_str(truncate(log, 4_000));
+    text.push_str(prefix_bytes(log, 4_000));
   }
   text
-}
-
-fn truncate(text: &str, max: usize) -> &str {
-  if text.len() <= max {
-    return text;
-  }
-  let mut end = max;
-  while !text.is_char_boundary(end) {
-    end -= 1;
-  }
-  &text[..end]
 }
 
 async fn update(

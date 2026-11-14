@@ -105,6 +105,18 @@ fn task() -> String {
 /// An input `validate` refused: the field under `config`, and why.
 pub type Refusal = (&'static str, String);
 
+/// A required text field no longer than `max` characters.
+fn given(field: &'static str, what: &str, value: &str, max: usize) -> Result<(), Refusal> {
+  let value = value.trim();
+  if value.is_empty() {
+    Err((field, format!("enter the {what}")))
+  } else if value.chars().count() > max {
+    Err((field, format!("the {what} is at most {max} characters")))
+  } else {
+    Ok(())
+  }
+}
+
 impl ChannelConfig {
   #[must_use]
   pub const fn kind(&self) -> ChannelKind {
@@ -161,16 +173,6 @@ impl ChannelConfig {
         Err((field, "the URL must use https".to_owned()))
       }
     };
-    let given = |field: &'static str, what: &str, value: &str, max: usize| -> Result<(), Refusal> {
-      let value = value.trim();
-      if value.is_empty() {
-        Err((field, format!("enter the {what}")))
-      } else if value.chars().count() > max {
-        Err((field, format!("the {what} is at most {max} characters")))
-      } else {
-        Ok(())
-      }
-    };
     match self {
       Self::Email { to } => {
         if to.is_empty() || to.len() > 20 {
@@ -211,16 +213,6 @@ impl ChannelConfig {
   }
 
   fn validate_incident_tool(&self) -> Result<(), Refusal> {
-    let given = |field: &'static str, what: &str, value: &str, max: usize| -> Result<(), Refusal> {
-      let value = value.trim();
-      if value.is_empty() {
-        Err((field, format!("enter the {what}")))
-      } else if value.chars().count() > max {
-        Err((field, format!("the {what} is at most {max} characters")))
-      } else {
-        Ok(())
-      }
-    };
     match self {
       Self::Jsm { api_key, .. } => {
         given("apiKey", "API key", api_key, 200)?;

@@ -14,6 +14,7 @@ use std::time::Duration;
 use ferricheck_core::suite::{
   EventAck, EventBatch, ForwardedEvent, ListedTest, SuiteTask, UnitOutcome, UnitTest, exit,
 };
+use ferricheck_core::text::clip_bytes;
 use ferricheck_core::{BrowserName, ErrorCause, SuiteMode};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -639,7 +640,7 @@ pub async fn finish(state: &AppState, job: UnitJob, outcome: &UnitOutcome) -> Ap
   )
   .execute(&mut *tx)
   .await?;
-  let error = outcome.error.as_deref().map(|text| truncate(text, 4000));
+  let error = outcome.error.as_deref().map(|text| clip_bytes(text, 4000));
   let platform = outcome.cause == Some(ErrorCause::Platform)
     || matches!(outcome.exit_code, None | Some(exit::INTERRUPTED | exit::INFRASTRUCTURE));
   let suite_fault = outcome.cause == Some(ErrorCause::Check) || outcome.exit_code == Some(exit::USAGE);
@@ -694,17 +695,6 @@ pub async fn finish(state: &AppState, job: UnitJob, outcome: &UnitOutcome) -> Ap
   settle(&mut tx, job.run).await?;
   tx.commit().await?;
   Ok(())
-}
-
-fn truncate(text: &str, max: usize) -> String {
-  if text.len() <= max {
-    return text.to_owned();
-  }
-  let mut end = max;
-  while !text.is_char_boundary(end) {
-    end -= 1;
-  }
-  format!("{}…", &text[..end])
 }
 
 async fn settle_unit(

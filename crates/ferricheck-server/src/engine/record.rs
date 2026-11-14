@@ -5,6 +5,7 @@
 use chrono::{DateTime, Utc};
 use ferricheck_core::protocol::{Artifact, ArtifactKind, RunReport};
 use ferricheck_core::stats;
+use ferricheck_core::text::prefix;
 use ferricheck_core::{CheckKind, ErrorCause, RunPolicy, RunStatus, Trigger};
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
@@ -608,20 +609,13 @@ async fn insert_run(
     flaky,
     input.runner_id,
     browser.map(|b| b.name.as_str()),
-    browser.map(|b| truncate(&b.version, 100)),
+    browser.map(|b| prefix(&b.version, 100)),
     trace.map(|t| t.trace_id.as_str()),
     trace.map(|t| t.span_id.as_str()),
   )
   .execute(&mut **tx)
   .await?;
   Ok(in_maintenance)
-}
-
-fn truncate(text: &str, max: usize) -> &str {
-  match text.char_indices().nth(max) {
-    Some((at, _)) => &text[..at],
-    None => text,
-  }
 }
 
 /// Queues the run's span for the organization's OTLP collector, in the

@@ -3,6 +3,7 @@
 //! deduplication key, so opening, acknowledging and resolving land on one
 //! alert there.
 
+use ferricheck_core::text::fit;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -271,15 +272,6 @@ fn incident_body(message: &Message) -> Value {
   body
 }
 
-fn truncate(text: &str, max: usize) -> String {
-  if text.chars().count() <= max {
-    return text.to_owned();
-  }
-  let mut cut: String = text.chars().take(max.saturating_sub(1)).collect();
-  cut.push('…');
-  cut
-}
-
 pub async fn deliver(out: Outbound<'_>, config: &ChannelConfig, envelope: &Envelope) -> Result<Receipt, Failure> {
   let message = match (&envelope.payload, config) {
     (Payload::Event(body), ChannelConfig::Webhook { .. }) => return webhook(out, config, envelope, body).await,
@@ -433,16 +425,16 @@ async fn jsm(out: Outbound<'_>, api_key: &str, message: &Message) -> Result<Rece
         ("cause", &message.cause),
       ] {
         if let Some(value) = value {
-          details.insert(key.into(), json!(truncate(value, 1000)));
+          details.insert(key.into(), json!(fit(value, 1000)));
         }
       }
       out.http.post(&base).json(&json!({
-        "message": truncate(&message.headline(), 130),
+        "message": fit(&message.headline(), 130),
         "alias": alias,
-        "description": truncate(&format!("{}\n\n{}", message.body(), message.url), 15_000),
+        "description": fit(&format!("{}\n\n{}", message.body(), message.url), 15_000),
         "priority": priority,
         "source": "ferricheck",
-        "entity": truncate(message.subject(), 512),
+        "entity": fit(message.subject(), 512),
         "tags": ["ferricheck", message.severity],
         "details": details,
       }))
@@ -510,18 +502,18 @@ async fn servicenow(
     ("cause", &message.cause),
   ] {
     if let Some(value) = value {
-      info.insert(key.into(), json!(truncate(value, 1000)));
+      info.insert(key.into(), json!(fit(value, 1000)));
     }
   }
   let mut record = json!({
     "source": "ferricheck",
     "event_class": "ferricheck",
     "type": "Synthetic check",
-    "resource": truncate(message.subject(), 100),
+    "resource": fit(message.subject(), 100),
     "metric_name": "availability",
     "message_key": message.dedup_key(),
     "severity": severity,
-    "description": truncate(&format!("{}\n{}", message.body(), message.url), 4000),
+    "description": fit(&format!("{}\n{}", message.body(), message.url), 4000),
     "time_of_event": Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
     "additional_info": info,
   });
@@ -589,7 +581,7 @@ async fn jira(
         "fields": {
           "project": { "key": project_key },
           "issuetype": { "name": issue_type },
-          "summary": truncate(&message.headline(), 255),
+          "summary": fit(&message.headline(), 255),
           "description": adf(&[
             message.title.clone(),
             message.cause.clone().or_else(|| message.error.clone()).unwrap_or_default(),

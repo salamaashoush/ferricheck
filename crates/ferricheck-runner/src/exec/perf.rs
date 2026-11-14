@@ -14,6 +14,7 @@ use ferridriver_perf::insights::Severity;
 use serde::Deserialize;
 use uuid::Uuid;
 
+use super::whole_ms;
 use crate::exec::browser::{allowed_target, command, first_lines, job_dir, run_child};
 use crate::exec::files::JobFiles;
 use crate::exec::http::elapsed_ms;
@@ -211,12 +212,6 @@ fn save_requests(dir: &std::path::Path, report: &ferridriver_perf::Report, secre
     kind: ArtifactKind::Detail,
     owner: None,
   })
-}
-
-// Clamped to u32's range before the cast, so nothing truncates or wraps.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn whole_ms(value: f64) -> u32 {
-  value.round().clamp(0.0, f64::from(u32::MAX)) as u32
 }
 
 fn vitals(report: &ferridriver_perf::Report, url: &str) -> WebVitals {

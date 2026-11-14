@@ -431,15 +431,6 @@ pub fn sort_violations(violations: &mut [AccessibilityViolation]) {
   violations.sort_by_key(|v| (v.impact.unwrap_or(Impact::Minor), std::cmp::Reverse(v.node_count)));
 }
 
-/// `text` cut to `max` characters, marked where it was cut.
-#[must_use]
-pub fn clip(text: &str, max: usize) -> String {
-  match text.char_indices().nth(max) {
-    Some((at, _)) => format!("{}…", &text[..at]),
-    None => text.to_owned(),
-  }
-}
-
 /// One element of one rule, as the run page marks it new.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -498,6 +489,7 @@ pub fn diff(now: &AccessibilityAudit, before: &AccessibilityAudit) -> Accessibil
 mod tests {
   use super::*;
   use crate::check::CheckConfig;
+  use crate::text::clip;
 
   fn violation(id: &str, impact: Impact, targets: &[&str], node_count: u32) -> AccessibilityViolation {
     AccessibilityViolation {

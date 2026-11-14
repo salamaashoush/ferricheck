@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use ferricheck_core::CheckConfig;
 use ferricheck_core::suite::{valid_digest, valid_path};
+use ferricheck_core::text::prefix;
 use ferricheck_core::visual::{BaselineFile, SnapshotUpdate, VisualJob, VisualPolicy, VisualRecord, VisualStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -226,12 +227,12 @@ fn input_row(attempt: &Attempt<'_>, record: &VisualRecord, managed: bool) -> Val
   json!({
     "result": attempt.result,
     "test": attempt.test,
-    "name": truncate(&record.name, 300),
+    "name": prefix(&record.name, 300),
     "status": record.status.as_str(),
     "path": path,
-    "platform": truncate(&record.platform, 64),
+    "platform": prefix(&record.platform, 64),
     "failed": record.failed,
-    "message": record.message.as_deref().map(|m| truncate(m, 4000)),
+    "message": record.message.as_deref().map(|m| prefix(m, 4000)),
     "diff_pixels": record.diff_pixels.and_then(|n| i64::try_from(n).ok()),
     "diff_ratio": record.diff_ratio.filter(|r| r.is_finite()),
     "width": record.width,
@@ -243,10 +244,6 @@ fn input_row(attempt: &Attempt<'_>, record: &VisualRecord, managed: bool) -> Val
     "expected": record.expected.as_deref().filter(|d| valid_digest(d)),
     "diff": record.diff.as_deref().filter(|d| valid_digest(d)),
   })
-}
-
-fn truncate(text: &str, max: usize) -> String {
-  text.chars().take(max).collect()
 }
 
 /// Records the comparisons of recorded attempts. One already recorded for

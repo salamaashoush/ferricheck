@@ -11,6 +11,7 @@ use ferricheck_core::detail::{
 };
 use ferridriver_trace::model::{Action, ScreencastFrame, TraceModel};
 
+use super::whole_ms;
 use crate::secrets::Secrets;
 
 /// Request headers that carry the site's credentials whether or not a
@@ -88,7 +89,7 @@ pub fn read(tests: &[TestTrace<'_>], secrets: &Secrets) -> Evidence {
           failure: entry.failure.clone(),
           mime_type: entry.mime_type.split(';').next().unwrap_or_default().trim().to_owned(),
           size_bytes: entry.size,
-          start_ms: ms(start),
+          start_ms: whole_ms(start),
           duration_ms: entry.duration_ms,
           phases: RequestPhases {
             dns: entry.timings.dns,
@@ -106,7 +107,7 @@ pub fn read(tests: &[TestTrace<'_>], secrets: &Secrets) -> Evidence {
       }
       for message in &context.console {
         evidence.console.push(ConsoleEntry {
-          at_ms: Some(ms(context_time(test, message.time))),
+          at_ms: Some(whole_ms(context_time(test, message.time))),
           source: ConsoleSource::Page,
           level: message.message_type.clone(),
           text: secrets.redact(&message.text),
@@ -116,7 +117,7 @@ pub fn read(tests: &[TestTrace<'_>], secrets: &Secrets) -> Evidence {
       for event in context.events.iter().filter(|event| event.method == "pageError") {
         let error = event.params.pointer("/error/error");
         evidence.page_errors.push(PageError {
-          at_ms: Some(ms(context_time(test, event.time))),
+          at_ms: Some(whole_ms(context_time(test, event.time))),
           message: secrets.redact(
             error
               .and_then(|e| e.get("message"))
@@ -145,12 +146,6 @@ pub fn read(tests: &[TestTrace<'_>], secrets: &Secrets) -> Evidence {
 
 fn count(n: usize) -> u32 {
   u32::try_from(n).unwrap_or(u32::MAX)
-}
-
-// Clamped to u32's range before the cast, so nothing truncates or wraps.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn ms(value: f64) -> u32 {
-  value.round().clamp(0.0, f64::from(u32::MAX)) as u32
 }
 
 /// A trace time (ms from the context's start) as ms from the run's start.
@@ -192,7 +187,7 @@ fn frames(test: &TestTrace<'_>) -> Vec<Frame> {
     .map(|frame| Frame {
       trace: artifact.to_owned(),
       entry: frame.entry.clone(),
-      at_ms: ms(context_time(test, frame.timestamp)),
+      at_ms: whole_ms(context_time(test, frame.timestamp)),
       width: frame.width,
       height: frame.height,
     })
@@ -210,7 +205,7 @@ fn frame_at(frames: &[Frame], at_ms: u32) -> Option<Frame> {
 }
 
 fn step_at(steps: &[Step], at_ms: f64) -> Option<&Step> {
-  let at = ms(at_ms);
+  let at = whole_ms(at_ms);
   steps
     .iter()
     .find(|step| at >= step.start_ms && at <= step.start_ms.saturating_add(step.duration_ms))
@@ -289,8 +284,8 @@ fn group(title: &str, children: Vec<Step>, frames: &[Frame], secrets: &Secrets) 
 }
 
 fn step(test: &TestTrace<'_>, action: &Action, all: &[&Action], frames: &[Frame], secrets: &Secrets) -> Step {
-  let start = ms(context_time(test, action.start_time));
-  let end = action.end_time.map(|end| ms(context_time(test, end)));
+  let start = whole_ms(context_time(test, action.start_time));
+  let end = action.end_time.map(|end| whole_ms(context_time(test, end)));
   let children = all
     .iter()
     .filter(|child| child.parent_id.as_deref() == Some(action.call_id.as_str()))

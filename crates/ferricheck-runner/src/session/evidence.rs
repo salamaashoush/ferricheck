@@ -22,6 +22,7 @@ use ferricheck_core::session::{
   EVIDENCE_LOG, EvidenceLog, PageEvent, PageEventKind, REPLAY_CONTENT_TYPE, ReplayLimits, SessionEvidence, frame_entry,
   replay_segment,
 };
+use ferricheck_core::text::clip_bytes;
 use futures::{SinkExt as _, StreamExt as _};
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
@@ -133,17 +134,6 @@ pub(crate) type Redact = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 fn ms_since(started: Instant) -> u32 {
   u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX)
-}
-
-fn cut(text: &str) -> String {
-  if text.len() <= MAX_TEXT {
-    return text.to_owned();
-  }
-  let mut end = MAX_TEXT;
-  while !text.is_char_boundary(end) {
-    end -= 1;
-  }
-  format!("{}…", &text[..end])
 }
 
 /// Writes frames into the segments they name, each one a stored zip in
@@ -774,7 +764,7 @@ fn titled(kept: &mut Kept, page: u32, url: Option<&str>, title: &str, secrets: &
     .find(|event| event.page == page && event.kind != PageEventKind::Closed)
     && url.is_none_or(|url| secrets.redact(url) == last.url)
   {
-    last.title = Some(cut(&secrets.redact(title)));
+    last.title = Some(clip_bytes(&secrets.redact(title), MAX_TEXT));
   }
 }
 
@@ -870,7 +860,7 @@ fn console(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &
         at_ms: Some(at_ms),
         source: ConsoleSource::Page,
         level: level.to_owned(),
-        text: cut(&secrets.redact(&text)),
+        text: clip_bytes(&secrets.redact(&text), MAX_TEXT),
         location,
       });
     },
@@ -884,7 +874,7 @@ fn console(kept: &mut Kept, method: &str, params: &Value, at_ms: u32, secrets: &
         at_ms: Some(at_ms),
         source: ConsoleSource::Page,
         level: "error".to_owned(),
-        text: cut(&secrets.redact(text)),
+        text: clip_bytes(&secrets.redact(text), MAX_TEXT),
         location: details["url"].as_str().map(|url| secrets.redact(url)),
       });
     },
