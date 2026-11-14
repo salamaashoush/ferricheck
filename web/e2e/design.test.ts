@@ -357,7 +357,7 @@ test("a duration's unit sits inside its field, and the label is spoken with it",
 test("with reduced motion a busy spinner keeps turning while everything else stands still", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await open(page, "/login");
-  const styles = await page.evaluate(() => {
+  const styles = (await page.evaluate(() => {
     const spinner = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     spinner.setAttribute("class", "size-4 animate-spin");
     const pulse = document.createElement("div");
@@ -368,7 +368,7 @@ test("with reduced motion a busy spinner keeps turning while everything else sta
       return `${style.animationIterationCount} ${style.animationDuration}`;
     };
     return { spinner: read(spinner), pulse: read(pulse) };
-  });
+  })) as { spinner: string; pulse: string };
   expect(styles.spinner).toBe("infinite 1.5s");
   expect(styles.pulse).toMatch(/^1 /);
 });
