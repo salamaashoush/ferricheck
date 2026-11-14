@@ -658,6 +658,16 @@ runner is a worker in the pool its location stands for.
   store holds, at the size it holds: S3 will not sign the size into a
   presigned URL, so an object over the limit is deleted then, and one that
   never arrived is named in the run's capture note.
+- **Finished jobs.** A job stays in `jobs` once it is done or cancelled,
+  for two days (seven while it is unmetered), and is then deleted a batch
+  at a time; its run keeps the history. Neither partitioning `jobs` by
+  state nor a history table beside it pays for itself: every index the
+  claim, the heartbeat, the reaper and the queue gauges read is partial on
+  the live states (`queued`, `offered`, `leased`), so finished rows never
+  enter them, and a claim with 100,000 jobs waiting takes 35 ms beside
+  3 million finished jobs and 33 ms beside none. Moving a row between
+  tables or partitions on every finish would add a delete and an insert
+  to the hottest write there is.
 - **Queue depth.** `GET /api/v1/orgs/{org}/locations/{id}/queue` and the
   `ferricheck_queue_depth` gauge count due jobs per location and
   requirement, read from the database at each scrape.
