@@ -519,6 +519,16 @@ async fn list_incident_follow_ups(
   Path(path): Path<(String, String, Uuid)>,
 ) -> ApiResult<Json<Vec<FollowUp>>> {
   let (_, _, id) = path;
+  let found = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM incidents WHERE id = $1 AND project_id = $2) AS "found!""#,
+    id,
+    access.project_id,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if !found {
+    return Err(ApiError::NotFound("incident"));
+  }
   let cursor = Cursor {
     before: None,
     limit: Some(200),

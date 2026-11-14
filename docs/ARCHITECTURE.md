@@ -195,6 +195,29 @@ archived". It resolves:
   organization's provider vouches for nothing here, and having TOTP
   enrolled is not presenting it. An agent is held to the same rule by the
   session that consented to its grant.
+- **Isolation between organizations** is enforced in the application:
+  every organization route resolves the caller through `OrgAccess` or
+  `ProjectAccess` before it reads anything, and every query names the
+  organization or project it was given. `tests/isolation_walk.rs` holds
+  them to it: it walks every documented route with one organization's
+  owner against another's slug, and against the other's ids under its own
+  slug, and fails on any answer but 403 or 404 (or a body refused alike
+  for an id no one has). Its first run found two routes that answered a
+  foreign id with 200 or 204 and nothing in it; both answer 404 now.
+
+  Row-level security beneath it is not worth its cost today. 69 tables
+  carry an organization or project, read by 1,441 queries. Every
+  request would need its tenant set on its connection inside a
+  transaction it does not have now, and the parts that work across
+  organizations by design (the claim, the scheduler, the notifier,
+  retention, the public status pages, staff and the operator) would run
+  as a role that bypasses the policies, which is where most of the
+  risk the policies address lives. Each policy also adds a predicate
+  the planner must carry into the partial indexes the hot paths rely on.
+  The walk catches the failure RLS would, a route that forgot to scope,
+  before it ships rather than as a refused query in production. If
+  customers run their own SQL against the database, or a second service
+  writes to it, the answer changes.
 
 ### Sign-in
 

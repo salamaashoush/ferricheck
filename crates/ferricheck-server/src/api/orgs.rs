@@ -966,16 +966,15 @@ async fn revoke_invitation(
   )
   .fetch_optional(&mut *tx)
   .await?;
-  if let Some(email) = revoked {
-    audit::record(
-      &mut *tx,
-      &access,
-      "member.invitation_revoked",
-      &email,
-      json!({ "invitationId": id }),
-    )
-    .await?;
-  }
+  let email = revoked.ok_or(ApiError::NotFound("invitation"))?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "member.invitation_revoked",
+    &email,
+    json!({ "invitationId": id }),
+  )
+  .await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
