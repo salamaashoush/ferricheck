@@ -26,6 +26,10 @@ summary: The pieces of an install: the control plane, runners, the web app, Post
   well, the same origin the control plane has, so it can tell its own
   address from a status page's custom domain; without it, custom domains are
   not served.
+  `FERRICHECK_SITE=true` turns on the hosted product's public site: a landing
+  page at `/` for visitors who are not signed in, product pages,
+  `/sitemap.xml` and `/robots.txt`. Leave it unset on your own install,
+  where `/` goes to sign-in.
 - The images run browser checks on `linux/amd64` and `linux/arm64`;
   ferridriver installs the Chromium build for the architecture.
 - **Postgres** 18 or newer (the schema uses `uuidv7()`), and an S3-compatible
