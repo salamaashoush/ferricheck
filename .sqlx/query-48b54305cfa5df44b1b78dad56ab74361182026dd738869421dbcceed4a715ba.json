@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM organizations\n     WHERE coalesce(digest_sent_at, created_at) < now() - interval '7 days'\n     ORDER BY coalesce(digest_sent_at, created_at)\n     LIMIT 50",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "48b54305cfa5df44b1b78dad56ab74361182026dd738869421dbcceed4a715ba"
+}

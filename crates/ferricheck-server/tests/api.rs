@@ -1904,6 +1904,43 @@ async fn weekly_digests_go_out_once(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_digest_that_fails_is_sent_next_time(pool: PgPool) {
+  let app = TestApp::new(pool);
+  for (email, name) in [("salama@example.com", "Acme"), ("salama@example.org", "Globex")] {
+    let (cookie, org) = app.signup(email, name).await;
+    app
+      .post(
+        &format!("/api/v1/orgs/{org}/projects/web/checks"),
+        &cookie,
+        json!({ "name": "Backups", "kind": "heartbeat", "config": { "periodSeconds": 3600 }, "intervalSeconds": 60 }),
+      )
+      .await;
+  }
+  for statement in [
+    "UPDATE users SET email_verified_at = now()",
+    "UPDATE organizations SET created_at = now() - interval '8 days'",
+    "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$",
+    "CREATE TRIGGER refuse BEFORE INSERT ON mail_outbox FOR EACH ROW
+       WHEN (NEW.kind = 'digest' AND NEW.recipient = 'salama@example.com') EXECUTE FUNCTION refuse()",
+  ] {
+    sqlx::query(statement).execute(&app.state.db).await.unwrap();
+  }
+  let digest = ferricheck_server::engine::digest::send_due;
+  assert_eq!(digest(&app.state).await.unwrap(), 1, "Globex's goes out");
+
+  sqlx::query("DROP TRIGGER refuse ON mail_outbox")
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(
+    digest(&app.state).await.unwrap(),
+    1,
+    "Acme's is still due, not skipped for a week"
+  );
+  assert_eq!(digest(&app.state).await.unwrap(), 0);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn channels_edit_without_revealing_credentials(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;

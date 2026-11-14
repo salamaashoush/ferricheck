@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE organizations SET digest_sent_at = now()\n       WHERE id = (\n         SELECT id FROM organizations\n         WHERE id = $1 AND coalesce(digest_sent_at, created_at) < now() - interval '7 days'\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9d9adefded7765428d69d3545eb1e1f7253db4a01b527d591fdbfceeafba544c"
+}

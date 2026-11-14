@@ -33,51 +33,73 @@ pub struct Digest {
   pub worst: Vec<(String, f64)>,
 }
 
-/// Claims organizations a week past their last digest (or creation) and
-/// mails each member who has not opted out.
+/// Mails each member who has not opted out of an organization a week past
+/// its last digest (or creation). Each organization is claimed and its mail
+/// queued in one transaction, so one that fails is due again next time
+/// and the others go out regardless.
 pub async fn send_due(state: &AppState) -> anyhow::Result<usize> {
   let due = sqlx::query_scalar!(
-    r#"UPDATE organizations SET digest_sent_at = now()
-       WHERE id IN (
-         SELECT id FROM organizations
-         WHERE coalesce(digest_sent_at, created_at) < now() - interval '7 days'
-         ORDER BY coalesce(digest_sent_at, created_at)
-         LIMIT 50
-         FOR UPDATE SKIP LOCKED
-       )
-       RETURNING id"#
+    "SELECT id FROM organizations
+     WHERE coalesce(digest_sent_at, created_at) < now() - interval '7 days'
+     ORDER BY coalesce(digest_sent_at, created_at)
+     LIMIT 50"
   )
   .fetch_all(&state.db)
   .await?;
   let mut sent = 0;
   for org in due {
-    let Some(digest) = build(state, org).await? else {
-      continue;
-    };
-    let recipients = sqlx::query_scalar!(
-      r#"SELECT u.email::text AS "email!" FROM memberships m JOIN users u ON u.id = m.user_id
-         WHERE m.org_id = $1 AND u.weekly_digest AND u.email_verified_at IS NOT NULL"#,
-      org
-    )
-    .fetch_all(&state.db)
-    .await?;
-    let text = render(
-      &digest,
-      &state.config.link(&format!("/{}", digest.org_slug)),
-      &state.config.link("/account"),
-    );
-    for to in recipients {
-      let mail = Mail {
-        to,
-        subject: format!("{}: your week in ferricheck", digest.org_name),
-        text: text.clone(),
-        html: None,
-      };
-      crate::mail::queue(&state.db, &state.crypto, crate::mail::Kind::Digest, &mail).await?;
-      sent += 1;
+    match send(state, org).await {
+      Ok(count) => sent += count,
+      Err(error) => tracing::error!(%org, error = %format!("{error:#}"), "an organization's weekly digest failed"),
     }
   }
   Ok(sent)
+}
+
+async fn send(state: &AppState, org: Uuid) -> anyhow::Result<usize> {
+  let mut tx = state.db.begin().await?;
+  let claimed = sqlx::query_scalar!(
+    r#"UPDATE organizations SET digest_sent_at = now()
+       WHERE id = (
+         SELECT id FROM organizations
+         WHERE id = $1 AND coalesce(digest_sent_at, created_at) < now() - interval '7 days'
+         FOR UPDATE SKIP LOCKED
+       )
+       RETURNING id"#,
+    org
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+  if claimed.is_none() {
+    return Ok(0);
+  }
+  let Some(digest) = build(state, org).await? else {
+    tx.commit().await?;
+    return Ok(0);
+  };
+  let recipients = sqlx::query_scalar!(
+    r#"SELECT u.email::text AS "email!" FROM memberships m JOIN users u ON u.id = m.user_id
+       WHERE m.org_id = $1 AND u.weekly_digest AND u.email_verified_at IS NOT NULL"#,
+    org
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  let text = render(
+    &digest,
+    &state.config.link(&format!("/{}", digest.org_slug)),
+    &state.config.link("/account"),
+  );
+  for to in &recipients {
+    let mail = Mail {
+      to: to.clone(),
+      subject: format!("{}: your week in ferricheck", digest.org_name),
+      text: text.clone(),
+      html: None,
+    };
+    crate::mail::queue(&mut *tx, &state.crypto, crate::mail::Kind::Digest, &mail).await?;
+  }
+  tx.commit().await?;
+  Ok(recipients.len())
 }
 
 /// The week in numbers, or `None` for an organization with no checks.

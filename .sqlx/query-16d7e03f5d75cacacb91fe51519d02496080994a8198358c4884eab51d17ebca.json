@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT u.email::text AS \"email!\" FROM memberships m JOIN users u ON u.id = m.user_id\n         WHERE m.org_id = $1 AND u.weekly_digest AND u.email_verified_at IS NOT NULL",
+  "query": "SELECT u.email::text AS \"email!\" FROM memberships m JOIN users u ON u.id = m.user_id\n       WHERE m.org_id = $1 AND u.weekly_digest AND u.email_verified_at IS NOT NULL",
   "describe": {
     "columns": [
       {
@@ -19,5 +19,5 @@
       null
     ]
   },
-  "hash": "174f468cd165e545db42f57635bbaea26e14bdf27409c92b2d4f8112e909960b"
+  "hash": "16d7e03f5d75cacacb91fe51519d02496080994a8198358c4884eab51d17ebca"
 }
