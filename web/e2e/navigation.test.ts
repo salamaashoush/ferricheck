@@ -238,8 +238,8 @@ test("the project switcher searches, creates, and keeps the section", async ({ p
 
   // From a detail page it lands on the section's list.
   const check = (
-    (await (await page.request.get(`/api/v1/orgs/${org}/projects/web/checks`)).json()) as { id: string }[]
-  )[0]!;
+    (await (await page.request.get(`/api/v1/orgs/${org}/projects/web/checks`)).json()) as { items: { id: string }[] }
+  ).items[0]!;
   await open(page, `/${org}/web/checks/${check.id}/history`);
   await switchProject(page, FIRST_PROJECT.name, "Payments");
   await expect(page).toHaveURL(new RegExp(`/${org}/${payments}/checks(\\?|$)`));

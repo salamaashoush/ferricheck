@@ -71,6 +71,14 @@ function judged(value: unknown): value is Judged {
 
 const NEWS = new Set(["failing", "degraded", "passing"]);
 
+/** The checks a query holds: one, a list, or the pages of a paged list. */
+function checksIn(data: unknown): unknown[] {
+  if (Array.isArray(data)) return data;
+  const pages = (data as { pages?: unknown } | null)?.pages;
+  if (Array.isArray(pages)) return pages.flatMap((page) => (page as { items?: unknown[] }).items ?? []);
+  return [data];
+}
+
 /**
  * Speaks a check's change of state as live data brings it: "Checkout is
  * now failing". Only checks this tab has loaded are known, which is what is
@@ -81,7 +89,7 @@ export function LiveChanges({ org }: { org: string }) {
   useEffect(() => {
     const known = new Map<string, string>();
     const remember = (data: unknown, speak: boolean) => {
-      for (const check of Array.isArray(data) ? data : [data]) {
+      for (const check of checksIn(data)) {
         if (!judged(check)) continue;
         const before = known.get(check.id);
         known.set(check.id, check.status);
