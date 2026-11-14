@@ -103,10 +103,14 @@ test("a live session's running time hydrates without a mismatch", async ({ page,
       .locator("[data-page]")
       .evaluateAll((elements: Element[]) => elements.forEach((element) => element.setAttribute("data-kept", "true")));
     await expect(slow.locator("[data-page][data-kept]").first()).toBeAttached();
-    // The server rendered the session's time; the client renders it seconds later.
-    await slow.waitForTimeout(2500);
+    // The server rendered the session's running time; the browser's clock
+    // runs five seconds ahead, so the client's first render of it differs.
+    // A list that loads in the browser has no time in the server's page.
+    const running = slow.locator("span.tabular-nums").filter({ hasText: /\d s$/ }).first();
+    const served = (await running.count()) > 0 ? await running.textContent() : null;
+    await slow.clock.install({ time: Date.now() + 5_000 });
     await release();
-    await slow.waitForTimeout(1000);
+    if (served !== null) await expect(running).not.toHaveText(served);
     await expect(slow.locator("[data-page][data-kept]").first(), `${path} was rendered again`).toBeAttached();
     await close();
   }

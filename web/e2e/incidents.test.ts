@@ -449,6 +449,15 @@ test("a status page takes a logo, an accent and a time zone, and a custom domain
   await send(page, "patch", `/api/v1/orgs/${org}/status-pages/${created.id}`, { published: true });
   await open(page, `/${org}/status-pages/${created.id}/settings`);
   const appearance = page.getByRole("form", { name: "Appearance" });
+  // A file that is no image is refused in the card, with the API's own reason.
+  await appearance.getByLabel("Logo to upload").setInputFiles({
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("not an image"),
+  });
+  const refused = appearance.getByRole("alert").filter({ hasText: "Logo not uploaded" });
+  await expect(refused).toBeVisible();
+  await expect(refused).not.toContainText("Something went wrong");
   await appearance.getByLabel("Logo to upload").setInputFiles({
     name: "logo.svg",
     mimeType: "image/svg+xml",
@@ -559,4 +568,8 @@ test("an open incident's duration counts whole seconds, never milliseconds", asy
   const row = page.getByRole("row").filter({ hasText: "Search is slow" });
   await expect(row).toBeVisible();
   await expect(row).not.toContainText(/\d ms\b/);
+
+  // The relative time takes focus, and focus shows the exact one.
+  await row.locator("time").last().focus();
+  await expect(page.getByRole("tooltip")).toContainText(String(new Date().getFullYear()));
 });

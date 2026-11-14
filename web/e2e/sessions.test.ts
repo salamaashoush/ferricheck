@@ -209,7 +209,11 @@ test("a CI session is connected to, found by its label and replayed page by page
   const tab = context.pages().find((p) => p.url().startsWith(signIn)) ?? (await context.newPage());
   await tab.goto(signUpPage);
   await expect(tab.getByRole("button", { name: "Create account" })).toBeVisible();
-  await tab.waitForTimeout(1500);
+  // The runner reports the page it shows; once it names the second, the replay holds it.
+  await open(page, `/${org}/web/sessions/${session.id}`);
+  await expect(page.getByRole("application", { name: `The session's page at ${signUpPage}` })).toBeVisible({
+    timeout: 30000,
+  });
 
   // Filters live in the URL, so a link to them shows the same sessions.
   await open(page, `/${org}/web/sessions?label=${encodeURIComponent(JSON.stringify([`ci_run=${run}`]))}`);

@@ -106,7 +106,13 @@ export function SessionScreen({ session, me }: { session: BrowserSession; me: st
   const live = useLive();
   const pause = waiting(session, live.connection);
   const driving = !pause && session.driver?.userId !== undefined && session.driver.userId === me;
-  const page = session.recorder && session.url ? `The page at ${session.url}` : "The session's page";
+  const watched = live.pages.pages.find((tab) => tab.id === live.pages.watched)?.url;
+  const page =
+    session.recorder && session.url
+      ? `The page at ${session.url}`
+      : watched && watched !== "about:blank"
+        ? `The session's page at ${watched}`
+        : "The session's page";
   const select = (page: string) => live.send({ type: "select_page", page });
   return (
     <div className="flex flex-col gap-2">

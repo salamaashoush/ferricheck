@@ -326,3 +326,49 @@ test("switching project in the top bar keeps the section, and a detail page land
   await expect(page).toHaveURL(new RegExp(`/${org}/web/runs(\\?|$)`));
   expect(id).toBeTruthy();
 });
+
+test("removing a middle row of an editable list leaves focus and text with the rows that stay", async ({ page }) => {
+  const org = await signUp(page, "Rows");
+  await open(page, `/${org}/web/checks/new?kind=http`);
+  await page.getByRole("tab", { name: /^Headers/ }).click();
+  for (const [index, name] of ["X-One", "X-Two", "X-Three"].entries()) {
+    await page.getByRole("button", { name: "Header", exact: true }).click();
+    await page.getByLabel(`Header ${index + 1} name`).fill(name);
+  }
+  await page.getByLabel("Header 3 name").focus();
+  // A click that does not move focus, as a keyboard shortcut or a script would remove the row.
+  await page.getByRole("button", { name: "Remove header 2" }).dispatchEvent("click");
+  await expect(page.getByLabel("Header 2 name")).toHaveValue("X-Three");
+  await expect(page.getByLabel("Header 2 name")).toBeFocused();
+});
+
+test("a duration's unit sits inside its field, and the label is spoken with it", async ({ page }) => {
+  const org = await signUp(page, "Units");
+  await open(page, `/${org}/web/checks/new?kind=heartbeat`);
+  const every = page.getByLabel("Expected every in seconds");
+  await expect(every).toBeVisible();
+  await expect(page.getByText("Expected every (seconds)")).toHaveCount(0);
+  const group = page.locator('[data-slot="input-group"]').filter({ has: every });
+  await expect(group.getByText("s", { exact: true })).toBeVisible();
+  await open(page, `/${org}/web/checks/new?kind=http`);
+  await expect(page.getByLabel("Timeout in milliseconds")).toBeVisible();
+});
+
+test("with reduced motion a busy spinner keeps turning while everything else stands still", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page, "/login");
+  const styles = await page.evaluate(() => {
+    const spinner = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    spinner.setAttribute("class", "size-4 animate-spin");
+    const pulse = document.createElement("div");
+    pulse.className = "animate-pulse";
+    document.body.append(spinner, pulse);
+    const read = (element: Element) => {
+      const style = getComputedStyle(element);
+      return `${style.animationIterationCount} ${style.animationDuration}`;
+    };
+    return { spinner: read(spinner), pulse: read(pulse) };
+  });
+  expect(styles.spinner).toBe("infinite 1.5s");
+  expect(styles.pulse).toMatch(/^1 /);
+});

@@ -37,7 +37,16 @@ export function Timestamp({ iso, className, absolute }: { iso: string; className
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <time dateTime={iso} className={className} suppressHydrationWarning>
+        {/* Focusable, so a keyboard reaches the exact time the tooltip holds. */}
+        <time
+          dateTime={iso}
+          tabIndex={0}
+          className={cn(
+            "rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+            className,
+          )}
+          suppressHydrationWarning
+        >
           {ago(iso, now)}
         </time>
       </TooltipTrigger>
