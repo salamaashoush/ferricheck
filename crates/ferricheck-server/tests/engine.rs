@@ -590,24 +590,17 @@ fn passed(setup: &Setup, check: Uuid, location: Uuid) -> RunInput {
 async fn an_organization_s_recordings_do_not_wait_on_each_other(pool: PgPool) {
   let setup = setup(pool, json!({})).await;
   let [office, _] = setup.locations;
-  let usage_shard = ferricheck_server::engine::record::usage_shard;
-  // Another check whose usage lands apart from the first's.
-  let other = loop {
-    let created = setup
-      .app
-      .post(
-        &format!("/api/v1/orgs/{}/projects/web/checks", setup.slug),
-        &setup.cookie,
-        json!({ "name": "Login", "kind": "http", "intervalSeconds": 60,
-                "config": { "url": "https://example.com/login" }, "locations": [office] }),
-      )
-      .await;
-    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
-    let id: Uuid = created.body["id"].as_str().unwrap().parse().unwrap();
-    if usage_shard(id, office) != usage_shard(setup.check, office) {
-      break id;
-    }
-  };
+  let created = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/projects/web/checks", setup.slug),
+      &setup.cookie,
+      json!({ "name": "Login", "kind": "http", "intervalSeconds": 60,
+              "config": { "url": "https://example.com/login" }, "locations": [office] }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let other: Uuid = created.body["id"].as_str().unwrap().parse().unwrap();
 
   let mut first = setup.app.state.db.begin().await.unwrap();
   ferricheck_server::engine::record::record_in(&mut first, &setup.app.state, passed(&setup, setup.check, office))
@@ -622,26 +615,12 @@ async fn an_organization_s_recordings_do_not_wait_on_each_other(pool: PgPool) {
   second.unwrap();
   first.commit().await.unwrap();
 
-  let usage = setup
-    .app
-    .get(&format!("/api/v1/orgs/{}/usage", setup.slug), &setup.cookie)
-    .await;
-  assert_eq!(usage.body["days"].as_array().map(Vec::len), Some(1), "{}", usage.body);
-  assert_eq!(usage.body["days"][0]["apiRuns"], 2, "{}", usage.body);
-
-  sqlx::query("UPDATE usage_daily SET day = day - 1")
-    .execute(&setup.app.state.db)
-    .await
-    .unwrap();
-  ferricheck_server::engine::maintenance::maintain(&setup.app.state)
-    .await
-    .unwrap();
-  let rows: Vec<(i16, i32)> = sqlx::query_as("SELECT shard, api_runs FROM usage_daily WHERE org_id = $1")
+  let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM runs WHERE org_id = $1")
     .bind(setup.org)
-    .fetch_all(&setup.app.state.db)
+    .fetch_one(&setup.app.state.db)
     .await
     .unwrap();
-  assert_eq!(rows, [(0, 2)], "a past day is one row again");
+  assert_eq!(runs, 2);
 }
 
 async fn window(setup: &Setup, body: serde_json::Value) -> String {

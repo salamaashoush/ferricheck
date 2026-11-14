@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE organizations SET plan = $1 WHERE slug = $2",
+  "query": "UPDATE organizations SET assigned_plan = nullif($1, 'free') WHERE slug = $2",
   "describe": {
     "columns": [],
     "parameters": {
@@ -11,5 +11,5 @@
     },
     "nullable": []
   },
-  "hash": "12cb8584aaecdd90ad474a64656ec1bea10bf591aa5578e189dd666c2ca9945d"
+  "hash": "19c88c061294c68c54f7266b584bb2c8a60b5985892961f91076bb3b047197b7"
 }

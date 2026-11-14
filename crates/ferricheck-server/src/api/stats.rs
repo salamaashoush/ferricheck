@@ -656,13 +656,8 @@ pub struct Usage {
   pub checks: i64,
   pub browser_checks: i64,
   pub members: i64,
+  /// Runs a day over the last 30, as the meter counted their jobs.
   pub days: Vec<UsageDay>,
-  /// The server takes payments.
-  pub billing_configured: bool,
-  /// The organization has a Stripe customer to manage.
-  pub has_billing_account: bool,
-  /// Stripe's subscription status, as last reported.
-  pub billing_status: Option<String>,
 }
 
 /// Get the organization's usage.
@@ -670,7 +665,7 @@ pub struct Usage {
   responses((status = 200, body = Usage)))]
 async fn usage(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Usage>> {
   let row = sqlx::query!(
-    r#"SELECT o.plan, o.stripe_customer_id IS NOT NULL AS "has_customer!", o.billing_status,
+    r#"SELECT o.plan,
               (SELECT count(*) FROM checks WHERE org_id = o.id) AS "checks!",
               (SELECT count(*) FROM checks WHERE org_id = o.id AND kind IN ('browser', 'performance')) AS "browser!",
               (SELECT count(*) FROM memberships WHERE org_id = o.id) AS "members!"
@@ -681,10 +676,13 @@ async fn usage(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Js
   .await?;
   let days = sqlx::query_as!(
     UsageDay,
-    r#"SELECT day, sum(api_runs)::int AS "api_runs!", sum(browser_runs)::int AS "browser_runs!",
-              sum(browser_seconds)::bigint AS "browser_seconds!"
-       FROM usage_daily
-       WHERE org_id = $1 AND day >= current_date - 30 GROUP BY day ORDER BY day"#,
+    r#"SELECT (hour AT TIME ZONE 'utc')::date AS "day!",
+              coalesce(sum(jobs) FILTER (WHERE browser = ''), 0)::int AS "api_runs!",
+              coalesce(sum(jobs) FILTER (WHERE browser <> ''), 0)::int AS "browser_runs!",
+              (coalesce(sum(worker_ms) FILTER (WHERE browser <> ''), 0) / 1000)::bigint AS "browser_seconds!"
+       FROM usage_hourly
+       WHERE org_id = $1 AND kind = 'run' AND hour >= (now() AT TIME ZONE 'utc')::date - 30
+       GROUP BY 1 ORDER BY 1"#,
     access.org_id
   )
   .fetch_all(&state.db)
@@ -696,8 +694,5 @@ async fn usage(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Js
     browser_checks: row.browser,
     members: row.members,
     days,
-    billing_configured: state.config.stripe_secret_key.is_some() && state.config.stripe_team_price.is_some(),
-    has_billing_account: row.has_customer,
-    billing_status: row.billing_status,
   }))
 }

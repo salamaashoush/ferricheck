@@ -148,7 +148,7 @@ async fn create_batch(
   let mut tx = state.db.begin().await?;
   // Runs triggered through the API are judged as they come, without retries,
   // like a manual run: CI wants this attempt's verdict.
-  let queued = sqlx::query_scalar!(
+  let queued = sqlx::query!(
     r#"INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, created_by, batch_id)
        SELECT $1, $6, c.id, cl.location_id, 'run', $2, $3, $4
        FROM checks c JOIN check_locations cl ON cl.check_id = c.id
@@ -156,7 +156,7 @@ async fn create_batch(
          AND (c.id = ANY($7) OR (c.enabled AND ($10 OR (cardinality($8::text[]) > 0 AND c.tags @> $8))))
          AND (cardinality($9::uuid[]) = 0 OR cl.location_id = ANY($9))
          AND NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = cl.location_id AND l.paused_at IS NOT NULL)
-       RETURNING location_id"#,
+       RETURNING location_id, browser IS NOT NULL AS "browser!""#,
     access.org_id,
     Trigger::Api.as_str(),
     access.actor.user_id(),
@@ -175,8 +175,14 @@ async fn create_batch(
       "no enabled check matches, or none runs from those locations".to_owned(),
     ));
   }
+  crate::billing::meter::admit_queued(
+    &state,
+    access.org_id,
+    queued.iter().map(|job| (job.location_id, job.browser)),
+  )
+  .await?;
   let runs = queued.len();
-  let woken: BTreeSet<Uuid> = queued.into_iter().collect();
+  let woken: BTreeSet<Uuid> = queued.into_iter().map(|job| job.location_id).collect();
   for location in woken {
     wake_location(&mut *tx, location).await?;
   }

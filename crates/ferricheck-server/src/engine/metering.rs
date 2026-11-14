@@ -10,6 +10,9 @@
 //!   held), the organization's peak of open sessions, and its results, and
 //!   replaces whatever an earlier close of the same hour wrote.
 //!
+//! Closing an hour also hands billing the browser time on public locations
+//! not yet reported (`billing::report`).
+//!
 //! Work the platform lost is never billed: a lease that lapsed is requeued
 //! with its start forgotten, so only the delivery that ran the job to its
 //! end is timed, and a job settled as the platform's failure counts only as
@@ -44,9 +47,11 @@ pub async fn meter(state: &AppState) -> sqlx::Result<()> {
   Ok(())
 }
 
-/// Counts one batch of finished jobs; returns how many it claimed.
+/// Counts one batch of finished jobs; returns how many it claimed. Each
+/// organization whose browser time on a public location grew has its
+/// allowance and spend limit judged again.
 pub async fn accrue_jobs(state: &AppState) -> sqlx::Result<i64> {
-  sqlx::query_scalar!(
+  let counted = sqlx::query!(
     r#"WITH claimed AS (
          SELECT id FROM jobs
          WHERE finished_at IS NOT NULL AND metered_at IS NULL
@@ -92,11 +97,21 @@ pub async fn accrue_jobs(state: &AppState) -> sqlx::Result<i64> {
            platform_jobs = usage_hourly.platform_jobs + EXCLUDED.platform_jobs
          RETURNING 1
        )
-       SELECT (SELECT count(*) FROM marked) AS "claimed!""#,
+       SELECT (SELECT count(*) FROM marked) AS "claimed!",
+              (SELECT array_agg(DISTINCT m.org_id) FROM marked m JOIN locations l ON l.id = m.location_id
+               WHERE m.browser <> '' AND l.org_id IS NULL AND NOT m.platform_error) AS metered"#,
     BATCH,
   )
   .fetch_one(&state.db)
-  .await
+  .await?;
+  if state.billing.configured() {
+    for org in counted.metered.unwrap_or_default() {
+      if let Err(error) = crate::billing::meter::recompute(state, org).await {
+        tracing::error!(%org, error = %format!("{error:#}"), "judging an organization's usage failed");
+      }
+    }
+  }
+  Ok(counted.claimed)
 }
 
 /// Closes the oldest hour that is due and not closed; returns it.
@@ -116,6 +131,7 @@ pub async fn close_hour(state: &AppState) -> sqlx::Result<Option<DateTime<Utc>>>
     return Ok(None);
   };
   write_hour(&mut tx, hour).await?;
+  crate::billing::report::enqueue(&mut tx, hour).await?;
   sqlx::query!("UPDATE usage_hours SET closed_at = now() WHERE hour = $1", hour)
     .execute(&mut *tx)
     .await?;

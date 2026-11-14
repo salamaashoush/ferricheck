@@ -48,7 +48,8 @@ pub async fn run_scheduler(state: AppState) {
 /// Moves each due schedule forward by its interval and queues a job for it,
 /// unless its location is paused or the previous one for that check and
 /// location is still queued or running: a location with no runner must not
-/// pile up work. A retry
+/// pile up work. A browser check on a public location also skips its turn
+/// while its organization's browser allowance is used up. A retry
 /// running at another location counts for the location it is judged for.
 /// Each job must start within one interval of being queued; one that did
 /// not is about to be recorded as not run and holds up nothing.
@@ -78,6 +79,7 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
                ELSE 1 END AS seconds) step
          WHERE s.check_id = due.check_id AND s.location_id = due.location_id
          RETURNING s.check_id, s.location_id, c.org_id, c.project_id, c.interval_seconds, due.next_run_at AS due_at,
+                   c.kind IN ('browser', 'performance', 'accessibility') AS browser,
                    c.enabled AND p.archived_at IS NULL AND p.deleted_at IS NULL AS live
        )
        INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, deadline)
@@ -89,6 +91,12 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
        -- racing the archive left enabled.
        WHERE m.live
          AND NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = m.location_id AND l.paused_at IS NOT NULL)
+         -- An organization whose browser allowance is used up, or whose
+         -- spend limit is reached, skips browser runs on public locations
+         -- until the period ends; its other checks run.
+         AND NOT (m.browser AND EXISTS (
+           SELECT 1 FROM organizations o JOIN locations l ON l.id = m.location_id
+           WHERE o.id = m.org_id AND o.browser_blocked_until > now() AND l.org_id IS NULL))
          AND NOT EXISTS (
          SELECT 1 FROM jobs j
          WHERE j.check_id = m.check_id AND coalesce(j.judged_location_id, j.location_id) = m.location_id

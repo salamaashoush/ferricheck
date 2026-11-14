@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE billing_usage_reports SET status = 'pending', next_attempt_at = now(), attempts = 0\n     WHERE status = 'rejected'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "9adaf0f8fe65a9b07ecedcfe54bc54e2f0e6293e4e4bf0d451d244f8d7e212f1"
+}

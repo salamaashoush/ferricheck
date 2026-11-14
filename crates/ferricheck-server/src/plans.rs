@@ -1,5 +1,8 @@
-//! What each plan allows. Enforced when checks are created or changed, so a
-//! downgrade leaves existing checks running until someone edits them.
+//! The plan catalogue: which plans exist and what each allows. Limits are
+//! enforced when checks are created or changed, so a downgrade leaves
+//! existing checks running until someone edits them. What a paid plan costs
+//! and how many browser minutes it includes is read from its Stripe prices
+//! (`billing::catalogue`), never written here.
 
 use ferricheck_core::CheckKind;
 use ferricheck_core::capture::{CaptureMode, CapturePolicy, Keep};
@@ -56,79 +59,174 @@ pub enum Allowance {
   Always,
 }
 
+/// The plans an organization can be on, cheapest first. Free is where every
+/// organization starts; Pro and Team are bought through Stripe; Enterprise
+/// is assigned by an operator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Plan {
+  Free,
+  Pro,
+  Team,
+  Enterprise,
+}
+
+impl Plan {
+  pub const ALL: [Self; 4] = [Self::Free, Self::Pro, Self::Team, Self::Enterprise];
+  /// The plans Stripe sells.
+  pub const PAID: [Self; 2] = [Self::Pro, Self::Team];
+
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Free => "free",
+      Self::Pro => "pro",
+      Self::Team => "team",
+      Self::Enterprise => "enterprise",
+    }
+  }
+
+  #[must_use]
+  pub const fn name(self) -> &'static str {
+    match self {
+      Self::Free => "Free",
+      Self::Pro => "Pro",
+      Self::Team => "Team",
+      Self::Enterprise => "Enterprise",
+    }
+  }
+
+  /// An unknown plan is Free, the plan with the least.
+  #[must_use]
+  pub fn parse(text: &str) -> Self {
+    Self::named(text).unwrap_or(Self::Free)
+  }
+
+  #[must_use]
+  pub fn named(text: &str) -> Option<Self> {
+    Self::ALL.into_iter().find(|plan| plan.as_str() == text)
+  }
+
+  /// Bought through Checkout, with a price and included browser minutes
+  /// read from Stripe.
+  #[must_use]
+  pub const fn purchasable(self) -> bool {
+    matches!(self, Self::Pro | Self::Team)
+  }
+
+  /// Browser minutes on public locations a month for a plan without a
+  /// price; a paid plan's are its Stripe price's first tier, and an
+  /// assigned plan is not metered.
+  #[must_use]
+  pub const fn monthly_browser_minutes(self) -> Option<i64> {
+    match self {
+      Self::Free => Some(60),
+      Self::Pro | Self::Team | Self::Enterprise => None,
+    }
+  }
+
+  #[must_use]
+  pub const fn limits(self) -> Limits {
+    match self {
+      Self::Free => Limits {
+        max_checks: 20,
+        max_browser_checks: 3,
+        min_interval_seconds: 60,
+        min_browser_interval_seconds: 600,
+        max_locations_per_check: 2,
+        max_members: 3,
+        retention_days: 30,
+        artifact_days: 7,
+        video_days: 3,
+        max_video_mb: 50,
+        audit_days: 30,
+        key_requests_per_minute: 300,
+        org_requests_per_minute: 600,
+        trace: Allowance::OnFailure,
+        video: Allowance::Never,
+        ai_monthly_cents: 100,
+        ai_calls_per_hour: 20,
+        max_sessions: 2,
+        max_session_seconds: 3600,
+        max_tunnels: 2,
+        session_replays: true,
+      },
+      Self::Pro => Limits {
+        max_checks: 50,
+        max_browser_checks: 10,
+        min_interval_seconds: 60,
+        min_browser_interval_seconds: 300,
+        max_locations_per_check: 3,
+        max_members: 5,
+        retention_days: 60,
+        artifact_days: 14,
+        video_days: 7,
+        max_video_mb: 100,
+        audit_days: 90,
+        key_requests_per_minute: 450,
+        org_requests_per_minute: 900,
+        trace: Allowance::Always,
+        video: Allowance::OnFailure,
+        ai_monthly_cents: 500,
+        ai_calls_per_hour: 60,
+        max_sessions: 10,
+        max_session_seconds: 2 * 3600,
+        max_tunnels: 5,
+        session_replays: true,
+      },
+      Self::Team => Limits {
+        max_checks: 200,
+        max_browser_checks: 50,
+        min_interval_seconds: 30,
+        min_browser_interval_seconds: 60,
+        max_locations_per_check: 6,
+        max_members: 25,
+        retention_days: 90,
+        artifact_days: 30,
+        video_days: 14,
+        max_video_mb: 200,
+        audit_days: 180,
+        key_requests_per_minute: 600,
+        org_requests_per_minute: 1200,
+        trace: Allowance::Always,
+        video: Allowance::OnFailure,
+        ai_monthly_cents: 2_000,
+        ai_calls_per_hour: 120,
+        max_sessions: 25,
+        max_session_seconds: 4 * 3600,
+        max_tunnels: 10,
+        session_replays: true,
+      },
+      Self::Enterprise => Limits {
+        max_checks: 100_000,
+        max_browser_checks: 10_000,
+        min_interval_seconds: 10,
+        min_browser_interval_seconds: 30,
+        max_locations_per_check: 20,
+        max_members: 10_000,
+        retention_days: 400,
+        artifact_days: 90,
+        video_days: 30,
+        max_video_mb: 500,
+        audit_days: 400,
+        key_requests_per_minute: 1200,
+        org_requests_per_minute: 6000,
+        trace: Allowance::Always,
+        video: Allowance::Always,
+        ai_monthly_cents: 20_000,
+        ai_calls_per_hour: 600,
+        max_sessions: 200,
+        max_session_seconds: 12 * 3600,
+        max_tunnels: 200,
+        session_replays: true,
+      },
+    }
+  }
+}
+
 #[must_use]
 pub fn limits(plan: &str) -> Limits {
-  match plan {
-    "team" => Limits {
-      max_checks: 200,
-      max_browser_checks: 50,
-      min_interval_seconds: 30,
-      min_browser_interval_seconds: 60,
-      max_locations_per_check: 6,
-      max_members: 25,
-      retention_days: 90,
-      artifact_days: 30,
-      video_days: 14,
-      max_video_mb: 200,
-      audit_days: 180,
-      key_requests_per_minute: 600,
-      org_requests_per_minute: 1200,
-      trace: Allowance::Always,
-      video: Allowance::OnFailure,
-      ai_monthly_cents: 2_000,
-      ai_calls_per_hour: 120,
-      max_sessions: 20,
-      max_session_seconds: 4 * 3600,
-      max_tunnels: 10,
-      session_replays: true,
-    },
-    "enterprise" => Limits {
-      max_checks: 100_000,
-      max_browser_checks: 10_000,
-      min_interval_seconds: 10,
-      min_browser_interval_seconds: 30,
-      max_locations_per_check: 20,
-      max_members: 10_000,
-      retention_days: 400,
-      artifact_days: 90,
-      video_days: 30,
-      max_video_mb: 500,
-      audit_days: 400,
-      key_requests_per_minute: 1200,
-      org_requests_per_minute: 6000,
-      trace: Allowance::Always,
-      video: Allowance::Always,
-      ai_monthly_cents: 20_000,
-      ai_calls_per_hour: 600,
-      max_sessions: 200,
-      max_session_seconds: 12 * 3600,
-      max_tunnels: 200,
-      session_replays: true,
-    },
-    _ => Limits {
-      max_checks: 20,
-      max_browser_checks: 3,
-      min_interval_seconds: 60,
-      min_browser_interval_seconds: 600,
-      max_locations_per_check: 2,
-      max_members: 3,
-      retention_days: 30,
-      artifact_days: 7,
-      video_days: 3,
-      max_video_mb: 50,
-      audit_days: 30,
-      key_requests_per_minute: 300,
-      org_requests_per_minute: 600,
-      trace: Allowance::OnFailure,
-      video: Allowance::Never,
-      ai_monthly_cents: 100,
-      ai_calls_per_hour: 20,
-      max_sessions: 5,
-      max_session_seconds: 3600,
-      max_tunnels: 2,
-      session_replays: true,
-    },
-  }
+  Plan::parse(plan).limits()
 }
 
 impl Allowance {
@@ -362,29 +460,31 @@ mod tests {
 
   #[test]
   fn session_quotas_grow_with_the_plan() {
-    let (free, team, enterprise) = (limits("free"), limits("team"), limits("enterprise"));
-    assert!(free.max_sessions < team.max_sessions && team.max_sessions < enterprise.max_sessions);
-    assert!(free.max_session_seconds < team.max_session_seconds);
-    assert!(team.max_session_seconds < enterprise.max_session_seconds);
-    assert_eq!(limits("unknown").max_sessions, free.max_sessions);
+    for pair in Plan::ALL.windows(2) {
+      let (less, more) = (pair[0].limits(), pair[1].limits());
+      assert!(less.max_sessions < more.max_sessions, "{pair:?}");
+      assert!(less.max_session_seconds < more.max_session_seconds, "{pair:?}");
+    }
+    assert_eq!(limits("unknown").max_sessions, Plan::Free.limits().max_sessions);
   }
 
   #[test]
   fn every_plan_bounds_what_ai_may_spend() {
-    let (free, team, enterprise) = (limits("free"), limits("team"), limits("enterprise"));
-    assert!(free.ai_monthly_cents > 0 && free.ai_monthly_cents < team.ai_monthly_cents);
-    assert!(team.ai_monthly_cents < enterprise.ai_monthly_cents);
-    assert!(free.ai_calls_per_hour < team.ai_calls_per_hour);
-    assert!(team.ai_calls_per_hour < enterprise.ai_calls_per_hour);
-    assert_eq!(limits("unknown").ai_monthly_cents, free.ai_monthly_cents);
+    assert!(Plan::Free.limits().ai_monthly_cents > 0);
+    for pair in Plan::ALL.windows(2) {
+      let (less, more) = (pair[0].limits(), pair[1].limits());
+      assert!(less.ai_monthly_cents < more.ai_monthly_cents, "{pair:?}");
+      assert!(less.ai_calls_per_hour < more.ai_calls_per_hour, "{pair:?}");
+    }
+    assert_eq!(limits("unknown").ai_monthly_cents, Plan::Free.limits().ai_monthly_cents);
   }
 
   #[test]
   fn videos_are_kept_no_longer_than_artifacts_nor_past_their_size() {
-    for plan in ["free", "team", "enterprise"] {
-      let limits = limits(plan);
-      assert!(limits.video_days <= limits.artifact_days, "{plan}");
-      assert!(limits.max_video_bytes() > 0, "{plan}");
+    for plan in Plan::ALL {
+      let limits = plan.limits();
+      assert!(limits.video_days <= limits.artifact_days, "{plan:?}");
+      assert!(limits.max_video_bytes() > 0, "{plan:?}");
     }
     let team = limits("team");
     let shorter_artifacts = DataControls {
@@ -408,6 +508,32 @@ mod tests {
     };
     assert_eq!(longer.excess(&team).map(|(field, _)| field), Some("videoRetentionDays"));
     assert_eq!(team.max_video_bytes(), u64::from(team.max_video_mb) * 1024 * 1024);
+  }
+
+  #[test]
+  fn no_plan_allows_less_than_the_one_below_it() {
+    for pair in Plan::ALL.windows(2) {
+      let (less, more) = (pair[0].limits(), pair[1].limits());
+      assert!(less.max_checks < more.max_checks, "{pair:?}");
+      assert!(less.max_browser_checks < more.max_browser_checks, "{pair:?}");
+      assert!(less.max_members < more.max_members, "{pair:?}");
+      assert!(less.min_interval_seconds >= more.min_interval_seconds, "{pair:?}");
+      assert!(
+        less.min_browser_interval_seconds >= more.min_browser_interval_seconds,
+        "{pair:?}"
+      );
+      assert!(less.retention_days <= more.retention_days, "{pair:?}");
+      assert!(less.trace <= more.trace && less.video <= more.video, "{pair:?}");
+      assert!(less.max_tunnels <= more.max_tunnels, "{pair:?}");
+    }
+    assert_eq!(Plan::named("pro"), Some(Plan::Pro));
+    assert_eq!(Plan::named("gold"), None);
+    assert!(Plan::Free.monthly_browser_minutes().is_some());
+    assert!(
+      Plan::PAID
+        .iter()
+        .all(|plan| plan.purchasable() && plan.monthly_browser_minutes().is_none())
+    );
   }
 
   #[test]

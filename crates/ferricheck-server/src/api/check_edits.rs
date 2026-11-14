@@ -399,7 +399,7 @@ async fn bulk(
     },
     BulkAction::Unmute => set_muted(&mut tx, &access, &ids, None).await?,
     BulkAction::Run => {
-      let (checks, queued) = queue_runs(&mut tx, &access, &ids).await?;
+      let (checks, queued) = queue_runs(&state, &mut tx, &access, &ids).await?;
       jobs = queued;
       checks
     },
@@ -589,13 +589,18 @@ async fn set_muted(
 }
 
 /// A run of every check at each of its locations; heartbeats have none to queue.
-async fn queue_runs(tx: &mut Tx<'_>, access: &ProjectAccess, ids: &[Uuid]) -> sqlx::Result<(Vec<Uuid>, Vec<Uuid>)> {
+async fn queue_runs(
+  state: &AppState,
+  tx: &mut Tx<'_>,
+  access: &ProjectAccess,
+  ids: &[Uuid],
+) -> ApiResult<(Vec<Uuid>, Vec<Uuid>)> {
   let queued = sqlx::query!(
     r#"INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, created_by)
        SELECT $1, $5, cl.check_id, cl.location_id, 'run', 'manual', $3
        FROM check_locations cl JOIN checks c ON c.id = cl.check_id JOIN locations l ON l.id = cl.location_id
        WHERE cl.check_id = ANY($2) AND c.project_id = $5 AND c.kind <> $4 AND l.paused_at IS NULL
-       RETURNING id, check_id AS "check_id!", location_id"#,
+       RETURNING id, check_id AS "check_id!", location_id, browser IS NOT NULL AS "browser!""#,
     access.org_id,
     ids,
     access.actor.user_id(),
@@ -603,6 +608,12 @@ async fn queue_runs(tx: &mut Tx<'_>, access: &ProjectAccess, ids: &[Uuid]) -> sq
     access.project_id,
   )
   .fetch_all(&mut **tx)
+  .await?;
+  crate::billing::meter::admit_queued(
+    state,
+    access.org_id,
+    queued.iter().map(|job| (job.location_id, job.browser)),
+  )
   .await?;
   let locations: BTreeSet<Uuid> = queued.iter().map(|job| job.location_id).collect();
   for location in locations {

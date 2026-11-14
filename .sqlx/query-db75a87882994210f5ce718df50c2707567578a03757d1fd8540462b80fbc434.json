@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM billing_notices WHERE period_start < now() - interval '400 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "db75a87882994210f5ce718df50c2707567578a03757d1fd8540462b80fbc434"
+}

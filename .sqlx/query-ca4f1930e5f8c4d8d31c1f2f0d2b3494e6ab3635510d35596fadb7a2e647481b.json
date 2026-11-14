@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, created_by)\n       SELECT $1, $5, cl.check_id, cl.location_id, 'run', 'manual', $3\n       FROM check_locations cl JOIN checks c ON c.id = cl.check_id JOIN locations l ON l.id = cl.location_id\n       WHERE cl.check_id = ANY($2) AND c.project_id = $5 AND c.kind <> $4 AND l.paused_at IS NULL\n       RETURNING id, check_id AS \"check_id!\", location_id",
+  "query": "INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, created_by)\n       SELECT $1, $5, cl.check_id, cl.location_id, 'run', 'manual', $3\n       FROM check_locations cl JOIN checks c ON c.id = cl.check_id JOIN locations l ON l.id = cl.location_id\n       WHERE cl.check_id = ANY($2) AND c.project_id = $5 AND c.kind <> $4 AND l.paused_at IS NULL\n       RETURNING id, check_id AS \"check_id!\", location_id, browser IS NOT NULL AS \"browser!\"",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,12 @@
             "name": "location_id"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "browser!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -49,8 +55,9 @@
     "nullable": [
       false,
       true,
-      false
+      false,
+      null
     ]
   },
-  "hash": "f4016569e445b5cd074b836f310c8623b21f6bc4a3bf9b32b7644d87a895ce33"
+  "hash": "ca4f1930e5f8c4d8d31c1f2f0d2b3494e6ab3635510d35596fadb7a2e647481b"
 }

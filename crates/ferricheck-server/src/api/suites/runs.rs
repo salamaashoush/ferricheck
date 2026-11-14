@@ -818,6 +818,7 @@ async fn new_run(
     ferricheck_core::JobKind::Suite,
   )
   .await?;
+  crate::billing::meter::admit_browser(state, access.org_id, location).await?;
   if !crate::api::blobs::touch_manifest(state, access.org_id, access.project_id, &settings.manifest).await? {
     return Err(ApiError::invalid("manifest", "upload the manifest first"));
   }

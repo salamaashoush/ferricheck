@@ -201,9 +201,13 @@ impl Org {
 /// A plan with room for the scenario: sessions, tunnels, short intervals.
 async fn set_plan(database_url: &str, slug: &str, plan: &str) -> anyhow::Result<()> {
   let pool = sqlx::PgPool::connect(database_url).await?;
-  sqlx::query!("UPDATE organizations SET plan = $1 WHERE slug = $2", plan, slug)
-    .execute(&pool)
-    .await?;
+  sqlx::query!(
+    "UPDATE organizations SET assigned_plan = nullif($1, 'free') WHERE slug = $2",
+    plan,
+    slug
+  )
+  .execute(&pool)
+  .await?;
   pool.close().await;
   Ok(())
 }

@@ -150,14 +150,33 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_VENDOR_TEST_BASE", hide = true)]
   pub vendor_test_base: Option<url::Url>,
 
-  /// Stripe billing; without it every organization stays on its current plan.
+  /// Stripe billing. Without the key, the webhook secret and both prices
+  /// of a plan, organizations stay on the plan an operator gave them and
+  /// nothing is metered against an allowance.
   #[arg(long, env = "STRIPE_SECRET_KEY", hide_env_values = true)]
   pub stripe_secret_key: Option<String>,
   #[arg(long, env = "STRIPE_WEBHOOK_SECRET", hide_env_values = true)]
   pub stripe_webhook_secret: Option<String>,
-  /// The price of the Team plan.
+  /// The Pro plan's base price: recurring, flat.
+  #[arg(long, env = "STRIPE_PRO_PRICE")]
+  pub stripe_pro_price: Option<String>,
+  /// The Pro plan's usage price: metered, two graduated tiers, the
+  /// included browser minutes at 0 and then the price of a minute.
+  #[arg(long, env = "STRIPE_PRO_USAGE_PRICE")]
+  pub stripe_pro_usage_price: Option<String>,
+  /// The Team plan's base price.
   #[arg(long, env = "STRIPE_TEAM_PRICE")]
   pub stripe_team_price: Option<String>,
+  /// The Team plan's usage price, on the same meter as Pro's.
+  #[arg(long, env = "STRIPE_TEAM_USAGE_PRICE")]
+  pub stripe_team_usage_price: Option<String>,
+  /// Days a new subscription is free before its first invoice.
+  #[arg(long, env = "STRIPE_TRIAL_DAYS", default_value_t = 14)]
+  pub stripe_trial_days: u32,
+  /// Where "Talk to us" on the Enterprise plan leads: an email address or
+  /// a URL. Without it the plan is listed with no way to ask.
+  #[arg(long, env = "FERRICHECK_SALES_CONTACT")]
+  pub sales_contact: Option<String>,
   #[arg(long, env = "STRIPE_API_BASE", default_value = "https://api.stripe.com", hide = true)]
   pub stripe_api_base: url::Url,
 

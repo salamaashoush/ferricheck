@@ -2755,17 +2755,17 @@ async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
     StatusCode::NOT_FOUND
   );
 
-  // Five may be open at once on the free plan; a sixth is refused, not
-  // queued.
-  for _ in 0..4 {
+  // As many as the Free plan allows may be open at once; one more is
+  // refused, not queued.
+  for _ in 1..ferricheck_server::plans::Plan::Free.limits().max_sessions {
     assert_eq!(
       app.post(&base, &cookie, input(json!({}))).await.status,
       StatusCode::CREATED
     );
   }
-  let sixth = app.post(&base, &cookie, input(json!({}))).await;
-  assert_eq!(sixth.status, StatusCode::TOO_MANY_REQUESTS, "{}", sixth.body);
-  assert_eq!(sixth.body["error"]["code"], "quota_exceeded");
+  let over = app.post(&base, &cookie, input(json!({}))).await;
+  assert_eq!(over.status, StatusCode::TOO_MANY_REQUESTS, "{}", over.body);
+  assert_eq!(over.body["error"]["code"], "quota_exceeded");
 
   // Stopping one no runner has started cancels it.
   let stopped = app.post(&format!("{base}/{id}/end"), &cookie, json!({})).await;

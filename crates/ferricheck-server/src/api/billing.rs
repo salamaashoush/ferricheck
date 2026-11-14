@@ -1,24 +1,33 @@
-//! Billing through Stripe: Checkout to subscribe to the Team plan, the
-//! Customer Portal to manage or cancel, and a signed webhook that moves the
-//! organization's plan with its subscription. The plan is only ever set
-//! from what Stripe reports, never from the browser.
+//! Plans and billing over HTTP: the public plan catalogue, an
+//! organization's billing summary, Checkout for Pro or Team, changing
+//! between them, cancelling and resuming, the spend limit, the Customer
+//! Portal, and the signed webhook through which Stripe moves an
+//! organization's plan. The plan is only ever set from what Stripe
+//! reports, never from the browser.
 
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
-use chrono::Utc;
+use axum::http::header::CACHE_CONTROL;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use chrono::{DateTime, Utc};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Sha256;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use uuid::Uuid;
 
 use crate::access::OrgAction;
+use crate::api::audit;
 use crate::auth::OrgAccess;
+use crate::billing::catalogue::Catalogue;
+use crate::billing::meter::{self, BlockReason, Notice, Standing};
+use crate::billing::stripe::Stripe;
+use crate::billing::subscription::{self, Snapshot};
 use crate::error::{ApiError, ApiResult};
+use crate::events::{self, EventKind};
 use crate::extract::Json;
+use crate::plans::{Limits, Plan};
 use crate::state::AppState;
 
 /// Signatures older than this are replays.
@@ -26,9 +35,249 @@ const TOLERANCE_SECONDS: i64 = 300;
 
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
+    .routes(routes!(plans))
+    .routes(routes!(summary))
     .routes(routes!(checkout))
+    .routes(routes!(change_plan))
+    .routes(routes!(cancel))
+    .routes(routes!(resume))
+    .routes(routes!(end_trial))
+    .routes(routes!(set_spend_limit))
     .routes(routes!(portal))
     .routes(routes!(webhook))
+}
+
+/// What a paid plan costs, as its Stripe prices say.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanPrice {
+  /// ISO 4217, lower case.
+  pub currency: String,
+  /// The subscription each interval, in the currency's minor units.
+  pub base_minor: i64,
+  /// `month` or `year`.
+  pub interval: String,
+  /// Browser minutes on public locations included each interval.
+  pub included_minutes: i64,
+  /// A browser minute beyond the included ones, in minor units, as a
+  /// decimal: `0.2` is a fifth of a cent.
+  pub overage_per_minute: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanEntry {
+  pub id: Plan,
+  pub name: String,
+  pub limits: Limits,
+  /// Bought through Checkout on this server.
+  pub purchasable: bool,
+  /// Arranged with the operator rather than bought.
+  pub assigned: bool,
+  /// Browser minutes on public locations each month or billing interval;
+  /// absent where they are not metered.
+  pub browser_minutes: Option<i64>,
+  pub price: Option<PlanPrice>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanCatalogue {
+  /// This server takes payments. Without it there are no prices and
+  /// nothing is metered against an allowance.
+  pub billing: bool,
+  /// Days a first subscription is free.
+  pub trial_days: u32,
+  /// Where to ask about a plan arranged with the operator: a `mailto:` or
+  /// `https:` address.
+  pub contact: Option<String>,
+  pub plans: Vec<PlanEntry>,
+}
+
+fn price_view(price: &crate::billing::catalogue::PlanPrice) -> PlanPrice {
+  PlanPrice {
+    currency: price.currency.clone(),
+    base_minor: price.base_minor,
+    interval: price.interval.clone(),
+    included_minutes: price.included_minutes,
+    overage_per_minute: price.overage.decimal(),
+  }
+}
+
+async fn catalogue_view(state: &AppState) -> PlanCatalogue {
+  let prices = state.billing.catalogue().await;
+  let billing = prices.is_some();
+  PlanCatalogue {
+    billing,
+    trial_days: state.billing.trial_days,
+    contact: state.config.sales_contact.as_deref().map(|contact| {
+      if contact.contains("://") || contact.starts_with("mailto:") {
+        contact.to_owned()
+      } else {
+        format!("mailto:{contact}")
+      }
+    }),
+    plans: Plan::ALL
+      .into_iter()
+      .map(|plan| {
+        let price = prices.as_deref().and_then(|prices| prices.price(plan));
+        PlanEntry {
+          id: plan,
+          name: plan.name().to_owned(),
+          limits: plan.limits(),
+          purchasable: price.is_some(),
+          assigned: plan == Plan::Enterprise,
+          browser_minutes: match price {
+            Some(price) => Some(price.included_minutes),
+            None => plan.monthly_browser_minutes().filter(|_| billing),
+          },
+          price: price.map(price_view),
+        }
+      })
+      .collect(),
+  }
+}
+
+/// List the plans.
+///
+/// Every plan with its limits and, where this server takes payments, its
+/// price and included browser minutes as Stripe has them. Public and
+/// cacheable.
+#[utoipa::path(get, path = "/api/v1/public/plans", tag = "organizations",
+  responses((status = 200, body = PlanCatalogue)))]
+async fn plans(State(state): State<AppState>) -> ([(axum::http::HeaderName, HeaderValue); 1], Json<PlanCatalogue>) {
+  (
+    [(CACHE_CONTROL, HeaderValue::from_static("public, max-age=300"))],
+    Json(catalogue_view(&state).await),
+  )
+}
+
+/// Who decides the organization's plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanSource {
+  /// Nobody: the Free plan every organization starts on.
+  Default,
+  /// A Stripe subscription.
+  Subscription,
+  /// The server's operator.
+  Operator,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BillingMeter {
+  /// Browser time on public locations this period, in seconds.
+  pub browser_seconds: i64,
+  /// What the plan includes this period; absent when the organization is
+  /// not metered.
+  pub included_seconds: Option<i64>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectedBill {
+  pub currency: String,
+  pub base_minor: i64,
+  /// Usage beyond the included minutes so far, at the plan's price.
+  pub overage_minor: i64,
+  pub total_minor: i64,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BillingBlock {
+  pub reason: BlockReason,
+  /// When browser work on public locations starts again by itself.
+  pub until: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BillingSummary {
+  /// This server takes payments.
+  pub billing_configured: bool,
+  pub plan: Plan,
+  pub source: PlanSource,
+  /// Stripe's subscription status, as last reported.
+  pub status: Option<String>,
+  pub trial_end: Option<DateTime<Utc>>,
+  /// When the subscription ends, if it was cancelled.
+  pub cancel_at: Option<DateTime<Utc>>,
+  /// Since when a payment has been failing.
+  pub past_due_since: Option<DateTime<Utc>>,
+  /// The billing period: the subscription's, or the calendar month in UTC.
+  pub period_start: DateTime<Utc>,
+  pub period_end: DateTime<Utc>,
+  pub usage: BillingMeter,
+  /// What the period's invoice would be if it ended now; absent off a
+  /// subscription.
+  pub projected: Option<ProjectedBill>,
+  /// The most usage beyond the included minutes may cost a period, in
+  /// minor units; none when absent.
+  pub spend_limit_minor: Option<i64>,
+  /// Set while browser work on public locations is refused.
+  pub blocked: Option<BillingBlock>,
+  /// The organization has a Stripe customer, so the portal opens.
+  pub has_billing_account: bool,
+}
+
+fn summary_of(state: &AppState, standing: &Standing) -> BillingSummary {
+  let projected = standing.price.as_ref().filter(|_| standing.subscribed).map(|price| {
+    let overage_minor = standing.overage_minor();
+    ProjectedBill {
+      currency: price.currency.clone(),
+      base_minor: price.base_minor,
+      overage_minor,
+      total_minor: price.base_minor + overage_minor,
+    }
+  });
+  BillingSummary {
+    billing_configured: state.billing.configured(),
+    plan: standing.plan,
+    source: if standing.assigned {
+      PlanSource::Operator
+    } else if standing.subscribed {
+      PlanSource::Subscription
+    } else {
+      PlanSource::Default
+    },
+    status: standing.status.clone().filter(|_| standing.subscribed),
+    trial_end: standing.trial_end,
+    cancel_at: standing.cancel_at,
+    past_due_since: standing.past_due_since,
+    period_start: standing.period_start,
+    period_end: standing.period_end,
+    usage: BillingMeter {
+      browser_seconds: standing.used_seconds,
+      included_seconds: standing.included_seconds,
+    },
+    projected,
+    spend_limit_minor: standing.spend_limit,
+    blocked: standing.blocked.map(|block| BillingBlock {
+      reason: block.reason,
+      until: block.until,
+    }),
+    has_billing_account: standing.has_customer,
+  }
+}
+
+async fn standing_of(state: &AppState, access: &OrgAccess) -> ApiResult<Standing> {
+  meter::standing(state, access.org_id)
+    .await?
+    .ok_or(ApiError::NotFound("organization"))
+}
+
+/// Get the billing summary.
+///
+/// The plan, who decides it, the current period, browser minutes used
+/// against those included, what the period would cost so far, the spend
+/// limit, and whether browser work on public locations is being refused.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/billing", tag = "organizations", params(("org" = String, Path)),
+  responses((status = 200, body = BillingSummary)))]
+async fn summary(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<BillingSummary>> {
+  let standing = standing_of(&state, &access).await?;
+  Ok(Json(summary_of(&state, &standing)))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -37,60 +286,61 @@ pub struct Redirect {
   pub url: String,
 }
 
-fn stripe(state: &AppState) -> ApiResult<&str> {
-  state
-    .config
-    .stripe_secret_key
-    .as_deref()
-    .ok_or_else(|| ApiError::Unavailable("billing is not configured on this server".to_owned()))
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct PlanChoice {
+  /// `pro` or `team`.
+  pub plan: Plan,
 }
 
-async fn post(state: &AppState, path: &str, form: &[(&str, String)]) -> ApiResult<Value> {
-  let key = stripe(state)?;
-  let url = format!(
-    "{}/v1/{path}",
-    state.config.stripe_api_base.as_str().trim_end_matches('/')
-  );
-  let response = state
-    .http
-    .post(url)
-    .bearer_auth(key)
-    .form(form)
-    .send()
-    .await
-    .map_err(anyhow::Error::from)?;
-  let status = response.status();
-  let body: Value = response.json().await.map_err(anyhow::Error::from)?;
-  if !status.is_success() {
-    let message = body["error"]["message"]
-      .as_str()
-      .unwrap_or("Stripe refused the request");
-    return Err(ApiError::Unavailable(format!("billing: {message}")));
-  }
-  Ok(body)
+fn not_configured() -> ApiError {
+  ApiError::NotConfigured("billing is not set up on this server".to_owned())
+}
+
+async fn configured(state: &AppState) -> ApiResult<(&Stripe, std::sync::Arc<Catalogue>)> {
+  let stripe = state.billing.stripe().ok_or_else(not_configured)?;
+  let catalogue = state.billing.catalogue().await.ok_or_else(|| {
+    ApiError::Unavailable("billing: the plan prices could not be read from Stripe; try again shortly".to_owned())
+  })?;
+  Ok((stripe, catalogue))
+}
+
+fn price_of(catalogue: &Catalogue, plan: Plan) -> ApiResult<&crate::billing::catalogue::PlanPrice> {
+  catalogue
+    .price(plan)
+    .ok_or_else(|| ApiError::invalid("plan", format!("the {} plan is not sold on this server", plan.name())))
+}
+
+fn operator_decides() -> ApiError {
+  ApiError::Conflict("this organization's plan is set by the server's operator".to_owned())
 }
 
 /// Start a checkout.
 ///
-/// Starts a Stripe Checkout for the Team plan.
+/// Starts a Stripe Checkout for the Pro or Team plan: the plan's base
+/// price and its metered price for browser minutes. An organization's
+/// first subscription starts with a free trial.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/billing/checkout", tag = "organizations", params(("org" = String, Path)),
-  responses((status = 200, body = Redirect)))]
-async fn checkout(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Redirect>> {
+  request_body = PlanChoice, responses((status = 200, body = Redirect)))]
+async fn checkout(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Json(choice): Json<PlanChoice>,
+) -> ApiResult<Json<Redirect>> {
   access.require(OrgAction::BillingManage)?;
-  let price = state
-    .config
-    .stripe_team_price
-    .clone()
-    .ok_or_else(|| ApiError::Unavailable("billing is not configured on this server".to_owned()))?;
+  let (stripe, catalogue) = configured(&state).await?;
+  let price = price_of(&catalogue, choice.plan)?;
   let org = sqlx::query!(
-    "SELECT slug, plan, stripe_customer_id FROM organizations WHERE id = $1",
+    "SELECT slug, assigned_plan, billing_plan, stripe_customer_id FROM organizations WHERE id = $1",
     access.org_id
   )
   .fetch_one(&state.db)
   .await?;
-  if org.plan != "free" {
+  if org.assigned_plan.is_some() {
+    return Err(operator_decides());
+  }
+  if org.billing_plan.is_some() {
     return Err(ApiError::Conflict(
-      "this organization already has a paid plan; manage it from billing".to_owned(),
+      "this organization already has a subscription; change its plan instead".to_owned(),
     ));
   }
   let email = match access.actor.user_id() {
@@ -104,40 +354,268 @@ async fn checkout(State(state): State<AppState>, access: OrgAccess) -> ApiResult
   let back = state.config.link(&format!("/{}/settings/billing", org.slug));
   let mut form = vec![
     ("mode", "subscription".to_owned()),
-    ("line_items[0][price]", price),
+    ("line_items[0][price]", price.base_price.clone()),
     ("line_items[0][quantity]", "1".to_owned()),
+    ("line_items[1][price]", price.usage_price.clone()),
     ("client_reference_id", access.org_id.to_string()),
     ("subscription_data[metadata][org_id]", access.org_id.to_string()),
     ("success_url", format!("{back}?billing=success")),
     ("cancel_url", back),
   ];
+  // One trial an organization: a customer in Stripe has had its own.
+  let trial = org.stripe_customer_id.is_none() && state.billing.trial_days > 0;
+  if trial {
+    form.push((
+      "subscription_data[trial_period_days]",
+      state.billing.trial_days.to_string(),
+    ));
+  }
   match (org.stripe_customer_id, email) {
     (Some(customer), _) => form.push(("customer", customer)),
     (None, Some(email)) => form.push(("customer_email", email)),
     (None, None) => {},
   }
-  let session = post(&state, "checkout/sessions", &form).await?;
+  let session = stripe.post("checkout/sessions", &form, None).await?;
   let url = session["url"]
     .as_str()
     .ok_or_else(|| ApiError::Unavailable("billing: no checkout URL".to_owned()))?;
-  crate::api::audit::record(
+  audit::record(
     &state.db,
     &access,
     "billing.checkout_started",
     &org.slug,
-    json!({ "session": session["id"] }),
+    json!({ "plan": choice.plan, "trial": trial, "session": session["id"] }),
   )
   .await?;
   Ok(Json(Redirect { url: url.to_owned() }))
 }
 
+/// The organization's subscription as Stripe has it now.
+async fn current(state: &AppState, access: &OrgAccess) -> ApiResult<(String, Snapshot)> {
+  let (stripe, catalogue) = configured(state).await?;
+  let org = sqlx::query!(
+    "SELECT slug, assigned_plan, stripe_subscription_id FROM organizations WHERE id = $1",
+    access.org_id
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if org.assigned_plan.is_some() {
+    return Err(operator_decides());
+  }
+  let id = org
+    .stripe_subscription_id
+    .ok_or_else(|| ApiError::Conflict("this organization has no subscription".to_owned()))?;
+  let subscription = stripe.get(&format!("subscriptions/{id}")).await?;
+  let snapshot = subscription::snapshot(&subscription, &catalogue)
+    .ok_or_else(|| ApiError::Unavailable("billing: Stripe's subscription could not be read".to_owned()))?;
+  Ok((org.slug, snapshot))
+}
+
+/// Changes the subscription in Stripe, stores what Stripe answers, and
+/// returns the summary that results.
+async fn update(
+  state: &AppState,
+  access: &OrgAccess,
+  slug: &str,
+  subscription: &str,
+  form: &[(&str, String)],
+  action: &str,
+  detail: Value,
+) -> ApiResult<Json<BillingSummary>> {
+  let (stripe, catalogue) = configured(state).await?;
+  let updated = stripe
+    .post(&format!("subscriptions/{subscription}"), form, None)
+    .await?;
+  let snapshot = subscription::snapshot(&updated, &catalogue)
+    .ok_or_else(|| ApiError::Unavailable("billing: Stripe's subscription could not be read".to_owned()))?;
+  audit::record(&state.db, access, action, slug, detail).await?;
+  subscription::apply(state, access.org_id, &snapshot, action).await?;
+  let standing = standing_of(state, access).await?;
+  Ok(Json(summary_of(state, &standing)))
+}
+
+/// Change the plan.
+///
+/// Moves the subscription between Pro and Team at once. Stripe prorates
+/// the base price and rates browser minutes used before the change at the
+/// plan they were used under. Checks, members and sessions over the new
+/// plan's limits keep running until they are next edited.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/billing/plan", tag = "organizations", params(("org" = String, Path)),
+  request_body = PlanChoice, responses((status = 200, body = BillingSummary)))]
+async fn change_plan(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Json(choice): Json<PlanChoice>,
+) -> ApiResult<Json<BillingSummary>> {
+  access.require(OrgAction::BillingManage)?;
+  let (_, catalogue) = configured(&state).await?;
+  let to = price_of(&catalogue, choice.plan)?;
+  let (slug, snapshot) = current(&state, &access).await?;
+  let from = snapshot
+    .plan
+    .and_then(|plan| catalogue.price(plan))
+    .ok_or_else(|| ApiError::Conflict("the subscription is for no plan this server sells".to_owned()))?;
+  if from.plan == to.plan {
+    return Err(ApiError::Conflict(format!(
+      "this organization is already on the {} plan",
+      to.plan.name()
+    )));
+  }
+  let item = |price: &str| {
+    snapshot
+      .items
+      .iter()
+      .find(|(_, of)| of == price)
+      .map(|(id, _)| id.clone())
+      .ok_or_else(|| ApiError::Conflict("the subscription lacks one of its plan's prices".to_owned()))
+  };
+  let form = [
+    ("items[0][id]", item(&from.base_price)?),
+    ("items[0][price]", to.base_price.clone()),
+    ("items[1][id]", item(&from.usage_price)?),
+    ("items[1][price]", to.usage_price.clone()),
+    ("proration_behavior", "create_prorations".to_owned()),
+  ];
+  update(
+    &state,
+    &access,
+    &slug,
+    &snapshot.id,
+    &form,
+    "billing.plan_changed",
+    json!({ "from": from.plan, "to": to.plan }),
+  )
+  .await
+}
+
+/// Cancel the subscription.
+///
+/// Ends the subscription when the current period does; until then the
+/// plan stays, and the organization then moves to the Free plan.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/billing/cancel", tag = "organizations", params(("org" = String, Path)),
+  responses((status = 200, body = BillingSummary)))]
+async fn cancel(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<BillingSummary>> {
+  access.require(OrgAction::BillingManage)?;
+  let (slug, snapshot) = current(&state, &access).await?;
+  update(
+    &state,
+    &access,
+    &slug,
+    &snapshot.id,
+    &[("cancel_at_period_end", "true".to_owned())],
+    "billing.cancel_scheduled",
+    json!({ "plan": snapshot.plan, "at": snapshot.period_end }),
+  )
+  .await
+}
+
+/// Keep the subscription.
+///
+/// Undoes a cancellation that has not taken effect yet.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/billing/resume", tag = "organizations", params(("org" = String, Path)),
+  responses((status = 200, body = BillingSummary)))]
+async fn resume(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<BillingSummary>> {
+  access.require(OrgAction::BillingManage)?;
+  let (slug, snapshot) = current(&state, &access).await?;
+  update(
+    &state,
+    &access,
+    &slug,
+    &snapshot.id,
+    &[("cancel_at_period_end", "false".to_owned())],
+    "billing.resumed",
+    json!({ "plan": snapshot.plan }),
+  )
+  .await
+}
+
+/// End the trial now.
+///
+/// Starts the paid subscription at once, so usage beyond the included
+/// browser minutes is billed rather than refused.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/billing/end-trial", tag = "organizations", params(("org" = String, Path)),
+  responses((status = 200, body = BillingSummary)))]
+async fn end_trial(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<BillingSummary>> {
+  access.require(OrgAction::BillingManage)?;
+  let (slug, snapshot) = current(&state, &access).await?;
+  if snapshot.status != "trialing" {
+    return Err(ApiError::Conflict("the subscription is not on trial".to_owned()));
+  }
+  update(
+    &state,
+    &access,
+    &slug,
+    &snapshot.id,
+    &[("trial_end", "now".to_owned())],
+    "billing.trial_ended",
+    json!({ "plan": snapshot.plan }),
+  )
+  .await
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SpendLimit {
+  /// The most usage beyond the included minutes may cost in one period,
+  /// in the price's minor units; null for no limit.
+  pub limit_minor: Option<i64>,
+}
+
+/// Set the spend limit.
+///
+/// When usage beyond the included browser minutes would cost this much in
+/// a period, browser work on public locations is refused until the period
+/// ends or the limit is raised.
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/billing/spend-limit", tag = "organizations",
+  params(("org" = String, Path)), request_body = SpendLimit, responses((status = 200, body = BillingSummary)))]
+async fn set_spend_limit(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Json(input): Json<SpendLimit>,
+) -> ApiResult<Json<BillingSummary>> {
+  access.require(OrgAction::BillingManage)?;
+  if input
+    .limit_minor
+    .is_some_and(|limit| !(0..=100_000_000).contains(&limit))
+  {
+    return Err(ApiError::invalid("limitMinor", "a limit is zero or more"));
+  }
+  if !state.billing.configured() {
+    return Err(not_configured());
+  }
+  let mut tx = state.db.begin().await?;
+  let org = sqlx::query!(
+    "UPDATE organizations o SET spend_limit_cents = $2 FROM organizations old
+     WHERE o.id = $1 AND old.id = o.id RETURNING o.slug, old.spend_limit_cents AS previous",
+    access.org_id,
+    input.limit_minor,
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "billing.spend_limit_set",
+    &org.slug,
+    json!({ "from": org.previous, "to": input.limit_minor }),
+  )
+  .await?;
+  events::publish(&mut *tx, access.org_id, None, EventKind::BillingUpdated, json!({})).await?;
+  tx.commit().await?;
+  meter::recompute(&state, access.org_id).await?;
+  let standing = standing_of(&state, &access).await?;
+  Ok(Json(summary_of(&state, &standing)))
+}
+
 /// Open the billing portal.
 ///
-/// Opens the Stripe Customer Portal to change or cancel the subscription.
+/// Opens the Stripe Customer Portal: invoices, the payment method and the
+/// billing address.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/billing/portal", tag = "organizations", params(("org" = String, Path)),
   responses((status = 200, body = Redirect)))]
 async fn portal(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Redirect>> {
   access.require(OrgAction::BillingManage)?;
+  let stripe = state.billing.stripe().ok_or_else(not_configured)?;
   let org = sqlx::query!(
     "SELECT slug, stripe_customer_id FROM organizations WHERE id = $1",
     access.org_id
@@ -146,22 +624,24 @@ async fn portal(State(state): State<AppState>, access: OrgAccess) -> ApiResult<J
   .await?;
   let customer = org
     .stripe_customer_id
-    .ok_or_else(|| ApiError::Conflict("this organization has no billing yet".to_owned()))?;
-  let session = post(
-    &state,
-    "billing_portal/sessions",
-    &[
-      ("customer", customer),
-      (
-        "return_url",
-        state.config.link(&format!("/{}/settings/billing", org.slug)),
-      ),
-    ],
-  )
-  .await?;
+    .ok_or_else(|| ApiError::Conflict("this organization has no billing account yet".to_owned()))?;
+  let session = stripe
+    .post(
+      "billing_portal/sessions",
+      &[
+        ("customer", customer),
+        (
+          "return_url",
+          state.config.link(&format!("/{}/settings/billing", org.slug)),
+        ),
+      ],
+      None,
+    )
+    .await?;
   let url = session["url"]
     .as_str()
     .ok_or_else(|| ApiError::Unavailable("billing: no portal URL".to_owned()))?;
+  audit::record(&state.db, &access, "billing.portal_opened", &org.slug, json!({})).await?;
   Ok(Json(Redirect { url: url.to_owned() }))
 }
 
@@ -204,27 +684,33 @@ struct StripeData {
   object: Value,
 }
 
-/// A subscription's status decides the plan: paying (or briefly past due)
-/// keeps Team, anything else falls back to Free.
-fn plan_for(status: &str) -> &'static str {
-  match status {
-    "active" | "trialing" | "past_due" => "team",
-    _ => "free",
+/// The subscription an event is about: the object itself, or the one a
+/// Checkout session or an invoice names.
+fn subscription_of<'a>(kind: &str, object: &'a Value) -> Option<&'a str> {
+  if kind.starts_with("customer.subscription.") {
+    object["id"].as_str()
+  } else if kind == "checkout.session.completed" {
+    object["subscription"].as_str()
+  } else if kind.starts_with("invoice.") {
+    object["parent"]["subscription_details"]["subscription"]
+      .as_str()
+      .or_else(|| object["subscription"].as_str())
+  } else {
+    None
   }
 }
 
 /// Receive a billing event.
 ///
 /// Stripe's events. Unauthenticated; the signature is the authentication.
+/// An event about a subscription, its checkout or one of its invoices makes
+/// the server read the subscription from Stripe and store its state, so
+/// the order events arrive in does not matter.
 #[utoipa::path(post, path = "/api/v1/billing/webhook", tag = "organizations",
   request_body(content = String, content_type = "application/json", description = "A Stripe event"),
   responses((status = 204)))]
 async fn webhook(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult<StatusCode> {
-  let secret = state
-    .config
-    .stripe_webhook_secret
-    .as_deref()
-    .ok_or_else(|| ApiError::Unavailable("billing is not configured on this server".to_owned()))?;
+  let secret = state.billing.webhook_secret().ok_or_else(not_configured)?;
   let signature = headers
     .get("stripe-signature")
     .and_then(|v| v.to_str().ok())
@@ -233,101 +719,22 @@ async fn webhook(State(state): State<AppState>, headers: HeaderMap, body: Bytes)
     return Err(ApiError::BadRequest("bad signature".to_owned()));
   }
   let event: StripeEvent = serde_json::from_slice(&body).map_err(|e| ApiError::BadRequest(e.to_string()))?;
-  let object = &event.data.object;
-  match event.kind.as_str() {
-    "checkout.session.completed" => {
-      let Some(org) = object["client_reference_id"]
-        .as_str()
-        .and_then(|id| id.parse::<Uuid>().ok())
-      else {
-        return Ok(StatusCode::NO_CONTENT);
-      };
-      apply(
-        &state,
-        org,
-        object["customer"].as_str(),
-        object["subscription"].as_str(),
-        "active",
-        &event.kind,
-      )
-      .await?;
-    },
-    "customer.subscription.created" | "customer.subscription.updated" | "customer.subscription.deleted" => {
-      let status = if event.kind.ends_with("deleted") {
-        "canceled"
-      } else {
-        object["status"].as_str().unwrap_or("")
-      };
-      let org = match object["metadata"]["org_id"]
-        .as_str()
-        .and_then(|id| id.parse::<Uuid>().ok())
-      {
-        Some(org) => Some(org),
-        None => match object["customer"].as_str() {
-          Some(customer) => {
-            sqlx::query_scalar!("SELECT id FROM organizations WHERE stripe_customer_id = $1", customer)
-              .fetch_optional(&state.db)
-              .await?
-          },
-          None => None,
-        },
-      };
-      if let Some(org) = org {
-        apply(
-          &state,
-          org,
-          object["customer"].as_str(),
-          object["id"].as_str(),
-          status,
-          &event.kind,
-        )
-        .await?;
-      }
-    },
-    _ => {},
+  let Some(subscription) = subscription_of(&event.kind, &event.data.object) else {
+    return Ok(StatusCode::NO_CONTENT);
+  };
+  subscription::sync(&state, subscription, &event.kind).await?;
+  if event.kind == "customer.subscription.trial_will_end" {
+    let org = sqlx::query_scalar!(
+      "SELECT id FROM organizations WHERE stripe_subscription_id = $1",
+      subscription
+    )
+    .fetch_optional(&state.db)
+    .await?;
+    if let Some(org) = org {
+      meter::notify(&state, org, Notice::TrialEnding).await?;
+    }
   }
   Ok(StatusCode::NO_CONTENT)
-}
-
-async fn apply(
-  state: &AppState,
-  org: Uuid,
-  customer: Option<&str>,
-  subscription: Option<&str>,
-  status: &str,
-  event: &str,
-) -> ApiResult<()> {
-  let plan = plan_for(status);
-  let mut tx = state.db.begin().await?;
-  // Enterprise is set by staff and outranks whatever Stripe says.
-  let changed = sqlx::query_scalar!(
-    r#"UPDATE organizations SET
-         plan = CASE WHEN plan = 'enterprise' THEN plan ELSE $2 END,
-         stripe_customer_id = coalesce($3, stripe_customer_id),
-         stripe_subscription_id = CASE WHEN $2 = 'free' THEN NULL ELSE coalesce($4, stripe_subscription_id) END,
-         billing_status = $5
-       WHERE id = $1 RETURNING plan"#,
-    org,
-    plan,
-    customer,
-    subscription,
-    status,
-  )
-  .fetch_optional(&mut *tx)
-  .await?;
-  if let Some(plan) = changed {
-    crate::api::audit::write(
-      &mut *tx,
-      crate::api::audit::Scope::Org(org),
-      crate::api::audit::Actor::SYSTEM,
-      "billing.changed",
-      plan,
-      json!({ "event": event, "status": status }),
-    )
-    .await?;
-  }
-  tx.commit().await?;
-  Ok(())
 }
 
 #[cfg(test)]
@@ -354,10 +761,18 @@ mod tests {
   }
 
   #[test]
-  fn plans_follow_subscription_status() {
-    assert_eq!(plan_for("active"), "team");
-    assert_eq!(plan_for("past_due"), "team");
-    assert_eq!(plan_for("canceled"), "free");
-    assert_eq!(plan_for("incomplete_expired"), "free");
+  fn events_name_their_subscription() {
+    let subscription = json!({ "id": "sub_1" });
+    assert_eq!(
+      subscription_of("customer.subscription.updated", &subscription),
+      Some("sub_1")
+    );
+    let session = json!({ "id": "cs_1", "subscription": "sub_2" });
+    assert_eq!(subscription_of("checkout.session.completed", &session), Some("sub_2"));
+    let invoice = json!({ "id": "in_1", "parent": { "subscription_details": { "subscription": "sub_3" } } });
+    assert_eq!(subscription_of("invoice.payment_failed", &invoice), Some("sub_3"));
+    let older = json!({ "id": "in_1", "subscription": "sub_4" });
+    assert_eq!(subscription_of("invoice.paid", &older), Some("sub_4"));
+    assert_eq!(subscription_of("customer.created", &json!({ "id": "cus_1" })), None);
   }
 }

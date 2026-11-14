@@ -31,10 +31,11 @@ pub enum Condition {
   ResealStuck,
   DatabaseConnections,
   ReplicasDisagree,
+  UsageReportsStuck,
 }
 
 impl Condition {
-  pub const ALL: [Self; 8] = [
+  pub const ALL: [Self; 9] = [
     Self::SchedulerBehind,
     Self::QueueGrowing,
     Self::PoolWithoutRunners,
@@ -43,6 +44,7 @@ impl Condition {
     Self::ResealStuck,
     Self::DatabaseConnections,
     Self::ReplicasDisagree,
+    Self::UsageReportsStuck,
   ];
 
   #[must_use]
@@ -56,6 +58,7 @@ impl Condition {
       Self::ResealStuck => "reseal_stuck",
       Self::DatabaseConnections => "database_connections",
       Self::ReplicasDisagree => "replicas_disagree",
+      Self::UsageReportsStuck => "usage_reports_stuck",
     }
   }
 
@@ -72,6 +75,7 @@ impl Condition {
       | Self::PoolWithoutRunners
       | Self::DeliveriesFailing
       | Self::MailStuck
+      | Self::UsageReportsStuck
       | Self::DatabaseConnections => chrono::TimeDelta::minutes(5),
       // Judged over its own window of no progress.
       Self::ResealStuck => chrono::TimeDelta::zero(),
@@ -91,6 +95,10 @@ const MAIL_WAIT: f64 = 600.0;
 /// Rewrapping that has moved nothing for this long is stuck.
 const RESEAL_STALL: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 const CONNECTIONS_PERCENT: i64 = 80;
+/// A usage report is sent within seconds of its hour closing, and Stripe
+/// draws up an invoice an hour after its period ends unless the account
+/// allows longer; one waiting this long is at risk of missing it.
+const USAGE_REPORT_WAIT: f64 = 1800.0;
 const CLOCK_SKEW_MS: i32 = 2000;
 
 /// What the database says about the platform's health, read at once.
@@ -116,6 +124,8 @@ pub struct Measurements {
   pub database_connections: i64,
   pub database_max_connections: i64,
   pub replicas: Vec<Replica>,
+  /// Hours of browser time not yet delivered to Stripe, or refused by it.
+  pub usage_reports: crate::billing::report::Backlog,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,6 +211,7 @@ pub async fn measure(state: &AppState) -> anyhow::Result<Measurements> {
     runs_jobs: row.runs_jobs,
   })
   .collect();
+  let usage_reports = crate::billing::report::backlog(db).await?;
   Ok(Measurements {
     scheduler_lag_seconds: lag.max(0.0),
     queue_oldest_seconds,
@@ -214,6 +225,7 @@ pub async fn measure(state: &AppState) -> anyhow::Result<Measurements> {
     database_connections: connections.used,
     database_max_connections: connections.max,
     replicas,
+    usage_reports,
   })
 }
 
@@ -320,6 +332,38 @@ pub fn judge(condition: Condition, m: &Measurements, memory: &Value, now: DateTi
       (bad, Value::Null)
     },
     Condition::ReplicasDisagree => (disagreement(&m.replicas), Value::Null),
+    Condition::UsageReportsStuck => (usage_reports(&m.usage_reports), Value::Null),
+  }
+}
+
+/// Usage reports Stripe refused, or that have waited long enough to miss
+/// an invoice.
+fn usage_reports(reports: &crate::billing::report::Backlog) -> Option<Bad> {
+  let why = reports
+    .last_error
+    .as_deref()
+    .map_or_else(String::new, |error| format!(" The latest answer: {error}"));
+  if reports.rejected > 0 {
+    Some(Bad {
+      title: format!(
+        "Stripe refused {} usage reports, so that browser time is on no invoice: \
+         fix what it names and send them again.{why}",
+        reports.rejected
+      ),
+      severity: "critical",
+    })
+  } else if reports.oldest_seconds > USAGE_REPORT_WAIT {
+    Some(Bad {
+      title: format!(
+        "{} usage reports for Stripe are waiting, the oldest for {:.0} minutes: \
+         usage reported after an invoice is drawn up is not billed.{why}",
+        reports.pending,
+        reports.oldest_seconds / 60.0
+      ),
+      severity: "major",
+    })
+  } else {
+    None
   }
 }
 
@@ -556,6 +600,7 @@ const fn describe(condition: Condition) -> &'static str {
     Condition::ResealStuck => "Operator key rewrapping",
     Condition::DatabaseConnections => "The database's connections",
     Condition::ReplicasDisagree => "Agreement between replicas",
+    Condition::UsageReportsStuck => "Reporting usage to Stripe",
   }
 }
 
@@ -655,7 +700,25 @@ pub async fn render(state: &AppState) -> anyhow::Result<String> {
     "1 while a platform condition has alerted and not cleared.",
     &conditions,
   );
+  render_usage_reports(&mut text, &m.usage_reports);
   Ok(text)
+}
+
+fn render_usage_reports(text: &mut String, reports: &crate::billing::report::Backlog) {
+  let count = |n: i64| f64::from(u32::try_from(n).unwrap_or(u32::MAX));
+  let _ = writeln!(
+    text,
+    "# HELP ferricheck_billing_reports Hours of browser time to report to Stripe: not yet delivered, and refused \
+     by Stripe.\n# TYPE ferricheck_billing_reports gauge\n\
+     ferricheck_billing_reports{{state=\"pending\"}} {}\n\
+     ferricheck_billing_reports{{state=\"rejected\"}} {}\n\
+     # HELP ferricheck_billing_reports_oldest_seconds How long the oldest undelivered usage report has waited.\n\
+     # TYPE ferricheck_billing_reports_oldest_seconds gauge\n\
+     ferricheck_billing_reports_oldest_seconds {}",
+    count(reports.pending),
+    count(reports.rejected),
+    reports.oldest_seconds,
+  );
 }
 
 /// How many live replicas run each release under each operator key.

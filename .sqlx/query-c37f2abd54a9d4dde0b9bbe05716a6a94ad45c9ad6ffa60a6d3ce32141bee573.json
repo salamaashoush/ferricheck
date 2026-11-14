@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT u.email::text AS \"email!\" FROM memberships m JOIN users u ON u.id = m.user_id\n         WHERE m.org_id = $1 AND m.role = 'owner' AND m.suspended_at IS NULL AND u.email_verified_at IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c37f2abd54a9d4dde0b9bbe05716a6a94ad45c9ad6ffa60a6d3ce32141bee573"
+}

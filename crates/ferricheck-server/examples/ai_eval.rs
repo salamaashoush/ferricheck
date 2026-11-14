@@ -216,9 +216,12 @@ async fn set_up(pool: PgPool, storage: &std::path::Path) -> anyhow::Result<(Benc
   let reset = closing_server(fixture.unreachable.clone()).await?;
 
   let api = Api::signup(plane).await?;
-  sqlx::query!("UPDATE organizations SET plan = 'enterprise' WHERE slug = $1", api.org)
-    .execute(&pool)
-    .await?;
+  sqlx::query!(
+    "UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1",
+    api.org
+  )
+  .execute(&pool)
+  .await?;
   let location = api.post("locations", json!({ "name": "Eval" })).await?["id"]
     .as_str()
     .context("location id")?

@@ -1,18 +1,13 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT day, sum(api_runs)::int AS \"api_runs!\", sum(browser_runs)::int AS \"browser_runs!\",\n              sum(browser_seconds)::bigint AS \"browser_seconds!\"\n       FROM usage_daily\n       WHERE org_id = $1 AND day >= current_date - 30 GROUP BY day ORDER BY day",
+  "query": "SELECT (hour AT TIME ZONE 'utc')::date AS \"day!\",\n              coalesce(sum(jobs) FILTER (WHERE browser = ''), 0)::int AS \"api_runs!\",\n              coalesce(sum(jobs) FILTER (WHERE browser <> ''), 0)::int AS \"browser_runs!\",\n              (coalesce(sum(worker_ms) FILTER (WHERE browser <> ''), 0) / 1000)::bigint AS \"browser_seconds!\"\n       FROM usage_hourly\n       WHERE org_id = $1 AND kind = 'run' AND hour >= (now() AT TIME ZONE 'utc')::date - 30\n       GROUP BY 1 ORDER BY 1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "day",
+        "name": "day!",
         "type_info": "Date",
-        "origin": {
-          "Table": {
-            "table": "usage_daily",
-            "name": "day"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 1,
@@ -39,11 +34,11 @@
       ]
     },
     "nullable": [
-      false,
+      null,
       null,
       null,
       null
     ]
   },
-  "hash": "07ceba7f6e677a5cee283b5771fa3cd848f895ee1b355fb1360881214eab8221"
+  "hash": "0d1596d32c93f806dfdc05108fdcc4008a9374e271a1ccda28d28b7aa599d4dd"
 }

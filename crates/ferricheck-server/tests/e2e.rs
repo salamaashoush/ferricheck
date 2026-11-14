@@ -493,7 +493,7 @@ async fn browser_checks_run_through_ferridriver(_: PgPoolOptions, connect: PgCon
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     // Video is a paid capture.
-    sqlx::query!("UPDATE organizations SET plan = 'team' WHERE slug = $1", org)
+    sqlx::query!("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1", org)
       .execute(&pool)
       .await
       .unwrap();
@@ -781,7 +781,7 @@ async fn plain_scripts_run_as_checks_with_the_check_api(_: PgPoolOptions, connec
     let (port, seen) = shop_and_pixel().await;
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    sqlx::query!("UPDATE organizations SET plan = 'team' WHERE slug = $1", org)
+    sqlx::query!("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1", org)
       .execute(&pool)
       .await
       .unwrap();
@@ -2342,89 +2342,6 @@ async fn shutdown_ends_live_event_streams(_: PgPoolOptions, connect: PgConnectOp
       .unwrap()
       .unwrap();
     drop(stream);
-  })
-  .await;
-}
-
-fn stripe_signature(secret: &str, body: &str) -> String {
-  use hmac::{KeyInit, Mac};
-  let timestamp = chrono::Utc::now().timestamp();
-  let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
-  mac.update(format!("{timestamp}.{body}").as_bytes());
-  format!("t={timestamp},v1={}", hex::encode(mac.finalize().into_bytes()))
-}
-
-async fn stripe_event(app: &TestApp, signature: String, body: &str) -> StatusCode {
-  let request = axum::http::Request::post("/api/v1/billing/webhook")
-    .header("stripe-signature", signature)
-    .header("content-type", "application/json")
-    .body(axum::body::Body::from(body.to_owned()))
-    .unwrap();
-  tower::ServiceExt::oneshot(app.router.clone(), request)
-    .await
-    .unwrap()
-    .status()
-}
-
-#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn billing_follows_stripe(_: PgPoolOptions, connect: PgConnectOptions) {
-  common::system(connect, |pool| async move {
-    let (sender, mut forms) = mpsc::unbounded_channel::<String>();
-    let stripe = serve(Router::new().route(
-      "/v1/checkout/sessions",
-      post(move |body: String| {
-        let sender = sender.clone();
-        async move {
-          let _ = sender.send(body);
-          Json(json!({ "id": "cs_test", "url": "https://checkout.stripe.example/cs_test" }))
-        }
-      }),
-    ))
-    .await;
-    let app = TestApp::with(pool, |config| {
-      config.stripe_secret_key = Some("sk_test".to_owned());
-      config.stripe_webhook_secret = Some("whsec_test".to_owned());
-      config.stripe_team_price = Some("price_team".to_owned());
-      config.stripe_api_base = format!("http://{stripe}").parse().unwrap();
-    });
-    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let checkout = app
-      .post(&format!("/api/v1/orgs/{org}/billing/checkout"), &cookie, json!({}))
-      .await;
-    assert_eq!(checkout.status, StatusCode::OK, "{}", checkout.body);
-    assert_eq!(checkout.body["url"], "https://checkout.stripe.example/cs_test");
-    let form = forms.recv().await.unwrap();
-    let pairs: std::collections::HashMap<String, String> =
-      url::form_urlencoded::parse(form.as_bytes()).into_owned().collect();
-    assert_eq!(pairs["line_items[0][price]"], "price_team");
-    assert_eq!(pairs["customer_email"], "salama@example.com");
-    let org_id = pairs["client_reference_id"].clone();
-
-    let completed = json!({ "type": "checkout.session.completed", "data": { "object": {
-    "client_reference_id": org_id, "customer": "cus_1", "subscription": "sub_1" } } })
-    .to_string();
-    assert_eq!(
-      stripe_event(&app, "t=1,v1=00".to_owned(), &completed).await,
-      StatusCode::BAD_REQUEST,
-      "unsigned"
-    );
-    assert_eq!(
-      stripe_event(&app, stripe_signature("whsec_test", &completed), &completed).await,
-      StatusCode::NO_CONTENT
-    );
-    let usage = app.get(&format!("/api/v1/orgs/{org}/usage"), &cookie).await;
-    assert_eq!(usage.body["plan"], "team");
-    assert_eq!(usage.body["limits"]["maxChecks"], 200);
-
-    let deleted = json!({ "type": "customer.subscription.deleted", "data": { "object": {
-    "id": "sub_1", "customer": "cus_1", "status": "canceled", "metadata": {} } } })
-    .to_string();
-    assert_eq!(
-      stripe_event(&app, stripe_signature("whsec_test", &deleted), &deleted).await,
-      StatusCode::NO_CONTENT
-    );
-    let usage = app.get(&format!("/api/v1/orgs/{org}/usage"), &cookie).await;
-    assert_eq!(usage.body["plan"], "free", "a cancelled subscription drops to free");
   })
   .await;
 }
@@ -6235,7 +6152,7 @@ async fn browser_checks_run_in_a_sandbox_their_proxy_alone_leads_out_of(_: PgPoo
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     // Keeping every run's trace is a paid capture.
-    sqlx::query!("UPDATE organizations SET plan = 'team' WHERE slug = $1", org)
+    sqlx::query!("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1", org)
       .execute(&pool)
       .await
       .unwrap();
@@ -7045,7 +6962,7 @@ async fn monitors_keep_their_schedule_while_the_browser_slot_is_busy(_: PgPoolOp
     let link = slow_link(plane, Duration::from_millis(300)).await;
     let site = target(Arc::new(AtomicBool::new(true))).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    sqlx::query!("UPDATE organizations SET plan = 'enterprise' WHERE slug = $1", org)
+    sqlx::query!("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1", org)
       .execute(&pool)
       .await
       .unwrap();
@@ -7226,6 +7143,12 @@ async fn no_browser_outlives_its_session(_: PgPoolOptions, connect: PgConnectOpt
     let site = target(Arc::new(AtomicBool::new(true))).await;
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    // Four sessions at once, which the Free plan does not hold.
+    sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1")
+      .bind(&org)
+      .execute(&pool)
+      .await
+      .unwrap();
     let project = app.project(&cookie, &org).await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let work_dir = std::env::temp_dir().join(format!("ferricheck-sessions-{}", uuid::Uuid::now_v7()));

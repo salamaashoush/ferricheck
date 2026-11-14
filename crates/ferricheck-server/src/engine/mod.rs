@@ -40,6 +40,7 @@ pub fn spawn_all(state: &AppState) {
   until_shutdown(state, locations::run_location_health(state.clone()));
   until_shutdown(state, tunnels::run_tunnel_health(state.clone()));
   until_shutdown(state, metering::run_meter(state.clone()));
+  until_shutdown(state, crate::billing::report::run_reporter(state.clone()));
   until_shutdown(state, encryption::run_rotation(state.clone()));
   until_shutdown(state, platform::run_checks(state.clone()));
 }

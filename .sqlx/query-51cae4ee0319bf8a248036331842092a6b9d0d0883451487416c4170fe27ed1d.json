@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE billing_pacing SET interval_ms = greatest($1, interval_ms - greatest(interval_ms / 20, 1))\n     WHERE interval_ms > $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "51cae4ee0319bf8a248036331842092a6b9d0d0883451487416c4170fe27ed1d"
+}

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH due AS (\n         SELECT s.check_id, s.location_id, s.next_run_at\n         FROM schedules s\n         WHERE s.next_run_at <= now()\n         ORDER BY s.next_run_at\n         LIMIT $1\n         FOR UPDATE SKIP LOCKED\n       ),\n       moved AS (\n         UPDATE schedules s\n         -- The first slot of the schedule's own phase after now: a stall\n         -- longer than the interval skips the missed slots rather than\n         -- landing every schedule on the same instant.\n         SET next_run_at = due.next_run_at + make_interval(secs => (step.seconds\n               * (floor(extract(epoch FROM now() - due.next_run_at) / step.seconds) + 1))::float8)\n         FROM due JOIN checks c ON c.id = due.check_id JOIN projects p ON p.id = c.project_id\n         -- Round robin: each location waits its turn among the others.\n         CROSS JOIN LATERAL (SELECT c.interval_seconds * CASE\n               WHEN c.run_strategy = 'round_robin'\n               THEN greatest((SELECT count(*) FROM check_locations cl WHERE cl.check_id = c.id), 1)::int\n               ELSE 1 END AS seconds) step\n         WHERE s.check_id = due.check_id AND s.location_id = due.location_id\n         RETURNING s.check_id, s.location_id, c.org_id, c.project_id, c.interval_seconds, due.next_run_at AS due_at,\n                   c.kind IN ('browser', 'performance', 'accessibility') AS browser,\n                   c.enabled AND p.archived_at IS NULL AND p.deleted_at IS NULL AS live\n       )\n       INSERT INTO jobs (org_id, project_id, check_id, location_id, kind, trigger, deadline)\n       SELECT m.org_id, m.project_id, m.check_id, m.location_id, 'run', 'schedule',\n              greatest(m.due_at, now()) + make_interval(secs => m.interval_seconds)\n       FROM moved m\n       -- A paused location skips its turn: nothing queued, nothing judged.\n       -- A project archived or deleted runs nothing, even a check an edit\n       -- racing the archive left enabled.\n       WHERE m.live\n         AND NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = m.location_id AND l.paused_at IS NOT NULL)\n         -- An organization whose browser allowance is used up, or whose\n         -- spend limit is reached, skips browser runs on public locations\n         -- until the period ends; its other checks run.\n         AND NOT (m.browser AND EXISTS (\n           SELECT 1 FROM organizations o JOIN locations l ON l.id = m.location_id\n           WHERE o.id = m.org_id AND o.browser_blocked_until > now() AND l.org_id IS NULL))\n         AND NOT EXISTS (\n         SELECT 1 FROM jobs j\n         WHERE j.check_id = m.check_id AND coalesce(j.judged_location_id, j.location_id) = m.location_id\n           AND j.status IN ('queued', 'offered', 'leased')\n           AND (j.status <> 'queued' OR j.deadline IS NULL OR j.deadline > now())\n       )\n       RETURNING location_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "location_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b5ff73f4f13e1e6580aea518bfbdb5ddc6ba29033398a3b6a4b0b815257232b2"
+}

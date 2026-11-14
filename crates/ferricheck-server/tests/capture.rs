@@ -93,10 +93,13 @@ impl Stack {
     let plane = serve(app.router.clone()).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     // Every policy, every run's video included, is the largest plan's.
-    sqlx::query!("UPDATE organizations SET plan = 'enterprise' WHERE slug = $1", org)
-      .execute(&pool)
-      .await
-      .unwrap();
+    sqlx::query!(
+      "UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1",
+      org
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(common::run_runner(

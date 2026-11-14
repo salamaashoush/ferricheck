@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO organizations (slug, name, plan) VALUES ($1, 'Operations', 'enterprise') RETURNING id",
+  "query": "SELECT id FROM organizations WHERE stripe_subscription_id = $1",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "739c6a737df63206a8ef7df82d945f241426e88a8c1c7ed5d03761e2ce19ac78"
+  "hash": "3838a438d19bd3060be2972c48cb6a0fefd078fd7b379cb2bbdf24e076331da2"
 }

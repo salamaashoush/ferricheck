@@ -302,7 +302,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
       | "browser-files",
     ] if read => Need::Scope(ChecksRead),
     ["projects"] => pick(ChecksRead, ProjectsWrite),
-    ["locations" | "runners", ..] => pick(ChecksRead, Admin),
+    ["locations" | "runners" | "billing", ..] => pick(ChecksRead, Admin),
     ["variables" | "secret-stores", ..] => pick(ChecksRead, SecretsWrite),
     [
       "channels" | "alert-routes" | "escalation-policies" | "maintenance" | "deliveries" | "schedules" | "on-call",
@@ -311,9 +311,9 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     ["status-pages" | "notices", ..] => pick(StatusPagesRead, StatusPagesWrite),
     []
     | [
-      "members" | "invitations" | "api-keys" | "agents" | "agent-policy" | "billing" | "sso" | "domains"
-      | "group-roles" | "scim-tokens" | "audit" | "data-controls" | "data-export" | "observability"
-      | "deleted-projects" | "leave" | "encryption",
+      "members" | "invitations" | "api-keys" | "agents" | "agent-policy" | "sso" | "domains" | "group-roles"
+      | "scim-tokens" | "audit" | "data-controls" | "data-export" | "observability" | "deleted-projects" | "leave"
+      | "encryption",
       ..,
     ] => Need::Scope(Admin),
     _ => return None,

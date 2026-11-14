@@ -68,7 +68,7 @@ fn valid_slug(slug: &str) -> anyhow::Result<()> {
 
 async fn make(tx: &mut Transaction<'_, Postgres>, slug: &str) -> anyhow::Result<Uuid> {
   let org = sqlx::query_scalar!(
-    "INSERT INTO organizations (slug, name, plan) VALUES ($1, 'Operations', 'enterprise') RETURNING id",
+    "INSERT INTO organizations (slug, name, assigned_plan) VALUES ($1, 'Operations', 'enterprise') RETURNING id",
     slug
   )
   .fetch_one(&mut **tx)

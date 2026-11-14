@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE billing_pacing\n       SET next_send_at = greatest(next_send_at, now()) + make_interval(secs => interval_ms / 1000.0)\n       RETURNING greatest(extract(epoch FROM next_send_at - now()) - interval_ms / 1000.0, 0)::float8 AS \"wait!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "wait!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "09ffb810a31ad1a3e2958600f78e3b2edc941411c5f6c7c7c657c354ab567e01"
+}

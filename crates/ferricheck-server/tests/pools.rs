@@ -419,7 +419,10 @@ async fn the_meter_bills_the_delivery_that_ran_and_never_the_platforms_retries(p
   assert_eq!(metered.body["publicJobs"], 1);
   assert_eq!(metered.body["platformJobs"], 1);
   assert_eq!(metered.body["publicWorkerSeconds"], worker_ms / 1000);
-  assert_eq!(metered.body["maxSessions"], 5);
+  assert_eq!(
+    metered.body["maxSessions"],
+    ferricheck_server::plans::Plan::Free.limits().max_sessions
+  );
   assert_eq!(metered.body["pools"][0]["slug"], "eu-west");
 }
 

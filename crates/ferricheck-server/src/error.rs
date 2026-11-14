@@ -63,6 +63,10 @@ pub enum ApiError {
     message: String,
     retry_after: u64,
   },
+  /// Refused until the organization's plan or spend limit allows it: an
+  /// allowance is used up or a limit is reached.
+  #[error("{message}")]
+  PaymentRequired { code: &'static str, message: String },
   #[error("{0}")]
   Unavailable(String),
   /// A feature this server was not set up for, such as AI without a model
@@ -177,6 +181,7 @@ impl ApiError {
       Self::UnsupportedMediaType(_) => (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type"),
       Self::TooMany(_) | Self::RateLimited(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
       Self::Busy { code, .. } => (StatusCode::TOO_MANY_REQUESTS, code),
+      Self::PaymentRequired { code, .. } => (StatusCode::PAYMENT_REQUIRED, code),
       Self::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
       Self::NotConfigured(_) => (StatusCode::NOT_IMPLEMENTED, "not_configured"),
       Self::ConfirmationRequired { .. } => (StatusCode::PRECONDITION_REQUIRED, "confirmation_required"),

@@ -5,6 +5,7 @@ pub mod agent_policy;
 pub mod ai;
 pub mod api;
 pub mod auth;
+pub mod billing;
 pub mod config;
 pub mod crypto;
 pub mod data_migrations;

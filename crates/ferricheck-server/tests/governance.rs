@@ -970,7 +970,7 @@ async fn data_controls_bound_retention_and_capture_by_the_plan(pool: PgPool) {
 async fn videos_are_kept_for_their_own_retention_then_deleted(pool: PgPool) {
   let app = TestApp::new(pool.clone());
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-  sqlx::query("UPDATE organizations SET plan = 'team' WHERE slug = $1")
+  sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1")
     .bind(&org)
     .execute(&pool)
     .await

@@ -1156,6 +1156,7 @@ fn lifetime(state: &AppState, new: &NewSession, limits: &crate::plans::Limits) -
 /// Refuses a session the plan's quota has no room for, or that no runner
 /// at the location can take within a few seconds, rather than queueing it.
 async fn admit(state: &AppState, org: Uuid, location: Uuid, max_sessions: i64) -> ApiResult<()> {
+  crate::billing::meter::admit_browser(state, org, location).await?;
   if open_count(&state.db, org).await? >= max_sessions {
     return Err(over_quota(max_sessions));
   }

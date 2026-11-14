@@ -38,6 +38,7 @@ pub struct Inner {
   /// For customer-supplied URLs: refuses private addresses.
   pub egress: crate::egress::Egress,
   pub ai: Option<Ai>,
+  pub billing: crate::billing::Billing,
   pub status_cache: crate::api::status::StatusCache,
   /// Sessions whose runner is connected to this replica.
   pub relay: crate::relay::Relay,
@@ -96,6 +97,7 @@ impl AppState {
       .anthropic_api_key
       .clone()
       .map(|key| Ai::new(http.clone(), db.clone(), key, &config));
+    let billing = crate::billing::Billing::new(http.clone(), &config);
     Ok(Self {
       db: db.clone(),
       inner: Arc::new(Inner {
@@ -113,6 +115,7 @@ impl AppState {
         http,
         egress,
         ai,
+        billing,
         status_cache: parking_lot::Mutex::default(),
         relay: crate::relay::Relay::new()?,
         ci_keys: crate::federation::KeyCache::default(),

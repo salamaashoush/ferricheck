@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use ferricheck_core::protocol::{Artifact, ArtifactKind, RunReport};
 use ferricheck_core::stats;
 use ferricheck_core::text::prefix;
-use ferricheck_core::{CheckKind, ErrorCause, RunPolicy, RunStatus, Trigger};
+use ferricheck_core::{ErrorCause, RunPolicy, RunStatus, Trigger};
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
@@ -296,7 +296,6 @@ pub async fn record_in(
   rollup(tx, &input, status, duration, in_maintenance, flaky).await?;
   let streak = advance_state(tx, &input, run_id, status, duration).await?;
   let (failures, passes) = (streak.failures, streak.passes);
-  usage(tx, &input, &check, duration).await?;
 
   heartbeat(tx, state, &input, &check.org_slug, run_id, status).await?;
   let silenced = in_maintenance || check.muted_until.is_some_and(|until| until > Utc::now());
@@ -899,38 +898,6 @@ async fn announce_run(
     return Ok(());
   };
   crate::notify::emit(&mut **tx, input.org_id, event, data).await
-}
-
-/// Which of a day's usage rows a check and location add to. Recordings of
-/// one check at one location wait on each other for its state anyway.
-#[must_use]
-pub fn usage_shard(check: Uuid, location: Uuid) -> i16 {
-  i16::try_from((check.as_u128() ^ location.as_u128()) % 16).unwrap_or(0)
-}
-
-async fn usage(
-  tx: &mut Transaction<'_, Postgres>,
-  input: &RunInput,
-  check: &CheckFacts,
-  duration: i32,
-) -> sqlx::Result<()> {
-  let browser = check.kind.parse::<CheckKind>().is_ok_and(CheckKind::uses_browser);
-  sqlx::query!(
-    r#"INSERT INTO usage_daily (org_id, day, shard, api_runs, browser_runs, browser_seconds)
-       VALUES ($1, (now() AT TIME ZONE 'utc')::date, $5, $2, $3, $4)
-       ON CONFLICT (org_id, day, shard) DO UPDATE SET
-         api_runs = usage_daily.api_runs + EXCLUDED.api_runs,
-         browser_runs = usage_daily.browser_runs + EXCLUDED.browser_runs,
-         browser_seconds = usage_daily.browser_seconds + EXCLUDED.browser_seconds"#,
-    input.org_id,
-    i32::from(!browser),
-    i32::from(browser),
-    if browser { (i64::from(duration) + 999) / 1000 } else { 0 },
-    usage_shard(input.check_id, input.judged_location()),
-  )
-  .execute(&mut **tx)
-  .await?;
-  Ok(())
 }
 
 /// Opens an incident, or adds this location to the open one. Returns the id

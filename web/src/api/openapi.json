@@ -10,6 +10,98 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/admin/billing/reports/retry": {
+      "post": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Send refused usage reports again",
+        "description": "Sets every usage report Stripe refused pending again, once what it named (a deleted customer, an inactive meter) is fixed.",
+        "operationId": "organizations_retry_reports",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Requeued"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
     "/api/v1/admin/organizations": {
       "get": {
         "tags": [
@@ -1557,7 +1649,7 @@
           "organizations"
         ],
         "summary": "Receive a billing event",
-        "description": "Stripe's events. Unauthenticated; the signature is the authentication.",
+        "description": "Stripe's events. Unauthenticated; the signature is the authentication. An event about a subscription, its checkout or one of its invoices makes the server read the subscription from Stripe and store its state, so the order events arrive in does not matter.",
         "operationId": "organizations_webhook",
         "requestBody": {
           "description": "A Stripe event",
@@ -6623,14 +6715,583 @@
         ]
       }
     },
+    "/api/v1/orgs/{org}/billing": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Get the billing summary",
+        "description": "The plan, who decides it, the current period, browser minutes used against those included, what the period would cost so far, the spend limit, and whether browser work on public locations is being refused.",
+        "operationId": "organizations_summary",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": [
+              "checks:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orgs/{org}/billing/cancel": {
+      "post": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Cancel the subscription",
+        "description": "Ends the subscription when the current period does; until then the plan stays, and the organization then moves to the Free plan.",
+        "operationId": "organizations_cancel",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
     "/api/v1/orgs/{org}/billing/checkout": {
       "post": {
         "tags": [
           "organizations"
         ],
         "summary": "Start a checkout",
-        "description": "Starts a Stripe Checkout for the Team plan.",
+        "description": "Starts a Stripe Checkout for the Pro or Team plan: the plan's base price and its metered price for browser minutes. An organization's first subscription starts with a free trial.",
         "operationId": "organizations_checkout",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Redirect"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
+    "/api/v1/orgs/{org}/billing/end-trial": {
+      "post": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "End the trial now",
+        "description": "Starts the paid subscription at once, so usage beyond the included browser minutes is billed rather than refused.",
+        "operationId": "organizations_end_trial",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
+    "/api/v1/orgs/{org}/billing/plan": {
+      "post": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Change the plan",
+        "description": "Moves the subscription between Pro and Team at once. Stripe prorates the base price and rates browser minutes used before the change at the plan they were used under. Checks, members and sessions over the new plan's limits keep running until they are next edited.",
+        "operationId": "organizations_change_plan",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
+    "/api/v1/orgs/{org}/billing/portal": {
+      "post": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Open the billing portal",
+        "description": "Opens the Stripe Customer Portal: invoices, the payment method and the billing address.",
+        "operationId": "organizations_portal",
         "parameters": [
           {
             "name": "org",
@@ -6735,14 +7396,14 @@
         "x-ferricheck-internal": true
       }
     },
-    "/api/v1/orgs/{org}/billing/portal": {
+    "/api/v1/orgs/{org}/billing/resume": {
       "post": {
         "tags": [
           "organizations"
         ],
-        "summary": "Open the billing portal",
-        "description": "Opens the Stripe Customer Portal to change or cancel the subscription.",
-        "operationId": "organizations_portal",
+        "summary": "Keep the subscription",
+        "description": "Undoes a cancellation that has not taken effect yet.",
+        "operationId": "organizations_resume",
         "parameters": [
           {
             "name": "org",
@@ -6758,7 +7419,129 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Redirect"
+                  "$ref": "#/components/schemas/BillingSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credentials, or credentials that are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing is there, or the caller does not reach it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change conflicts with the resource as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The input is not valid; `field` names the part at fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ferricheck-internal": true
+      }
+    },
+    "/api/v1/orgs/{org}/billing/spend-limit": {
+      "put": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Set the spend limit",
+        "description": "When usage beyond the included browser minutes would cost this much in a period, browser work on public locations is refused until the period ends or the limit is raised.",
+        "operationId": "organizations_set_spend_limit",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpendLimit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingSummary"
                 }
               }
             }
@@ -49168,6 +49951,60 @@
         "x-ferricheck-internal": true
       }
     },
+    "/api/v1/public/plans": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "List the plans",
+        "description": "Every plan with its limits and, where this server takes payments, its price and included browser minutes as Stripe has them. Public and cacheable.",
+        "operationId": "organizations_plans",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanCatalogue"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: its query or body could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; `Retry-After` says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/public/status/{slug}": {
       "get": {
         "tags": [
@@ -52023,6 +52860,144 @@
           }
         }
       },
+      "BillingBlock": {
+        "type": "object",
+        "required": [
+          "reason",
+          "until"
+        ],
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/BlockReason"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When browser work on public locations starts again by itself."
+          }
+        }
+      },
+      "BillingMeter": {
+        "type": "object",
+        "required": [
+          "browserSeconds"
+        ],
+        "properties": {
+          "browserSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Browser time on public locations this period, in seconds."
+          },
+          "includedSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What the plan includes this period; absent when the organization is\nnot metered."
+          }
+        }
+      },
+      "BillingSummary": {
+        "type": "object",
+        "required": [
+          "billingConfigured",
+          "plan",
+          "source",
+          "periodStart",
+          "periodEnd",
+          "usage",
+          "hasBillingAccount"
+        ],
+        "properties": {
+          "billingConfigured": {
+            "type": "boolean",
+            "description": "This server takes payments."
+          },
+          "plan": {
+            "$ref": "#/components/schemas/Plan"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PlanSource"
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stripe's subscription status, as last reported."
+          },
+          "trialEnd": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "cancelAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the subscription ends, if it was cancelled."
+          },
+          "pastDueSince": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when a payment has been failing."
+          },
+          "periodStart": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The billing period: the subscription's, or the calendar month in UTC."
+          },
+          "periodEnd": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/BillingMeter"
+          },
+          "projected": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectedBill",
+                "description": "What the period's invoice would be if it ended now; absent off a\nsubscription."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spendLimitMinor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The most usage beyond the included minutes may cost a period, in\nminor units; none when absent."
+          },
+          "blocked": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BillingBlock",
+                "description": "Set while browser work on public locations is refused."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hasBillingAccount": {
+            "type": "boolean",
+            "description": "The organization has a Stripe customer, so the portal opens."
+          }
+        }
+      },
       "BlobDigests": {
         "type": "object",
         "required": [
@@ -52037,6 +53012,15 @@
             "description": "SHA-256 digests, lowercase hex."
           }
         }
+      },
+      "BlockReason": {
+        "type": "string",
+        "description": "Why browser work on public locations is refused.",
+        "enum": [
+          "allowance",
+          "trial_allowance",
+          "spend_limit"
+        ]
       },
       "Browser": {
         "type": "object",
@@ -57404,7 +58388,7 @@
         "properties": {
           "type": {
             "$ref": "#/components/schemas/EventKind",
-            "description": "`run.completed`, `job.completed`, `incident.opened`, `incident.updated`,\n`incident.resolved`, `check.updated`, `draft.updated`, `session.updated`,\n`location.updated`, `observability.updated`, `config.updated` (secrets,\nvariables, environments and trust policies), `agent.updated`,\n`suite.updated` (a suite run started, recorded results, or got its\nverdict), `visual.updated` (screenshot comparisons were approved or\nrejected, or a branch's baselines merged), `project.updated` (a\nproject was created, changed or deleted), `access.updated` (who\nreaches a project, or a member's role, changed), `alerting.updated`\n(an alert route or maintenance window was added, changed or removed)."
+            "description": "`run.completed`, `job.completed`, `incident.opened`, `incident.updated`,\n`incident.resolved`, `check.updated`, `draft.updated`, `session.updated`,\n`location.updated`, `observability.updated`, `config.updated` (secrets,\nvariables, environments and trust policies), `agent.updated`,\n`suite.updated` (a suite run started, recorded results, or got its\nverdict), `visual.updated` (screenshot comparisons were approved or\nrejected, or a branch's baselines merged), `project.updated` (a\nproject was created, changed or deleted), `access.updated` (who\nreaches a project, or a member's role, changed), `alerting.updated`\n(an alert route or maintenance window was added, changed or removed),\n`billing.updated` (the plan, the subscription or a usage refusal\nchanged)."
           },
           "data": {
             "description": "What the event is about. One too large to pass between replicas keeps\nonly its ids and other short values, with `refetch: true`: read the\nrest again."
@@ -57435,7 +58419,8 @@
           "project.updated",
           "access.updated",
           "alerting.updated",
-          "status_page.updated"
+          "status_page.updated",
+          "billing.updated"
         ]
       },
       "ExchangeRequest": {
@@ -62040,6 +63025,7 @@
           "slug",
           "name",
           "plan",
+          "assigned",
           "members",
           "checks",
           "runs30d",
@@ -62058,6 +63044,10 @@
           },
           "plan": {
             "type": "string"
+          },
+          "assigned": {
+            "type": "boolean",
+            "description": "The plan was assigned by staff rather than bought."
           },
           "billingStatus": {
             "type": [
@@ -64470,6 +65460,108 @@
           }
         }
       },
+      "Plan": {
+        "type": "string",
+        "description": "The plans an organization can be on, cheapest first. Free is where every\norganization starts; Pro and Team are bought through Stripe; Enterprise\nis assigned by an operator.",
+        "enum": [
+          "free",
+          "pro",
+          "team",
+          "enterprise"
+        ]
+      },
+      "PlanCatalogue": {
+        "type": "object",
+        "required": [
+          "billing",
+          "trialDays",
+          "plans"
+        ],
+        "properties": {
+          "billing": {
+            "type": "boolean",
+            "description": "This server takes payments. Without it there are no prices and\nnothing is metered against an allowance."
+          },
+          "trialDays": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days a first subscription is free.",
+            "minimum": 0
+          },
+          "contact": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where to ask about a plan arranged with the operator: a `mailto:` or\n`https:` address."
+          },
+          "plans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanEntry"
+            }
+          }
+        }
+      },
+      "PlanChoice": {
+        "type": "object",
+        "required": [
+          "plan"
+        ],
+        "properties": {
+          "plan": {
+            "$ref": "#/components/schemas/Plan",
+            "description": "`pro` or `team`."
+          }
+        }
+      },
+      "PlanEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "limits",
+          "purchasable",
+          "assigned"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Plan"
+          },
+          "name": {
+            "type": "string"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          },
+          "purchasable": {
+            "type": "boolean",
+            "description": "Bought through Checkout on this server."
+          },
+          "assigned": {
+            "type": "boolean",
+            "description": "Arranged with the operator rather than bought."
+          },
+          "browserMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Browser minutes on public locations each month or billing interval;\nabsent where they are not metered."
+          },
+          "price": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanPrice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "PlanInput": {
         "type": "object",
         "required": [
@@ -64477,10 +65569,54 @@
         ],
         "properties": {
           "plan": {
-            "type": "string",
-            "description": "`free`, `team` or `enterprise`."
+            "$ref": "#/components/schemas/Plan",
+            "description": "The plan to assign, whatever a subscription says; `free` assigns\nnone, so the plan follows the organization's subscription again."
           }
         }
+      },
+      "PlanPrice": {
+        "type": "object",
+        "description": "What a paid plan costs, as its Stripe prices say.",
+        "required": [
+          "currency",
+          "baseMinor",
+          "interval",
+          "includedMinutes",
+          "overagePerMinute"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "ISO 4217, lower case."
+          },
+          "baseMinor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The subscription each interval, in the currency's minor units."
+          },
+          "interval": {
+            "type": "string",
+            "description": "`month` or `year`."
+          },
+          "includedMinutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Browser minutes on public locations included each interval."
+          },
+          "overagePerMinute": {
+            "type": "string",
+            "description": "A browser minute beyond the included ones, in minor units, as a\ndecimal: `0.2` is a fifth of a cent."
+          }
+        }
+      },
+      "PlanSource": {
+        "type": "string",
+        "description": "Who decides the organization's plan.",
+        "enum": [
+          "default",
+          "subscription",
+          "operator"
+        ]
       },
       "Point": {
         "allOf": [
@@ -65381,6 +66517,33 @@
             "items": {
               "$ref": "#/components/schemas/ProjectUsageDay"
             }
+          }
+        }
+      },
+      "ProjectedBill": {
+        "type": "object",
+        "required": [
+          "currency",
+          "baseMinor",
+          "overageMinor",
+          "totalMinor"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "baseMinor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "overageMinor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Usage beyond the included minutes so far, at the plan's price."
+          },
+          "totalMinor": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -66964,6 +68127,19 @@
               "null"
             ],
             "format": "double"
+          }
+        }
+      },
+      "Requeued": {
+        "type": "object",
+        "required": [
+          "reports"
+        ],
+        "properties": {
+          "reports": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Reports set pending again."
           }
         }
       },
@@ -70090,6 +71266,19 @@
           "response_bytes",
           "connect_time"
         ]
+      },
+      "SpendLimit": {
+        "type": "object",
+        "properties": {
+          "limitMinor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The most usage beyond the included minutes may cost in one period,\nin the price's minor units; null for no limit."
+          }
+        }
       },
       "SslConfig": {
         "type": "object",
@@ -74603,9 +75792,7 @@
           "checks",
           "browserChecks",
           "members",
-          "days",
-          "billingConfigured",
-          "hasBillingAccount"
+          "days"
         ],
         "properties": {
           "plan": {
@@ -74630,22 +75817,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/UsageDay"
-            }
-          },
-          "billingConfigured": {
-            "type": "boolean",
-            "description": "The server takes payments."
-          },
-          "hasBillingAccount": {
-            "type": "boolean",
-            "description": "The organization has a Stripe customer to manage."
-          },
-          "billingStatus": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Stripe's subscription status, as last reported."
+            },
+            "description": "Runs a day over the last 30, as the meter counted their jobs."
           }
         }
       },

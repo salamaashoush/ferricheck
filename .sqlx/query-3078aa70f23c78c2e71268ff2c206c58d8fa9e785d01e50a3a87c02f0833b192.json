@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM billing_usage_reports WHERE status = 'sent' AND hour < now() - interval '400 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "3078aa70f23c78c2e71268ff2c206c58d8fa9e785d01e50a3a87c02f0833b192"
+}

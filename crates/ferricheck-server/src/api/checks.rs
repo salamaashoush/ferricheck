@@ -1570,7 +1570,7 @@ async fn run_now(
        SELECT $1, $5, $2, cl.location_id, 'run', 'manual', $4
        FROM check_locations cl JOIN locations l ON l.id = cl.location_id
        WHERE cl.check_id = $2 AND ($3::uuid[] IS NULL OR cl.location_id = ANY($3)) AND l.paused_at IS NULL
-       RETURNING id, location_id"#,
+       RETURNING id, location_id, browser IS NOT NULL AS "browser!""#,
     access.org_id,
     id,
     wanted.as_deref(),
@@ -1578,6 +1578,12 @@ async fn run_now(
     access.project_id,
   )
   .fetch_all(&mut *tx)
+  .await?;
+  crate::billing::meter::admit_queued(
+    &state,
+    access.org_id,
+    jobs.iter().map(|job| (job.location_id, job.browser)),
+  )
   .await?;
   if jobs.is_empty() {
     refuse_paused(&mut *tx, &at).await?;
@@ -1854,6 +1860,9 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
     labels,
   } = trial;
   refuse_unusable(&state.db, project, &[location], "locationId", true).await?;
+  if config.kind().uses_browser() {
+    crate::billing::meter::admit_browser(state, org, location).await?;
+  }
   let default_timeout = if config.kind().uses_browser() { 60_000 } else { 10_000 };
   let mut payload = json!({
     "config": config,

@@ -478,7 +478,7 @@ async fn sessions_are_refused_rather_than_queued(pool: PgPool) {
 
   // The plan's quota, on a plan that allows more browsers than sessions.
   advertise(&app, &runner, 8).await;
-  for _ in 0..4 {
+  for _ in 1..ferricheck_server::plans::Plan::Free.limits().max_sessions {
     let opened = app.post(&base, &acme.cookie, input(&acme, "ferridriver")).await;
     assert_eq!(opened.status, StatusCode::CREATED, "{}", opened.body);
   }
@@ -997,6 +997,12 @@ async fn time_stays_within_the_plan(pool: PgPool) {
 async fn sessions_are_found_and_ended_by_what_they_carry(pool: PgPool) {
   let app = TestApp::new(pool.clone());
   let acme = org(&app, "salama@example.com", "Acme").await;
+  // More sessions at once than the Free plan holds.
+  sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1")
+    .bind(&acme.slug)
+    .execute(&pool)
+    .await
+    .unwrap();
   advertise(&app, &acme.runner, 8).await;
   let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
   let ci = key(&app, &acme, "ci", &["sessions:run"]).await;

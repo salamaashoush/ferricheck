@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/v1/admin/billing/reports/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send refused usage reports again
+         * @description Sets every usage report Stripe refused pending again, once what it named (a deleted customer, an inactive meter) is fixed.
+         */
+        post: operations["organizations_retry_reports"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/organizations": {
         parameters: {
             query?: never;
@@ -311,7 +331,7 @@ export interface paths {
         put?: never;
         /**
          * Receive a billing event
-         * @description Stripe's events. Unauthenticated; the signature is the authentication.
+         * @description Stripe's events. Unauthenticated; the signature is the authentication. An event about a subscription, its checkout or one of its invoices makes the server read the subscription from Stripe and store its state, so the order events arrive in does not matter.
          */
         post: operations["organizations_webhook"];
         delete?: never;
@@ -1060,6 +1080,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/billing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the billing summary
+         * @description The plan, who decides it, the current period, browser minutes used against those included, what the period would cost so far, the spend limit, and whether browser work on public locations is being refused.
+         */
+        get: operations["organizations_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/billing/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel the subscription
+         * @description Ends the subscription when the current period does; until then the plan stays, and the organization then moves to the Free plan.
+         */
+        post: operations["organizations_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/billing/checkout": {
         parameters: {
             query?: never;
@@ -1071,9 +1131,49 @@ export interface paths {
         put?: never;
         /**
          * Start a checkout
-         * @description Starts a Stripe Checkout for the Team plan.
+         * @description Starts a Stripe Checkout for the Pro or Team plan: the plan's base price and its metered price for browser minutes. An organization's first subscription starts with a free trial.
          */
         post: operations["organizations_checkout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/billing/end-trial": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End the trial now
+         * @description Starts the paid subscription at once, so usage beyond the included browser minutes is billed rather than refused.
+         */
+        post: operations["organizations_end_trial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/billing/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change the plan
+         * @description Moves the subscription between Pro and Team at once. Stripe prorates the base price and rates browser minutes used before the change at the plan they were used under. Checks, members and sessions over the new plan's limits keep running until they are next edited.
+         */
+        post: operations["organizations_change_plan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1091,9 +1191,49 @@ export interface paths {
         put?: never;
         /**
          * Open the billing portal
-         * @description Opens the Stripe Customer Portal to change or cancel the subscription.
+         * @description Opens the Stripe Customer Portal: invoices, the payment method and the billing address.
          */
         post: operations["organizations_portal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/billing/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep the subscription
+         * @description Undoes a cancellation that has not taken effect yet.
+         */
+        post: operations["organizations_resume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/billing/spend-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the spend limit
+         * @description When usage beyond the included browser minutes would cost this much in a period, browser work on public locations is refused until the period ends or the limit is raised.
+         */
+        put: operations["organizations_set_spend_limit"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5841,6 +5981,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the plans
+         * @description Every plan with its limits and, where this server takes payments, its price and included browser minutes as Stripe has them. Public and cacheable.
+         */
+        get: operations["organizations_plans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/status/{slug}": {
         parameters: {
             query?: never;
@@ -6656,10 +6816,74 @@ export interface components {
             durationMs?: number | null;
             error?: string | null;
         };
+        BillingBlock: {
+            reason: components["schemas"]["BlockReason"];
+            /**
+             * Format: date-time
+             * @description When browser work on public locations starts again by itself.
+             */
+            until: string;
+        };
+        BillingMeter: {
+            /**
+             * Format: int64
+             * @description Browser time on public locations this period, in seconds.
+             */
+            browserSeconds: number;
+            /**
+             * Format: int64
+             * @description What the plan includes this period; absent when the organization is
+             *     not metered.
+             */
+            includedSeconds?: number | null;
+        };
+        BillingSummary: {
+            /** @description This server takes payments. */
+            billingConfigured: boolean;
+            plan: components["schemas"]["Plan"];
+            source: components["schemas"]["PlanSource"];
+            /** @description Stripe's subscription status, as last reported. */
+            status?: string | null;
+            /** Format: date-time */
+            trialEnd?: string | null;
+            /**
+             * Format: date-time
+             * @description When the subscription ends, if it was cancelled.
+             */
+            cancelAt?: string | null;
+            /**
+             * Format: date-time
+             * @description Since when a payment has been failing.
+             */
+            pastDueSince?: string | null;
+            /**
+             * Format: date-time
+             * @description The billing period: the subscription's, or the calendar month in UTC.
+             */
+            periodStart: string;
+            /** Format: date-time */
+            periodEnd: string;
+            usage: components["schemas"]["BillingMeter"];
+            projected?: components["schemas"]["ProjectedBill"] | null;
+            /**
+             * Format: int64
+             * @description The most usage beyond the included minutes may cost a period, in
+             *     minor units; none when absent.
+             */
+            spendLimitMinor?: number | null;
+            blocked?: components["schemas"]["BillingBlock"] | null;
+            /** @description The organization has a Stripe customer, so the portal opens. */
+            hasBillingAccount: boolean;
+        };
         BlobDigests: {
             /** @description SHA-256 digests, lowercase hex. */
             digests: string[];
         };
+        /**
+         * @description Why browser work on public locations is refused.
+         * @enum {string}
+         */
+        BlockReason: "allowance" | "trial_allowance" | "spend_limit";
         Browser: {
             /** Format: uuid */
             id: string;
@@ -8514,7 +8738,9 @@ export interface components {
              *     rejected, or a branch's baselines merged), `project.updated` (a
              *     project was created, changed or deleted), `access.updated` (who
              *     reaches a project, or a member's role, changed), `alerting.updated`
-             *     (an alert route or maintenance window was added, changed or removed).
+             *     (an alert route or maintenance window was added, changed or removed),
+             *     `billing.updated` (the plan, the subscription or a usage refusal
+             *     changed).
              */
             type: components["schemas"]["EventKind"];
             /**
@@ -8529,7 +8755,7 @@ export interface components {
          *     type and `Event.type`.
          * @enum {string}
          */
-        EventKind: "run.completed" | "run.diagnosed" | "job.completed" | "incident.opened" | "incident.updated" | "incident.resolved" | "check.updated" | "draft.updated" | "session.updated" | "location.updated" | "runner.updated" | "observability.updated" | "config.updated" | "agent.updated" | "suite.updated" | "tunnel.updated" | "visual.updated" | "project.updated" | "access.updated" | "alerting.updated" | "status_page.updated";
+        EventKind: "run.completed" | "run.diagnosed" | "job.completed" | "incident.opened" | "incident.updated" | "incident.resolved" | "check.updated" | "draft.updated" | "session.updated" | "location.updated" | "runner.updated" | "observability.updated" | "config.updated" | "agent.updated" | "suite.updated" | "tunnel.updated" | "visual.updated" | "project.updated" | "access.updated" | "alerting.updated" | "status_page.updated" | "billing.updated";
         ExchangeRequest: {
             /** @description The organization's slug. */
             organization: string;
@@ -10294,6 +10520,8 @@ export interface components {
             slug: string;
             name: string;
             plan: string;
+            /** @description The plan was assigned by staff rather than bought. */
+            assigned: boolean;
             billingStatus?: string | null;
             /** Format: int64 */
             members: number;
@@ -11100,10 +11328,85 @@ export interface components {
             address?: string | null;
             userAgent?: string | null;
         };
-        PlanInput: {
-            /** @description `free`, `team` or `enterprise`. */
-            plan: string;
+        /**
+         * @description The plans an organization can be on, cheapest first. Free is where every
+         *     organization starts; Pro and Team are bought through Stripe; Enterprise
+         *     is assigned by an operator.
+         * @enum {string}
+         */
+        Plan: "free" | "pro" | "team" | "enterprise";
+        PlanCatalogue: {
+            /**
+             * @description This server takes payments. Without it there are no prices and
+             *     nothing is metered against an allowance.
+             */
+            billing: boolean;
+            /**
+             * Format: int32
+             * @description Days a first subscription is free.
+             */
+            trialDays: number;
+            /**
+             * @description Where to ask about a plan arranged with the operator: a `mailto:` or
+             *     `https:` address.
+             */
+            contact?: string | null;
+            plans: components["schemas"]["PlanEntry"][];
         };
+        PlanChoice: {
+            /** @description `pro` or `team`. */
+            plan: components["schemas"]["Plan"];
+        };
+        PlanEntry: {
+            id: components["schemas"]["Plan"];
+            name: string;
+            limits: components["schemas"]["Limits"];
+            /** @description Bought through Checkout on this server. */
+            purchasable: boolean;
+            /** @description Arranged with the operator rather than bought. */
+            assigned: boolean;
+            /**
+             * Format: int64
+             * @description Browser minutes on public locations each month or billing interval;
+             *     absent where they are not metered.
+             */
+            browserMinutes?: number | null;
+            price?: components["schemas"]["PlanPrice"] | null;
+        };
+        PlanInput: {
+            /**
+             * @description The plan to assign, whatever a subscription says; `free` assigns
+             *     none, so the plan follows the organization's subscription again.
+             */
+            plan: components["schemas"]["Plan"];
+        };
+        /** @description What a paid plan costs, as its Stripe prices say. */
+        PlanPrice: {
+            /** @description ISO 4217, lower case. */
+            currency: string;
+            /**
+             * Format: int64
+             * @description The subscription each interval, in the currency's minor units.
+             */
+            baseMinor: number;
+            /** @description `month` or `year`. */
+            interval: string;
+            /**
+             * Format: int64
+             * @description Browser minutes on public locations included each interval.
+             */
+            includedMinutes: number;
+            /**
+             * @description A browser minute beyond the included ones, in minor units, as a
+             *     decimal: `0.2` is a fifth of a cent.
+             */
+            overagePerMinute: string;
+        };
+        /**
+         * @description Who decides the organization's plan.
+         * @enum {string}
+         */
+        PlanSource: "default" | "subscription" | "operator";
         Point: components["schemas"]["Aggregate"] & {
             /** Format: date-time */
             at: string;
@@ -11473,6 +11776,18 @@ export interface components {
             /** @description Every project of the organization, added up, whoever may read them. */
             organization: components["schemas"]["UsageTotals"];
             days: components["schemas"]["ProjectUsageDay"][];
+        };
+        ProjectedBill: {
+            currency: string;
+            /** Format: int64 */
+            baseMinor: number;
+            /**
+             * Format: int64
+             * @description Usage beyond the included minutes so far, at the plan's price.
+             */
+            overageMinor: number;
+            /** Format: int64 */
+            totalMinor: number;
         };
         /** @enum {string} */
         Provider: "github" | "google";
@@ -11975,6 +12290,13 @@ export interface components {
             waitMs?: number | null;
             /** Format: double */
             receiveMs?: number | null;
+        };
+        Requeued: {
+            /**
+             * Format: int64
+             * @description Reports set pending again.
+             */
+            reports: number;
         };
         /** @description Work needing one set of requirements at the pool. */
         RequirementSignal: {
@@ -13109,6 +13431,14 @@ export interface components {
         };
         /** @enum {string} */
         Source: "status_code" | "response_time" | "header" | "body" | "json_body" | "cert_expiry_days" | "records" | "record_count" | "cert_issuer" | "cert_subject" | "cert_names" | "tls_protocol" | "response" | "response_bytes" | "connect_time";
+        SpendLimit: {
+            /**
+             * Format: int64
+             * @description The most usage beyond the included minutes may cost in one period,
+             *     in the price's minor units; null for no limit.
+             */
+            limitMinor?: number | null;
+        };
         /**
          * @description Opens a TLS connection and judges the certificate the server presents.
          *     A certificate that does not verify for the host fails the check.
@@ -14862,13 +15192,8 @@ export interface components {
             browserChecks: number;
             /** Format: int64 */
             members: number;
+            /** @description Runs a day over the last 30, as the meter counted their jobs. */
             days: components["schemas"]["UsageDay"][];
-            /** @description The server takes payments. */
-            billingConfigured: boolean;
-            /** @description The organization has a Stripe customer to manage. */
-            hasBillingAccount: boolean;
-            /** @description Stripe's subscription status, as last reported. */
-            billingStatus?: string | null;
         };
         UsageDay: {
             /** Format: date */
@@ -15419,6 +15744,88 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    organizations_retry_reports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Requeued"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     organizations_organizations: {
         parameters: {
             query?: never;
@@ -20763,7 +21170,7 @@ export interface operations {
             };
         };
     };
-    organizations_checkout: {
+    organizations_summary: {
         parameters: {
             query?: never;
             header?: never;
@@ -20779,7 +21186,369 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["BillingSummary"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingSummary"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_checkout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanChoice"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": components["schemas"]["Redirect"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_end_trial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingSummary"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_change_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanChoice"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingSummary"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -20873,6 +21642,196 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Redirect"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_resume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingSummary"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No credentials, or credentials that are not valid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The credentials may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Nothing is there, or the caller does not reach it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change conflicts with the resource as it is now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The input is not valid; `field` names the part at fault. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_set_spend_limit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpendLimit"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingSummary"];
                 };
             };
             /** @description The request is malformed: its query or body could not be read. */
@@ -49551,6 +50510,52 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Too many requests; `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    organizations_plans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanCatalogue"];
+                };
+            };
+            /** @description The request is malformed: its query or body could not be read. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description Too many requests; `Retry-After` says when to try again. */
             429: {

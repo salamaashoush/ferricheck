@@ -2887,6 +2887,12 @@ async fn can_matches_what_every_project_route_allows(pool: PgPool) {
   for role in ["viewer", "member", "admin"] {
     let (_, fx) = fixture(&app, role).await;
     let base = format!("/api/v1/orgs/{}", fx.org);
+    // The walk opens more sessions at once than the Free plan holds.
+    sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1")
+      .bind(&fx.org)
+      .execute(&app.state.db)
+      .await
+      .unwrap();
     let (outside, _) = join(&app, &fx.org, &format!("outside-{role}@example.com"), "guest").await;
     let (subject, subject_id) = join(&app, &fx.org, &format!("{role}@example.com"), "guest").await;
     sqlx::query("INSERT INTO project_members (org_id, project_id, user_id, role) SELECT org_id, id, $2, $3 FROM projects WHERE id = $1")

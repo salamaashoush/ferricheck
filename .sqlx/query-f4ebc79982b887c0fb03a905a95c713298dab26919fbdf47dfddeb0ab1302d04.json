@@ -1,23 +1,22 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE organizations o SET plan = $2 FROM organizations old WHERE o.id = $1 AND old.id = o.id RETURNING old.plan",
+  "query": "INSERT INTO organizations (slug, name, assigned_plan) VALUES ($1, 'Operations', 'enterprise') RETURNING id",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "plan",
-        "type_info": "Text",
+        "name": "id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "organizations",
-            "name": "plan"
+            "name": "id"
           }
         }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
         "Text"
       ]
     },
@@ -25,5 +24,5 @@
       false
     ]
   },
-  "hash": "cfb9ab376d68d060cb46b20d805a588f1680d7f8008f5a3bb9337a3ceac2bda1"
+  "hash": "f4ebc79982b887c0fb03a905a95c713298dab26919fbdf47dfddeb0ab1302d04"
 }

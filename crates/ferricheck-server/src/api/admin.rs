@@ -14,12 +14,14 @@ use uuid::Uuid;
 use crate::auth::{Actor, Auth};
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path};
+use crate::plans::Plan;
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(organizations))
     .routes(routes!(set_plan))
+    .routes(routes!(retry_reports))
 }
 
 fn staff(auth: &Auth) -> ApiResult<Uuid> {
@@ -40,6 +42,8 @@ pub struct OrgRow {
   pub slug: String,
   pub name: String,
   pub plan: String,
+  /// The plan was assigned by staff rather than bought.
+  pub assigned: bool,
   pub billing_status: Option<String>,
   pub members: i64,
   pub checks: i64,
@@ -54,11 +58,12 @@ async fn organizations(State(state): State<AppState>, auth: Auth) -> ApiResult<J
   staff(&auth)?;
   let rows = sqlx::query_as!(
     OrgRow,
-    r#"SELECT o.id, o.slug, o.name, o.plan, o.billing_status, o.created_at,
+    r#"SELECT o.id, o.slug, o.name, o.plan, o.assigned_plan IS NOT NULL AS "assigned!", o.billing_status,
+              o.created_at,
               (SELECT count(*) FROM memberships m WHERE m.org_id = o.id) AS "members!",
               (SELECT count(*) FROM checks c WHERE c.org_id = o.id) AS "checks!",
-              (SELECT coalesce(sum(api_runs + browser_runs), 0)::bigint FROM usage_daily u
-                WHERE u.org_id = o.id AND u.day >= current_date - 30) AS "runs_30d!"
+              (SELECT coalesce(sum(u.jobs), 0)::bigint FROM usage_hourly u
+                WHERE u.org_id = o.id AND u.kind = 'run' AND u.hour >= now() - interval '30 days') AS "runs_30d!"
        FROM organizations o ORDER BY o.created_at DESC"#
   )
   .fetch_all(&state.db)
@@ -68,8 +73,9 @@ async fn organizations(State(state): State<AppState>, auth: Auth) -> ApiResult<J
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct PlanInput {
-  /// `free`, `team` or `enterprise`.
-  pub plan: String,
+  /// The plan to assign, whatever a subscription says; `free` assigns
+  /// none, so the plan follows the organization's subscription again.
+  pub plan: Plan,
 }
 
 /// Set an organization's plan.
@@ -83,16 +89,13 @@ async fn set_plan(
   Json(input): Json<PlanInput>,
 ) -> ApiResult<StatusCode> {
   let actor = staff(&auth)?;
-  if !matches!(input.plan.as_str(), "free" | "team" | "enterprise") {
-    return Err(ApiError::Unprocessable(
-      "plans are free, team and enterprise".to_owned(),
-    ));
-  }
+  let assigned = (input.plan != Plan::Free).then(|| input.plan.as_str());
   let mut tx = state.db.begin().await?;
-  let previous = sqlx::query_scalar!(
-    "UPDATE organizations o SET plan = $2 FROM organizations old WHERE o.id = $1 AND old.id = o.id RETURNING old.plan",
+  let changed = sqlx::query!(
+    "UPDATE organizations o SET assigned_plan = $2 FROM organizations old
+     WHERE o.id = $1 AND old.id = o.id RETURNING old.plan AS previous, o.plan",
     id,
-    input.plan
+    assigned,
   )
   .fetch_optional(&mut *tx)
   .await?
@@ -102,10 +105,45 @@ async fn set_plan(
     crate::api::audit::Scope::Org(id),
     crate::api::auth::person(actor, "session", &client),
     "billing.changed",
-    &input.plan,
-    json!({ "from": previous, "by": "staff" }),
+    &changed.plan,
+    json!({ "from": changed.previous, "assigned": assigned, "by": "staff" }),
+  )
+  .await?;
+  crate::events::publish(
+    &mut *tx,
+    id,
+    None,
+    crate::events::EventKind::BillingUpdated,
+    json!({ "plan": changed.plan }),
   )
   .await?;
   tx.commit().await?;
+  crate::billing::meter::recompute(&state, id).await?;
   Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct Requeued {
+  /// Reports set pending again.
+  pub reports: i64,
+}
+
+/// Send refused usage reports again.
+///
+/// Sets every usage report Stripe refused pending again, once what it
+/// named (a deleted customer, an inactive meter) is fixed.
+#[utoipa::path(post, path = "/api/v1/admin/billing/reports/retry", tag = "organizations",
+  responses((status = 200, body = Requeued)))]
+async fn retry_reports(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Requeued>> {
+  staff(&auth)?;
+  let reports = sqlx::query!(
+    "UPDATE billing_usage_reports SET status = 'pending', next_attempt_at = now(), attempts = 0
+     WHERE status = 'rejected'"
+  )
+  .execute(&state.db)
+  .await?
+  .rows_affected();
+  Ok(Json(Requeued {
+    reports: i64::try_from(reports).unwrap_or(i64::MAX),
+  }))
 }

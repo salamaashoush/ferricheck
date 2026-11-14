@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT slug, plan, stripe_customer_id FROM organizations WHERE id = $1",
+  "query": "SELECT slug, assigned_plan, stripe_subscription_id FROM organizations WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -16,23 +16,23 @@
       },
       {
         "ordinal": 1,
-        "name": "plan",
+        "name": "assigned_plan",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "organizations",
-            "name": "plan"
+            "name": "assigned_plan"
           }
         }
       },
       {
         "ordinal": 2,
-        "name": "stripe_customer_id",
+        "name": "stripe_subscription_id",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "organizations",
-            "name": "stripe_customer_id"
+            "name": "stripe_subscription_id"
           }
         }
       }
@@ -44,9 +44,9 @@
     },
     "nullable": [
       false,
-      false,
+      true,
       true
     ]
   },
-  "hash": "3d81853b701813a40dd75c66aa421d557f18f0e7d67a0b115fefe07ba21e12fe"
+  "hash": "431dfa00cad04504cd30ee7b59990976aa9aa60ee77564856e76168c0e1043e8"
 }

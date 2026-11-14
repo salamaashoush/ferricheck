@@ -117,6 +117,9 @@ pub enum Kind {
   Reset,
   /// Last week's numbers, stale after a day.
   Digest,
+  /// A usage threshold, a refusal or a failed payment: worth knowing for
+  /// two days.
+  Billing,
 }
 
 impl Kind {
@@ -126,12 +129,13 @@ impl Kind {
       Self::Invitation(_) => "invitation",
       Self::Reset => "reset",
       Self::Digest => "digest",
+      Self::Billing => "billing",
     }
   }
 
   const fn lifetime(self) -> Duration {
     match self {
-      Self::Verify => Duration::from_hours(48),
+      Self::Verify | Self::Billing => Duration::from_hours(48),
       Self::Invitation(lifetime) => lifetime,
       Self::Reset => Duration::from_hours(1),
       Self::Digest => Duration::from_hours(24),

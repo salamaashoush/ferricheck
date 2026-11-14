@@ -78,6 +78,8 @@ pub enum EventKind {
   AlertingUpdated,
   #[serde(rename = "status_page.updated")]
   StatusPageUpdated,
+  #[serde(rename = "billing.updated")]
+  BillingUpdated,
 }
 
 impl EventKind {
@@ -105,6 +107,7 @@ impl EventKind {
       Self::AccessUpdated => "access.updated",
       Self::AlertingUpdated => "alerting.updated",
       Self::StatusPageUpdated => "status_page.updated",
+      Self::BillingUpdated => "billing.updated",
     }
   }
 }
@@ -127,7 +130,9 @@ pub struct Event {
   /// rejected, or a branch's baselines merged), `project.updated` (a
   /// project was created, changed or deleted), `access.updated` (who
   /// reaches a project, or a member's role, changed), `alerting.updated`
-  /// (an alert route or maintenance window was added, changed or removed).
+  /// (an alert route or maintenance window was added, changed or removed),
+  /// `billing.updated` (the plan, the subscription or a usage refusal
+  /// changed).
   #[serde(rename = "type")]
   pub kind: EventKind,
   /// What the event is about. One too large to pass between replicas keeps
