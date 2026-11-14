@@ -147,6 +147,28 @@
           "values": []
         },
         {
+          "default": "required",
+          "env": "FERRICHECK_EMAIL",
+          "help": "`off` serves without `FERRICHECK_SMTP_URL`, for development: no email is sent, and queued mail stays unsent with its recipient and subject logged. `required`, the default, refuses to start without an SMTP server.",
+          "long": "email",
+          "name": "--email",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "EMAIL",
+          "values": [
+            {
+              "help": null,
+              "name": "required"
+            },
+            {
+              "help": null,
+              "name": "off"
+            }
+          ]
+        },
+        {
           "default": "ferricheck <alerts@example.com>",
           "env": "FERRICHECK_MAIL_FROM",
           "help": null,

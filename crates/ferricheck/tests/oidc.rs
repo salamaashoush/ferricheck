@@ -15,7 +15,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ferricheck_server::config::{Role, ServerConfig, Signup};
+use ferricheck_server::config::{Email, Role, ServerConfig, Signup};
 use openidconnect::core::{CoreJsonWebKeySet, CoreJwsSigningAlgorithm, CoreRsaPrivateSigningKey};
 use openidconnect::{JsonWebKeyId, PrivateSigningKey};
 use rsa::pkcs1::{EncodeRsaPrivateKey, LineEnding};
@@ -39,6 +39,7 @@ fn config(storage: &std::path::Path) -> ServerConfig {
     secret_keys_previous: String::new(),
     storage: format!("file://{}", storage.display()),
     smtp_url: None,
+    email: Email::Off,
     mail_from: "ferricheck <alerts@example.com>".to_owned(),
     anthropic_api_key: None,
     ai_model: "test".to_owned(),

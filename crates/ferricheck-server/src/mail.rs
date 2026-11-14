@@ -40,7 +40,7 @@ impl Mailer {
       .transpose()
       .context("FERRICHECK_SMTP_URL")?;
     if transport.is_none() {
-      tracing::warn!("no FERRICHECK_SMTP_URL: emails are written to the log instead of sent");
+      tracing::warn!("no FERRICHECK_SMTP_URL: no email is sent");
     }
     Ok(Self {
       transport,
@@ -51,6 +51,19 @@ impl Mailer {
   #[must_use]
   pub const fn configured(&self) -> bool {
     self.transport.is_some()
+  }
+
+  /// Refuses a server that would send no email without being told to:
+  /// verification, invitations, password resets and email alerts would
+  /// wait unsent with nobody the wiser.
+  pub fn require(&self, email: crate::config::Email) -> anyhow::Result<()> {
+    if self.configured() || email == crate::config::Email::Off {
+      return Ok(());
+    }
+    anyhow::bail!(
+      "FERRICHECK_SMTP_URL is not set, so no verification, invitation, password reset or alert email could be sent; \
+       set it, or set FERRICHECK_EMAIL=off to run without email in development"
+    )
   }
 
   pub async fn send(&self, mail: Mail) -> anyhow::Result<()> {
@@ -66,8 +79,8 @@ impl Mailer {
 
   async fn deliver(&self, mail: Mail, unsubscribe: Option<&str>) -> anyhow::Result<()> {
     let Some(transport) = &self.transport else {
-      tracing::info!(to = %mail.to, subject = %mail.subject, body = %mail.text, "email (not sent: no SMTP)");
-      return Ok(());
+      tracing::info!(to = %mail.to, subject = %mail.subject, "email not sent: no SMTP server");
+      anyhow::bail!("not sent: no SMTP server is configured");
     };
     let mut builder = Message::builder()
       .from(self.from.clone())

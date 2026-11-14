@@ -61,6 +61,13 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_SMTP_URL")]
   pub smtp_url: Option<String>,
 
+  /// `off` serves without `FERRICHECK_SMTP_URL`, for development: no email
+  /// is sent, and queued mail stays unsent with its recipient and subject
+  /// logged. `required`, the default, refuses to start without an SMTP
+  /// server.
+  #[arg(long, env = "FERRICHECK_EMAIL", value_enum, default_value_t = Email::Required)]
+  pub email: Email,
+
   #[arg(
     long,
     env = "FERRICHECK_MAIL_FROM",
@@ -308,6 +315,13 @@ fn runner_version(text: &str) -> Result<String, String> {
 pub enum Signup {
   Open,
   Invite,
+}
+
+/// Whether the server must be able to send email.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Email {
+  Required,
+  Off,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]

@@ -140,6 +140,7 @@ impl Stack {
       )
       .env("FERRICHECK_ALLOW_PRIVATE_EGRESS", "true")
       .env("FERRICHECK_AUTH_ATTEMPTS", "1000000")
+      .env("FERRICHECK_EMAIL", "off")
       .env("RUST_LOG", "warn")
       .stdin(Stdio::null())
       .stdout(log.try_clone()?)

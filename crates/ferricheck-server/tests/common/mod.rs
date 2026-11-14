@@ -5,12 +5,13 @@
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::http::{Method, Request, StatusCode, header};
-use ferricheck_server::config::{Role, ServerConfig, Signup};
+use ferricheck_server::config::{Email, Role, ServerConfig, Signup};
 use ferricheck_server::{AppState, api};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tower::ServiceExt;
 
 pub const ORIGIN: &str = "http://localhost:3000";
@@ -67,6 +68,7 @@ pub fn config(database_url: String) -> ServerConfig {
         .display()
     ),
     smtp_url: None,
+    email: Email::Off,
     mail_from: "ferricheck <alerts@example.com>".to_owned(),
     anthropic_api_key: None,
     ai_model: "test".to_owned(),
@@ -425,4 +427,73 @@ pub fn every_job(slots: u32) -> Value {
     "labels": [],
     "isolation": "process",
   })
+}
+
+/// The SMTP a mail transport speaks, enough of it to take messages, keeping
+/// each message's data.
+pub struct MailSink {
+  received: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl MailSink {
+  pub async fn listen(port: u16) -> Self {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = received.clone();
+    tokio::spawn(async move {
+      while let Ok((socket, _)) = listener.accept().await {
+        let kept = kept.clone();
+        tokio::spawn(async move {
+          let (read, mut write) = socket.into_split();
+          let mut lines = tokio::io::BufReader::new(read).lines();
+          write.write_all(b"220 sink ESMTP\r\n").await.unwrap();
+          let mut data: Option<String> = None;
+          while let Ok(Some(line)) = lines.next_line().await {
+            if let Some(body) = data.as_mut() {
+              if line == "." {
+                // Quoted-printable, as the transport sends text: soft line
+                // breaks joined, `=3D` back to `=`.
+                let body = data.take().unwrap().replace("=\n", "").replace("=3D", "=");
+                kept.lock().unwrap().push(body);
+                write.write_all(b"250 queued\r\n").await.unwrap();
+              } else {
+                body.push_str(&line);
+                body.push('\n');
+              }
+              continue;
+            }
+            let verb = line.split_whitespace().next().unwrap_or_default().to_uppercase();
+            let reply: &[u8] = match verb.as_str() {
+              "EHLO" | "HELO" => b"250 sink\r\n",
+              "DATA" => {
+                data = Some(String::new());
+                b"354 go ahead\r\n"
+              },
+              "QUIT" => {
+                let _ = write.write_all(b"221 bye\r\n").await;
+                break;
+              },
+              _ => b"250 ok\r\n",
+            };
+            write.write_all(reply).await.unwrap();
+          }
+        });
+      }
+    });
+    Self { received }
+  }
+
+  /// A sink on a port of its own, and the SMTP URL that reaches it.
+  pub async fn start() -> (Self, String) {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+      .unwrap()
+      .local_addr()
+      .unwrap()
+      .port();
+    (Self::listen(port).await, format!("smtp://127.0.0.1:{port}"))
+  }
+
+  pub fn messages(&self) -> Vec<String> {
+    self.received.lock().unwrap().clone()
+  }
 }

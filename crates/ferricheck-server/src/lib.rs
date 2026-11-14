@@ -95,6 +95,7 @@ pub async fn serve(
   let pool = connect(&config).await?;
   migrate(&pool).await?;
   let state = AppState::new(pool.clone(), config.clone())?;
+  state.mailer.require(config.email)?;
   data_migrations::run(&pool, &state.crypto).await?;
   engine::maintenance::ensure_partitions(&state).await?;
   engine::public_locations::declare(&pool, &config.public_locations).await?;

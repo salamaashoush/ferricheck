@@ -10,7 +10,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use ferricheck_server::config::{Role, ServerConfig, Signup};
+use ferricheck_server::config::{Email, Role, ServerConfig, Signup};
 use serde_json::{Value, json};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::io::{AsyncBufReadExt as _, BufReader};
@@ -29,6 +29,7 @@ fn config(storage: &Path, public: &str) -> ServerConfig {
     secret_keys_previous: String::new(),
     storage: format!("file://{}", storage.display()),
     smtp_url: None,
+    email: Email::Off,
     mail_from: "ferricheck <alerts@example.com>".to_owned(),
     anthropic_api_key: None,
     ai_model: "test".to_owned(),

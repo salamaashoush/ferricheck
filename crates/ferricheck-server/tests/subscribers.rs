@@ -13,7 +13,7 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use common::TestApp;
+use common::{MailSink, TestApp};
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sha2::Sha256;
@@ -61,6 +61,7 @@ fn verifies(secret: &str, request: &Received) -> bool {
 
 struct Fixture {
   app: TestApp,
+  mail: MailSink,
   owner: String,
   base: String,
   slug: String,
@@ -69,7 +70,8 @@ struct Fixture {
 }
 
 async fn fixture(pool: PgPool) -> Fixture {
-  let app = TestApp::new(pool);
+  let (mail, smtp) = MailSink::start().await;
+  let app = TestApp::with(pool, |config| config.smtp_url = Some(smtp));
   let (owner, org) = app.signup("salama@example.com", "Acme").await;
   let base = format!("/api/v1/orgs/{org}/status-pages");
   let page = app.post(&base, &owner, json!({ "title": "Acme status" })).await.body;
@@ -103,6 +105,7 @@ async fn fixture(pool: PgPool) -> Fixture {
     .to_owned();
   Fixture {
     app,
+    mail,
     owner,
     base: format!("{base}/{id}"),
     slug: page["slug"].as_str().unwrap().to_owned(),
@@ -202,6 +205,7 @@ async fn email_subscribers_confirm_then_hear_about_their_components(pool: PgPool
     2,
     "asked once each, not twice"
   );
+  assert_eq!(page.mail.messages().len(), 2);
 
   page.report(&page.payments, "Nothing is sent before confirming.").await;
   assert_eq!(page.deliveries("update", "pending").await, 0);
