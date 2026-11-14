@@ -1,3 +1,4 @@
+import { shiftTime } from "#/lib/format";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -332,14 +333,6 @@ export function PushBrowsers() {
   );
 }
 
-const shiftTime = new Intl.DateTimeFormat("en", {
-  weekday: "short",
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-});
-
 /** The person's own shifts over the next 30 days, and a calendar feed of them. */
 export function MyOnCall() {
   const shifts = useQuery(myShiftsQuery);
@@ -388,14 +381,14 @@ export function MyOnCall() {
               id: "from",
               header: "From",
               width: "w-48",
-              cell: (shift) => <span className="tabular-nums">{shiftTime.format(new Date(shift.startsAt))}</span>,
+              cell: (shift) => <span className="tabular-nums">{shiftTime(shift.startsAt)}</span>,
             },
             {
               id: "to",
               header: "Until",
               width: "w-48",
               hideBelow: "sm",
-              cell: (shift) => <span className="tabular-nums">{shiftTime.format(new Date(shift.endsAt))}</span>,
+              cell: (shift) => <span className="tabular-nums">{shiftTime(shift.endsAt)}</span>,
             },
           ]}
           empty={<EmptyState icon={CalendarDays} title="No shifts in the next 30 days" />}

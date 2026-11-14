@@ -1,3 +1,4 @@
+import { calendarDay } from "#/lib/format";
 import { Calendar as CalendarIcon, Check, PlusCircle, X } from "lucide-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
@@ -156,8 +157,6 @@ export function parseDay(day: string | undefined): Date | undefined {
   return new Date(y!, m! - 1, d!);
 }
 
-const short = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" });
-
 export type DayRange = { from?: string; to?: string };
 
 const PRESETS = [
@@ -182,11 +181,11 @@ function rangeLabel(range: DayRange): string | undefined {
     return r.from === range.from && r.to === range.to;
   });
   if (preset) return preset.label;
-  const from = parseDay(range.from);
-  const to = parseDay(range.to);
-  if (from && to) return range.from === range.to ? short.format(from) : `${short.format(from)} – ${short.format(to)}`;
-  if (from) return `Since ${short.format(from)}`;
-  return to ? `Until ${short.format(to)}` : undefined;
+  const from = parseDay(range.from) && range.from;
+  const to = parseDay(range.to) && range.to;
+  if (from && to) return from === to ? calendarDay(from) : `${calendarDay(from)} – ${calendarDay(to)}`;
+  if (from) return `Since ${calendarDay(from)}`;
+  return to ? `Until ${calendarDay(to)}` : undefined;
 }
 
 /**

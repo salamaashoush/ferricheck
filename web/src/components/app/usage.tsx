@@ -10,7 +10,7 @@ import { EmptyState } from "#/components/app/empty-state";
 import { Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { StatStrip } from "#/components/app/stat";
 import { statusLabel } from "#/components/app/status";
-import { count } from "#/lib/format";
+import { calendarDay, count } from "#/lib/format";
 
 /** Time to the minute, as worker time and run time are counted. */
 export function workerTime(seconds: number) {
@@ -73,10 +73,7 @@ function everyDay(from: string, to: string, days: Schemas["UsageDay"][]) {
   return out;
 }
 
-const month = (from: string, to: string) =>
-  `${new Date(`${from}T00:00:00`).toLocaleDateString("en", { month: "short", day: "numeric" })} to ${new Date(
-    `${to}T00:00:00`,
-  ).toLocaleDateString("en", { month: "short", day: "numeric" })}`;
+const month = (from: string, to: string) => `${calendarDay(from)} to ${calendarDay(to)}`;
 
 /**
  * The organization's usage this month: what is metered, the runs of the

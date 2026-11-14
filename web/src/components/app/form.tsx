@@ -4,12 +4,19 @@ import { Calendar as CalendarIcon, ChevronDown, Eye, EyeOff } from "lucide-react
 import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import { cn } from "cn";
 import { ApiError, errorMessage } from "#/api/client";
+import { calendarDay } from "#/lib/format";
 import { Button } from "#/components/ui/button";
 import { Calendar } from "#/components/ui/calendar";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
 import { Field, FieldDescription, FieldError, FieldLabel, FieldTitle } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "#/components/ui/input-group";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+  InputGroupText,
+} from "#/components/ui/input-group";
 import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover";
 import { Spinner } from "#/components/ui/spinner";
 import { Switch } from "#/components/ui/switch";
@@ -88,23 +95,40 @@ function PasswordField({ label, description, aside, ...input }: TextFieldProps &
   );
 }
 
-function NumberField({ label, description, ...input }: TextFieldProps) {
+/** A duration's unit, shown inside the field and spoken with its label. */
+const UNITS = { ms: "milliseconds", s: "seconds", min: "minutes" } as const;
+
+function NumberField({ label, description, unit, ...input }: TextFieldProps & { unit?: keyof typeof UNITS }) {
   const field = useFieldContext<number | undefined>();
   const invalid = field.state.meta.isTouched && field.state.meta.errors.length > 0;
+  const control = {
+    id: field.name,
+    name: field.name,
+    type: "number",
+    inputMode: "numeric",
+    value: field.state.value ?? "",
+    onBlur: field.handleBlur,
+    onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
+      field.handleChange(event.target.value === "" ? undefined : Number(event.target.value)),
+    "aria-invalid": invalid,
+    ...input,
+  } as const;
   return (
     <Field data-invalid={invalid || undefined}>
-      <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
-      <Input
-        id={field.name}
-        name={field.name}
-        type="number"
-        inputMode="numeric"
-        value={field.state.value ?? ""}
-        onBlur={field.handleBlur}
-        onChange={(event) => field.handleChange(event.target.value === "" ? undefined : Number(event.target.value))}
-        aria-invalid={invalid}
-        {...input}
-      />
+      <FieldLabel htmlFor={field.name}>
+        {label}
+        {unit && <span className="sr-only"> in {UNITS[unit]}</span>}
+      </FieldLabel>
+      {unit ? (
+        <InputGroup>
+          <InputGroupInput {...control} className="tabular-nums" />
+          <InputGroupAddon align="inline-end" aria-hidden>
+            <InputGroupText>{unit}</InputGroupText>
+          </InputGroupAddon>
+        </InputGroup>
+      ) : (
+        <Input {...control} />
+      )}
       {description && !invalid && <FieldDescription>{description}</FieldDescription>}
       {invalid && <FieldError errors={issues(field.state.meta.errors as Errors)} />}
     </Field>
@@ -149,8 +173,6 @@ function SwitchField({ label, description }: { label: string; description?: Reac
   );
 }
 
-const dateLabel = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" });
-
 /**
  * A wall-clock date and time held as `YYYY-MM-DDTHH:MM`, the shape a
  * `datetime-local` input uses: a calendar in a popover for the day and a
@@ -181,7 +203,7 @@ function DateTimeField({ label, description }: { label: string; description?: Re
               className="min-w-0 flex-1 justify-start font-normal"
             >
               <CalendarIcon className="text-muted-foreground" />
-              <span className="truncate">{day ? dateLabel.format(day) : "Pick a date"}</span>
+              <span className="truncate">{date ? calendarDay(date, { year: true }) : "Pick a date"}</span>
             </Button>
           </PopoverTrigger>
           <PopoverContent className="w-auto p-0" align="start">

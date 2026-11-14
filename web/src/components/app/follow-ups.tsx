@@ -1,3 +1,4 @@
+import { calendarDay } from "#/lib/format";
 import { Link } from "@tanstack/react-router";
 import { useInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { ListTodo } from "lucide-react";
@@ -36,7 +37,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 export function Due({ followUp }: { followUp: FollowUp }) {
   if (!followUp.dueOn) return <span className="text-faint">No date</span>;
   const late = followUp.state === "open" && followUp.dueOn < today();
-  const text = new Date(`${followUp.dueOn}T00:00:00`).toLocaleDateString("en", { month: "short", day: "numeric" });
+  const text = calendarDay(followUp.dueOn);
   return (
     <span className={late ? "font-medium text-bad-foreground" : "text-muted-foreground"}>
       {late ? `${text}, late` : text}

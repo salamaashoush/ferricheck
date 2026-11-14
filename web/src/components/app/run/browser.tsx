@@ -20,7 +20,7 @@ import type {
 } from "#/components/app/run/types";
 import { Button } from "#/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
-import { ms } from "#/lib/format";
+import { count, ms } from "#/lib/format";
 
 /** The last frame painted by `atMs`, else the first one. */
 /**
@@ -618,7 +618,7 @@ export function Recorded({ metrics, notes }: { metrics: ScriptMetric[]; notes: S
     ...metrics.map((m) => ({
       test: m.test,
       name: m.name,
-      value: `${m.value.toLocaleString()}${m.unit ? ` ${m.unit}` : ""}`,
+      value: `${count(m.value)}${m.unit ? ` ${m.unit}` : ""}`,
       numeric: true,
     })),
     ...notes.map((n) => ({ test: n.test, name: n.name, value: n.value, numeric: false })),

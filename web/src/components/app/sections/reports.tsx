@@ -15,7 +15,7 @@ import { StatStrip } from "#/components/app/stat";
 import { KindIcon, StatusBadge } from "#/components/app/status";
 import type { CheckKind } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
-import { count, ms, percent } from "#/lib/format";
+import { count, month, ms, percent } from "#/lib/format";
 import { fromZonedInput, timeZones } from "#/lib/time-zone";
 
 const TARGETS = [99, 99.5, 99.9, 99.95, 99.99];
@@ -61,10 +61,9 @@ function currentMonth(now = new Date()): string {
 
 /** This month and the eleven before it, newest first. */
 function recentMonths(now = new Date()): { value: string; label: string }[] {
-  const format = new Intl.DateTimeFormat("en", { month: "long", year: "numeric", timeZone: "UTC" });
   return Array.from({ length: 12 }, (_, back) => {
-    const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1));
-    return { value: month.toISOString().slice(0, 7), label: format.format(month) };
+    const value = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1)).toISOString().slice(0, 7);
+    return { value, label: month(value) };
   });
 }
 

@@ -4,16 +4,11 @@ import { cn } from "cn";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "#/components/ui/chart";
 import type { ChartConfig } from "#/components/ui/chart";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
-import { count, ms, percent, when } from "#/lib/format";
+import { calendarDay, count, ms, percent, tick, when } from "#/lib/format";
 
 type Point = Schemas["Point"];
 
-const tick = (daily: boolean) => (iso: string) => {
-  const date = new Date(iso);
-  return daily
-    ? date.toLocaleDateString("en", { month: "short", day: "numeric" })
-    : date.toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit", hour12: false });
-};
+const axis = (daily: boolean) => (iso: string) => tick(iso, daily);
 
 const grid = <CartesianGrid vertical={false} stroke="var(--chart-grid)" />;
 
@@ -114,7 +109,7 @@ export function RunsChart({
     <ChartContainer config={runsConfig} className={cn("aspect-auto h-44 w-full", focusable, className)}>
       <BarChart data={data} margin={{ top: 4, left: 0, right: 0, bottom: 0 }} barCategoryGap="20%">
         {grid}
-        <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={tick(daily)} minTickGap={48} />
+        <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={axis(daily)} minTickGap={48} />
         <YAxis tickLine={false} axisLine={false} width={40} {...countAxis(max)} />
         <ChartTooltip
           cursor={{ fill: "var(--muted)" }}
@@ -166,7 +161,7 @@ export function LatencyChart({
     <ChartContainer config={latencyConfig} className={cn("aspect-auto h-52 w-full", focusable, className)}>
       <LineChart data={series} margin={{ top: 4, left: 0, right: 4, bottom: 0 }}>
         {grid}
-        <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={tick(daily)} minTickGap={48} />
+        <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={axis(daily)} minTickGap={48} />
         <YAxis tickLine={false} axisLine={false} width={52} {...durationAxis(max)} />
         {budget ? <ReferenceLine y={budget} stroke="var(--warn)" strokeDasharray="4 3" /> : null}
         <ChartTooltip
@@ -228,7 +223,7 @@ export function VitalsChart({ points, className }: { points: Schemas["VitalsPoin
     <ChartContainer config={vitalsConfig} className={cn("aspect-auto h-52 w-full", focusable, className)}>
       <LineChart data={data} margin={{ top: 4, left: 0, right: 4, bottom: 0 }}>
         {grid}
-        <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={tick(false)} minTickGap={48} />
+        <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={axis(false)} minTickGap={48} />
         <YAxis tickLine={false} axisLine={false} width={52} {...durationAxis(max)} />
         <ReferenceLine y={2500} stroke="var(--warn)" strokeDasharray="4 3" />
         <ChartTooltip
@@ -294,9 +289,7 @@ export function UsageChart({
           tickLine={false}
           axisLine={false}
           minTickGap={48}
-          tickFormatter={(d: string) =>
-            new Date(`${d}T00:00:00`).toLocaleDateString("en", { month: "short", day: "numeric" })
-          }
+          tickFormatter={(d: string) => calendarDay(d)}
         />
         <YAxis
           tickLine={false}
@@ -341,7 +334,7 @@ export function TestDurationChart({
     <ChartContainer config={testDurationConfig} className={cn("aspect-auto h-44 w-full", focusable, className)}>
       <LineChart data={runs} margin={{ top: 8, left: 0, right: 8, bottom: 0 }}>
         {grid}
-        <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={tick(true)} minTickGap={48} />
+        <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={axis(true)} minTickGap={48} />
         <YAxis tickLine={false} axisLine={false} width={52} {...durationAxis(max)} />
         <ChartTooltip
           cursor={{ stroke: "var(--border-strong)" }}
@@ -457,13 +450,7 @@ export function UptimeBars({
               <span className={cn("min-w-0 flex-1 rounded-[2px] transition-opacity hover:opacity-80", BAR[tone])} />
             </TooltipTrigger>
             <TooltipContent side="top">
-              <div className="font-medium">
-                {new Date(`${d.day}T00:00:00`).toLocaleDateString("en", {
-                  month: "short",
-                  day: "numeric",
-                  year: "numeric",
-                })}
-              </div>
+              <div className="font-medium">{calendarDay(d.day, { year: true })}</div>
               <div className="tabular-nums">
                 {DAY_LABEL[tone]}
                 {d.uptime != null && `, ${percent(d.uptime)}`}

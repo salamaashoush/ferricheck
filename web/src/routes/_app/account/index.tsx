@@ -1,6 +1,7 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { Monitor, Moon, Sun } from "lucide-react";
+import { Clock3, Clock9, Globe, MapPin, Monitor, Moon, Sun } from "lucide-react";
+import { useEffect, useState } from "react";
 import { api, unwrap } from "#/api/client";
 import { meQuery } from "#/api/queries";
 import { InlineAlert } from "#/components/app/inline-alert";
@@ -11,6 +12,9 @@ import { SettingsCard, useDraft } from "#/components/app/settings";
 import { useThemePreference } from "#/components/app/theme";
 import type { ThemeChoice } from "#/components/app/theme";
 import { useAction } from "#/hooks/use-action";
+import { clockPreference, saveClockPreference } from "#/lib/clock";
+import type { ClockPreference } from "#/lib/clock";
+import { localTimeZone } from "#/lib/time-zone";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
@@ -82,6 +86,53 @@ function Appearance() {
   );
 }
 
+/** The clock times are read on, kept in this browser so the server renders them the same way. */
+function Time() {
+  const [preference, setPreference] = useState(clockPreference);
+  const [zone, setZone] = useState<string>();
+  useEffect(() => setZone(localTimeZone()), []);
+  const change = (next: Partial<ClockPreference>) => {
+    const saved = { ...preference, ...next };
+    saveClockPreference(saved);
+    setPreference(saved);
+  };
+  return (
+    <SettingsCard
+      title="Time"
+      description="The zone and clock every time in the app is shown on, its charts included. Kept in this browser."
+      hint="Changes apply at once."
+    >
+      <RadioCards
+        legend="Time zone"
+        name="clock-zone"
+        value={preference.zone}
+        onValueChange={(value) => change({ zone: value })}
+        options={[
+          {
+            value: "local",
+            title: "Your time zone",
+            description: zone ? `${zone}, where this browser is.` : "Where this browser is.",
+            icon: MapPin,
+          },
+          { value: "utc", title: "UTC", description: "One clock for everyone, as logs and runners keep.", icon: Globe },
+        ]}
+        columns={2}
+      />
+      <RadioCards
+        legend="Clock"
+        name="clock-hours"
+        value={preference.hours}
+        onValueChange={(value) => change({ hours: value })}
+        options={[
+          { value: "12", title: "12-hour", description: "1:35 PM", icon: Clock3 },
+          { value: "24", title: "24-hour", description: "13:35", icon: Clock9 },
+        ]}
+        columns={2}
+      />
+    </SettingsCard>
+  );
+}
+
 function ProfilePage() {
   const { shellOrg } = Route.useRouteContext();
   const { data: me } = useSuspenseQuery(meQuery);
@@ -111,6 +162,7 @@ function ProfilePage() {
       )}
       <Profile name={me.user.name} />
       <Appearance />
+      <Time />
       <SettingsCard
         title="Email"
         description="What ferricheck sends you besides alerts."

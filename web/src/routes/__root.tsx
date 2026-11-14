@@ -1,9 +1,10 @@
 import { HeadContent, Scripts, createRootRouteWithContext } from "@tanstack/react-router";
-import { Suspense, lazy } from "react";
+import { Fragment, Suspense, lazy, useEffect, useSyncExternalStore } from "react";
 import { ThemeProvider } from "next-themes";
 import type { QueryClient } from "@tanstack/react-query";
 import { Toaster } from "#/components/ui/sonner";
 import { TooltipProvider } from "#/components/ui/tooltip";
+import { clockChanges, rememberTimeZone } from "#/lib/clock";
 import { customHost } from "#/lib/custom-host";
 import appCss from "../styles.css?url";
 
@@ -50,6 +51,9 @@ const Devtools = import.meta.env.DEV
   : () => null;
 
 function RootDocument({ children }: { children: React.ReactNode }) {
+  // A changed clock preference renders every time again, on the new clock.
+  const clock = useSyncExternalStore(clockChanges.subscribe, clockChanges.current, clockChanges.server);
+  useEffect(rememberTimeZone, []);
   return (
     <html lang="en" suppressHydrationWarning data-status-host={customHost()}>
       <head>
@@ -58,7 +62,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       <body>
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           <TooltipProvider delayDuration={300}>
-            {children}
+            <Fragment key={clock}>{children}</Fragment>
             <Toaster richColors closeButton position="bottom-right" />
           </TooltipProvider>
         </ThemeProvider>

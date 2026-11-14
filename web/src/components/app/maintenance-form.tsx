@@ -30,6 +30,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover
 import { ScrollArea } from "#/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
+import { inZone, timeOfDay, weekday } from "#/lib/format";
 import { fromZonedInput, timeZones, toZonedInput } from "#/lib/time-zone";
 
 type Recurrence = Schemas["Recurrence"];
@@ -103,9 +104,7 @@ function lasting(startsAt: string, endsAt: string, timezone: string): string {
   return `In ${timezone}, ${length} after it starts.`;
 }
 
-const weekday = (local: string) =>
-  new Intl.DateTimeFormat("en", { weekday: "long", timeZone: "UTC" }).format(new Date(`${local}:00Z`));
-const clockOf = (local: string) => local.slice(11, 16);
+const clockOf = (local: string) => timeOfDay(local.slice(11, 16));
 
 /** When a window applies, in its own time zone: "Daily, 02:00 to 04:00 Europe/Berlin". */
 export function describeWhen(window: Schemas["MaintenanceWindow"]): string {
@@ -114,12 +113,7 @@ export function describeWhen(window: Schemas["MaintenanceWindow"]): string {
   if (window.recurrence === "daily") return `Daily, ${clockOf(start)} to ${clockOf(end)} ${window.timezone}`;
   if (window.recurrence === "weekly")
     return `${weekday(start)}s, ${clockOf(start)} to ${clockOf(end)} ${window.timezone}`;
-  const format = new Intl.DateTimeFormat("en", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: window.timezone,
-  });
-  return `${format.format(new Date(window.startsAt))} to ${format.format(new Date(window.endsAt))} ${window.timezone}`;
+  return `${inZone(window.startsAt, window.timezone)} to ${inZone(window.endsAt, window.timezone)} ${window.timezone}`;
 }
 
 export function WindowStatus({ window }: { window: Schemas["MaintenanceWindow"] }) {

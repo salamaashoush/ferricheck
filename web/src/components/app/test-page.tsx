@@ -18,7 +18,7 @@ import { testTitle } from "#/components/app/suites";
 import { Timestamp } from "#/components/app/time";
 import { Button } from "#/components/ui/button";
 import { useAction } from "#/hooks/use-action";
-import { count, ms } from "#/lib/format";
+import { count, ms, shortDay } from "#/lib/format";
 
 type HistoryRun = TestDetail["history"][number];
 
@@ -143,10 +143,7 @@ export function TestPage({ org, project, testId }: { org: string; project: strin
         }
       />
       {test.mute && (
-        <InlineAlert
-          tone="neutral"
-          title={`Muted until ${new Date(test.mute.until).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`}
-        >
+        <InlineAlert tone="neutral" title={`Muted until ${shortDay(test.mute.until)}`}>
           {test.mute.by ? `${test.mute.by}: ${test.mute.reason}` : test.mute.reason} Its failures fail no run started
           while the mute lasts.
         </InlineAlert>

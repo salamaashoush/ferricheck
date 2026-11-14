@@ -1,13 +1,96 @@
 const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
-const dateTime = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
-const time = new Intl.DateTimeFormat("en", { timeStyle: "short" });
-const date = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
-const compact = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-const precise = new Intl.DateTimeFormat("en", {
-  dateStyle: "medium",
-  timeStyle: "long",
-});
 const number = new Intl.NumberFormat("en");
+
+/**
+ * How the reader wants times: in their own zone or in UTC, on a 12- or
+ * 24-hour clock. `timeZone` undefined is the runtime's own zone.
+ */
+export type Clock = { timeZone?: string; hour12: boolean };
+
+let current: () => Clock = () => ({ hour12: true });
+
+/**
+ * Where every formatter below reads the reader's clock from. The app points
+ * it at the clock cookie once, so the server renders a request in the same
+ * zone and hour cycle the browser then hydrates with.
+ */
+export function setClockSource(source: () => Clock) {
+  current = source;
+}
+
+const MONTHS_LONG = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+const MONTHS = MONTHS_LONG.map((name) => name.slice(0, 3));
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+const weekdayOf = (year: number, month: number, day: number) => new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+
+type Fields = { year: number; month: number; day: number; hour: number; minute: number; second: number; zone: string };
+
+const readers = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * An instant's calendar and clock fields in `timeZone`. Only numbers come
+ * from Intl: the words and punctuation are written here, because the
+ * server's ICU and the browser's join them differently ("Nov 14 at 5:45 PM"
+ * against "Nov 14, 5:45 PM"), and a server-rendered time must match the one
+ * the browser hydrates.
+ */
+function fields(instant: Date, timeZone: string | undefined): Fields {
+  const key = timeZone ?? "";
+  let reader = readers.get(key);
+  if (!reader) {
+    reader = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+      hourCycle: "h23",
+      timeZoneName: "short",
+    });
+    readers.set(key, reader);
+  }
+  const parts = Object.fromEntries(reader.formatToParts(instant).map((part) => [part.type, part.value]));
+  return {
+    year: Number(parts.year),
+    month: Number(parts.month),
+    day: Number(parts.day),
+    hour: Number(parts.hour) % 24,
+    minute: Number(parts.minute),
+    second: Number(parts.second),
+    zone: parts.timeZoneName ?? "",
+  };
+}
+
+const pad = (value: number) => String(value).padStart(2, "0");
+
+function hm(f: Pick<Fields, "hour" | "minute" | "second">, hour12: boolean, withSeconds = false): string {
+  const tail = `${pad(f.minute)}${withSeconds ? `:${pad(f.second)}` : ""}`;
+  if (!hour12) return `${pad(f.hour)}:${tail}`;
+  return `${f.hour % 12 || 12}:${tail} ${f.hour < 12 ? "AM" : "PM"}`;
+}
+
+const monthDay = (f: Fields) => `${MONTHS[f.month - 1]} ${f.day}`;
+
+function at(iso: string | Date, timeZone?: string) {
+  const clock = current();
+  return { f: fields(new Date(iso), timeZone ?? clock.timeZone), hour12: clock.hour12 };
+}
 
 const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
   ["second", 60],
@@ -26,51 +109,100 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
     if (Math.abs(value) < size) return relative.format(Math.round(value), unit);
     value /= size;
   }
-  return dateTime.format(new Date(iso));
+  return when(iso);
 }
 
-const zoned = new Map<string, Intl.DateTimeFormat>();
-
 /**
- * "Oct 29, 2026, 1:35 PM", in the reader's time zone, or with `timeZone`
- * in that one and naming it ("1:35 PM CET"), as a status page shows times.
+ * "Oct 29, 2026, 1:35 PM" on the reader's clock, or with `timeZone` in that
+ * zone and naming it ("Oct 29, 2026, 1:35 PM CET"), as a status page shows
+ * times to every reader alike.
  */
 export function when(iso: string | null | undefined, timeZone?: string): string {
   if (!iso) return "—";
-  if (!timeZone) return dateTime.format(new Date(iso));
-  let format = zoned.get(timeZone);
-  if (!format) {
-    format = new Intl.DateTimeFormat("en", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-      timeZone,
-      timeZoneName: "short",
-    });
-    zoned.set(timeZone, format);
-  }
-  return format.format(new Date(iso));
+  const { f, hour12 } = at(iso, timeZone);
+  return `${monthDay(f)}, ${f.year}, ${hm(f, hour12)}${timeZone ? ` ${f.zone}` : ""}`;
 }
 
 /** "Oct 29, 2026": a day, for what is decided to the day, such as an expiry. */
 export function day(iso: string): string {
-  return date.format(new Date(iso));
+  const { f } = at(iso);
+  return `${monthDay(f)}, ${f.year}`;
 }
 
 /** "Oct 29, 1:35 PM": a time in a log row, where the year is this one. */
 export function stamp(iso: string): string {
-  return compact.format(new Date(iso));
+  const { f, hour12 } = at(iso);
+  return `${monthDay(f)}, ${hm(f, hour12)}`;
 }
 
 /** "Oct 29, 2026, 1:35:02 PM GMT+3": a record's own time, to the second and with its zone. */
 export function exact(iso: string): string {
-  return precise.format(new Date(iso));
+  const { f, hour12 } = at(iso);
+  return `${monthDay(f)}, ${f.year}, ${hm(f, hour12, true)} ${f.zone}`;
 }
 
+/** "1:35 PM", or "13:35" on a 24-hour clock. */
 export function clock(iso: string): string {
-  return time.format(new Date(iso));
+  const { f, hour12 } = at(iso);
+  return hm(f, hour12);
+}
+
+/** A chart axis tick: "13:00" or "1 PM" within a day, "Oct 29" across days. */
+export function tick(iso: string, daily: boolean): string {
+  const { f, hour12 } = at(iso);
+  if (daily) return monthDay(f);
+  if (!hour12) return `${pad(f.hour)}:${pad(f.minute)}`;
+  const hour = `${f.hour % 12 || 12}${f.minute ? `:${pad(f.minute)}` : ""}`;
+  return `${hour} ${f.hour < 12 ? "AM" : "PM"}`;
+}
+
+/** "Oct 29": the day of an instant on the reader's clock, where the year goes without saying. */
+export function shortDay(iso: string): string {
+  return monthDay(at(iso).f);
+}
+
+/** "Mon, Nov 2, 6:00 PM": a shift's start or end, in `timeZone` when the schedule has one. */
+export function shiftTime(iso: string, timeZone?: string): string {
+  const { f, hour12 } = at(iso, timeZone);
+  return `${WEEKDAYS[weekdayOf(f.year, f.month, f.day)]!.slice(0, 3)}, ${monthDay(f)}, ${hm(f, hour12)}`;
+}
+
+/** "Oct 29, 2026, 1:35 PM" in `timeZone`, for a sentence that names the zone itself. */
+export function inZone(iso: string, timeZone: string): string {
+  const { f, hour12 } = at(iso, timeZone);
+  return `${monthDay(f)}, ${f.year}, ${hm(f, hour12)}`;
+}
+
+/** "October 2026": the month of `YYYY-MM`, or of an instant in `timeZone`. */
+export function month(value: string, timeZone?: string): string {
+  if (/^\d{4}-\d{2}$/.test(value)) {
+    const [y, m] = value.split("-").map(Number);
+    return `${MONTHS_LONG[m! - 1]} ${y}`;
+  }
+  const { f } = at(value, timeZone);
+  return `${MONTHS_LONG[f.month - 1]} ${f.year}`;
+}
+
+/** "Tuesday": the weekday of a wall-clock `YYYY-MM-DD…`. */
+export function weekday(local: string): string {
+  const [y, m, d] = local.slice(0, 10).split("-").map(Number);
+  return WEEKDAYS[weekdayOf(y!, m!, d!)]!;
+}
+
+/** "2:00 AM" or "02:00": a wall-clock `HH:mm` on the reader's hour cycle. */
+export function timeOfDay(hhmm: string): string {
+  const [hour, minute] = hhmm.split(":").map(Number);
+  return hm({ hour: hour!, minute: minute!, second: 0 }, current().hour12);
+}
+
+/**
+ * A calendar day the API names as `YYYY-MM-DD` ("Oct 29", or "Oct 29, 2026"
+ * with `year`): a date, not an instant, so no time zone moves it.
+ */
+export function calendarDay(value: string, { year = false }: { year?: boolean } = {}): string {
+  const [y, m, d] = value.slice(0, 10).split("-").map(Number);
+  const text = `${MONTHS[(m ?? 1) - 1]} ${d}`;
+  return year ? `${text}, ${y}` : text;
 }
 
 /** 850 ms, 1.2 s, 2 min 5 s, 3 h 40 min, 2 d 4 h. */

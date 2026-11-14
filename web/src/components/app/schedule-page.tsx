@@ -1,3 +1,4 @@
+import { shiftTime } from "#/lib/format";
 import { Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -65,25 +66,6 @@ const PERSON = [
   "border-chart-5 bg-chart-5/15",
 ];
 
-const formats = new Map<string, Intl.DateTimeFormat>();
-
-/** "Mon, Nov 2, 6:00 PM" on the schedule's clocks, which its handoffs and hours are set in. */
-function shortTime(zone: string): Intl.DateTimeFormat {
-  let format = formats.get(zone);
-  if (!format) {
-    format = new Intl.DateTimeFormat("en", {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-      timeZone: zone,
-    });
-    formats.set(zone, format);
-  }
-  return format;
-}
-
 function Track({
   zone,
   shifts,
@@ -113,7 +95,7 @@ function Track({
           key={gap.startsAt}
           className="absolute inset-y-0 rounded-sm border border-dashed border-bad bg-bad-subtle"
           style={place(gap.startsAt, gap.endsAt)}
-          title={`Nobody on call, ${shortTime(zone).format(new Date(gap.startsAt))} to ${shortTime(zone).format(new Date(gap.endsAt))}`}
+          title={`Nobody on call, ${shiftTime(gap.startsAt, zone)} to ${shiftTime(gap.endsAt, zone)}`}
         />
       ))}
       {shifts.map((shift) => (
@@ -124,7 +106,7 @@ function Track({
             colorOf(shift.userId),
           )}
           style={place(shift.startsAt, shift.endsAt)}
-          title={`${nameOf(shift.userId)}, ${shortTime(zone).format(new Date(shift.startsAt))} to ${shortTime(zone).format(new Date(shift.endsAt))}`}
+          title={`${nameOf(shift.userId)}, ${shiftTime(shift.startsAt, zone)} to ${shiftTime(shift.endsAt, zone)}`}
         >
           <span className="truncate type-meta">{nameOf(shift.userId).split(" ")[0]}</span>
         </div>
@@ -213,10 +195,7 @@ export function ShiftTimeline({
         >
           {data.gaps
             .slice(0, 3)
-            .map(
-              (gap) =>
-                `${shortTime(zone).format(new Date(gap.startsAt))} to ${shortTime(zone).format(new Date(gap.endsAt))}`,
-            )
+            .map((gap) => `${shiftTime(gap.startsAt, zone)} to ${shiftTime(gap.endsAt, zone)}`)
             .join("; ")}
           {data.gaps.length > 3 && "; and more"}. A policy paging the schedule then says so on the incident and pages
           its next step.
@@ -297,14 +276,14 @@ export function ShiftTimeline({
               id: "from",
               header: "From",
               width: "w-56",
-              cell: (shift) => <span className="tabular-nums">{shortTime(zone).format(new Date(shift.startsAt))}</span>,
+              cell: (shift) => <span className="tabular-nums">{shiftTime(shift.startsAt, zone)}</span>,
             },
             {
               id: "to",
               header: "Until",
               width: "w-56",
               hideBelow: "sm",
-              cell: (shift) => <span className="tabular-nums">{shortTime(zone).format(new Date(shift.endsAt))}</span>,
+              cell: (shift) => <span className="tabular-nums">{shiftTime(shift.endsAt, zone)}</span>,
             },
           ]}
           empty={<EmptyState title="Nobody is on call in these two weeks." />}
@@ -338,13 +317,13 @@ function Overrides({ org, schedule }: { org: string; schedule: Detail }) {
             id: "from",
             header: "From",
             width: "w-52",
-            cell: (o) => <span className="tabular-nums">{shortTime(zone).format(new Date(o.startsAt))}</span>,
+            cell: (o) => <span className="tabular-nums">{shiftTime(o.startsAt, zone)}</span>,
           },
           {
             id: "to",
             header: "Until",
             width: "w-52",
-            cell: (o) => <span className="tabular-nums">{shortTime(zone).format(new Date(o.endsAt))}</span>,
+            cell: (o) => <span className="tabular-nums">{shiftTime(o.endsAt, zone)}</span>,
           },
           {
             id: "by",

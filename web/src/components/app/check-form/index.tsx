@@ -336,17 +336,14 @@ export function CheckForm({
             <div className="grid gap-4 @xl:grid-cols-2">
               <form.AppField name="heartbeat.periodSeconds">
                 {(field) => (
-                  <field.NumberField
-                    label="Expected every (seconds)"
-                    min={30}
-                    description="How often your job pings."
-                  />
+                  <field.NumberField label="Expected every" unit="s" min={30} description="How often your job pings." />
                 )}
               </form.AppField>
               <form.AppField name="heartbeat.graceSeconds">
                 {(field) => (
                   <field.NumberField
-                    label="Grace (seconds)"
+                    label="Grace"
+                    unit="s"
                     min={0}
                     description="Lateness to tolerate before failing."
                   />
@@ -533,7 +530,8 @@ export function CheckForm({
                 <form.AppField name="timeoutMs">
                   {(field) => (
                     <field.NumberField
-                      label="Timeout (ms)"
+                      label="Timeout"
+                      unit="ms"
                       min={1000}
                       max={300000}
                       step={1000}
@@ -544,7 +542,8 @@ export function CheckForm({
                 <form.AppField name="degradedMs">
                   {(field) => (
                     <field.NumberField
-                      label="Degraded above (ms)"
+                      label="Degraded above"
+                      unit="ms"
                       min={1}
                       placeholder="Off"
                       description="Slower runs pass, degraded."
@@ -622,7 +621,8 @@ export function CheckForm({
                     <form.AppField name="retryDelaySeconds">
                       {(field) => (
                         <field.NumberField
-                          label="Wait before retrying (s)"
+                          label="Wait before retrying"
+                          unit="s"
                           min={0}
                           max={600}
                           disabled={retries === 0}

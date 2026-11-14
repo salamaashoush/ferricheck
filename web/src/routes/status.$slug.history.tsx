@@ -5,6 +5,7 @@ import { publicHistoryQuery, publicStatusQuery } from "#/api/queries";
 import { PastReport, PublicFrame } from "#/components/app/public-status";
 import type { PublicReport } from "#/components/app/public-status";
 import { Button } from "#/components/ui/button";
+import { month } from "#/lib/format";
 
 export const Route = createFileRoute("/status/$slug/history")({
   validateSearch: z.object({ preview: z.boolean().optional() }),
@@ -19,12 +20,7 @@ export const Route = createFileRoute("/status/$slug/history")({
   component: History,
 });
 
-const month = (report: PublicReport, timeZone: string) =>
-  new Date(report.resolvedAt ?? report.publishedAt).toLocaleDateString("en", {
-    month: "long",
-    year: "numeric",
-    timeZone,
-  });
+const monthOf = (report: PublicReport, timeZone: string) => month(report.resolvedAt ?? report.publishedAt, timeZone);
 
 function History() {
   const { slug } = Route.useParams();
@@ -34,7 +30,7 @@ function History() {
   const reports = history.data.pages.flatMap((result) => result.items);
   const months = new Map<string, PublicReport[]>();
   for (const report of reports) {
-    const key = month(report, page.timezone);
+    const key = monthOf(report, page.timezone);
     months.set(key, [...(months.get(key) ?? []), report]);
   }
   return (

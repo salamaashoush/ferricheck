@@ -5,6 +5,7 @@ import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query
 import { getContext } from "./integrations/tanstack-query/root-provider";
 import { NotFound, RouteError } from "./components/app/route-states";
 import { customHost, customPrefix } from "./lib/custom-host";
+import { installReadersClock } from "./lib/clock";
 
 /**
  * On a status page's own domain the page answers at the root: `/history`
@@ -30,6 +31,7 @@ function hostRewrite() {
 }
 
 export function getRouter() {
+  installReadersClock();
   const context = getContext();
 
   const router = createTanStackRouter({
