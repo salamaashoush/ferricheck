@@ -510,6 +510,57 @@ async fn round_robin_runs_one_location_per_interval(pool: PgPool) {
   assert!(moved[1] > 110.0, "the location that ran waits two intervals: {moved:?}");
 }
 
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_stall_keeps_each_schedule_in_its_own_phase(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  let [office, branch] = setup.locations;
+  // Ten minutes behind on a one minute interval, the branch 20 s after the office.
+  sqlx::query(
+    "UPDATE schedules SET next_run_at = now() - interval '605 seconds'
+       + CASE WHEN location_id = $2 THEN interval '20 seconds' ELSE interval '0' END
+     WHERE check_id = $1",
+  )
+  .bind(setup.check)
+  .bind(branch)
+  .execute(&setup.app.state.db)
+  .await
+  .unwrap();
+  let before: Vec<(Uuid, f64)> =
+    sqlx::query_as("SELECT location_id, extract(epoch FROM next_run_at)::float8 FROM schedules WHERE check_id = $1")
+      .bind(setup.check)
+      .fetch_all(&setup.app.state.db)
+      .await
+      .unwrap();
+  ferricheck_server::engine::scheduler::schedule_due(&setup.app.state)
+    .await
+    .unwrap();
+  let after: Vec<(Uuid, f64, f64)> = sqlx::query_as(
+    "SELECT location_id, extract(epoch FROM next_run_at)::float8, extract(epoch FROM next_run_at - now())::float8
+     FROM schedules WHERE check_id = $1",
+  )
+  .bind(setup.check)
+  .fetch_all(&setup.app.state.db)
+  .await
+  .unwrap();
+  for (location, next, ahead) in &after {
+    let (_, was) = before.iter().find(|(l, _)| l == location).unwrap();
+    assert!(
+      (0.0..=60.0).contains(ahead),
+      "the next run is the first slot ahead, {ahead} s away"
+    );
+    let slots = (next - was) / 60.0;
+    assert!(
+      (slots - slots.round()).abs() < 1e-3,
+      "{location} moved by {slots} intervals, not a whole number"
+    );
+  }
+  let at = |location: Uuid| after.iter().find(|(l, ..)| *l == location).unwrap().1;
+  assert!(
+    ((at(branch) - at(office)).rem_euclid(60.0) - 20.0).abs() < 1e-3,
+    "the two schedules stay 20 s apart: {after:?}"
+  );
+}
+
 async fn window(setup: &Setup, body: serde_json::Value) -> String {
   let created = setup
     .app

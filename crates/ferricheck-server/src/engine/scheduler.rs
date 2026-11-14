@@ -64,12 +64,17 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
        ),
        moved AS (
          UPDATE schedules s
+         -- The first slot of the schedule's own phase after now: a stall
+         -- longer than the interval skips the missed slots rather than
+         -- landing every schedule on the same instant.
+         SET next_run_at = due.next_run_at + make_interval(secs => (step.seconds
+               * (floor(extract(epoch FROM now() - due.next_run_at) / step.seconds) + 1))::float8)
+         FROM due JOIN checks c ON c.id = due.check_id JOIN projects p ON p.id = c.project_id
          -- Round robin: each location waits its turn among the others.
-         SET next_run_at = greatest(due.next_run_at + make_interval(secs => c.interval_seconds * CASE
+         CROSS JOIN LATERAL (SELECT c.interval_seconds * CASE
                WHEN c.run_strategy = 'round_robin'
                THEN greatest((SELECT count(*) FROM check_locations cl WHERE cl.check_id = c.id), 1)::int
-               ELSE 1 END), now())
-         FROM due JOIN checks c ON c.id = due.check_id JOIN projects p ON p.id = c.project_id
+               ELSE 1 END AS seconds) step
          WHERE s.check_id = due.check_id AND s.location_id = due.location_id
          RETURNING s.check_id, s.location_id, c.org_id, c.project_id, c.interval_seconds, due.next_run_at AS due_at,
                    c.enabled AND p.archived_at IS NULL AND p.deleted_at IS NULL AS live
