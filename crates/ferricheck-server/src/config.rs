@@ -391,6 +391,9 @@ pub const RUNNER_LEASE: Duration = Duration::from_secs(90);
 /// the queue.
 pub const OFFER_TIMEOUT: Duration = Duration::from_secs(15);
 pub const MAX_CLAIM_WAIT: Duration = Duration::from_secs(25);
+/// How long a job waits before it ranks beside scheduled runs, whatever
+/// its priority, so higher priority work cannot hold it back for ever.
+pub const QUEUE_AGING: Duration = Duration::from_mins(2);
 /// How long a registered runner's session token stays good without a
 /// heartbeat. A heartbeat in its second half hands over the next one.
 pub const RUNNER_SESSION_TTL: Duration = Duration::from_mins(10);

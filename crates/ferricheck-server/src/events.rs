@@ -3,9 +3,10 @@
 //! Writers call `pg_notify` inside their transaction, so a notification is
 //! delivered on commit and never for work that rolled back. One listener per
 //! replica fans notifications out: organization events to SSE subscribers,
-//! job wakeups to the runners long-polling on that location, and jobs taken
+//! job wakeups to one runner long-polling on that location, and jobs taken
 //! away from a runner to its heartbeat.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgListener;
 use sqlx::{PgPool, Postgres};
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::{broadcast, oneshot};
 use uuid::Uuid;
 
 pub const EVENTS_CHANNEL: &str = "fc_events";
@@ -162,7 +163,78 @@ where
 pub struct EventHub {
   events: broadcast::Sender<Arc<Event>>,
   withdrawn: broadcast::Sender<Withdrawn>,
-  wakers: Arc<parking_lot::Mutex<FxHashMap<Uuid, Arc<Notify>>>>,
+  lanes: Arc<parking_lot::Mutex<FxHashMap<Uuid, Lane>>>,
+}
+
+/// The runners long-polling one location for work, in the order they
+/// parked. A wakeup goes to one of them; the one woken passes it on while
+/// due work is left (`EventHub::pass`), so a job wakes one runner rather
+/// than every runner waiting there.
+#[derive(Default)]
+struct Lane {
+  /// Counts the wakeups this replica heard for the location. A runner
+  /// parks with the count it saw, so a wakeup passed on skips runners
+  /// that looked at the queue after it arrived.
+  seq: u64,
+  next: u64,
+  waiting: VecDeque<Waiter>,
+}
+
+struct Waiter {
+  id: u64,
+  looked: u64,
+  wake: oneshot::Sender<u64>,
+}
+
+impl Lane {
+  /// Wakes the longest waiting runner that has not looked since wakeup
+  /// `seq`; false when there is none.
+  fn pass(&mut self, seq: u64) -> bool {
+    let mut at = 0;
+    while at < self.waiting.len() {
+      if self.waiting[at].looked >= seq {
+        at += 1;
+        continue;
+      }
+      if let Some(waiter) = self.waiting.remove(at)
+        && waiter.wake.send(seq).is_ok()
+      {
+        return true;
+      }
+    }
+    false
+  }
+}
+
+/// A runner's place in its location's lane while it long-polls. Parked
+/// before it looks at the queue, so a job queued while it looks still
+/// wakes it.
+pub struct Parked {
+  hub: EventHub,
+  location: Uuid,
+  id: u64,
+  woken: oneshot::Receiver<u64>,
+}
+
+impl Parked {
+  /// The wakeup that woke it, once one does.
+  pub async fn woken(&mut self) -> Option<u64> {
+    (&mut self.woken).await.ok()
+  }
+}
+
+impl Drop for Parked {
+  fn drop(&mut self) {
+    // Woken after it stopped waiting (it took work, or its wait ran out):
+    // the wakeup goes to the next runner rather than nowhere.
+    if let Ok(seq) = self.woken.try_recv() {
+      self.hub.pass(self.location, seq);
+      return;
+    }
+    if let Some(lane) = self.hub.lanes.lock().get_mut(&self.location) {
+      lane.waiting.retain(|waiter| waiter.id != self.id);
+    }
+  }
 }
 
 impl Default for EventHub {
@@ -177,7 +249,7 @@ impl EventHub {
     Self {
       events: broadcast::channel(4096).0,
       withdrawn: broadcast::channel(1024).0,
-      wakers: Arc::default(),
+      lanes: Arc::default(),
     }
   }
 
@@ -192,21 +264,49 @@ impl EventHub {
     self.withdrawn.subscribe()
   }
 
-  /// The `Notify` a runner on `location` parks on while it long-polls.
+  /// Parks a runner long-polling `location` at the back of its lane.
   #[must_use]
-  pub fn waker(&self, location: Uuid) -> Arc<Notify> {
-    self.wakers.lock().entry(location).or_default().clone()
+  pub fn park(&self, location: Uuid) -> Parked {
+    let (wake, woken) = oneshot::channel();
+    let mut lanes = self.lanes.lock();
+    let lane = lanes.entry(location).or_default();
+    lane.next += 1;
+    let id = lane.next;
+    lane.waiting.push_back(Waiter {
+      id,
+      looked: lane.seq,
+      wake,
+    });
+    Parked {
+      hub: self.clone(),
+      location,
+      id,
+      woken,
+    }
+  }
+
+  /// Passes wakeup `seq` on to the next runner at `location` that has not
+  /// looked since, when the one it woke leaves due work behind.
+  pub fn pass(&self, location: Uuid, seq: u64) {
+    if let Some(lane) = self.lanes.lock().get_mut(&location) {
+      lane.pass(seq);
+    }
   }
 
   fn wake(&self, location: Uuid) {
-    if let Some(notify) = self.wakers.lock().get(&location) {
-      notify.notify_waiters();
+    if let Some(lane) = self.lanes.lock().get_mut(&location) {
+      lane.seq += 1;
+      let seq = lane.seq;
+      lane.pass(seq);
     }
   }
 
   fn wake_all(&self) {
-    for notify in self.wakers.lock().values() {
-      notify.notify_waiters();
+    for lane in self.lanes.lock().values_mut() {
+      lane.seq += 1;
+      for waiter in lane.waiting.drain(..) {
+        let _ = waiter.wake.send(lane.seq);
+      }
     }
     let _ = self.withdrawn.send(Withdrawn {
       runner: Uuid::nil(),
@@ -268,6 +368,64 @@ mod tests {
   use serde_json::json;
 
   use super::*;
+
+  fn woken(parked: &mut Parked) -> Option<u64> {
+    parked.woken.try_recv().ok()
+  }
+
+  #[test]
+  fn a_wakeup_reaches_one_parked_runner_and_is_passed_on_in_turn() {
+    let hub = EventHub::new();
+    let (here, elsewhere) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut first = hub.park(here);
+    let mut second = hub.park(here);
+    let mut third = hub.park(here);
+    let mut other = hub.park(elsewhere);
+
+    hub.wake(here);
+    let seq = woken(&mut first).expect("the longest waiting runner is woken");
+    assert_eq!(woken(&mut second), None);
+    assert_eq!(woken(&mut third), None);
+    assert_eq!(woken(&mut other), None, "another location's runners sleep on");
+
+    // The first looks again, parking behind the rest, and leaves work.
+    let mut again = hub.park(here);
+    hub.pass(here, seq);
+    assert_eq!(woken(&mut second), Some(seq));
+    assert_eq!(woken(&mut third), None);
+    hub.pass(here, seq);
+    assert_eq!(woken(&mut third), Some(seq));
+    hub.pass(here, seq);
+    assert_eq!(
+      woken(&mut again),
+      None,
+      "a runner that looked after the wakeup is not woken by it again"
+    );
+
+    hub.wake(here);
+    assert!(woken(&mut again).is_some(), "a new wakeup reaches it");
+  }
+
+  #[test]
+  fn a_wakeup_a_runner_no_longer_waits_for_goes_to_the_next() {
+    let hub = EventHub::new();
+    let here = Uuid::now_v7();
+    let gone = hub.park(here);
+    let mut next = hub.park(here);
+    drop(gone);
+    hub.wake(here);
+    assert!(woken(&mut next).is_some(), "a runner that left is skipped");
+
+    let woken_late = hub.park(here);
+    let mut behind = hub.park(here);
+    hub.wake(here);
+    drop(woken_late);
+    assert!(
+      woken(&mut behind).is_some(),
+      "a wakeup that arrived as its runner stopped waiting is passed on"
+    );
+    assert!(hub.lanes.lock()[&here].waiting.is_empty());
+  }
 
   #[test]
   fn an_event_too_large_to_notify_keeps_what_names_it() {

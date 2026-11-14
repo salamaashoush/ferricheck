@@ -43,19 +43,32 @@ for the platform it is deployed on; the control plane never calls it.
   the runner fits (priority, then the organization holding fewest jobs
   there counting the ones this claim hands it, then whichever must start
   soonest), lock down that ranking with `FOR UPDATE SKIP LOCKED` up to the
-  runner's free CPU and browser slots, and mark them offered. Matching
-  compares plain arrays (`job_matches`), and ranking reads every due job at
-  the location, so a claim costs a sort over that location's backlog:
-  nothing while runners keep up, about 70 ms with 20,000 jobs waiting at
-  one location. Locking walks only a window of the ranking (four times the
-  room, plus 64) by primary key and skips rows another claim holds, so
-  concurrent claims share the head of the queue rather than collide on it.
-  A location's cap (`max_running`) limits a claim to what is left under
-  it once the jobs held there are counted (`location_room`), read without
-  locking the location, so concurrent claims may pass it by one claim's
-  batch rather than queue behind each other. A runner with nothing to do long-polls; the API parks it
-  on a per-location `Notify` that the scheduler's `NOTIFY` wakes, so idle
-  runners cost no queries.
+  runner's free CPU and browser slots, and mark them offered. A job
+  queued more than two minutes (`QUEUE_AGING`) ranks at a scheduled run's
+  priority, so a stream of monitors delays a CI run or a test by that much
+  at most and never starves it. Matching compares plain arrays
+  (`job_matches`). Ranking reads only what `claim_candidates` picks: a
+  window (four times the room, plus 64) from the head of each waiting
+  organization's queue through `jobs_queue_rank`, and one of the
+  location's oldest jobs through `jobs_queued`. Nothing further back can
+  rank inside it, so a claim's
+  cost follows the organizations waiting, not their backlog. With 100,000
+  jobs waiting at one location a claim takes 5 ms when they are one
+  organization's and 22 ms when they are 51 organizations', against 355
+  ms and 490 ms when ranking sorted the whole backlog. Locking walks only
+  the window of the ranking by primary key and skips rows another claim
+  holds, so concurrent claims share the head of the queue rather than
+  collide on it. A location's cap (`max_running`) limits a claim to what
+  is left under it once the jobs held there are counted
+  (`location_room`), read without locking the location, so concurrent
+  claims may pass it by one claim's batch rather than queue behind each
+  other. A runner with nothing to do long-polls, parked in its location's
+  lane in the order it arrived, so idle runners cost no queries. The
+  scheduler's `NOTIFY` wakes the first runner in the lane; once it has
+  looked, it passes the wakeup to the next while due work is left at the
+  location (more than it had room for, or work it does not fit). One job
+  wakes one runner rather than every runner parked there, and a burst
+  wakes as many as it needs.
 - **Recording a result.** One transaction: insert the run, upsert the hourly
   rollup, update the check's state, open or resolve an incident, enqueue
   notifications. No read-modify-write outside it.

@@ -347,6 +347,157 @@ async fn the_queue_orders_by_priority_then_fairness_then_deadline(pool: PgPool) 
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_old_low_priority_job_is_taken_ahead_of_newer_monitors(pool: PgPool) {
+  let p = place(pool).await;
+  let (app, org, at) = (&p.app, p.org, p.location);
+  let queue = |priority: i16, ago: f64| {
+    let db = app.state.db.clone();
+    async move {
+      sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload, priority, scheduled_at)
+         VALUES ($1, (SELECT p.id FROM projects p WHERE p.org_id = $1 ORDER BY p.created_at LIMIT 1), $2, 'trial', 'manual',
+                 jsonb_build_object('config', $3::jsonb), $4, now() - make_interval(secs => $5))
+         RETURNING id",
+      )
+      .bind(org)
+      .bind(at)
+      .bind(http())
+      .bind(priority)
+      .bind(ago)
+      .fetch_one(&db)
+      .await
+      .unwrap()
+    }
+  };
+  let recent = queue(10, 30.0).await;
+  let old = queue(10, 600.0).await;
+  let mut monitors = Vec::new();
+  for ago in 0..5 {
+    monitors.push(queue(30, f64::from(ago)).await);
+  }
+
+  let ids = offered(&claim(app, &p.runner, &capabilities(&[], &[], 1, 0)).await);
+  assert_eq!(ids, [old], "ten minutes in the queue outranks a monitor due now");
+  let ids = offered(&claim(app, &p.runner, &capabilities(&[], &[], 5, 0)).await);
+  assert_eq!(ids, sorted(monitors), "a recent low-priority job still waits");
+  let ids = offered(&claim(app, &p.runner, &capabilities(&[], &[], 1, 0)).await);
+  assert_eq!(ids, [recent]);
+}
+
+/// A runner long-polling for work at `p.location` with one CPU slot.
+fn parked_claim(app: &TestApp, token: &str, capabilities: Value) -> tokio::task::JoinHandle<Vec<Uuid>> {
+  let router = app.router.clone();
+  let token = token.to_owned();
+  tokio::spawn(async move {
+    let request = Request::builder()
+      .method(Method::POST)
+      .uri("/runner/v1/claim")
+      .header(header::AUTHORIZATION, format!("Bearer {token}"))
+      .header(header::CONTENT_TYPE, "application/json")
+      .body(Body::from(
+        json!({ "capacity": 1, "waitMs": 20_000, "version": "test", "protocol": 5, "capabilities": capabilities })
+          .to_string(),
+      ))
+      .unwrap();
+    let response = router.oneshot(request).await.unwrap();
+    let body: Value = serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    offered(body["offers"].as_array().unwrap())
+  })
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn queued_work_wakes_as_many_parked_runners_as_it_needs(_: PgPoolOptions, connect: PgConnectOptions) {
+  let pool = listening(connect).await;
+  let p = place(pool.clone()).await;
+  let app = &p.app;
+  ferricheck_server::engine::spawn_hub(&app.state);
+  let mut events = app.state.hub.subscribe();
+  loop {
+    ferricheck_server::events::publish(&app.state.db, p.org, None, "test.ping", json!({}))
+      .await
+      .unwrap();
+    if tokio::time::timeout(Duration::from_millis(200), events.recv())
+      .await
+      .is_ok()
+    {
+      break;
+    }
+  }
+  let browser_runner = ferricheck_server::crypto::new_token("fcr");
+  sqlx::query("INSERT INTO runners (location_id, name, token_hash) VALUES ($1, 'browser-1', $2)")
+    .bind(p.location)
+    .bind(ferricheck_server::crypto::hash_token(&browser_runner))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let queue_together = |configs: Vec<Value>| {
+    let db = app.state.db.clone();
+    let (org, at) = (p.org, p.location);
+    async move {
+      let mut tx = db.begin().await.unwrap();
+      let mut ids = Vec::new();
+      for config in configs {
+        ids.push(
+          sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO jobs (org_id, project_id, location_id, kind, trigger, payload)
+             VALUES ($1, (SELECT p.id FROM projects p WHERE p.org_id = $1 ORDER BY p.created_at LIMIT 1), $2, 'trial', 'manual',
+                     jsonb_build_object('config', $3::jsonb))
+             RETURNING id",
+          )
+          .bind(org)
+          .bind(at)
+          .bind(config)
+          .fetch_one(&mut *tx)
+          .await
+          .unwrap(),
+        );
+      }
+      ferricheck_server::events::wake_location(&mut *tx, at).await.unwrap();
+      tx.commit().await.unwrap();
+      sorted(ids)
+    }
+  };
+  let settle = || tokio::time::sleep(Duration::from_millis(300));
+
+  // The first in line runs no browser: the wakeup is passed on to the
+  // runner that does.
+  let plain = parked_claim(app, &p.runner, capabilities(&[], &[], 1, 0));
+  settle().await;
+  let with_browser = parked_claim(app, &browser_runner, capabilities(&["chromium"], &[], 1, 1));
+  settle().await;
+  let job = queue_together(vec![browser("chromium")]).await;
+  let taken = tokio::time::timeout(Duration::from_secs(5), with_browser)
+    .await
+    .expect("the browser runner is woken")
+    .unwrap();
+  assert_eq!(taken, job);
+  assert!(!plain.is_finished(), "the runner it does not fit keeps waiting");
+
+  // Three jobs queued at once reach three runners, one each.
+  let more = [
+    parked_claim(app, &p.runner, capabilities(&[], &[], 1, 0)),
+    parked_claim(app, &p.runner, capabilities(&[], &[], 1, 0)),
+  ];
+  settle().await;
+  let jobs = queue_together(vec![http(), http(), http()]).await;
+  let mut taken = tokio::time::timeout(Duration::from_secs(5), plain)
+    .await
+    .expect("woken")
+    .unwrap();
+  for claim in more {
+    taken.extend(
+      tokio::time::timeout(Duration::from_secs(5), claim)
+        .await
+        .expect("woken")
+        .unwrap(),
+    );
+  }
+  assert_eq!(sorted(taken), jobs);
+  drop(p);
+  pool.close().await;
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn acknowledging_starts_the_lease_and_unanswered_offers_go_back(pool: PgPool) {
   let p = place(pool).await;
   let app = &p.app;

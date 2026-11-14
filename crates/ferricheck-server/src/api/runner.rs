@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 use crate::api::checks::{EnvOverride, TRIAL_ENV};
 use crate::api::types::required;
-use crate::config::{MAX_CLAIM_WAIT, OFFER_TIMEOUT, RUNNER_LEASE, RUNNER_SESSION_TTL};
+use crate::config::{MAX_CLAIM_WAIT, OFFER_TIMEOUT, QUEUE_AGING, RUNNER_LEASE, RUNNER_SESSION_TTL};
 use crate::crypto::{hash_token, new_token};
 use crate::engine::locations::{connected, unsupported};
 use crate::engine::record::{JobHolder, RunInput, RunJob, record_run};
@@ -486,8 +486,12 @@ struct Room {
   browser: u32,
 }
 
-/// Looks for work until some is found or the wait is up, parked on the
-/// location's wakeups in between so an idle runner costs no queries.
+/// Looks for work until some is found or the wait is up, parked in the
+/// location's lane in between so an idle runner costs no queries. A
+/// wakeup reaches one parked runner; after looking, that runner passes it
+/// on while due work is left at the location (work it does not fit, or
+/// more than it had room for), so a burst of jobs wakes as many runners as
+/// it needs and a single job wakes one.
 async fn long_poll<'a, F, Fut>(
   state: &'a AppState,
   runner: RunnerAuth,
@@ -503,21 +507,40 @@ where
     return Ok(Vec::new());
   }
   let deadline = tokio::time::Instant::now() + Duration::from_millis(u64::from(wait_ms)).min(MAX_CLAIM_WAIT);
-  let waker = state.hub.waker(runner.location);
+  let mut woken_by = None;
   loop {
-    // Registered before looking, so a job queued between the look and the
-    // wait still wakes us.
-    let notified = waker.notified();
-    tokio::pin!(notified);
-    notified.as_mut().enable();
+    // Parked before looking, so a job queued between the look and the
+    // wait still wakes it.
+    let mut parked = state.hub.park(runner.location);
     let taken = take(state).await?;
+    if let Some(seq) = woken_by
+      && due_work_left(state, runner).await?
+    {
+      state.hub.pass(runner.location, seq);
+    }
     if !taken.is_empty() {
       return Ok(taken);
     }
-    if tokio::time::timeout_at(deadline, notified).await.is_err() {
-      return Ok(Vec::new());
+    match tokio::time::timeout_at(deadline, parked.woken()).await {
+      Ok(Some(seq)) => woken_by = Some(seq),
+      Ok(None) | Err(_) => return Ok(Vec::new()),
     }
   }
+}
+
+async fn due_work_left(state: &AppState, runner: RunnerAuth) -> ApiResult<bool> {
+  Ok(
+    sqlx::query_scalar!(
+      r#"SELECT EXISTS (SELECT 1 FROM jobs
+                        WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now()
+                          AND (deadline IS NULL OR deadline > now())
+                          AND ($2::uuid IS NULL OR org_id = $2)) AS "left!""#,
+      runner.location,
+      runner.org,
+    )
+    .fetch_one(&state.db)
+    .await?,
+  )
 }
 
 /// The claim's answer, with how much work is still waiting at the
@@ -582,7 +605,10 @@ impl TakenRow {
 /// Takes queued jobs the runner can run and has a slot for, best first:
 /// by priority, then the organization with the fewest jobs held at this
 /// location (counting the ones this claim gives it, so a claim interleaves
-/// organizations), then whichever must start soonest.
+/// organizations), then whichever must start soonest. A job queued longer
+/// than `QUEUE_AGING` ranks at a scheduled run's priority, so a stream of
+/// higher priority work delays it by that much at most and never starves
+/// it.
 ///
 /// A job running customer code goes only to a runner isolating it as
 /// strictly as its pool requires (a sandbox on every public pool), checked
@@ -593,12 +619,11 @@ impl TakenRow {
 /// without locking the location, so concurrent claims may pass it by one
 /// claim's batch rather than queue behind each other.
 ///
-/// Ranking reads every due job at the location the runner fits, so a
-/// claim costs a sort over the location's due queue. Locking then walks a
-/// window of the ranking a few times larger than the room and skips rows
-/// another claim holds, so concurrent claims share the head of the queue
-/// instead of colliding on it, and the lock step never joins the whole
-/// backlog.
+/// Ranking reads only the candidates `claim_candidates` picks through the
+/// queue's indexes, so a claim costs the same with a hundred jobs waiting
+/// or a hundred thousand. Locking then walks a window of the ranking and
+/// skips rows another claim holds, so concurrent claims share the head of
+/// the queue instead of colliding on it.
 async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities, room: Room) -> ApiResult<Vec<Taken>> {
   let tokens: Vec<String> = (0..room.cpu).map(|_| new_token(JOB_TOKEN_PREFIX)).collect();
   let hashes: Vec<Vec<u8>> = tokens.iter().map(|token| hash_token(token)).collect();
@@ -612,29 +637,28 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
          WHERE location_id = $1 AND status IN ('offered', 'leased')
          GROUP BY org_id
        ),
-       due AS (
-         SELECT j.id, j.resource, j.priority, coalesce(j.deadline, j.scheduled_at) AS due_by,
-                coalesce(h.n, 0) + row_number() OVER (
-                  PARTITION BY j.org_id, j.priority ORDER BY coalesce(j.deadline, j.scheduled_at), j.id) AS turn
-         FROM jobs j LEFT JOIN held h ON h.org_id = j.org_id
-         WHERE j.location_id = $1 AND j.status = 'queued' AND j.scheduled_at <= now()
-           AND (j.deadline IS NULL OR j.deadline > now())
-           AND ($2::uuid IS NULL OR j.org_id = $2)
-           -- A location limited to chosen projects is never offered another
-           -- project's work, whatever queued it there.
-           AND location_grants($1, j.project_id)
-           AND job_matches(j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, $4, $9, $10, $11, $12)
-           AND pool_admits((SELECT l.isolation FROM locations l WHERE l.id = $1), j.kind, j.browser, $11)
-           -- A paused location or runner, or a draining one, is offered nothing;
-           -- the runner stays parked on the location's wakeups until resumed.
-           AND NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = $1
+       candidates AS (
+         SELECT c.* FROM claim_candidates($1, $2, $4, $9, $10, $11, $12, $6, $13, $14) c
+         -- A paused location or runner, or a draining one, is offered nothing;
+         -- the runner stays parked on the location's wakeups until resumed.
+         WHERE NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = $1
                            AND (l.paused_at IS NOT NULL OR l.deleted_at IS NOT NULL))
            AND NOT EXISTS (SELECT 1 FROM runners r WHERE r.id = $3 AND coalesce(r.paused_at, r.drain_at) IS NOT NULL)
        ),
+       due AS (
+         SELECT c.id, c.resource, c.tier, c.due_by,
+                coalesce(h.n, 0) + row_number() OVER (PARTITION BY c.org_id, c.tier ORDER BY c.due_by, c.id) AS turn
+         FROM (SELECT *,
+                      -- 30 is a scheduled run's priority (job_priority), the highest work has.
+                      CASE WHEN scheduled_at <= now() - make_interval(secs => $14)
+                           THEN greatest(priority, 30) ELSE priority END AS tier
+               FROM candidates) c
+         LEFT JOIN held h ON h.org_id = c.org_id
+       ),
        ranked AS (
          SELECT id, resource,
-                row_number() OVER (ORDER BY priority DESC, turn, due_by, id) AS place,
-                row_number() OVER (PARTITION BY resource ORDER BY priority DESC, turn, due_by, id) AS nth
+                row_number() OVER (ORDER BY tier DESC, turn, due_by, id) AS place,
+                row_number() OVER (PARTITION BY resource ORDER BY tier DESC, turn, due_by, id) AS nth
          FROM due
        ),
        browser_jobs AS (
@@ -672,6 +696,7 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
     capabilities.isolation.as_str(),
     capabilities.slots.browser.total > 0,
     window,
+    QUEUE_AGING.as_secs_f64(),
   )
   .fetch_all(&state.db)
   .await?;
