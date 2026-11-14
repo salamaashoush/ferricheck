@@ -50,6 +50,7 @@ pub fn spawn_hub(state: &AppState) {
   until_shutdown(state, state.hub.clone().run(state.db.clone()));
   until_shutdown(state, crate::tunnel::run_replica(state.clone()));
   until_shutdown(state, crate::api::status::run_cache_invalidation(state.clone()));
+  until_shutdown(state, crate::api::health::probe_pools(state.clone()));
   // Not until_shutdown: it says the replica has gone as the server stops.
   tokio::spawn(platform::run_replica(state.clone()));
 }

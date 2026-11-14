@@ -447,10 +447,14 @@ async fn claim(
     },
     browser: capabilities.free(Resource::Browser).min(MAX_JOBS_PER_CLAIM),
   };
+  let started = std::time::Instant::now();
   let taken = long_poll(&state, runner, room, request.wait_ms, |state| {
     take(state, runner, &capabilities, room)
   })
   .await?;
+  metrics::histogram!("ferricheck_claim_wait_seconds",
+    "outcome" => if taken.is_empty() { "empty" } else { "offered" })
+  .record(started.elapsed().as_secs_f64());
   let offers = taken
     .into_iter()
     .map(|job| Offer {
@@ -583,6 +587,8 @@ struct TakenRow {
   labels: Vec<String>,
   isolation: String,
   hash: Vec<u8>,
+  /// Seconds from when it fell due until this claim took it.
+  waited: f64,
 }
 
 impl TakenRow {
@@ -682,7 +688,8 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
                          leased_at = NULL, token_hash = t.hash, tunnel_id = NULL
        FROM picked p JOIN unnest($8::bytea[]) WITH ORDINALITY AS t(hash, n) ON t.n = p.n
        WHERE j.id = p.id
-       RETURNING j.id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, t.hash AS "hash!""#,
+       RETURNING j.id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, t.hash AS "hash!",
+                 extract(epoch FROM now() - j.scheduled_at)::float8 AS "waited!""#,
     runner.location,
     runner.org,
     runner.runner,
@@ -706,6 +713,7 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
       continue;
     };
     let id = row.id;
+    metrics::histogram!("ferricheck_job_queue_age_seconds", "kind" => row.kind.clone()).record(row.waited.max(0.0));
     taken.push(Taken {
       id,
       token: tokens[at].clone(),

@@ -137,6 +137,7 @@ struct Claimed {
   /// organization's collector for a span. None for mail and push, which go
   /// through the platform's own senders.
   endpoint: Option<Uuid>,
+  urgency: i16,
 }
 
 /// Delivers every notification due now, `BATCH` at a time, and says how
@@ -221,7 +222,8 @@ async fn claim(
        WHERE id IN (SELECT id FROM picked)
        RETURNING id, org_id, channel_id, incident_id, user_id, method, event, payload, attempts,
                  coalesce(replay_of, id) AS "message_id!", created_at,
-                 coalesce(channel_id, CASE WHEN event = 'otlp.span' THEN org_id END) AS endpoint"#,
+                 coalesce(channel_id, CASE WHEN event = 'otlp.span' THEN org_id END) AS endpoint,
+                 notification_urgency(event) AS "urgency!""#,
     room,
     &endpoints,
     &holding,
@@ -273,6 +275,14 @@ async fn settle(
       .await?;
       if !receipt.skipped {
         recovered(&mut tx, row).await?;
+        let urgency = match row.urgency {
+          0 => "page",
+          1 => "acknowledgement",
+          2 => "recovery",
+          _ => "event",
+        };
+        let delay = (chrono::Utc::now() - row.created_at).as_seconds_f64();
+        metrics::histogram!("ferricheck_notification_delay_seconds", "urgency" => urgency).record(delay.max(0.0));
       }
       true
     },

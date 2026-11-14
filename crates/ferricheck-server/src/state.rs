@@ -19,6 +19,7 @@ pub struct AppState {
 }
 
 pub struct Inner {
+  api: PgPool,
   background: PgPool,
   pub config: ServerConfig,
   pub crypto: Crypto,
@@ -72,6 +73,15 @@ impl AppState {
     }
   }
 
+  /// The API's pool and the background loops', by name.
+  #[must_use]
+  pub fn pools(&self) -> [(&'static str, PgPool); 2] {
+    [
+      ("api", self.inner.api.clone()),
+      ("background", self.inner.background.clone()),
+    ]
+  }
+
   pub fn with_pools(db: PgPool, background: PgPool, config: ServerConfig) -> anyhow::Result<Self> {
     let crypto = Crypto::new(&config.secret_key, &config.secret_keys_previous)?;
     let keys = OrgKeys::new(db.clone(), crypto.clone());
@@ -87,8 +97,9 @@ impl AppState {
       .clone()
       .map(|key| Ai::new(http.clone(), db.clone(), key, &config));
     Ok(Self {
-      db,
+      db: db.clone(),
       inner: Arc::new(Inner {
+        api: db,
         background,
         config,
         crypto,

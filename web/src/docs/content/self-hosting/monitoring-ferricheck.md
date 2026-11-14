@@ -48,6 +48,28 @@ it stops (`replicas`), which is how replicas that disagree show.
 `ferricheck_platform_condition{condition}` (1 while a condition has alerted
 and not cleared), beside the queue and pool series (Autoscaling a pool).
 
+Each replica also times its own work, as Prometheus histograms in seconds
+with buckets from 5 ms to an hour:
+
+- `ferricheck_http_request_duration_seconds{method,route,status}`: every
+  request, until its response's headers, by the route it matched
+  (`/api/v1/orgs/{org}/checks`, never the path as sent) and the class of
+  its status (`2xx`, `4xx`, `5xx`). A long poll, such as a runner's claim
+  or a wait on a job, counts the whole wait.
+- `ferricheck_claim_wait_seconds{outcome}`: how long a runner's claim
+  waited before it answered, `offered` with work or `empty` when its wait
+  ran out.
+- `ferricheck_job_queue_age_seconds{kind}`: how long each job waited from
+  falling due until a runner took it, by kind (`run`, `trial`, `session`,
+  `suite`, `listing`).
+- `ferricheck_notification_delay_seconds{urgency}`: from a message queued
+  to its delivery, by urgency (`page`, `acknowledgement`, `recovery`,
+  `event`). A rule that pages a person after some minutes counts them.
+- `ferricheck_database_pool_wait_seconds{pool}`: how long a connection
+  took to come from the API's pool and the background loops' (`api`,
+  `background`), asked once a second, which is what a request or a loop
+  would have waited then.
+
 ## A dead-man's switch
 
 None of the above can say that ferricheck has stopped altogether: a host

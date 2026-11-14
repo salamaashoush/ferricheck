@@ -315,7 +315,8 @@ async fn serve(
 ) -> anyhow::Result<Value> {
   server.sandbox_image.clone_from(&sandbox.image);
   server.runs_jobs = embedded_runner && sandbox.runtime.is_none();
-  let metrics = metrics_exporter_prometheus::PrometheusBuilder::new()
+  let metrics = ferricheck_server::api::health::recorder()
+    .context("configuring the metrics recorder")?
     .install_recorder()
     .context("installing the metrics recorder")?;
   if embedded_runner {

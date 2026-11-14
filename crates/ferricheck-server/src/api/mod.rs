@@ -312,6 +312,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
     .merge(sessions::streams())
     .merge(tunnels::sockets())
     .merge(mcp)
+    .route_layer(axum::middleware::from_fn(health::observe))
     .with_state(state)
     .layer(
       ServiceBuilder::new()

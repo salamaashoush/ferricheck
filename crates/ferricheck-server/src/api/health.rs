@@ -1,16 +1,77 @@
 use std::sync::LazyLock;
 
+use std::time::{Duration, Instant};
+
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{MatchedPath, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::IntoResponse as _;
+use axum::middleware::Next;
+use axum::response::{IntoResponse as _, Response};
 use axum::routing::get;
-use metrics_exporter_prometheus::PrometheusHandle;
+use metrics_exporter_prometheus::{BuildError, Matcher, PrometheusBuilder, PrometheusHandle};
 use parking_lot::Mutex;
 use rustc_hash::FxHashSet;
 
 use crate::config::ServerConfig;
 use crate::state::AppState;
+
+/// The buckets of every latency histogram, in seconds: from a cached read
+/// to a long poll, a slow webhook and a delivery retried for minutes.
+const LATENCY_BUCKETS: &[f64] = &[
+  0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 300.0, 900.0, 3600.0,
+];
+
+/// The recorder `/metrics` renders, with every `_seconds` histogram in
+/// `LATENCY_BUCKETS`.
+pub fn recorder() -> Result<PrometheusBuilder, BuildError> {
+  PrometheusBuilder::new().set_buckets_for_metric(Matcher::Suffix("_seconds".to_owned()), LATENCY_BUCKETS)
+}
+
+/// Times each request by the route it matched, never its raw path, so a
+/// series stands for a route and the count of series stays bounded. A
+/// streamed response counts until its headers.
+pub async fn observe(request: Request, next: Next) -> Response {
+  let route = request
+    .extensions()
+    .get::<MatchedPath>()
+    .map_or_else(|| "unmatched".to_owned(), |path| path.as_str().to_owned());
+  let method = request.method().as_str().to_owned();
+  let started = Instant::now();
+  let response = next.run(request).await;
+  let status = match response.status().as_u16() / 100 {
+    1 => "1xx",
+    2 => "2xx",
+    3 => "3xx",
+    4 => "4xx",
+    _ => "5xx",
+  };
+  metrics::histogram!("ferricheck_http_request_duration_seconds",
+    "method" => method, "route" => route, "status" => status)
+  .record(started.elapsed().as_secs_f64());
+  response
+}
+
+/// How long a request would wait for a connection from each pool, asked
+/// once a second, since the pool says nothing about the waits it serves.
+pub async fn probe_pools(state: AppState) {
+  let mut tick = tokio::time::interval(Duration::from_secs(1));
+  tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+  loop {
+    tick.tick().await;
+    probe_once(&state).await;
+  }
+}
+
+pub async fn probe_once(state: &AppState) {
+  for (name, pool) in state.pools() {
+    let started = Instant::now();
+    if let Ok(connection) = pool.acquire().await {
+      metrics::histogram!("ferricheck_database_pool_wait_seconds", "pool" => name)
+        .record(started.elapsed().as_secs_f64());
+      drop(connection);
+    }
+  }
+}
 
 /// Liveness and readiness, and `/metrics` when a token guards it on this
 /// address. `/metrics` is never served unguarded on the API's address: it
