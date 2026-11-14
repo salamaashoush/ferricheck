@@ -800,6 +800,70 @@ async fn a_report_after_the_platform_settled_the_job_is_refused(pool: PgPool) {
   assert!(error.contains("stopped responding"), "{error}");
 }
 
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_job_whose_stored_settings_cannot_be_read_is_not_sent(pool: PgPool) {
+  let r = retrying(pool).await;
+  let p = &r.place;
+  let app = &p.app;
+  sqlx::query("UPDATE locations SET tls = '{\"caBundle\": 5}' WHERE id = $1")
+    .bind(p.location)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let job = scheduled_job(&r).await;
+  let offers = claim(app, &p.runner, &capabilities(&[], &[], 4, 0)).await;
+  let started = app
+    .post(
+      &format!("/runner/v1/jobs/{job}/ack"),
+      &token_for(&offers, job),
+      json!({}),
+    )
+    .await;
+  assert_eq!(
+    started.status,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "not run without its location's CA: {}",
+    started.body
+  );
+  let (error, cause): (String, String) = sqlx::query_as("SELECT error, error_cause FROM runs WHERE job_id = $1")
+    .bind(job)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(cause, "platform");
+  assert!(
+    error.contains("the location's TLS settings could not be read"),
+    "{error}"
+  );
+
+  let test = trial(app, p.org, p.location, http(), None).await;
+  sqlx::query("UPDATE locations SET tls = '{}' WHERE id = $1")
+    .bind(p.location)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  sqlx::query("UPDATE jobs SET payload = payload || '{\"variables\": [\"API_TOKEN\"]}' WHERE id = $1")
+    .bind(test)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let offers = claim(app, &p.runner, &capabilities(&[], &[], 4, 0)).await;
+  let started = app
+    .post(
+      &format!("/runner/v1/jobs/{test}/ack"),
+      &token_for(&offers, test),
+      json!({}),
+    )
+    .await;
+  assert_eq!(
+    started.status,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "not run without its variables: {}",
+    started.body
+  );
+  assert_eq!(status(app, test).await, "cancelled");
+}
+
 /// Makes recording any run fail, as a database error part way through would.
 async fn refuse_runs(app: &TestApp, refuse: bool) {
   let statements: &[&'static str] = if refuse {

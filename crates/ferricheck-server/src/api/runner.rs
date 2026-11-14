@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use anyhow::Context as _;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Request, State};
@@ -1046,8 +1047,13 @@ async fn build_all(state: &AppState, ids: &[Uuid]) -> ApiResult<Vec<Job>> {
   .await?;
   let mut jobs = Vec::with_capacity(rows.len());
   for row in rows {
-    let location_tls: TlsOptions = serde_json::from_value(row.location_tls.clone()).unwrap_or_default();
-    match build_job(state, &row, &location_tls).await {
+    // A job run without its location's CA or client certificate would fail
+    // for a reason that looks like the target's.
+    let built = match serde_json::from_value::<TlsOptions>(row.location_tls.clone()) {
+      Ok(location_tls) => build_job(state, &row, &location_tls).await,
+      Err(error) => Err(anyhow::Error::from(error).context("the location's TLS settings could not be read")),
+    };
+    match built {
       Ok(job) => jobs.push(job),
       Err(error) => unrunnable(state, &row, &error).await?,
     }
@@ -1194,7 +1200,10 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
       let values = Values {
         project: Some(row.project_id),
         environment: id("environmentId"),
-        variables: serde_json::from_value(payload["variables"].clone()).unwrap_or_default(),
+        variables: match &payload["variables"] {
+          serde_json::Value::Null => BTreeMap::new(),
+          variables => serde_json::from_value(variables.clone()).context("the test's variables could not be read")?,
+        },
         overrides: crate::api::checks::trial_env(state, row.org_id, payload).await?,
         names: Vec::new(),
       };

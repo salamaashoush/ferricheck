@@ -464,7 +464,7 @@ pub(crate) async fn export(
       starts_at: row.starts_at,
       ends_at: row.ends_at,
       tags: row.tags,
-      recurrence: serde_json::from_value(json!(row.recurrence)).unwrap_or_default(),
+      recurrence: serde_json::from_value(json!(row.recurrence)).map_err(anyhow::Error::from)?,
       timezone: Some(row.timezone).filter(|zone| zone != "UTC"),
     });
   }

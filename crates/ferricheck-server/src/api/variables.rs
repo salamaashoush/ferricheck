@@ -1840,7 +1840,7 @@ async fn check_values(
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("check"))?;
-  let own: BTreeMap<String, String> = serde_json::from_value(check.variables).unwrap_or_default();
+  let own: BTreeMap<String, String> = serde_json::from_value(check.variables).map_err(anyhow::Error::from)?;
   let names: BTreeSet<String> = check.reads.into_iter().collect();
   let (readings, missing) = readings(
     &state.db,

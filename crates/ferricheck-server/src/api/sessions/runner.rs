@@ -2,6 +2,7 @@
 //! is to do, how it ended and what it kept, and the storage state it read
 //! out of the browser; and ending sessions the control plane gave up on.
 
+use anyhow::Context as _;
 use axum::extract::State;
 use axum::http::StatusCode;
 use ferricheck_core::ScriptStyle;
@@ -160,7 +161,9 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
   let device = row.device.as_deref().and_then(crate::api::editor::device);
   let viewport = row
     .viewport
-    .and_then(|value| serde_json::from_value::<Viewport>(value).ok())
+    .map(serde_json::from_value::<Viewport>)
+    .transpose()
+    .context("the session's viewport could not be read")?
     .or_else(|| {
       device.map(|device| Viewport {
         width: device.viewport.width,

@@ -26,6 +26,7 @@ mod secrets;
 
 use std::collections::BTreeMap;
 
+use anyhow::Context as _;
 use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
@@ -249,6 +250,26 @@ pub struct RecordingOutput {
   pub secrets: Vec<secrets::KeptSecret>,
 }
 
+impl RecordingOutput {
+  fn read(
+    spec: Option<String>,
+    style: &str,
+    actions: serde_json::Value,
+    secrets: serde_json::Value,
+  ) -> anyhow::Result<Self> {
+    Ok(Self {
+      spec,
+      style: if style == "script" {
+        ScriptStyle::Script
+      } else {
+        ScriptStyle::Test
+      },
+      actions,
+      secrets: serde_json::from_value(secrets).context("reading a recording's kept secrets")?,
+    })
+  }
+}
+
 /// The AI draft a session explored for.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -400,7 +421,7 @@ fn replay_of(evidence: Option<serde_json::Value>) -> Option<ReplaySummary> {
 }
 
 impl Row {
-  fn into_session(self, access: &ProjectAccess) -> BrowserSession {
+  fn into_session(self, access: &ProjectAccess) -> anyhow::Result<BrowserSession> {
     let status = SessionStatus::of(&self.status, self.ended_reason.as_deref());
     let now = Utc::now();
     let live = status == SessionStatus::Live;
@@ -412,6 +433,16 @@ impl Row {
     let ends_at = match (limit_at, idle_at) {
       (Some(limit), Some(idle)) => Some(limit.min(idle)),
       (limit, idle) => limit.or(idle),
+    };
+    let recording = if self.recorder {
+      Some(RecordingOutput::read(
+        self.spec,
+        &self.script_style,
+        self.actions,
+        self.secrets,
+      )?)
+    } else {
+      None
     };
     let mut session = BrowserSession {
       id: self.id,
@@ -479,16 +510,7 @@ impl Row {
         .filter(|_| status.open())
         .and_then(|value| serde_json::from_value(value).ok()),
       replay: replay_of(self.evidence),
-      recording: self.recorder.then(|| RecordingOutput {
-        spec: self.spec,
-        style: if self.script_style == "script" {
-          ScriptStyle::Script
-        } else {
-          ScriptStyle::Test
-        },
-        actions: self.actions,
-        secrets: serde_json::from_value(self.secrets).unwrap_or_default(),
-      }),
+      recording,
       draft: self
         .draft_id
         .zip(self.draft_goal)
@@ -497,7 +519,7 @@ impl Row {
       can: Vec::new(),
     };
     session.can = can(access, &session);
-    session
+    Ok(session)
   }
 }
 
@@ -566,7 +588,7 @@ pub(crate) async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> 
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("session"))?;
-  Ok(row.into_session(access))
+  Ok(row.into_session(access)?)
 }
 
 // ── the list ──
@@ -671,7 +693,10 @@ async fn list(
   crate::extract::Query(query): crate::extract::Query<SessionQuery>,
 ) -> ApiResult<Json<SessionPage>> {
   let (rows, page) = sessions(&state, &access, &Within::project(&access), &query).await?;
-  let items = rows.into_iter().map(|row| row.into_session(&access)).collect();
+  let items = rows
+    .into_iter()
+    .map(|row| row.into_session(&access))
+    .collect::<anyhow::Result<_>>()?;
   Ok(Json(page.with(items)))
 }
 
@@ -713,7 +738,7 @@ async fn list_org(
       role,
       archived: project.archived,
     };
-    items.push(row.into_session(&here));
+    items.push(row.into_session(&here)?);
   }
   Ok(Json(page.with(items)))
 }
