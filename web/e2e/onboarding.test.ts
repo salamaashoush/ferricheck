@@ -222,7 +222,9 @@ test("the code and agent ways in carry this install's address, the organization 
     page.getByText(`ferricheck init --project ${FIRST_PROJECT.slug} --url https://example.com`),
   ).toBeVisible();
   await page.getByRole("tab", { name: "With an agent" }).click();
-  await expect(page.getByText(`claude mcp add --transport http ferricheck ${here}/mcp`)).toBeVisible();
+  await expect(
+    page.getByRole("tabpanel").getByText(`claude mcp add --transport http ferricheck ${here}/mcp`),
+  ).toBeVisible();
   await expect(page.getByText(`to project ${FIRST_PROJECT.slug} in ${org}.`)).toBeVisible();
 
   // CI jobs install the CLI from this server and ferridriver, which lists the suite.
@@ -267,6 +269,25 @@ test("the guide follows the uptime check quick start made first, not its hourly 
   const watch = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Watch it run" }) });
   await expect(watch.getByRole("link", { name: apiHost, exact: true })).toBeVisible();
   await expect(watch.getByRole("link", { name: `${apiHost} speed` })).toHaveCount(0);
+});
+
+test("onboarding offers agents a browser: on the sign-in page and as a step with its setup and prompt", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, "/login");
+  await expect(page.getByText("Browsers for your agents")).toBeVisible();
+
+  const org = await signUp(page, "Agent browser");
+  const step = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("heading", { level: 3, name: "Connect CI or an agent" }) });
+  await expect(step.getByRole("heading", { level: 4, name: "Give an agent a browser" })).toBeVisible();
+  await expect(step.getByText(/^claude mcp add --transport http ferricheck /)).toBeVisible();
+  await expect(
+    step.getByText(new RegExp(`open a browser session in project web of ${org} with create_session`)),
+  ).toBeVisible();
+  await expect(step.getByRole("link", { name: "Set up CI" })).toBeVisible();
 });
 
 test("on a phone the guide does not overflow", async ({ page }) => {

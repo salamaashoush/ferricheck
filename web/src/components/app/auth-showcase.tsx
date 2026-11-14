@@ -1,4 +1,4 @@
-import { BellRing, Gauge, Globe, MonitorPlay, Sparkles } from "lucide-react";
+import { BellRing, Bot, Gauge, Globe, MonitorPlay, Sparkles } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import { StatusBadge } from "#/components/app/status";
@@ -50,6 +50,11 @@ const FEATURES: Array<{ icon: LucideIcon; title: string; body: string }> = [
     icon: BellRing,
     title: "The right person, once",
     body: "Incidents open on repeated failures and reach Slack, PagerDuty or email.",
+  },
+  {
+    icon: Bot,
+    title: "Browsers for your agents",
+    body: "An agent asks for a browser over MCP or CDP, drives it on your runners, and you watch or take over live.",
   },
 ];
 

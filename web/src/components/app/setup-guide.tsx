@@ -242,21 +242,38 @@ function InviteYourTeam({ org, project }: { org: string; project: string }) {
 
 function ConnectCiOrAnAgent({ org, project }: { org: string; project: string }) {
   const connectAgent = useConnectAgent();
+  const origin = useOrigin();
+  const claude = setups(origin)[0]!;
+  const prompt = `Using the ferricheck MCP server, open a browser session in project ${project} of ${org} with create_session, go to https://example.com and tell me what the page says. End it with end_session when you are done.`;
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-      <p className="max-w-[72ch] type-prose text-muted-foreground">
-        Run your test suite from CI, or give a coding agent ferricheck&rsquo;s tools.{" "}
-        <DocsLink to="/docs/get-started/from-code">Or deploy from code</DocsLink>.
-      </p>
-      <div className="flex shrink-0 gap-2">
-        <Button variant="outline" size="sm" asChild>
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <p className="max-w-[72ch] type-prose text-muted-foreground">
+          Run your test suite from CI on this project&rsquo;s runners.{" "}
+          <DocsLink to="/docs/get-started/from-code">Or deploy checks from code</DocsLink>.
+        </p>
+        <Button variant="outline" size="sm" asChild className="shrink-0">
           <Link to="/$org/$project/suites/setup" params={{ org, project }}>
             Set up CI
           </Link>
         </Button>
-        <Button variant="outline" size="sm" onClick={connectAgent}>
-          Connect an agent…
-        </Button>
+      </div>
+      <div className="flex flex-col gap-3 border-t pt-4">
+        <h4 className="type-subheading">Give an agent a browser</h4>
+        <p className="max-w-[72ch] type-prose text-muted-foreground">
+          An agent opens a browser on your runners, drives it, and you watch or take over from Sessions. {claude.intro}
+        </p>
+        {claude.steps.map((step) => (
+          <CodeBlock key={step.code} language="shell" code={step.code} label="Copy the Claude Code setup" />
+        ))}
+        <p className="max-w-[72ch] type-prose text-muted-foreground">Then ask it for a session:</p>
+        <CodeBlock code={prompt} wrap label="Copy the session prompt" />
+        <p className="type-meta text-muted-foreground">
+          Cursor, VS Code or another client?{" "}
+          <button type="button" className={linkClass} onClick={connectAgent}>
+            Connect an agent…
+          </button>
+        </p>
       </div>
     </div>
   );
