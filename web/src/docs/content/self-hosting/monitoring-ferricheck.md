@@ -31,7 +31,9 @@ its deduplication key):
   use, for five minutes (critical).
 - **Usage reports not reaching Stripe**, on a server that bills: an hour's
   browser minutes have waited 30 minutes to be sent, for five minutes, or
-  Stripe refused a report outright (critical). Usage sent after an invoice
+  Stripe refused a report outright (critical); or a deleted organization's
+  subscription has waited seven hours to be cancelled, or Stripe refused
+  to cancel it (critical). Usage sent after an invoice
   is finalized is not billed
   ([Billing with Stripe](/docs/self-hosting/billing)).
 - **Replicas disagreeing**: live replicas run different releases, seal under
@@ -50,6 +52,7 @@ it stops (`replicas`), which is how replicas that disagree show.
 `ferricheck_database_connections{state}`,
 `ferricheck_billing_reports{state}`,
 `ferricheck_billing_reports_oldest_seconds`,
+`ferricheck_billing_cancellations{state}`,
 `ferricheck_replicas{version,operator_key}`,
 `ferricheck_replica_clock_skew_seconds` and
 `ferricheck_platform_condition{condition}` (1 while a condition has alerted

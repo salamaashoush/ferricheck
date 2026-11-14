@@ -54,7 +54,10 @@ ends in.
   `browser_allowance_reached`, and scheduled browser checks there skip
   their turns, until the next month. Every other check keeps running and
   alerting. Upgrading lifts it at once.
-- **A trial** has the plan's included minutes and bills nothing. Once they
+- **A trial** has the plan's included minutes and bills nothing: none of
+  its usage is reported to Stripe, and billing begins with the first hour
+  that starts after the trial is over, whether it ran out or was ended
+  early. Once the minutes
   are used, the same work waits until the trial ends; End trial now on the
   billing page starts the subscription, after which further minutes are
   billed.
@@ -95,6 +98,11 @@ nothing.
 - **A failed payment** leaves the plan as it is while Stripe retries the
   charge. If every retry fails and Stripe ends the subscription, the
   organization moves to Free.
+
+- **Deleting the organization** cancels its subscription at once. Browser
+  minutes up to the last full hour before the deletion are reported first,
+  Stripe then draws up the final invoice, and nothing is charged after it.
+  Deletion cannot be undone; a new organization starts on Free.
 
 A plan's limits are checked when a check is created or edited. After a move
 to a smaller plan, checks, members and sessions above its limits keep

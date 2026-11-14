@@ -81,7 +81,16 @@ tests:
         values: "1500+60x30"
       - series: ferricheck_billing_reports{instance="a",state="rejected"}
         values: "0x10 2x20"
+      - series: ferricheck_billing_cancellations{instance="a",state="rejected"}
+        values: "0x10 1x20"
     alert_rule_test:
+      - eval_time: 12m
+        alertname: FerricheckCancellationsRefused
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Stripe refused to cancel 1 subscriptions of deleted organizations."
+              description: Those customers are still being charged. Cancel the subscriptions in Stripe, or fix what billing_cancellations.last_error names and POST /api/v1/admin/billing/reports/retry.
       - eval_time: 4m
         alertname: FerricheckUsageReportsWaiting
         exp_alerts: []

@@ -781,8 +781,10 @@ hour hands billing every such second no close handed over before
 (`usage_hourly.reported_ms` marks how far each row got, so time a long job
 adds to an hour already closed goes out with the next), as one
 `billing_usage_reports` row per organization and hour, and only for hours
-wholly inside a subscription: nothing accrued before one, on Free, on an
-assigned plan or on a private pool is ever reported. For a subscribed
+wholly inside a subscription and after its trial
+(`billing_billable_from`): nothing accrued before one, during a trial
+however it ended, on Free, on an assigned plan or on a private pool is
+ever reported. A trial's meter reads the rollup instead. For a subscribed
 organization the meter the billing page shows is those rows for the period
 plus what waits for its hour to close, which is what the invoice will
 carry; an hour belongs to the period it ends in.
@@ -791,11 +793,14 @@ carry; an hour belongs to the period it ends in.
 due row with `FOR UPDATE SKIP LOCKED` and an advisory lock on its
 organization, since Stripe allows one meter-event call at a time for a
 customer, and sends a meter event whose identifier is the organization and
-the hour and whose timestamp is the hour's last second. Stripe holds
-identifiers unique, so a send whose answer was lost is retried without
-counting twice; it also keeps what it answered for an idempotency key, a
-500 included, so a retry that is answered from that record moves to a new
-key and relies on the identifier. Failures back off from 30 seconds to an
+the hour and whose timestamp is the hour's last second. Only a 2xx answer is a delivery. Stripe
+holds identifiers unique for at least a day, so an event sent again after
+its answer was lost does not count twice, but what it answers to one is
+not documented and nothing depends on it: before a row is sent a second
+time, Stripe's summary of that customer's hour is read, and a row whose
+minutes are already there is delivered without another send. Stripe also
+keeps what it answered for an idempotency key, a 500 included, so a retry
+answered from that record moves to a new key. Failures back off from 30 seconds to an
 hour and never drop a row; a row Stripe refuses outright stays, marked,
 with its message. Stripe publishes limits but no header for what is left
 of them, only `429` with `Stripe-Rate-Limited-Reason` and sometimes
@@ -803,6 +808,11 @@ of them, only `429` with `Stripe-Rate-Limited-Reason` and sometimes
 takes its turn from: a 429 halves the rate for all of them and holds the
 next send until Stripe said, and successes win it back slowly. Reports
 waiting 30 minutes, or refused, are a platform condition and two gauges.
+Deleting an organization ends its subscription in the deleting
+transaction: its time up to the last full hour becomes a report, the
+subscription a row in `billing_cancellations`, and the same loop cancels
+it in Stripe with a final invoice once that report has gone, retrying
+until Stripe has done it; both outlive the organization's rows.
 
 **Refusing work** (`billing::meter`). Free has a hard monthly allowance, a
 trial its plan's included minutes, a paid plan the spend limit its owners

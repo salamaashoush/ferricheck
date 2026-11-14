@@ -81,6 +81,12 @@ groups:
         annotations:
           summary: "Stripe refused {{ $value }} usage reports."
           description: That browser time is on no invoice. The control plane's log and billing_usage_reports.last_error name what Stripe refused; fix it, then POST /api/v1/admin/billing/reports/retry.
+      - alert: FerricheckCancellationsRefused
+        expr: max(ferricheck_billing_cancellations{state="rejected"}) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Stripe refused to cancel {{ $value }} subscriptions of deleted organizations."
+          description: Those customers are still being charged. Cancel the subscriptions in Stripe, or fix what billing_cancellations.last_error names and POST /api/v1/admin/billing/reports/retry.
       - alert: FerricheckResealStuck
         expr: max(ferricheck_reseal_pending) > 0 and max(ferricheck_reseal_pending) >= max(ferricheck_reseal_pending offset 10m)
         for: 5m

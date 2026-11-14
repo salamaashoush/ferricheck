@@ -133,8 +133,8 @@ bought. Set them on every replica.
 
 With a restricted key, these are the calls ferricheck makes: it reads
 Prices, Billing Meters and Subscriptions, creates Checkout Sessions,
-Customer Portal sessions and Billing Meter Events, and updates
-Subscriptions.
+Customer Portal sessions and Billing Meter Events, reads Billing Meter
+Event Summaries, and updates and cancels Subscriptions.
 
 ferricheck calls Stripe under API version `2025-09-30.clover` whatever the
 account's default is. Subscriptions it creates through Checkout bill in
@@ -158,16 +158,21 @@ at the plan they were used on.
 ## What is reported, and when
 
 - Only browser time on public locations, only for organizations with a
-  Stripe subscription, and only hours wholly inside it. The hour in which
-  a subscription starts or ends, time on the Free plan, time on a plan an
-  operator assigned and time on private locations are never reported.
-- One event per organization and hour, sent once the hour has closed, with
-  the hour's last second as its timestamp and an identifier made of the
-  organization and the hour, so a send that is retried does not count
-  twice. Stripe keeps identifiers unique for at least 24 hours; a report
-  retried later than that after an answer was lost could count twice, which
-  the retry schedule below stays well inside.
-- Stripe does not bill usage recorded during a trial.
+  Stripe subscription, and only hours wholly inside it and after its
+  trial. The hour in which a subscription starts or ends, everything used
+  during a trial and the hour the trial ends in, time on the Free plan,
+  time on a plan an operator assigned and time on private locations are
+  never reported.
+- One event per organization and hour, sent once the hour has closed, with the hour's last second as its timestamp and an identifier made of the
+  organization and the hour. Only a 2xx answer counts as delivered. Stripe
+  keeps identifiers unique for at least 24 hours, so an event sent again
+  after its answer was lost does not count twice; what Stripe answers to
+  such an event is not documented, so ferricheck does not interpret it.
+  Before it sends a report a second time it reads Stripe's summary of that
+  customer's hour (`/v1/billing/meters/{id}/event_summaries`), and a
+  report whose minutes are already there is delivered without another
+  send. A report Stripe keeps refusing while its summary stays empty is
+  marked refused after about six hours of attempts.
 - A send that fails is retried with a backoff from 30 seconds to an hour
   until Stripe takes it. Stripe accepts an event up to 35 days after its
   timestamp, and adds it to an invoice only until the invoice is finalized,
@@ -175,6 +180,20 @@ at the plan they were used on.
 - Every replica sends, one request at a time for each customer. When
   Stripe answers 429, all replicas halve their rate and wait as long as
   its `Retry-After` says before the next request.
+
+## When an organization is deleted
+
+Its subscription is cancelled in Stripe at once, by the same loop that
+sends reports, so a Stripe outage delays the cancellation rather than
+losing it. In the transaction that deletes the organization, its browser
+time up to the last full hour is queued as a report and the subscription
+is queued for cancelling; the organization stops being a subscriber there
+and then. The cancellation waits until that report has gone (six hours at
+most), then cancels with `invoice_now`, so the final invoice Stripe draws
+up carries the usage. Reports and the cancellation outlive the
+organization's own rows, which are purged within the hour. A subscription
+Stripe no longer has counts as cancelled; one it refuses to cancel stays,
+marked, and alerts the operator.
 
 ## Watching it
 
@@ -186,7 +205,10 @@ refused outright (a deleted customer, a deactivated meter), which stay in
 the database with Stripe's message. The operator organization is alerted
 when a report has waited 30 minutes, and at once (critical) when one was
 refused ([Watching ferricheck itself](/docs/self-hosting/monitoring-ferricheck)).
-After fixing what Stripe named, staff send refused reports again with
+`ferricheck_billing_cancellations{state}` counts the subscriptions of
+deleted organizations still to cancel, and those Stripe refused to (a
+critical alert: that customer is still charged). After fixing what Stripe
+named, staff send refused reports and cancellations again with
 `POST /api/v1/admin/billing/reports/retry`.
 
 Stripe validates an event again after accepting it, and reports what it
