@@ -38,7 +38,7 @@ rand.workspace = true
 reqwest.workspace = true
 rmcp.workspace = true
 # The key ferricheck signs secret stores' tokens with, as an OpenID Connect issuer.
-rsa = { workspace = true, features = ["getrandom", "sha2"] }
+rsa = { workspace = true, features = ["getrandom"] }
 schemars.workspace = true
 http.workspace = true
 http-body-util.workspace = true

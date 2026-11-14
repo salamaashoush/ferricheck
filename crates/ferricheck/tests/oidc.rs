@@ -81,7 +81,7 @@ fn config(storage: &std::path::Path) -> ServerConfig {
 fn key() -> CoreRsaPrivateSigningKey {
   static PEM: OnceLock<String> = OnceLock::new();
   let pem = PEM.get_or_init(|| {
-    rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048)
+    rsa::PrivateKey::new(&mut rand::rngs::SysRng, 2048)
       .unwrap()
       .to_pkcs1_pem(LineEnding::LF)
       .unwrap()

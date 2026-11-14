@@ -14,7 +14,7 @@ use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey};
 use rsa::sha2::Sha256;
 use rsa::signature::{RandomizedSigner, SignatureEncoding};
 use rsa::traits::PublicKeyParts;
-use rsa::{RsaPrivateKey, RsaPublicKey};
+use rsa::{PrivateKey, PublicKey};
 use serde_json::{Value, json};
 use tokio::sync::OnceCell;
 use uuid::Uuid;
@@ -65,7 +65,7 @@ async fn jwks(State(state): State<AppState>) -> Result<Json<Value>, crate::error
 
 /// The signing key, loaded or made once per process.
 pub struct Issuer {
-  key: OnceCell<(Uuid, RsaPrivateKey)>,
+  key: OnceCell<(Uuid, PrivateKey)>,
 }
 
 impl Default for Issuer {
@@ -75,7 +75,7 @@ impl Default for Issuer {
 }
 
 impl Issuer {
-  async fn key(&self, state: &AppState) -> anyhow::Result<&(Uuid, RsaPrivateKey)> {
+  async fn key(&self, state: &AppState) -> anyhow::Result<&(Uuid, PrivateKey)> {
     self
       .key
       .get_or_try_init(|| async {
@@ -90,18 +90,18 @@ impl Issuer {
           .await?
         {
           let der = state.crypto.open(Purpose::IssuerKey, &row.private_key)?;
-          return Ok((row.id, RsaPrivateKey::from_pkcs8_der(&der)?));
+          return Ok((row.id, PrivateKey::from_pkcs8_der(&der)?));
         }
-        let key = tokio::task::spawn_blocking(|| RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048)).await??;
+        let key = tokio::task::spawn_blocking(|| PrivateKey::new(&mut rand::rngs::SysRng, 2048)).await??;
         let id = Uuid::now_v7();
-        let public = RsaPublicKey::from(&key);
+        let public = PublicKey::from(&key);
         let jwk = json!({
           "kty": "RSA",
           "use": "sig",
           "alg": "RS256",
           "kid": id.to_string(),
-          "n": URL_SAFE_NO_PAD.encode(public.n().to_bytes_be()),
-          "e": URL_SAFE_NO_PAD.encode(public.e().to_bytes_be()),
+          "n": URL_SAFE_NO_PAD.encode(public.n_bytes()),
+          "e": URL_SAFE_NO_PAD.encode(public.e_bytes()),
         });
         let der = key.to_pkcs8_der()?;
         sqlx::query!(
@@ -139,7 +139,8 @@ impl Issuer {
     );
     // Blinded: without a random source the private-key operation's timing
     // follows the key (RUSTSEC-2023-0071).
-    let signature = SigningKey::<Sha256>::new(key.clone()).sign_with_rng(&mut rsa::rand_core::OsRng, input.as_bytes());
+    let signature =
+      SigningKey::<Sha256>::new(key.clone()).try_sign_with_rng(&mut rand::rngs::SysRng, input.as_bytes())?;
     Ok(format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature.to_bytes())))
   }
 }

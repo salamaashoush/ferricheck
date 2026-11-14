@@ -15,9 +15,9 @@ docker build -t registry.example.com/ferricheck-web:0.1.0 web
 docker build -f Dockerfile.sandbox -t registry.example.com/ferricheck-job:0.1.0 .
 ```
 
-Both Rust images copy ferridriver out of the image its CI publishes for the
-pinned commit (`ghcr.io/salamaashoush/ferridriver-cli:<sha>`) and take
-`--build-context ferridriver=<dir holding ferridriver>` for one built
+Both Rust images download the ferridriver release the workspace pins (the
+statically linked Linux CLI, checked against its published checksum) and
+take `--build-context ferridriver=<dir holding ferridriver>` for one built
 elsewhere. The control plane image takes `--build-arg PROFILE=release-fast`
 (thin LTO) on a machine without the memory fat LTO needs.
 

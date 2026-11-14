@@ -3,14 +3,24 @@
 # `ferricheck runner` for a location. The runner needs ferridriver and its
 # browsers for browser checks; the control plane ignores them.
 
-# The runner drives `ferridriver test` and `ferridriver run` with options
-# (`--no-inherit`, `[scripting].allowEnv`) newer than the last crates.io
-# release, so it comes from a pinned commit. ferridriver's CI publishes the
-# Linux CLI of each commit on main as an image holding /ferridriver alone.
-# One built elsewhere (for the image's architecture and a glibc no newer
-# than Ubuntu 24.04's) replaces it: `--build-context ferridriver=<dir>`.
-ARG FERRIDRIVER_REV=a081c659eb03adcab80e665afed009f13761ba2d
-FROM ghcr.io/salamaashoush/ferridriver-cli:${FERRIDRIVER_REV} AS ferridriver
+# ferridriver is the release the workspace's ferridriver crates are pinned
+# to, the statically linked Linux CLI from its release page, checked against
+# the checksum published beside it. One built elsewhere (for the image's
+# architecture) replaces it: `--build-context ferridriver=<dir>`.
+ARG FERRIDRIVER_VERSION=0.6.0
+FROM alpine:3 AS ferridriver
+ARG FERRIDRIVER_VERSION
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+      amd64) arch=x86_64 ;; \
+      arm64) arch=aarch64 ;; \
+      *) echo "ferridriver has no Linux release for $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+ && file="ferridriver-${FERRIDRIVER_VERSION}-${arch}-unknown-linux-musl.tar.gz" \
+ && base="https://github.com/salamaashoush/ferridriver/releases/download/v${FERRIDRIVER_VERSION}" \
+ && wget -q "$base/$file" "$base/$file.sha256" \
+ && sha256sum -c "$file.sha256" \
+ && tar -xzf "$file" -C / ferridriver
 
 # The dependencies build in a layer of their own, from a recipe made of the
 # manifests alone, so a change to the workspace's code reuses it.

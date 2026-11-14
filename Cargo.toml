@@ -45,12 +45,12 @@ base64 = "0.23"
 bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
 croner = "4"
-# Pinned to the commit the runner image builds ferridriver from, so the
+# Exactly the release the images install the ferridriver CLI of, so the
 # trace format and its analysis come from the same source.
-ferridriver-perf = { git = "https://github.com/salamaashoush/ferridriver", rev = "a081c659eb03adcab80e665afed009f13761ba2d" }
-ferridriver-trace = { git = "https://github.com/salamaashoush/ferridriver", rev = "a081c659eb03adcab80e665afed009f13761ba2d" }
-ferridriver-types = { git = "https://github.com/salamaashoush/ferridriver", rev = "a081c659eb03adcab80e665afed009f13761ba2d" }
-ferridriver-viewer = { git = "https://github.com/salamaashoush/ferridriver", rev = "a081c659eb03adcab80e665afed009f13761ba2d", default-features = false }
+ferridriver-perf = "=0.6.0"
+ferridriver-trace = "=0.6.0"
+ferridriver-types = "=0.6.0"
+ferridriver-viewer = { version = "=0.6.0", default-features = false }
 flate2 = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 futures = "0.3"
@@ -60,7 +60,7 @@ http = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio", "client-proxy"] }
-jsonschema = { version = "0.60", default-features = false }
+jsonschema = { version = "0.61", default-features = false }
 hmac = "0.13"
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1-rustls", "rustls-native-certs", "ring", "pool"] }
 metrics = "0.24"
@@ -75,8 +75,8 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa", "std"] }
 rand = "0.10"
 regex = "1"
-rsa = "0.9"
-rmcp = { version = "3.9", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+rmcp = { version = "3.10", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
 schemars = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls", "stream", "gzip", "brotli", "zstd", "http2"] }

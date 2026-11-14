@@ -3607,7 +3607,7 @@ mod issuer {
 
   fn key(slot: &'static OnceLock<String>, id: &str) -> CoreRsaPrivateSigningKey {
     let pem = slot.get_or_init(|| {
-      rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048)
+      rsa::PrivateKey::new(&mut rand::rngs::SysRng, 2048)
         .unwrap()
         .to_pkcs1_pem(LineEnding::LF)
         .unwrap()

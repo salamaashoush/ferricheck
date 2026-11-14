@@ -6,15 +6,27 @@
 #
 #   docker build -f Dockerfile.sandbox -t registry.example.com/ferricheck-job:0.1.0 .
 #
-# ferridriver comes from the image its CI publishes for each commit on
-# main. One built elsewhere (for this image's architecture and a glibc no
-# newer than Ubuntu 24.04's) replaces it:
+# ferridriver is the statically linked Linux CLI of the release the
+# workspace's ferridriver crates are pinned to, checked against the checksum
+# published beside it. One built elsewhere (for this image's architecture)
+# replaces it:
 #
 #   docker buildx build -f Dockerfile.sandbox --build-context ferridriver=<dir holding ferridriver> .
 
-# Pinned to the commit the runner image and the trace crates use.
-ARG FERRIDRIVER_REV=a081c659eb03adcab80e665afed009f13761ba2d
-FROM ghcr.io/salamaashoush/ferridriver-cli:${FERRIDRIVER_REV} AS ferridriver
+ARG FERRIDRIVER_VERSION=0.6.0
+FROM alpine:3 AS ferridriver
+ARG FERRIDRIVER_VERSION
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+      amd64) arch=x86_64 ;; \
+      arm64) arch=aarch64 ;; \
+      *) echo "ferridriver has no Linux release for $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+ && file="ferridriver-${FERRIDRIVER_VERSION}-${arch}-unknown-linux-musl.tar.gz" \
+ && base="https://github.com/salamaashoush/ferridriver/releases/download/v${FERRIDRIVER_VERSION}" \
+ && wget -q "$base/$file" "$base/$file.sha256" \
+ && sha256sum -c "$file.sha256" \
+ && tar -xzf "$file" -C / ferridriver
 
 # Only the two crates the bridge is made of: the workspace's other members
 # pull in git dependencies this build has no use for. The lock file keeps
