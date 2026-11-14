@@ -192,7 +192,7 @@ function Overview() {
             {
               label: "Uptime, 7 days",
               value: percent(last7d.uptime),
-              sub: last24h.uptime == null ? "No runs in the last 24 hours" : `${percent(last24h.uptime)} over 24 hours`,
+              sub: last24h.uptime == null ? "No runs in 24 hours" : `${percent(last24h.uptime)} over 24 hours`,
             },
             {
               label: "Suite pass rate, 30 days",
@@ -203,7 +203,7 @@ function Overview() {
               sub:
                 overview.suiteRuns.finished > 0
                   ? `${plural(overview.suiteRuns.finished, "run")} on the default branch`
-                  : "No runs on the default branch",
+                  : "No runs in 30 days",
             },
             {
               label: "Open incidents",

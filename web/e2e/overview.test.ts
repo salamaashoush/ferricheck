@@ -32,7 +32,7 @@ test("with no checks the overview says nothing is judged, and each empty section
 
   await expect(page.locator("section#runs").getByText("No runs in the last 24 hours.")).toBeVisible();
   const stats = page.locator("dl").first();
-  await expect(stats.getByText("No runs in the last 24 hours")).toBeVisible();
+  await expect(stats.getByText("No runs in 24 hours")).toBeVisible();
   await expect(stats.getByText("None", { exact: true })).toHaveCount(0);
   await expect(stats.getByText("p95 — today")).toHaveCount(0);
 });
