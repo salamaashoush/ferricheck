@@ -28,6 +28,8 @@ test("every site page renders its heading and call to action on the server, with
     await ready(page);
     await expect(page.getByRole("heading", { level: 1 }), path).toHaveCount(1);
     await expect(page.getByRole("heading", { level: 1 }), path).toBeVisible();
+    // The site says what the product does; a list of what it lacks is not part of it.
+    await expect(page.getByRole("heading", { name: /What it does not do/ }), path).toHaveCount(0);
     await expect(page.getByRole("main").getByRole("link", { name: "Start free" }).first(), path).toBeVisible();
     await expect(page.getByRole("banner").getByRole("link", { name: "Sign in" }), path).toHaveAttribute(
       "href",

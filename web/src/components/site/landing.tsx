@@ -140,11 +140,7 @@ function Step({
 function Steps() {
   return (
     <Section labelledBy="steps">
-      <SectionHeading
-        id="steps"
-        eyebrow="End to end"
-        title="From a prompt to a paged engineer, without leaving the editor."
-      >
+      <SectionHeading id="steps" eyebrow="End to end" title="From a prompt to a paged engineer, all from the editor.">
         The agent does each step with the same tools you have in the web app and the CLI, inside the scopes you granted
         it when it signed in.
       </SectionHeading>
@@ -155,8 +151,8 @@ function Steps() {
         artefact={<SiteCode title="checks/checkout.ts" language="typescript" code={CHECK_SCRIPT} />}
       >
         A browser check is a plain script against a Playwright-shaped API. The agent picks a location with{" "}
-        <C>list_locations</C>, tries the script with <C>test_check</C> without saving anything, and saves it with{" "}
-        <C>create_check</C>. Secrets are read by name and never pass through the agent.
+        <C>list_locations</C>, tries the script with <C>test_check</C> before anything is saved, then saves it with{" "}
+        <C>create_check</C>. Secrets are read by name and stay on the server.
       </Step>
       <Step
         number="02"
@@ -188,12 +184,12 @@ const TEST_FACTS: Facts = [
   ["Suites", "JS and TS specs, Cucumber features"],
   ["Workers", "spread across a location's runners"],
   ["Flaky tests", "counted across runs, muted with a reason"],
-  ["Re-attempts", "rerun only what failed"],
+  ["Re-attempts", "rerun what failed"],
   ["Pull requests", "commit status and one comment"],
   ["Reports", "JUnit, JSON, blob"],
   ["Visual", "screenshot baselines per branch"],
   ["Network", "a private location or a tunnel"],
-  ["Exit codes", "0 passed, 1 failed, 3 not judged"],
+  ["Exit codes", "0 passed, 1 failed, 3 inconclusive"],
 ];
 
 const SESSION_FACTS: Facts = [
@@ -268,7 +264,7 @@ function Pillars() {
       <div className="grid lg:grid-cols-3">
         <Pillar to="/product/monitoring" label="Monitor" title="Nine kinds of check, three browsers" facts={KINDS}>
           Alert routes, escalation policies, on-call schedules, incidents, postmortems and public status pages come with
-          it, not as a second product.
+          it, in the same product.
         </Pillar>
         <Pillar
           to="/product/test-suites"
@@ -278,7 +274,7 @@ function Pillars() {
           facts={TEST_FACTS}
         >
           <C>ferricheck run</C> ships a Playwright-style suite to a location&rsquo;s workers and exits with its verdict.
-          The engine runs TypeScript without Node.
+          The engine runs TypeScript natively.
         </Pillar>
         <Pillar
           to="/product/browser-sessions"
@@ -287,8 +283,8 @@ function Pillars() {
           className="lg:border-l"
           facts={SESSION_FACTS}
         >
-          A session is a browser on a runner that an agent or a CI job drives while your team watches. Built for your
-          own and internal apps, QA agents and CI.
+          A session is a Chromium browser on a runner that an agent or a CI job drives while your team watches. Built
+          for your own and internal apps, QA agents and CI.
         </Pillar>
       </div>
     </Section>
@@ -345,11 +341,11 @@ function Differences({ origin }: { origin: string }) {
             </ul>
           }
         >
-          Not a read-only integration. Checks, incidents, on-call, status pages, suites and sessions are all tools, each
-          gated by a scope you tick at sign-in. A change that deletes checks answers with a plan and waits for you.
+          Checks, incidents, on-call, status pages, suites and sessions are all tools, for reading and for changing,
+          each gated by a scope you tick at sign-in. A change that deletes checks answers with a plan and waits for you.
         </Cell>
         <Cell
-          title="One binary, no Node"
+          title="One binary for all of it"
           className="lg:border-l"
           more={<MoreLink path="/docs/get-started/from-code">Quickstart from code</MoreLink>}
           artefact={
@@ -362,15 +358,15 @@ function Differences({ origin }: { origin: string }) {
           }
         >
           <C>ferricheck</C> is the CLI, the runner, the tunnel agent and the control plane in one file. Suites run on
-          ferridriver, which runs TypeScript specs and Cucumber features natively, without a Node runtime.
+          ferridriver, which runs TypeScript specs and Cucumber features natively.
         </Cell>
         <Cell
           title="Three browsers, one check"
           more={<MoreLink path="/docs/monitor/browser-checks">Browser checks</MoreLink>}
           artefact={<SiteCode title="ferricheck.toml" language="toml" code={DECLARATION} />}
         >
-          Name Chromium, Firefox and WebKit on a check and each run reports a result per browser. Emulation the chosen
-          browser cannot do is refused when you save, naming the field, instead of being skipped silently.
+          Name Chromium, Firefox and WebKit on a check and each run reports a result per browser. Every emulation option
+          is checked against the browsers you chose when you save, naming the field.
         </Cell>
         <Cell
           title="Tunnels to localhost and staging"
@@ -385,8 +381,8 @@ function Differences({ origin }: { origin: string }) {
             />
           }
         >
-          An agent inside your network connects out and opens only the connections its allowlist admits. Checks, suite
-          runs and sessions reach a staging app or a laptop through it, with nothing opened inbound.
+          An agent inside your network connects out and opens the connections its allowlist admits. Checks, suite runs
+          and sessions reach a staging app or a laptop through it.
         </Cell>
         <Cell
           title="Run all of it yourself"
@@ -404,7 +400,7 @@ function Differences({ origin }: { origin: string }) {
           needs Postgres and an S3-compatible bucket or a volume.
         </Cell>
         <Cell
-          title="Evidence, not a red dot"
+          title="Evidence with every failure"
           className="lg:border-l"
           more={<MoreLink path="/docs/monitor/checks">Checks and runs</MoreLink>}
           artefact={
@@ -425,46 +421,9 @@ function Differences({ origin }: { origin: string }) {
             </ul>
           }
         >
-          Each kept by a policy you set per check: always, on failure, on retry or never. Secrets and the cookies of a
+          Each kept by a policy you set per check: always, on failure or on retry. Secrets and the cookies of a
           signed-in state are redacted from all of it before it leaves the runner.
         </Cell>
-      </div>
-    </Section>
-  );
-}
-
-const LIMITS: [title: string, body: ReactNode][] = [
-  ["Sessions run Chromium only", "Checks and suites run Chromium, Firefox and WebKit. A hosted session is Chromium."],
-  [
-    "No SMS or voice paging",
-    "People are paged by email and browser push. Phones ring through PagerDuty, Jira Service Management or incident.io.",
-  ],
-  ["No SAML", "Single sign-on is OpenID Connect, with SCIM for provisioning."],
-  ["No Terraform provider", "Monitoring as code is a ferricheck.toml and the CLI, or the REST API."],
-  ["No mobile devices", "Device emulation in a desktop browser, not real phones."],
-];
-
-function Limits() {
-  return (
-    <Section labelledBy="limits">
-      <div className="grid lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <div className="site-pad flex flex-col gap-4 py-14 lg:border-r lg:py-20">
-          <p className="site-eyebrow">Before you evaluate</p>
-          <h2 id="limits" className="site-h2">
-            What it does not do.
-          </h2>
-          <p className="site-copy max-w-md">
-            You would find these in the first week anyway. Better to read them here than in a trial.
-          </p>
-        </div>
-        <ul className="divide-y">
-          {LIMITS.map(([title, body]) => (
-            <li key={title} className="site-pad grid gap-1 py-5 sm:grid-cols-[14rem_1fr] sm:gap-6">
-              <span className="font-medium">{title}</span>
-              <span className="site-copy text-[0.9375rem]">{body}</span>
-            </li>
-          ))}
-        </ul>
       </div>
     </Section>
   );
@@ -509,7 +468,6 @@ export function Landing({ origin }: { origin: string }) {
       <Steps />
       <Pillars />
       <Differences origin={origin} />
-      <Limits />
       <Closing origin={origin} />
     </>
   );

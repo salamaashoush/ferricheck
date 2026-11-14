@@ -28,8 +28,6 @@ export type SitePage = {
   features: { title: string; body: ReactNode; artefact: Artefact; more?: { path: string; label: string } }[];
   specsTitle: string;
   specs: { name: string; value: ReactNode }[];
-  /** What the page's subject does not do, said plainly. */
-  limits?: string[];
   closing: string;
 };
 
@@ -121,16 +119,6 @@ function Specs({ page }: { page: SitePage }) {
     <Section labelledBy="specs">
       <SectionHeading id="specs" eyebrow="In detail" title={page.specsTitle} className="md:py-16" />
       <SpecList items={page.specs} />
-      {page.limits && (
-        <div className="site-pad grid gap-3 border-t py-8 sm:grid-cols-[14rem_1fr] sm:gap-6">
-          <h3 className="text-sm font-medium">What it does not do</h3>
-          <ul className="site-copy flex flex-col gap-1.5 text-sm leading-6">
-            {page.limits.map((limit) => (
-              <li key={limit}>{limit}</li>
-            ))}
-          </ul>
-        </div>
-      )}
     </Section>
   );
 }
