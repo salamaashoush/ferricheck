@@ -5376,65 +5376,6 @@
             "session": []
           }
         ]
-      },
-      "post": {
-        "tags": [
-          "locations"
-        ],
-        "summary": "Add a runner by hand",
-        "description": "Deprecated: runners join with a location key (`POST /locations/{id}/keys`) and register themselves, one runner per process. A runner added here has a token of its own that every process started with it shares.",
-        "operationId": "locations_create_runner",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The location's ID or slug",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RunnerInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RunnerCreated"
-                }
-              }
-            }
-          }
-        },
-        "deprecated": true,
-        "security": [
-          {
-            "api_key": [
-              "admin"
-            ]
-          },
-          {
-            "session": []
-          }
-        ]
       }
     },
     "/api/v1/orgs/{org}/locations/{id}/signals": {
@@ -40890,33 +40831,6 @@
             ],
             "format": "double",
             "description": "The share of the last 7 days it was connected, 0 to 1; absent for a\nrunner that has never connected."
-          }
-        }
-      },
-      "RunnerCreated": {
-        "type": "object",
-        "required": [
-          "runner",
-          "token"
-        ],
-        "properties": {
-          "runner": {
-            "$ref": "#/components/schemas/Runner"
-          },
-          "token": {
-            "type": "string",
-            "description": "Shown once. Start the runner with `FERRICHECK_RUNNER_TOKEN=<token>`."
-          }
-        }
-      },
-      "RunnerInput": {
-        "type": "object",
-        "required": [
-          "name"
-        ],
-        "properties": {
-          "name": {
-            "type": "string"
           }
         }
       },

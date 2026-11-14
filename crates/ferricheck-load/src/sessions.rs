@@ -119,9 +119,9 @@ pub async fn round_trip(socket: &mut Cdp, id: u64) -> anyhow::Result<Duration> {
 pub async fn run(args: &Args, stack: &mut Stack) -> anyhow::Result<Value> {
   let org = Org::create(&stack.url(), "Sessions", stack.database_url(), "enterprise").await?;
   let per = u32::try_from(args.sessions.div_ceil(args.session_runners))?;
-  let (location, _, tokens) = org.location("session pool", args.session_runners).await?;
-  for (n, token) in tokens.iter().enumerate() {
-    stack.runner(&format!("sessions-{n}"), token, per + 4, per)?;
+  let (location, _, key) = org.location("session pool").await?;
+  for n in 0..args.session_runners {
+    stack.runner(&format!("sessions-{n}"), &key, per + 4, per)?;
   }
   org.wait_runners(&location, args.session_runners).await?;
   let idle = stack.memory().await;

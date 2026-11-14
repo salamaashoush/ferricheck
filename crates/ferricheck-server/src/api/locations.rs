@@ -49,7 +49,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(project_locations))
     .routes(routes!(location_checks))
     .routes(routes!(install))
-    .routes(routes!(list_runners, create_runner))
+    .routes(routes!(list_runners))
     .routes(routes!(get_runner, update_runner, remove_runner))
     .routes(routes!(drain_runner))
     .routes(routes!(runner_connections))
@@ -1637,69 +1637,6 @@ async fn get_runner(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
-pub struct RunnerInput {
-  pub name: String,
-}
-
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RunnerCreated {
-  pub runner: Runner,
-  /// Shown once. Start the runner with `FERRICHECK_RUNNER_TOKEN=<token>`.
-  pub token: String,
-}
-
-/// Add a runner by hand.
-///
-/// Deprecated: runners join with a location key (`POST
-/// /locations/{id}/keys`) and register themselves, one runner per process.
-/// A runner added here has a token of its own that every process started
-/// with it shares.
-#[utoipa::path(post, path = "/api/v1/orgs/{org}/locations/{id}/runners", tag = "locations",
-  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), request_body = RunnerInput, responses((status = 201, body = RunnerCreated)))]
-async fn create_runner(
-  State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, String)>,
-  Json(input): Json<RunnerInput>,
-) -> ApiResult<(StatusCode, Json<RunnerCreated>)> {
-  let (_, location) = path;
-  let location = location_id(&state.db, access.org_id, &location).await?;
-  access.require(OrgAction::LocationsManage)?;
-  owned_location(&state, &access, location).await?;
-  let name = required("name", &input.name, 60)?;
-  let token = new_token(RUNNER_TOKEN_PREFIX);
-  let mut tx = state.db.begin().await?;
-  let id = sqlx::query_scalar!(
-    "INSERT INTO runners (location_id, name, token_hash) VALUES ($1, $2, $3) RETURNING id",
-    location,
-    name,
-    hash_token(&token),
-  )
-  .fetch_one(&mut *tx)
-  .await?;
-  audit::record(
-    &mut *tx,
-    &access,
-    "runner.created",
-    id,
-    json!({ "name": name, "location": location }),
-  )
-  .await?;
-  publish(
-    &mut *tx,
-    access.org_id,
-    None,
-    "runner.updated",
-    json!({ "locationId": location, "runnerId": id, "change": "created" }),
-  )
-  .await?;
-  tx.commit().await?;
-  let runner = runner(&state, &access, id).await?;
-  Ok((StatusCode::CREATED, Json(RunnerCreated { runner, token })))
-}
-
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RunnerPatch {
   pub name: Option<String>,
@@ -2238,18 +2175,6 @@ async fn revoke_key(
   .await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
-}
-
-/// Marks the routes kept for older clients as deprecated in the document.
-pub fn document(doc: &mut utoipa::openapi::OpenApi) {
-  if let Some(operation) = doc
-    .paths
-    .paths
-    .get_mut("/api/v1/orgs/{org}/locations/{id}/runners")
-    .and_then(|item| item.post.as_mut())
-  {
-    operation.deprecated = Some(utoipa::openapi::Deprecated::True);
-  }
 }
 
 /// Due work waiting at a location, grouped by what it needs: the signal an

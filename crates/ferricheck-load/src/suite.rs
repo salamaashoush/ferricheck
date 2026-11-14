@@ -150,11 +150,11 @@ async fn page_queries(org: &Org, run: &str, times: usize) -> anyhow::Result<Valu
 
 pub async fn run(args: &Args, stack: &mut Stack) -> anyhow::Result<Value> {
   let org = Org::create(&stack.url(), "Suite", stack.database_url(), "enterprise").await?;
-  let (location, slug, tokens) = org.location("suite pool", args.suite_runners).await?;
-  for (n, token) in tokens.iter().enumerate() {
+  let (location, slug, key) = org.location("suite pool").await?;
+  for n in 0..args.suite_runners {
     stack.runner(
       &format!("suite-{n}"),
-      token,
+      &key,
       args.suite_browsers * 2,
       args.suite_browsers,
     )?;

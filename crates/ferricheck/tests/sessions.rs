@@ -418,7 +418,7 @@ impl Stack {
     let location = location["id"].as_str().unwrap().to_owned();
     let (_, runner) = call(
       reqwest::Method::POST,
-      format!("{org}/locations/{location}/runners"),
+      format!("{org}/locations/{location}/keys"),
       json!({ "name": "runner-1" }),
     )
     .await;
@@ -426,7 +426,8 @@ impl Stack {
     let child = tokio::process::Command::new(env!("CARGO_BIN_EXE_ferricheck"))
       .arg("runner")
       .env("FERRICHECK_URL", &base)
-      .env("FERRICHECK_RUNNER_TOKEN", runner["token"].as_str().unwrap())
+      .env("FERRICHECK_LOCATION_KEY", runner["token"].as_str().unwrap())
+      .env("FERRICHECK_RUNNER_NAME", "runner-1")
       .env("FERRICHECK_RUNNER_WORK_DIR", &work_dir)
       .env("FERRICHECK_FERRIDRIVER", ferridriver())
       .env("FERRICHECK_ALLOW_PRIVATE_TARGETS", "true")

@@ -1861,12 +1861,7 @@ export interface paths {
         /** List a location's runners */
         get: operations["locations_list_runners"];
         put?: never;
-        /**
-         * Add a runner by hand
-         * @deprecated
-         * @description Deprecated: runners join with a location key (`POST /locations/{id}/keys`) and register themselves, one runner per process. A runner added here has a token of its own that every process started with it shares.
-         */
-        post: operations["locations_create_runner"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -12527,14 +12522,6 @@ export interface components {
              */
             onlineShare7d?: number | null;
         };
-        RunnerCreated: {
-            runner: components["schemas"]["Runner"];
-            /** @description Shown once. Start the runner with `FERRICHECK_RUNNER_TOKEN=<token>`. */
-            token: string;
-        };
-        RunnerInput: {
-            name: string;
-        };
         /** @description What the commands that start a runner need from this server. */
         RunnerInstall: {
             /**
@@ -18249,33 +18236,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Runner"][];
-                };
-            };
-        };
-    };
-    locations_create_runner: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                /** @description The location's ID or slug */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RunnerInput"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RunnerCreated"];
                 };
             };
         };

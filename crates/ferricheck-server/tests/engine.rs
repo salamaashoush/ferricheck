@@ -331,14 +331,11 @@ async fn queued_retry(setup: &Setup) -> (Uuid, Option<Uuid>) {
 
 /// A runner that checked in just now at each location.
 async fn runners_online(setup: &Setup) {
-  setup
+  let key = setup
     .app
-    .post(
-      &format!("/api/v1/orgs/{}/locations/{}/runners", setup.slug, setup.locations[1]),
-      &setup.cookie,
-      json!({ "name": "runner-2" }),
-    )
+    .location_key(&setup.cookie, &setup.slug, &setup.locations[1].to_string())
     .await;
+  setup.app.register(&key, "runner-2").await;
   sqlx::query("UPDATE runners SET last_seen_at = now()")
     .execute(&setup.app.state.db)
     .await

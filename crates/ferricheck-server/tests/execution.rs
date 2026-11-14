@@ -559,14 +559,8 @@ async fn retrying(pool: PgPool) -> Retrying {
     )
     .await;
   let other: Uuid = other.body["id"].as_str().unwrap().parse().unwrap();
-  let runner = app
-    .post(
-      &format!("/api/v1/orgs/{}/locations/{other}/runners", place.slug),
-      &place.cookie,
-      json!({ "name": "branch-1" }),
-    )
-    .await;
-  assert_eq!(runner.status, StatusCode::CREATED);
+  let key = app.location_key(&place.cookie, &place.slug, &other.to_string()).await;
+  app.register(&key, "branch-1").await;
   sqlx::query("UPDATE runners SET last_seen_at = now()")
     .execute(&app.state.db)
     .await
@@ -1558,10 +1552,12 @@ async fn runners_below_the_current_protocol_are_refused(pool: PgPool) {
   let p = place(pool).await;
   let app = &p.app;
   let job = trial(app, p.org, p.location, browser("chromium"), None).await;
+  // A runner this old is one from before location keys, with a token of its own.
+  let old = app.runner_from_before_keys(&p.location.to_string(), "old-1").await;
   let first = app
     .post(
       "/runner/v1/claim",
-      &p.runner,
+      &old,
       json!({ "capacity": 2, "waitMs": 0, "version": "0.1.0", "slots": 2 }),
     )
     .await;
@@ -1575,7 +1571,7 @@ async fn runners_below_the_current_protocol_are_refused(pool: PgPool) {
   let older = app
     .post(
       "/runner/v1/claim",
-      &p.runner,
+      &old,
       json!({ "capacity": 2, "waitMs": 0, "version": "0.1.0", "protocol": 4,
               "capabilities": capabilities(&["chromium"], &[], 2, 1) }),
     )
@@ -1592,7 +1588,7 @@ async fn runners_below_the_current_protocol_are_refused(pool: PgPool) {
   let beat = app
     .post(
       "/runner/v1/heartbeat",
-      &p.runner,
+      &old,
       json!({ "version": "0.1.0", "protocol": 4, "running": [], "waitMs": 0,
               "capabilities": capabilities(&["chromium"], &[], 2, 1) }),
     )
@@ -1600,7 +1596,7 @@ async fn runners_below_the_current_protocol_are_refused(pool: PgPool) {
   assert_eq!(beat.status, StatusCode::UPGRADE_REQUIRED, "{}", beat.body);
   assert_eq!(status(app, job).await, "queued", "nothing was handed out");
   let stored: (Option<Value>, i16) =
-    sqlx::query_as("SELECT capabilities, protocol FROM runners WHERE location_id = $1")
+    sqlx::query_as("SELECT capabilities, protocol FROM runners WHERE location_id = $1 AND name = 'old-1'")
       .bind(p.location)
       .fetch_one(&app.state.db)
       .await

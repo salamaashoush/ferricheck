@@ -39,6 +39,15 @@ const IN_PROJECT: [&str; 16] = [
 /// The project [`TestApp::signup`] names first in each organization.
 pub const PROJECT: &str = "web";
 
+/// A work directory of its own for a runner process a test starts: a
+/// runner joining with a location key keeps its identity there, so two
+/// sharing one would be one runner.
+pub fn runner_dir() -> std::path::PathBuf {
+  let dir = std::env::temp_dir().join(format!("ferricheck-runner-{}", uuid::Uuid::now_v7()));
+  std::fs::create_dir_all(&dir).unwrap();
+  dir
+}
+
 /// `rest` under the organization `org`, inside its first project when it is
 /// something a project holds.
 pub fn org_path(org: &str, rest: &str) -> String {
@@ -353,8 +362,23 @@ impl TestApp {
     projects.body[0]["id"].as_str().unwrap().to_owned()
   }
 
-  /// A private location with one runner; returns (location id, runner token).
+  /// A private location with one runner; returns (location id, the
+  /// runner's session token).
   pub async fn location(&self, cookie: &str, org: &str) -> (String, String) {
+    let (id, key) = self.location_with_key(cookie, org).await;
+    (id, self.register(&key, "runner-1").await)
+  }
+
+  /// A private location and a key for the runner processes a test starts
+  /// there; returns (location id, location key).
+  pub async fn location_with_key(&self, cookie: &str, org: &str) -> (String, String) {
+    let id = self.new_location(cookie, org).await;
+    let key = self.location_key(cookie, org, &id).await;
+    (id, key)
+  }
+
+  /// A private location with no key and no runner; returns its id.
+  pub async fn new_location(&self, cookie: &str, org: &str) -> String {
     let location = self
       .post(
         &format!("/api/v1/orgs/{org}/locations"),
@@ -363,16 +387,54 @@ impl TestApp {
       )
       .await;
     assert_eq!(location.status, StatusCode::CREATED, "{}", location.body);
-    let id = location.body["id"].as_str().unwrap().to_owned();
-    let runner = self
+    location.body["id"].as_str().unwrap().to_owned()
+  }
+
+  /// A runner from before location keys, added with a token of its own, as
+  /// an install that predates them still has.
+  pub async fn runner_from_before_keys(&self, location: &str, name: &str) -> String {
+    let token = ferricheck_server::crypto::new_token(ferricheck_server::api::locations::RUNNER_TOKEN_PREFIX);
+    sqlx::query("INSERT INTO runners (location_id, name, token_hash) VALUES ($1::uuid, $2, $3)")
+      .bind(location)
+      .bind(name)
+      .bind(ferricheck_server::crypto::hash_token(&token))
+      .execute(&self.state.db)
+      .await
+      .unwrap();
+    token
+  }
+
+  /// A new key of the location, which runners join it with.
+  pub async fn location_key(&self, cookie: &str, org: &str, location: &str) -> String {
+    let key = self
       .post(
-        &format!("/api/v1/orgs/{org}/locations/{id}/runners"),
+        &format!("/api/v1/orgs/{org}/locations/{location}/keys"),
         cookie,
-        json!({ "name": "runner-1" }),
+        json!({ "name": "test runners" }),
       )
       .await;
-    assert_eq!(runner.status, StatusCode::CREATED, "{}", runner.body);
-    (id, runner.body["token"].as_str().unwrap().to_owned())
+    assert_eq!(key.status, StatusCode::CREATED, "{}", key.body);
+    key.body["token"].as_str().unwrap().to_owned()
+  }
+
+  /// Registers a new runner named `name` with a location key, as a runner
+  /// process does when it starts; returns its session token.
+  pub async fn register(&self, key: &str, name: &str) -> String {
+    self.register_as(key, name, every_job(4)).await
+  }
+
+  /// [`Self::register`] for a runner that says it has `capabilities`.
+  pub async fn register_as(&self, key: &str, name: &str, capabilities: Value) -> String {
+    let registered = self
+      .post(
+        "/runner/v1/register",
+        key,
+        json!({ "instance": uuid::Uuid::now_v7(), "name": name, "hostname": name, "version": "test",
+                "protocol": PROTOCOL, "capabilities": capabilities }),
+      )
+      .await;
+    assert_eq!(registered.status, StatusCode::OK, "{}", registered.body);
+    registered.body["sessionToken"].as_str().unwrap().to_owned()
   }
 
   /// Claims as a runner of the current protocol that runs every kind of

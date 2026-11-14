@@ -219,7 +219,6 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
 fn finish(doc: &mut utoipa::openapi::OpenApi) {
   document::finish(doc);
   idempotency::document(doc);
-  locations::document(doc);
 }
 
 /// What a file a run or a job produced is served with: the job's code chose

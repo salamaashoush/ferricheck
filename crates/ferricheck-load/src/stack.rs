@@ -183,8 +183,9 @@ impl Stack {
     Ok(self.processes.len() - 1)
   }
 
-  /// A runner process for a location, through the balancer.
-  pub fn runner(&mut self, name: &str, token: &str, concurrency: u32, browsers: u32) -> anyhow::Result<usize> {
+  /// A runner process joining a location with its key, through the
+  /// balancer; its work directory keeps it the same runner across restarts.
+  pub fn runner(&mut self, name: &str, key: &str, concurrency: u32, browsers: u32) -> anyhow::Result<usize> {
     let dir = self.work.join("runners").join(name);
     std::fs::create_dir_all(&dir)?;
     let url = self.url().to_string();
@@ -195,7 +196,8 @@ impl Stack {
       &["runner"],
       &[
         ("FERRICHECK_URL", &url),
-        ("FERRICHECK_RUNNER_TOKEN", token),
+        ("FERRICHECK_LOCATION_KEY", key),
+        ("FERRICHECK_RUNNER_NAME", name),
         ("FERRICHECK_RUNNER_CONCURRENCY", &concurrency),
         ("FERRICHECK_RUNNER_BROWSERS", &browsers),
         ("FERRICHECK_RUNNER_WORK_DIR", &dir),

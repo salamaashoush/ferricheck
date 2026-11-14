@@ -588,7 +588,8 @@ runner is a worker in the pool its location stands for.
   it can acknowledge, release, upload, post progress, report and drive the
   session socket for that job alone, while it is offered or leased. The
   runner's own token claims and sends heartbeats: an `fcs_` session token
-  it registered for, or the `fcr_` token of a runner added by hand.
+  it registered for, or the `fcr_` token of the embedded runner or of a
+  runner added by hand before location keys (the API no longer adds one).
 - **Registration.** A process started with a location key (`fcl_`) calls
   `POST /runner/v1/register` with the `instance` id it keeps in its work
   directory; the same instance at the same location is the same runner, a

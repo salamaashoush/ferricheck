@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO runners (location_id, name, token_hash) VALUES ($1, $2, $3) RETURNING id",
+  "query": "SELECT id FROM runners WHERE name = 'office-2'",
   "describe": {
     "columns": [
       {
@@ -16,15 +16,11 @@
       }
     ],
     "parameters": {
-      "Left": [
-        "Uuid",
-        "Text",
-        "Bytea"
-      ]
+      "Left": []
     },
     "nullable": [
       false
     ]
   },
-  "hash": "d2c964821e4aef0842584fd2644fb99f60be902849f2372b3985f0f03b2a9c79"
+  "hash": "8ac0113b695558ccfec4a7bc139576e0c3cafc9df2b70a25727f5061484c97c7"
 }

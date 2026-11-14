@@ -484,7 +484,7 @@ async fn an_agent_signed_in_runs_local_specs_and_reads_what_failed(_: PgPoolOpti
   let runner = stack
     .post(
       &format!(
-        "/api/v1/orgs/{{org}}/locations/{}/runners",
+        "/api/v1/orgs/{{org}}/locations/{}/keys",
         location["id"].as_str().unwrap()
       ),
       json!({ "name": "grid-1" }),
@@ -494,9 +494,9 @@ async fn an_agent_signed_in_runs_local_specs_and_reads_what_failed(_: PgPoolOpti
   let worker = tokio::spawn(ferricheck_runner::run(
     ferricheck_runner::RunnerConfig {
       url: stack.base.parse().unwrap(),
-      location_key: None,
-      token: Some(runner["token"].as_str().unwrap().to_owned()),
-      name: None,
+      location_key: Some(runner["token"].as_str().unwrap().to_owned()),
+      token: None,
+      name: Some("grid-1".to_owned()),
       concurrency: 2,
       browsers: 2,
       ferridriver: ferridriver(),

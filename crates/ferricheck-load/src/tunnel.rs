@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
-use ferricheck_core::protocol::{Capabilities, ClaimRequest, HeartbeatRequest, ResourceSlots, Slot};
+use ferricheck_core::protocol::{Capabilities, ClaimRequest, HeartbeatRequest, RegisterRequest, ResourceSlots, Slot};
 use ferricheck_core::{Isolation, JobKind};
 use ferricheck_runner::client::ControlPlane;
 use ferricheck_runner::egress::{Egress, Settings, TunnelSocket, Upstream};
@@ -121,8 +121,21 @@ fn capabilities() -> Capabilities {
 }
 
 impl Worker {
-  pub async fn start(plane_url: url::Url, runner_token: &str) -> anyhow::Result<Self> {
-    let plane = ControlPlane::new(plane_url, runner_token, &[])?;
+  pub async fn start(plane_url: url::Url, key: &str, name: &str) -> anyhow::Result<Self> {
+    let plane = ControlPlane::new(plane_url, "", &[])?;
+    plane
+      .register(
+        key,
+        &RegisterRequest {
+          instance: uuid::Uuid::now_v7(),
+          name: Some(format!("{name} worker")),
+          hostname: format!("{name}-worker"),
+          version: env!("CARGO_PKG_VERSION").to_owned(),
+          protocol: ferricheck_core::protocol::PROTOCOL_VERSION,
+          capabilities: capabilities(),
+        },
+      )
+      .await?;
     let deadline = Instant::now() + Duration::from_mins(2);
     let offer = loop {
       let claimed = plane
@@ -199,7 +212,7 @@ pub async fn set_up(
       ("RUST_LOG", "info"),
     ],
   )?;
-  let (location, _, tokens) = org.location(&format!("{name} worker"), 1).await?;
+  let (location, _, key) = org.location(&format!("{name} worker")).await?;
   let target = targets.first().context("a target")?;
   org
     .post(
@@ -210,7 +223,7 @@ pub async fn set_up(
     )
     .await?
     .ok("creating a check through the tunnel")?;
-  let worker = Worker::start(worker_url.clone(), &tokens[0]).await?;
+  let worker = Worker::start(worker_url.clone(), &key, name).await?;
   // The agent is up once a connection through it opens.
   let deadline = Instant::now() + Duration::from_mins(1);
   loop {

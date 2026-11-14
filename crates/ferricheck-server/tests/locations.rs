@@ -29,11 +29,15 @@ struct Place {
   runner: String,
 }
 
+/// A location with a runner from before location keys, which, unlike one
+/// that registers, can exist without having called in yet; the runners
+/// that join with a key have tests of their own below.
 async fn place(pool: PgPool) -> Place {
   let app = TestApp::new(pool);
   let (cookie, slug) = app.signup("salama@example.com", "Acme").await;
   let project = app.project(&cookie, &slug).await;
-  let (location, runner) = app.location(&cookie, &slug).await;
+  let location = app.new_location(&cookie, &slug).await;
+  let runner = app.runner_from_before_keys(&location, "runner-1").await;
   let org = sqlx::query_scalar!("SELECT id FROM organizations WHERE slug = $1", slug)
     .fetch_one(&app.state.db)
     .await
@@ -710,19 +714,16 @@ async fn runner_and_location_changes_reach_the_web_app_as_events(_: PgPoolOption
     }
   };
 
-  let created = p
-    .app
-    .post(
-      &p.path(&format!("locations/{}/runners", p.location)),
-      &p.cookie,
-      json!({ "name": "office-2" }),
-    )
-    .await;
-  let runner = created.body["runner"]["id"].as_str().unwrap().to_owned();
-  let token = created.body["token"].as_str().unwrap().to_owned();
-  assert_eq!(next().await, ("runner.updated".to_owned(), "created".to_owned()));
-  p.claim(&token).await;
+  let key = p.app.location_key(&p.cookie, &p.slug, &p.location.to_string()).await;
+  assert_eq!(next().await, ("location.updated".to_owned(), "key_created".to_owned()));
+  let token = p.app.register(&key, "office-2").await;
+  assert_eq!(next().await, ("runner.updated".to_owned(), "registered".to_owned()));
   assert_eq!(next().await, ("runner.updated".to_owned(), "connected".to_owned()));
+  p.claim(&token).await;
+  let runner: Uuid = sqlx::query_scalar!("SELECT id FROM runners WHERE name = 'office-2'")
+    .fetch_one(&p.app.state.db)
+    .await
+    .unwrap();
   p.send(
     Method::PATCH,
     &format!("runners/{runner}"),
@@ -752,6 +753,36 @@ async fn runner_and_location_changes_reach_the_web_app_as_events(_: PgPoolOption
   assert_eq!(next().await, ("location.updated".to_owned(), "paused".to_owned()));
   p.send(Method::DELETE, &format!("locations/{}", p.location), None).await;
   assert_eq!(next().await, ("location.updated".to_owned(), "deleted".to_owned()));
+}
+
+/// Runners join with a location key; adding one by hand with a token of
+/// its own is gone from the API and its document, while a runner that has
+/// such a token from before keeps working.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_runner_is_no_longer_added_by_hand(pool: PgPool) {
+  let p = place(pool).await;
+  let added = p
+    .send(
+      Method::POST,
+      &format!("locations/{}/runners", p.location),
+      Some(json!({ "name": "office-2" })),
+    )
+    .await;
+  assert_eq!(added.status, StatusCode::METHOD_NOT_ALLOWED, "{}", added.body);
+  let doc = serde_json::to_value(ferricheck_server::api::openapi()).unwrap();
+  let runners = &doc["paths"]["/api/v1/orgs/{org}/locations/{id}/runners"];
+  assert!(runners["get"].is_object(), "the list stays");
+  assert!(runners["post"].is_null(), "{runners}");
+
+  let token = p.app.runner_from_before_keys(&p.location.to_string(), "office-1").await;
+  p.claim(&token).await;
+  let names: Vec<String> = p
+    .runners(false)
+    .await
+    .iter()
+    .map(|runner| runner["name"].as_str().unwrap().to_owned())
+    .collect();
+  assert!(names.contains(&"office-1".to_owned()), "{names:?}");
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]

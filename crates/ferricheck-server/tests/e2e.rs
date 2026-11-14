@@ -118,7 +118,7 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
     let (hook, mut hooks) = webhook_receiver().await;
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let channel = app
       .post(
         &format!("/api/v1/orgs/{org}/channels"),
@@ -148,13 +148,13 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 4,
         browsers: 1,
         ferridriver: "ferridriver".into(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -304,7 +304,7 @@ async fn checks_of_a_binary_body_record_their_runs(_: PgPoolOptions, connect: Pg
     .await;
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let check = app
       .post(
         &format!("/api/v1/orgs/{org}/projects/web/checks"),
@@ -324,13 +324,13 @@ async fn checks_of_a_binary_body_record_their_runs(_: PgPoolOptions, connect: Pg
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 4,
         browsers: 1,
         ferridriver: "ferridriver".into(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -497,7 +497,7 @@ async fn browser_checks_run_through_ferridriver(_: PgPoolOptions, connect: PgCon
       .execute(&pool)
       .await
       .unwrap();
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let secret = app
       .post(
         &format!("/api/v1/orgs/{org}/variables"),
@@ -511,13 +511,13 @@ async fn browser_checks_run_through_ferridriver(_: PgPoolOptions, connect: PgCon
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 2,
         browsers: 1,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -785,7 +785,7 @@ async fn plain_scripts_run_as_checks_with_the_check_api(_: PgPoolOptions, connec
       .execute(&pool)
       .await
       .unwrap();
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     for (name, value) in [("SIGNUP_EMAIL", SECRET), ("API_KEY", API_KEY)] {
       let secret = app
         .post(
@@ -801,13 +801,13 @@ async fn plain_scripts_run_as_checks_with_the_check_api(_: PgPoolOptions, connec
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 3,
         browsers: 3,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -1066,18 +1066,18 @@ async fn browser_checks_run_on_a_throttled_network(_: PgPoolOptions, connect: Pg
     )
     .await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 1,
         browsers: 1,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -1154,18 +1154,18 @@ async fn browser_checks_carry_the_trace_to_their_trace_hosts(_: PgPoolOptions, c
     )
     .await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 1,
         browsers: 1,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -1260,18 +1260,18 @@ async fn browser_checks_record_each_test_and_its_attempts(_: PgPoolOptions, conn
     )
     .await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 2,
         browsers: 1,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -1448,18 +1448,18 @@ async fn drafts_explore_write_and_try_a_check(_: PgPoolOptions, connect: PgConne
     let plane = serve(app.router.clone()).await;
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 2,
         browsers: 1,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -1556,18 +1556,18 @@ async fn performance_checks_measure_web_vitals(_: PgPoolOptions, connect: PgConn
     let site = serve(Router::new().route("/", get(|| async { axum::response::Html(SLOW_PAGE) }))).await;
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 2,
         browsers: 1,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -1675,18 +1675,18 @@ async fn accessibility_checks_judge_axe_violations(_: PgPoolOptions, connect: Pg
     let site = serve(Router::new().route("/", get(|| async { axum::response::Html(INACCESSIBLE_PAGE) }))).await;
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 2,
         browsers: 2,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -2189,18 +2189,18 @@ async fn multistep_and_ssl_checks_run_on_a_runner(_: PgPoolOptions, connect: PgC
     let api = token_api().await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let project = app.project(&cookie, &org).await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 2,
         browsers: 1,
         ferridriver: "ferridriver".into(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -2323,7 +2323,7 @@ async fn variables_reach_checks_in_clear_while_secrets_stay_redacted(_: PgPoolOp
     let base_url = format!("http://{site}");
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let base = format!("/api/v1/orgs/{org}/projects/web");
     let create = |path: &str, body: Value| {
       let (app, cookie) = (&app, &cookie);
@@ -2355,13 +2355,13 @@ async fn variables_reach_checks_in_clear_while_secrets_stay_redacted(_: PgPoolOp
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 2,
         browsers: 1,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -2694,18 +2694,18 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
     let site = serve(Router::new().route("/", get(|| async { axum::response::Html(SIGNUP_PAGE) }))).await;
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{first}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 2,
         browsers: 2,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -2964,18 +2964,18 @@ async fn a_viewer_s_input_reaches_the_page_while_its_frames_back_up(_: PgPoolOpt
     let plane = serve(app.router.clone()).await;
     let site = serve(Router::new().route("/", get(|| async { axum::response::Html(ANIMATED_PAGE) }))).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 2,
         browsers: 1,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -3063,9 +3063,9 @@ async fn live_view_frames_fit_the_largest_viewer(_: PgPoolOptions, connect: PgCo
     serve_on(second_listener, other.router.clone());
     let site = serve(Router::new().route("/", get(|| async { axum::response::Html(ANIMATED_PAGE) }))).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = session_runner(first, token, &shutdown);
+    let runner = session_runner(first, runner_key, &shutdown);
     let created = app
       .post(
         &format!("/api/v1/orgs/{org}/projects/web/sessions"),
@@ -3149,9 +3149,9 @@ async fn a_dropdown_s_options_are_offered_in_the_live_view(_: PgPoolOptions, con
     let plane = serve(app.router.clone()).await;
     let site = serve(Router::new().route("/", get(|| async { axum::response::Html(DROPDOWN_PAGE) }))).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = session_runner(plane, token, &shutdown);
+    let runner = session_runner(plane, runner_key, &shutdown);
     let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
     let created = app
       .post(
@@ -3301,9 +3301,9 @@ async fn a_dropdown_in_a_frame_is_offered_in_the_live_view(_: PgPoolOptions, con
     )
     .await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = session_runner(plane, token, &shutdown);
+    let runner = session_runner(plane, runner_key, &shutdown);
     let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
     for recorder in [false, true] {
       let created = app
@@ -3377,11 +3377,11 @@ async fn a_dropdown_in_a_frame_of_another_process_is_offered_in_the_live_view(
     )
     .await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = session_runner_with(
       plane,
-      token,
+      runner_key,
       &shutdown,
       ferricheck_runner::session::SessionConfig {
         browser_args: vec!["--site-per-process".into()],
@@ -3505,9 +3505,9 @@ async fn a_phone_session_is_a_phone(_: PgPoolOptions, connect: PgConnectOptions)
     let plane = serve(app.router.clone()).await;
     let site = serve(Router::new().route("/", get(|| async { axum::response::Html(PHONE_PAGE) }))).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = session_runner(plane, token, &shutdown);
+    let runner = session_runner(plane, runner_key, &shutdown);
     let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
     let created = app
       .post(
@@ -3603,9 +3603,9 @@ async fn a_password_typed_while_recording_stays_out_of_everything(_: PgPoolOptio
     )
     .await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = session_runner(plane, token, &shutdown);
+    let runner = session_runner(plane, runner_key, &shutdown);
     let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
     let created = app
       .post(
@@ -3738,9 +3738,9 @@ async fn shortcuts_in_the_live_view_reach_the_page(_: PgPoolOptions, connect: Pg
     let plane = serve(app.router.clone()).await;
     let site = serve(Router::new().route("/", get(|| async { axum::response::Html(SHORTCUT_PAGE) }))).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = session_runner(plane, token, &shutdown);
+    let runner = session_runner(plane, runner_key, &shutdown);
     let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
     for recorder in [false, true] {
       let created = app
@@ -3816,9 +3816,9 @@ async fn a_recording_follows_its_tabs(_: PgPoolOptions, connect: PgConnectOption
     )
     .await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = session_runner(plane, token, &shutdown);
+    let runner = session_runner(plane, runner_key, &shutdown);
     let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
     let record = |body: Value| app.post(&sessions, &cookie, body);
 
@@ -3908,9 +3908,9 @@ async fn a_recording_on_a_phone_records_on_the_phone(_: PgPoolOptions, connect: 
     let plane = serve(app.router.clone()).await;
     let site = serve(Router::new().route("/phone", get(|| async { axum::response::Html(PHONE_PAGE) }))).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = session_runner(plane, token, &shutdown);
+    let runner = session_runner(plane, runner_key, &shutdown);
     let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
     let record = |body: Value| app.post(&sessions, &cookie, body);
     let created = record(
@@ -3967,9 +3967,9 @@ async fn the_live_view_follows_the_tab_in_use(_: PgPoolOptions, connect: PgConne
     )
     .await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = session_runner(plane, token, &shutdown);
+    let runner = session_runner(plane, runner_key, &shutdown);
     let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
     let (id, cdp) = live_cdp(
       &app,
@@ -4050,18 +4050,18 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
     let plane = serve(app.router.clone()).await;
     let site = serve(Router::new().route("/", get(|| async { axum::response::Html(SIGNUP_PAGE) }))).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 2,
         browsers: 1,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -4171,20 +4171,20 @@ async fn a_running_check_stops_as_soon_as_it_is_taken_away(_: PgPoolOptions, con
     let plane = serve(app.router.clone()).await;
     let site = target(Arc::new(AtomicBool::new(true))).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
 
     // One slot, so nothing else runs until the slow check gives it back.
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 1,
         browsers: 1,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -4470,7 +4470,7 @@ async fn sessions_relay_cdp_and_mcp_across_replicas(_: PgPoolOptions, connect: P
     .await;
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let key = app
       .post(
         &format!("/api/v1/orgs/{org}/api-keys"),
@@ -4483,13 +4483,13 @@ async fn sessions_relay_cdp_and_mcp_across_replicas(_: PgPoolOptions, connect: P
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{first}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 4,
         browsers: 3,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -4741,18 +4741,18 @@ async fn sessions_end_when_unused_or_at_their_limit(_: PgPoolOptions, connect: P
     ferricheck_server::engine::spawn_all(&app.state);
     let plane = serve(app.router.clone()).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 4,
         browsers: 2,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -4836,7 +4836,7 @@ async fn a_session_outlives_its_tunnel_s_agent_going(_: PgPoolOptions, connect: 
     let (site, visits) = private_site("the office").await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let project = app.project(&cookie, &org).await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let entry = format!("127.0.0.1:{}", site.port());
     let (tunnel, tunnel_token) =
       new_tunnel(&app, &cookie, &org, &project, "office", std::slice::from_ref(&entry)).await;
@@ -4846,13 +4846,13 @@ async fn a_session_outlives_its_tunnel_s_agent_going(_: PgPoolOptions, connect: 
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 4,
         browsers: 2,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: false,
         ca_file: None,
         listen: None,
@@ -5031,7 +5031,7 @@ async fn browser_checks_reach_private_hosts_only_through_their_tunnel(_: PgPoolO
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let project = app.project(&cookie, &org).await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let (tunnel, tunnel_token) = new_tunnel(
       &app,
       &cookie,
@@ -5056,13 +5056,13 @@ async fn browser_checks_reach_private_hosts_only_through_their_tunnel(_: PgPoolO
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{second}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 4,
         browsers: 2,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: false,
         ca_file: None,
         listen: None,
@@ -5185,7 +5185,7 @@ async fn a_check_through_a_tunnel_with_no_agent_is_not_judged(_: PgPoolOptions, 
     let (site, visits) = private_site("the office").await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let project = app.project(&cookie, &org).await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let entry = format!("127.0.0.1:{}", site.port());
     let (tunnel, key) = new_tunnel(&app, &cookie, &org, &project, "office", std::slice::from_ref(&entry)).await;
     let first_agent = CancellationToken::new();
@@ -5194,13 +5194,13 @@ async fn a_check_through_a_tunnel_with_no_agent_is_not_judged(_: PgPoolOptions, 
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 2,
         browsers: 1,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: false,
         ca_file: None,
         listen: None,
@@ -5427,7 +5427,7 @@ async fn sessions_reach_private_hosts_through_their_tunnel(_: PgPoolOptions, con
     let (site, visits) = private_site("the office").await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let project = app.project(&cookie, &org).await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let entry = format!("127.0.0.1:{}", site.port());
     let (tunnel, tunnel_token) =
       new_tunnel(&app, &cookie, &org, &project, "office", std::slice::from_ref(&entry)).await;
@@ -5436,13 +5436,13 @@ async fn sessions_reach_private_hosts_through_their_tunnel(_: PgPoolOptions, con
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 4,
         browsers: 3,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: false,
         ca_file: None,
         listen: None,
@@ -5832,20 +5832,13 @@ async fn sandboxed_pool(
   assert_eq!(public.status, StatusCode::CREATED, "{}", public.body);
   assert_eq!(public.body["isolation"], "sandbox");
   let location = public.body["id"].as_str().unwrap().to_owned();
-  let runner = app
-    .post(
-      &format!("/api/v1/orgs/{org}/locations/{location}/runners"),
-      cookie,
-      json!({ "name": "sandbox-1" }),
-    )
-    .await;
-  assert_eq!(runner.status, StatusCode::CREATED, "{}", runner.body);
+  let key = app.location_key(cookie, org, &location).await;
   let work_dir = sandbox_work_dir();
   let config = RunnerConfig {
     url: format!("http://{plane}").parse().unwrap(),
-    location_key: None,
-    token: Some(runner.body["token"].as_str().unwrap().to_owned()),
-    name: None,
+    location_key: Some(key),
+    token: None,
+    name: Some("sandbox-1".to_owned()),
     concurrency: 4,
     browsers: 2,
     ferridriver: ferridriver(),
@@ -6328,19 +6321,19 @@ return text;";
 /// A runner of the organization's own location, taking work from `plane`.
 fn visual_runner(
   plane: SocketAddr,
-  token: String,
+  key: String,
   shutdown: &CancellationToken,
 ) -> tokio::task::JoinHandle<anyhow::Result<()>> {
   tokio::spawn(ferricheck_runner::run(
     RunnerConfig {
       url: format!("http://{plane}").parse().unwrap(),
-      location_key: None,
-      token: Some(token),
-      name: None,
+      location_key: Some(key),
+      token: None,
+      name: Some("runner-1".to_owned()),
       concurrency: 2,
       browsers: 1,
       ferridriver: ferridriver(),
-      work_dir: None,
+      work_dir: Some(common::runner_dir()),
       allow_private_targets: true,
       ca_file: None,
       listen: None,
@@ -6503,9 +6496,9 @@ async fn suite_screenshots_are_recorded_compared_and_approved(_: PgPoolOptions, 
     let site = styled_site(loud.clone()).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let project = app.project(&cookie, &org).await;
-    let (_, token) = app.location(&cookie, &org).await;
+    let (_, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = visual_runner(plane, token, &shutdown);
+    let runner = visual_runner(plane, runner_key, &shutdown);
     let settings = app
       .request(
         Method::PUT,
@@ -6655,9 +6648,9 @@ async fn browser_checks_compare_screenshots_with_masks_and_their_policy(_: PgPoo
     let loud = Arc::new(AtomicBool::new(false));
     let site = styled_site(loud.clone()).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = visual_runner(plane, token, &shutdown);
+    let runner = visual_runner(plane, runner_key, &shutdown);
     let script = format!(
       r"import {{ test, expect }} from '@ferridriver/test';
 test('home looks right', async ({{ page }}) => {{
@@ -6782,7 +6775,7 @@ async fn monitors_keep_their_schedule_while_the_browser_slot_is_busy(_: PgPoolOp
       .execute(&pool)
       .await
       .unwrap();
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
     let busy = app
       .post(
@@ -6799,13 +6792,13 @@ async fn monitors_keep_their_schedule_while_the_browser_slot_is_busy(_: PgPoolOp
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{link}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 4,
         browsers: 1,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -6960,15 +6953,15 @@ async fn no_browser_outlives_its_session(_: PgPoolOptions, connect: PgConnectOpt
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let project = app.project(&cookie, &org).await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let work_dir = std::env::temp_dir().join(format!("ferricheck-sessions-{}", uuid::Uuid::now_v7()));
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{}", balancer.address).parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 6,
         browsers: 4,
         ferridriver: ferridriver(),
@@ -7151,7 +7144,8 @@ async fn every_runner_process_with_a_key_is_a_runner_of_its_own(_: PgPoolOptions
     ferricheck_server::engine::spawn_all(&app.state);
     let plane = serve(app.router.clone()).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, legacy) = app.location(&cookie, &org).await;
+    let location = app.new_location(&cookie, &org).await;
+    let legacy = app.runner_from_before_keys(&location, "office-1").await;
     let (key, token) = location_key(&app, &org, &location, &cookie).await;
     let (dir_a, dir_b) = (scratch_dir("pod-a"), scratch_dir("pod-b"));
 
@@ -7273,7 +7267,7 @@ async fn a_drained_runner_finishes_its_job_and_stops(_: PgPoolOptions, connect: 
     ))
     .await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, _) = app.location(&cookie, &org).await;
+    let location = app.new_location(&cookie, &org).await;
     let (_, token) = location_key(&app, &org, &location, &cookie).await;
     let dir = scratch_dir("drained");
     let shutdown = CancellationToken::new();
@@ -7343,7 +7337,7 @@ async fn a_check_requiring_a_label_runs_only_on_the_runner_carrying_it(_: PgPool
     ferricheck_server::engine::spawn_all(&app.state);
     let plane = serve(app.router.clone()).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, _) = app.location(&cookie, &org).await;
+    let location = app.new_location(&cookie, &org).await;
     let (_, token) = location_key(&app, &org, &location, &cookie).await;
     let (dir_a, dir_b) = (scratch_dir("subnet-a"), scratch_dir("subnet-b"));
     let shutdown = CancellationToken::new();
@@ -7425,7 +7419,7 @@ async fn a_runner_older_than_the_minimum_stops_instead_of_retrying(_: PgPoolOpti
     ferricheck_server::engine::spawn_hub(&app.state);
     let plane = serve(app.router.clone()).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, _) = app.location(&cookie, &org).await;
+    let location = app.new_location(&cookie, &org).await;
     let (_, token) = location_key(&app, &org, &location, &cookie).await;
     let dir = scratch_dir("old-runner");
     let runner = key_runner(plane, &token, Some("old"), &dir, CancellationToken::new());
@@ -7463,7 +7457,7 @@ async fn an_archived_projects_checks_do_not_run(_: PgPoolOptions, connect: PgCon
     ))
     .await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let base = format!("/api/v1/orgs/{org}/projects/web");
     let check = app
       .post(
@@ -7496,13 +7490,13 @@ async fn an_archived_projects_checks_do_not_run(_: PgPoolOptions, connect: PgCon
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 4,
         browsers: 1,
         ferridriver: "ferridriver".into(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,
@@ -7555,12 +7549,12 @@ async fn an_archived_projects_checks_do_not_run(_: PgPoolOptions, connect: PgCon
 /// A runner of this build at a new location, for a session test.
 fn session_runner(
   plane: SocketAddr,
-  token: String,
+  key: String,
   shutdown: &CancellationToken,
 ) -> tokio::task::JoinHandle<anyhow::Result<()>> {
   session_runner_with(
     plane,
-    token,
+    key,
     shutdown,
     ferricheck_runner::session::SessionConfig::default(),
   )
@@ -7569,20 +7563,20 @@ fn session_runner(
 /// A session runner that starts its sessions' browsers as `sessions` says.
 fn session_runner_with(
   plane: SocketAddr,
-  token: String,
+  key: String,
   shutdown: &CancellationToken,
   sessions: ferricheck_runner::session::SessionConfig,
 ) -> tokio::task::JoinHandle<anyhow::Result<()>> {
   tokio::spawn(ferricheck_runner::run(
     RunnerConfig {
       url: format!("http://{plane}").parse().unwrap(),
-      location_key: None,
-      token: Some(token),
-      name: None,
+      location_key: Some(key),
+      token: None,
+      name: Some("runner-1".to_owned()),
       concurrency: 4,
       browsers: 2,
       ferridriver: ferridriver(),
-      work_dir: None,
+      work_dir: Some(common::runner_dir()),
       allow_private_targets: true,
       ca_file: None,
       listen: None,
@@ -7637,9 +7631,9 @@ async fn a_session_leaves_a_replay_of_what_it_showed_and_logged(_: PgPoolOptions
     )
     .await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = session_runner(plane, token, &shutdown);
+    let runner = session_runner(plane, runner_key, &shutdown);
     let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
 
     let (id, cdp) = live_cdp(
@@ -7848,9 +7842,9 @@ async fn sessions_start_from_and_save_signed_in_state(_: PgPoolOptions, connect:
     )
     .await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = session_runner(plane, token, &shutdown);
+    let runner = session_runner(plane, runner_key, &shutdown);
     let state = json!({ "cookies": [{ "name": "sid", "value": "from-file", "domain": "127.0.0.1", "path": "/",
                                       "expires": -1, "httpOnly": false, "secure": false, "sameSite": "Lax" }],
                         "origins": [] });
@@ -7991,9 +7985,9 @@ async fn mcp_agents_run_suites_from_inline_files(_: PgPoolOptions, connect: PgCo
     let plane = serve(app.router.clone()).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     app.project(&cookie, &org).await;
-    let (_, token) = app.location(&cookie, &org).await;
+    let (_, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
-    let runner = visual_runner(plane, token, &shutdown);
+    let runner = visual_runner(plane, runner_key, &shutdown);
     let key = app
       .post(
         &format!("/api/v1/orgs/{org}/api-keys"),

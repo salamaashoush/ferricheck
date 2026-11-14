@@ -424,7 +424,15 @@ async fn another_organization_reaches_nothing(pool: PgPool) {
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn sessions_are_refused_rather_than_queued(pool: PgPool) {
   let app = TestApp::new(pool.clone());
-  let acme = org(&app, "salama@example.com", "Acme").await;
+  // The location's key, with no runner joined yet.
+  let (cookie, slug) = app.signup("salama@example.com", "Acme").await;
+  let (location, runner_key) = app.location_with_key(&cookie, &slug).await;
+  let acme = Org {
+    cookie,
+    slug,
+    location,
+    runner: String::new(),
+  };
   let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
 
   // No runner at the location has said it can host one.
@@ -443,24 +451,23 @@ async fn sessions_are_refused_rather_than_queued(pool: PgPool) {
   );
 
   // A runner online there that runs no sessions is no help either.
-  let checks_only = app
-    .post(
-      "/runner/v1/heartbeat",
-      &acme.runner,
-      json!({ "protocol": 5, "running": [], "waitMs": 0, "version": "test", "capabilities": {
+  let runner = app
+    .register_as(
+      &runner_key,
+      "runner-1",
+      json!({
         "kinds": ["http"], "browsers": [], "browsersProbed": true,
         "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process",
-        "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 0, "free": 0 } } } }),
+        "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 0, "free": 0 } } }),
     )
     .await;
-  assert_eq!(checks_only.status, StatusCode::OK, "{}", checks_only.body);
   let elsewhere = app.post(&base, &acme.cookie, input(&acme, "cdp")).await;
   assert_eq!(elsewhere.status, StatusCode::TOO_MANY_REQUESTS, "{}", elsewhere.body);
   let said = elsewhere.body["error"]["message"].as_str().unwrap();
   assert!(said.contains("do not run browser sessions"), "{said}");
 
   // One browser free: the first takes it, the second is refused.
-  advertise(&app, &acme.runner, 1).await;
+  advertise(&app, &runner, 1).await;
   let first = app.post(&base, &acme.cookie, input(&acme, "cdp")).await;
   assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
   let second = app.post(&base, &acme.cookie, input(&acme, "cdp")).await;
@@ -469,7 +476,7 @@ async fn sessions_are_refused_rather_than_queued(pool: PgPool) {
   assert!(said.contains("every browser at") && said.contains("in use"), "{said}");
 
   // The plan's quota, on a plan that allows more browsers than sessions.
-  advertise(&app, &acme.runner, 8).await;
+  advertise(&app, &runner, 8).await;
   for _ in 0..4 {
     let opened = app.post(&base, &acme.cookie, input(&acme, "ferridriver")).await;
     assert_eq!(opened.status, StatusCode::CREATED, "{}", opened.body);

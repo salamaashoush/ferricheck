@@ -69,9 +69,9 @@ async fn lag(pool: &sqlx::PgPool, org: &str, from: Duration, to: Duration, now: 
 
 pub async fn run(args: &Args, stack: &mut Stack) -> anyhow::Result<Value> {
   let org = Org::create(&stack.url(), "Monitors", stack.database_url(), "enterprise").await?;
-  let (location, slug, tokens) = org.location("monitor pool", 2).await?;
-  for (n, token) in tokens.iter().enumerate() {
-    stack.runner(&format!("monitors-{n}"), token, 16, 4)?;
+  let (location, slug, key) = org.location("monitor pool").await?;
+  for n in 0..2 {
+    stack.runner(&format!("monitors-{n}"), &key, 16, 4)?;
   }
   org.wait_runners(&location, 2).await?;
   let address = target().await?;

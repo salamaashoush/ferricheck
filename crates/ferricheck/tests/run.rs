@@ -320,7 +320,7 @@ async fn suites_run_on_the_grid_through_the_cli(_: PgPoolOptions, connect: PgCon
     let location = post(api(&format!("/orgs/{org}/locations")), json!({ "name": "Office" })).await;
     let location = location["id"].as_str().unwrap().to_owned();
     let runner = post(
-      api(&format!("/orgs/{org}/locations/{location}/runners")),
+      api(&format!("/orgs/{org}/locations/{location}/keys")),
       json!({ "name": "grid-1" }),
     )
     .await;
@@ -339,9 +339,9 @@ async fn suites_run_on_the_grid_through_the_cli(_: PgPoolOptions, connect: PgCon
     let worker = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: base.parse().unwrap(),
-        location_key: None,
-        token: Some(runner["token"].as_str().unwrap().to_owned()),
-        name: None,
+        location_key: Some(runner["token"].as_str().unwrap().to_owned()),
+        token: None,
+        name: Some("grid-1".to_owned()),
         concurrency: 4,
         browsers: 4,
         ferridriver: ferridriver(),
@@ -834,15 +834,15 @@ async fn suites_reach_a_local_app_through_an_ephemeral_tunnel(_: PgPoolOptions, 
     post(&format!("/orgs/{org}/projects"), json!({ "name": "Web" })).await;
     let location = post(&format!("/orgs/{org}/locations"), json!({ "name": "Cloud" })).await;
     let location = location["id"].as_str().unwrap().to_owned();
-    let runner = post(&format!("/orgs/{org}/locations/{location}/runners"), json!({ "name": "grid-1" })).await;
+    let runner = post(&format!("/orgs/{org}/locations/{location}/keys"), json!({ "name": "grid-1" })).await;
     let key = post(&format!("/orgs/{org}/api-keys"), json!({ "name": "ci", "scopes": ["suites:run"] })).await;
     let shutdown = CancellationToken::new();
     let worker = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: base.parse().unwrap(),
-        location_key: None,
-        token: Some(runner["token"].as_str().unwrap().to_owned()),
-        name: None,
+        location_key: Some(runner["token"].as_str().unwrap().to_owned()),
+        token: None,
+        name: Some("grid-1".to_owned()),
         concurrency: 4,
         browsers: 2,
         ferridriver: ferridriver(),
@@ -1020,7 +1020,7 @@ async fn suite_units_run_in_a_sandbox_on_a_public_pool(_: PgPoolOptions, connect
     .await;
     assert_eq!(location["isolation"], "sandbox", "{location}");
     let location = location["id"].as_str().unwrap().to_owned();
-    let runner = post(&format!("/orgs/{org}/locations/{location}/runners"), json!({ "name": "grid-1" })).await;
+    let runner = post(&format!("/orgs/{org}/locations/{location}/keys"), json!({ "name": "grid-1" })).await;
     let key = post(&format!("/orgs/{org}/api-keys"), json!({ "name": "ci", "scopes": ["suites:run"] })).await;
     post(
       &format!("/orgs/{org}/variables"),
@@ -1031,9 +1031,9 @@ async fn suite_units_run_in_a_sandbox_on_a_public_pool(_: PgPoolOptions, connect
     let worker = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: base.parse().unwrap(),
-        location_key: None,
-        token: Some(runner["token"].as_str().unwrap().to_owned()),
-        name: None,
+        location_key: Some(runner["token"].as_str().unwrap().to_owned()),
+        token: None,
+        name: Some("grid-1".to_owned()),
         concurrency: 4,
         browsers: 2,
         ferridriver: ferridriver(),
@@ -1248,7 +1248,7 @@ async fn screenshots_left_to_review_gate_the_run(_: PgPoolOptions, connect: PgCo
     let location = post(api(&format!("/orgs/{org}/locations")), json!({ "name": "Office" })).await;
     let location = location["id"].as_str().unwrap().to_owned();
     let runner = post(
-      api(&format!("/orgs/{org}/locations/{location}/runners")),
+      api(&format!("/orgs/{org}/locations/{location}/keys")),
       json!({ "name": "grid-1" }),
     )
     .await;
@@ -1272,9 +1272,9 @@ async fn screenshots_left_to_review_gate_the_run(_: PgPoolOptions, connect: PgCo
     let worker = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: base.parse().unwrap(),
-        location_key: None,
-        token: Some(runner["token"].as_str().unwrap().to_owned()),
-        name: None,
+        location_key: Some(runner["token"].as_str().unwrap().to_owned()),
+        token: None,
+        name: Some("grid-1".to_owned()),
         concurrency: 2,
         browsers: 2,
         ferridriver: ferridriver(),

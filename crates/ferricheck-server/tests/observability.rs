@@ -573,7 +573,7 @@ async fn runs_carry_traces_and_provenance_and_the_runner_reports_health(pool: Pg
   .await;
 
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-  let (location, token) = app.location(&cookie, &org).await;
+  let (location, runner_key) = app.location_with_key(&cookie, &org).await;
   let settings = app
     .request(
       Method::PUT,
@@ -596,13 +596,13 @@ async fn runs_carry_traces_and_provenance_and_the_runner_reports_health(pool: Pg
   let runner = tokio::spawn(ferricheck_runner::run(
     RunnerConfig {
       url: format!("http://{plane}").parse().unwrap(),
-      location_key: None,
-      token: Some(token),
-      name: None,
+      location_key: Some(runner_key),
+      token: None,
+      name: Some("runner-1".to_owned()),
       concurrency: 4,
       browsers: 1,
       ferridriver: "ferridriver-not-installed".into(),
-      work_dir: None,
+      work_dir: Some(common::runner_dir()),
       allow_private_targets: true,
       ca_file: None,
       listen: Some(listen),

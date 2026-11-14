@@ -97,18 +97,18 @@ impl Stack {
       .execute(&pool)
       .await
       .unwrap();
-    let (location, token) = app.location(&cookie, &org).await;
+    let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        location_key: None,
-        token: Some(token),
-        name: None,
+        location_key: Some(runner_key),
+        token: None,
+        name: Some("runner-1".to_owned()),
         concurrency: 4,
         browsers: 2,
         ferridriver: ferridriver(),
-        work_dir: None,
+        work_dir: Some(common::runner_dir()),
         allow_private_targets: true,
         ca_file: None,
         listen: None,

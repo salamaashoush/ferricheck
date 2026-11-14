@@ -79,10 +79,10 @@ pub async fn run(_args: &Args, stack: &mut Stack) -> anyhow::Result<Value> {
   let balanced = stack.url();
   let org = Org::create(&balanced, "Failover", stack.database_url(), "enterprise").await?;
   let pool = sqlx::PgPool::connect(stack.database_url()).await?;
-  let (location, slug, tokens) = org.location("failover pool", 4).await?;
+  let (location, slug, key) = org.location("failover pool").await?;
   let mut runners = Vec::new();
-  for (n, token) in tokens.iter().enumerate() {
-    runners.push(stack.runner(&format!("failover-{n}"), token, 8, 4)?);
+  for n in 0..4 {
+    runners.push(stack.runner(&format!("failover-{n}"), &key, 8, 4)?);
   }
   org.wait_runners(&location, 4).await?;
 

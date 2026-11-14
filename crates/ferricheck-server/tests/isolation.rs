@@ -60,16 +60,11 @@ async fn org_id(app: &TestApp, slug: &str) -> Uuid {
     .unwrap()
 }
 
+/// A runner that joined the pool with a sandbox, as a public pool admits
+/// only those; what it says when it calls in later is what is judged.
 async fn new_runner(app: &TestApp, cookie: &str, org: &str, location: &str, name: &str) -> String {
-  let runner = app
-    .post(
-      &format!("/api/v1/orgs/{org}/locations/{location}/runners"),
-      cookie,
-      json!({ "name": name }),
-    )
-    .await;
-  assert_eq!(runner.status, StatusCode::CREATED, "{}", runner.body);
-  runner.body["token"].as_str().unwrap().to_owned()
+  let key = app.location_key(cookie, org, location).await;
+  app.register_as(&key, name, capabilities("sandbox")).await
 }
 
 /// A job of `kind` queued at `location` with `payload`, the way every path

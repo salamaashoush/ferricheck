@@ -154,26 +154,20 @@ impl Org {
     self.send(Method::POST, path, Some(&body)).await
   }
 
-  /// A private location and `runners` runner tokens in it: (id, slug, tokens).
-  pub async fn location(&self, name: &str, runners: usize) -> anyhow::Result<(String, String, Vec<String>)> {
+  /// A private location and the key its runners join it with: (id, slug, key).
+  pub async fn location(&self, name: &str) -> anyhow::Result<(String, String, String)> {
     let location = self
       .post("locations", json!({ "name": name }))
       .await?
       .ok("creating a location")?;
     let id = location["id"].as_str().context("location id")?.to_owned();
     let slug = location["slug"].as_str().context("location slug")?.to_owned();
-    let mut tokens = Vec::with_capacity(runners);
-    for n in 0..runners {
-      let runner = self
-        .post(
-          &format!("locations/{id}/runners"),
-          json!({ "name": format!("{name}-{n}") }),
-        )
-        .await?
-        .ok("creating a runner")?;
-      tokens.push(runner["token"].as_str().context("runner token")?.to_owned());
-    }
-    Ok((id, slug, tokens))
+    let key = self
+      .post(&format!("locations/{id}/keys"), json!({ "name": name }))
+      .await?
+      .ok("creating a location key")?;
+    let key = key["token"].as_str().context("location key")?.to_owned();
+    Ok((id, slug, key))
   }
 
   /// Waits until `count` runners at the location have called in.
