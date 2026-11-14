@@ -209,7 +209,12 @@ test("a CI session is connected to, found by its label and replayed page by page
       async () => {
         await page.reload();
         await ready(page);
-        return next.count();
+        // The replay's controls render after hydration, once its frames
+        // have loaded, so a count taken at hydration always finds none.
+        return next.waitFor({ state: "visible", timeout: 1500 }).then(
+          () => 1,
+          () => 0,
+        );
       },
       { timeout: 60000, intervals: [2000] },
     )

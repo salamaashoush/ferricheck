@@ -513,6 +513,9 @@ test("a maintenance window is announced on a status page, shown scheduled, and s
   await open(page, `/${org}/status-pages/${created.id}`);
   await page.getByRole("button", { name: "Stop announcing" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Stop announcing" }).click();
+  // The open dialog hides the table from the accessibility tree, so the
+  // table's absence alone would pass before the request has answered.
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
   await expect(page.getByRole("table", { name: "Announced maintenance" })).toHaveCount(0);
   // The public copy is cached until this replica hears of the change.
   await expect(async () => {
