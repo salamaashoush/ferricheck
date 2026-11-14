@@ -12,17 +12,16 @@ const origin = (page: Page) => ({ origin: new URL(page.url()).origin });
  * browser slots, admission refuses with 429 and the dialog says so, and
  * someone who wants one asks again.
  */
-async function openFromDialog(page: Page) {
+async function openFromDialog(page: Page, opened = page.getByRole("application", { name: /The session's page/ })) {
   const dialog = page.getByRole("dialog");
   const refused = dialog.getByText("Session not opened");
-  const opened = page.getByRole("application", { name: /The session's page/ });
   const deadline = Date.now() + 90000;
   for (;;) {
     await dialog.getByRole("button", { name: "Open session" }).click();
     await expect
       .poll(async () => (await opened.isVisible()) || (await refused.isVisible()), { timeout: 30000 })
       .toBe(true);
-    if (await opened.isVisible()) return new URL(page.url()).pathname.split("/").at(-1)!;
+    if (await opened.isVisible()) return new URL(page.url()).pathname.match(/\/sessions\/([^/]+)/)![1]!;
     await expect(dialog.getByText(/every browser at Local is in use/)).toBeVisible();
     expect(Date.now(), "no runner had room for a minute and a half").toBeLessThan(deadline);
     await page.waitForTimeout(3000);
@@ -98,7 +97,7 @@ test("a session opened from the dialog is watched, driven by one person and ende
   await page.getByRole("button", { name: "New session" }).first().click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "New session" })).toBeVisible();
-  await dialog.getByLabel("Starting URL").fill(target);
+  await dialog.getByLabel("Start URL").fill(target);
   const id = await openFromDialog(page);
 
   const screen = page.getByRole("application", { name: /The session's page/ });
@@ -142,6 +141,41 @@ test("a session opened from the dialog is watched, driven by one person and ende
     .filter({ has: page.getByRole("link", { name: new URL(target).host }) });
   await expect(row.getByText("Ended", { exact: true })).toBeVisible();
   await expect(row.getByText("ended by Salama")).toBeVisible();
+});
+
+test("every way into a session opens the dialog on its mode, and a session nobody named says whose it is", async ({
+  page,
+}) => {
+  const org = await signUp(page, "Session modes");
+  await open(page, `/${org}/web/sessions`);
+  const dialog = page.getByRole("dialog");
+  const modes = dialog.getByRole("group", { name: "Mode" });
+  for (const [option, mode] of [
+    ["Watch and drive", "Live view"],
+    ["Agent over MCP", "MCP"],
+    ["CI over CDP", "CDP"],
+  ] as const) {
+    await page.getByRole("button", { name: new RegExp(`^${option}`) }).click();
+    await expect(modes.getByRole("radio")).toHaveCount(4);
+    await expect(modes.getByRole("radio", { name: new RegExp(`^${mode}`) })).toBeChecked();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  }
+
+  await page.getByRole("banner").getByRole("button", { name: "Create" }).click();
+  await page.getByRole("menuitem", { name: "New agent session…" }).click();
+  await expect(modes.getByRole("radio", { name: /^MCP/ })).toBeChecked();
+  await expect(dialog.getByLabel("Name")).toHaveAttribute("placeholder", /^MCP session by Salama, /);
+  await dialog.getByLabel("Name").fill("Checkout agent");
+  const id = await openFromDialog(page, page.getByRole("heading", { level: 1, name: "Checkout agent" }));
+  await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions/${id}/end`, { headers: origin(page) });
+
+  const unnamed = await openThroughApi(page, org, { kind: "cdp" });
+  await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions/${unnamed.id}/end`, { headers: origin(page) });
+  await open(page, `/${org}/web/sessions`);
+  const table = page.getByRole("table", { name: "Sessions" });
+  await expect(table.getByRole("link", { name: /^CDP session by Salama, / })).toBeVisible();
+  await expect(table.getByRole("link", { name: "Checkout agent" })).toBeVisible();
 });
 
 test("a CI session is connected to, found by its label and replayed page by page", async ({ page }) => {

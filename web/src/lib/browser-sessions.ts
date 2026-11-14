@@ -1,5 +1,5 @@
 import type { Schemas } from "#/api/client";
-import { ms } from "#/lib/format";
+import { ms, stamp } from "#/lib/format";
 
 export type BrowserSession = Schemas["BrowserSession"];
 export type SessionAction = Schemas["SessionAction"];
@@ -25,19 +25,42 @@ export function kindLabel(session: BrowserSession): string {
   }
 }
 
-/** What the session is for: its name, else what it opened. */
+/** What the session is for: its name, else what it opened, else who started it and when. */
 export function sessionTitle(session: BrowserSession): string {
   if (session.name) return session.name;
-  if (session.url) {
-    let host = session.url;
+  return defaultTitle({
+    mode: kindLabel(session),
+    recorder: session.recorder,
+    url: session.url,
+    who: session.startedBy?.userName ?? session.startedBy?.apiKeyName,
+    at: session.createdAt,
+  });
+}
+
+/** The title of a session nobody named, as the list and the new-session dialog show it. */
+export function defaultTitle({
+  mode,
+  recorder,
+  url,
+  who,
+  at,
+}: {
+  mode: string;
+  recorder: boolean;
+  url?: string | null;
+  who?: string | null;
+  at?: string;
+}): string {
+  if (url) {
+    let host = url;
     try {
-      host = new URL(session.url).host;
+      host = new URL(url).host;
     } catch {
       // A URL the server took but this browser cannot read shows as it is.
     }
-    return session.recorder ? `Recording on ${host}` : host;
+    return recorder ? `Recording on ${host}` : host;
   }
-  return `${kindLabel(session)} session`;
+  return [`${mode} session`, who && ` by ${who}`, at && `, ${stamp(at)}`].filter(Boolean).join("");
 }
 
 /** Who started it and with what. */

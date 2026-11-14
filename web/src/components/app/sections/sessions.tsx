@@ -1,6 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { MonitorPlay, Plus, User } from "lucide-react";
+import { Bot, MonitorPlay, Plug, Plus, User } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { z } from "zod";
 import { browserSessionsQuery, locationNamesQuery, projectLocationsQuery } from "#/api/queries";
 import type { SessionFilter } from "#/api/queries";
@@ -144,6 +145,7 @@ export function SessionsSection({
       />
       {project && (
         <NewSessionDialog
+          key={preset}
           org={org}
           project={project}
           open={creating}
@@ -170,7 +172,7 @@ export function SessionsSection({
           ]}
         />
         <FacetFilter<Kind>
-          title="Kind"
+          title="Mode"
           multiple={false}
           value={search.kind ? [search.kind] : []}
           onChange={([kind]) => set({ kind })}
@@ -262,14 +264,8 @@ export function SessionsSection({
               icon={MonitorPlay}
               title="No sessions yet"
               description="A browser on your runners for you, your CI or an agent to drive."
-              action={
-                project &&
-                (run || record) && (
-                  <Button size="sm" onClick={() => setCreating(true)}>
-                    New session
-                  </Button>
-                )
-              }
+              wide
+              action={project && run && <StartOptions onStart={(start) => set({ create: true, preset: start })} />}
             />
           )
         }
@@ -278,12 +274,54 @@ export function SessionsSection({
   );
 }
 
+const STARTS: { preset: Preset; title: string; description: string; icon: LucideIcon }[] = [
+  {
+    preset: "ferridriver",
+    title: "Watch and drive",
+    description: "Open a page here and click through it yourself.",
+    icon: MonitorPlay,
+  },
+  {
+    preset: "mcp",
+    title: "Agent over MCP",
+    description: "Hand an agent a browser it drives with ferridriver's tools.",
+    icon: Bot,
+  },
+  {
+    preset: "cdp",
+    title: "CI over CDP",
+    description: "Playwright or Puppeteer in your pipeline connect to it.",
+    icon: Plug,
+  },
+];
+
+/** The three ways a first session starts, each opening the dialog on its mode. */
+function StartOptions({ onStart }: { onStart: (preset: Preset) => void }) {
+  return (
+    <ul className="grid w-full max-w-2xl gap-3 sm:grid-cols-3">
+      {STARTS.map((start) => (
+        <li key={start.preset}>
+          <button
+            type="button"
+            onClick={() => onStart(start.preset)}
+            className="flex h-full w-full flex-col items-start gap-1 rounded-lg border bg-card p-4 text-left transition-colors duration-(--duration-fast) hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            <start.icon aria-hidden className="mb-2 size-4 text-muted-foreground" />
+            <span className="font-medium">{start.title}</span>
+            <span className="type-meta text-muted-foreground">{start.description}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** The filters in words, for the empty state that quotes them. */
 function describe(search: Search, locations: { id: string; name: string }[]): string {
   const kinds: Record<Kind, string> = { live: "Live view", recording: "Recording", cdp: "CDP", mcp: "MCP" };
   const parts = [
     search.status && `status ${search.status}`,
-    search.kind && `kind ${kinds[search.kind]}`,
+    search.kind && `mode ${kinds[search.kind]}`,
     search.location?.length &&
       `at ${search.location.map((id) => locations.find((l) => l.id === id)?.name ?? id).join(" or ")}`,
     search.mine && "started by you",
@@ -319,7 +357,7 @@ function columns(org: string): Column<BrowserSession>[] {
             {sessionTitle(session)}
           </Link>
           {(session.recorder || session.draft) && (
-            <Badge variant="secondary" className="shrink-0">
+            <Badge variant="secondary" className="shrink-0 sm:hidden">
               {kindLabel(session)}
             </Badge>
           )}
@@ -327,15 +365,11 @@ function columns(org: string): Column<BrowserSession>[] {
       ),
     },
     {
-      id: "with",
-      header: "Connect with",
+      id: "mode",
+      header: "Mode",
       width: "w-28",
       hideBelow: "sm",
-      cell: (session) => (
-        <span className="text-muted-foreground">
-          {session.kind === "cdp" ? "CDP" : session.kind === "mcp" ? "MCP" : "Live view"}
-        </span>
-      ),
+      cell: (session) => <span className="text-muted-foreground">{kindLabel(session)}</span>,
     },
     {
       id: "by",

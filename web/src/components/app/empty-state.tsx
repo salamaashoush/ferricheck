@@ -14,6 +14,7 @@ export function EmptyState({
   description,
   action,
   variant = "block",
+  wide = false,
   className,
 }: {
   icon?: LucideIcon;
@@ -21,6 +22,8 @@ export function EmptyState({
   description?: ReactNode;
   action?: ReactNode;
   variant?: "block" | "inline";
+  /** The action is a set of options side by side rather than a button. */
+  wide?: boolean;
   className?: string;
 }) {
   if (variant === "inline") {
@@ -50,7 +53,7 @@ export function EmptyState({
         </EmptyTitle>
         {description && <EmptyDescription>{description}</EmptyDescription>}
       </EmptyHeader>
-      {action && <EmptyContent>{action}</EmptyContent>}
+      {action && <EmptyContent className={wide ? "max-w-2xl" : undefined}>{action}</EmptyContent>}
     </Empty>
   );
 }

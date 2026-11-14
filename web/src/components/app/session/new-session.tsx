@@ -1,13 +1,17 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bot, MonitorPlay, Plug, Video } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
-import { browserFilesQuery, keys, projectLocationsQuery, tunnelsQuery } from "#/api/queries";
+import { browserFilesQuery, keys, meQuery, projectLocationsQuery, tunnelsQuery } from "#/api/queries";
 import { DevicePicker } from "#/components/app/check-form/browser-fields";
 import { FormDialog } from "#/components/app/dialog";
 import { Disclosure } from "#/components/app/disclosure";
 import { useAppForm } from "#/components/app/form";
+import { RadioCards } from "#/components/app/radio-cards";
+import type { RadioCardOption } from "#/components/app/radio-cards";
 import { statusLabel } from "#/components/app/status";
+import { defaultTitle } from "#/lib/browser-sessions";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
@@ -19,11 +23,16 @@ export const connectKey = (org: string, id: string) => [...keys.sessions(org), "
 /** What a new session offers: the API's kind, or a recording's live view with the recorder on. */
 export type Preset = "ferridriver" | "cdp" | "mcp" | "recording";
 
-const PRESETS: { value: Preset; label: string; description: string }[] = [
-  { value: "ferridriver", label: "Live view", description: "Watch and drive the page here." },
-  { value: "recording", label: "Recording", description: "What you do becomes a browser check." },
-  { value: "cdp", label: "CDP", description: "Playwright, Puppeteer or ferridriver connect to it." },
-  { value: "mcp", label: "MCP", description: "An agent drives it with ferridriver's tools." },
+export const PRESETS: RadioCardOption<Preset>[] = [
+  { value: "ferridriver", title: "Live view", description: "Watch and drive the page here.", icon: MonitorPlay },
+  { value: "recording", title: "Recording", description: "What you do becomes a browser check.", icon: Video },
+  {
+    value: "cdp",
+    title: "CDP",
+    description: "Playwright, Puppeteer or ferridriver connect to it, as CI does.",
+    icon: Plug,
+  },
+  { value: "mcp", title: "MCP", description: "An agent drives it with ferridriver's tools.", icon: Bot },
 ];
 
 const LIMITS = [
@@ -60,10 +69,12 @@ export function NewSessionDialog({
   const files = (useQuery({ ...browserFilesQuery(org, project), enabled: open }).data ?? []).filter(
     (file) => file.kind === "storage_state",
   );
+  const { data: me } = useQuery(meQuery);
   const online = locations.find((l) => l.status === "online") ?? locations[0];
   const form = useAppForm({
     defaultValues: {
       preset: preset as Preset,
+      name: "",
       locationId: online?.id ?? "",
       url: preset === "recording" ? "https://" : "",
       tunnelId: "",
@@ -75,6 +86,7 @@ export function NewSessionDialog({
       onSubmit: z
         .object({
           preset: z.enum(["ferridriver", "cdp", "mcp", "recording"]),
+          name: z.string().max(200, "Use 200 characters at most."),
           locationId: z.string().min(1, "Pick a location"),
           url: z.string(),
           tunnelId: z.string(),
@@ -100,6 +112,7 @@ export function NewSessionDialog({
             locationId: value.locationId,
             kind: value.preset === "recording" ? "ferridriver" : value.preset,
             recorder: recording,
+            name: value.name.trim() || null,
             url: value.url.trim() || null,
             tunnelId: value.tunnelId || null,
             browserFile: value.browserFile || null,
@@ -133,24 +146,35 @@ export function NewSessionDialog({
       <FieldGroup>
         <form.Field name="preset">
           {(field) => (
-            <Field>
-              <FieldLabel>Connect with</FieldLabel>
-              <Select value={field.state.value} onValueChange={(next) => field.handleChange(next as Preset)}>
-                <SelectTrigger aria-label="Connect with">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {presets.map((p) => (
-                    <SelectItem key={p.value} value={p.value}>
-                      {p.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <FieldDescription>{PRESETS.find((p) => p.value === field.state.value)?.description}</FieldDescription>
-            </Field>
+            <RadioCards
+              legend="Mode"
+              name="session-mode"
+              columns={2}
+              value={field.state.value}
+              onValueChange={field.handleChange}
+              options={presets}
+            />
           )}
         </form.Field>
+        <form.Subscribe selector={(state) => [state.values.preset, state.values.url] as const}>
+          {([chosen, url]) => (
+            <form.AppField name="name">
+              {(field) => (
+                <field.TextField
+                  label="Name"
+                  description="Optional; what the sessions list calls it."
+                  placeholder={defaultTitle({
+                    mode: PRESETS.find((p) => p.value === chosen)?.title ?? "Live view",
+                    recorder: chosen === "recording",
+                    url: URL.canParse(url.trim()) ? url.trim() : null,
+                    who: me?.user.name,
+                    at: new Date().toISOString(),
+                  })}
+                />
+              )}
+            </form.AppField>
+          )}
+        </form.Subscribe>
         <form.Field name="locationId">
           {(field) => (
             <Field>
@@ -176,7 +200,7 @@ export function NewSessionDialog({
             <form.AppField name="url">
               {(field) => (
                 <field.TextField
-                  label={chosen === "recording" ? "Start URL" : "Starting URL"}
+                  label="Start URL"
                   description={chosen === "recording" ? undefined : "Optional; a blank page otherwise."}
                   placeholder="https://"
                 />

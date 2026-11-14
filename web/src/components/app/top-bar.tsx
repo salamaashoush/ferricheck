@@ -363,14 +363,21 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
     inProject("New session…", <MonitorPlay />, "sessions.run", runners, (p) =>
       navigate({ to: "/$org/$project/sessions", params: { org, project: p }, search: { create: true } }),
     ),
-    inProject("New recording…", <Video />, "checks.edit", checks, (p) =>
+    inProject("New agent session…", <Bot />, "sessions.run", runners, (p) =>
+      navigate({
+        to: "/$org/$project/sessions",
+        params: { org, project: p },
+        search: { create: true, preset: "mcp" },
+      }),
+    ),
+    inProject("Record a journey…", <Video />, "checks.edit", checks, (p) =>
       navigate({
         to: "/$org/$project/sessions",
         params: { org, project: p },
         search: { create: true, preset: "recording" },
       }),
     ),
-    inProject("New AI draft…", <Sparkles />, "checks.edit", checks, (p) =>
+    inProject("Draft with AI…", <Sparkles />, "checks.edit", checks, (p) =>
       navigate({ to: "/$org/$project/drafts", params: { org, project: p }, search: { create: true } }),
     ),
     inProject("New tunnel…", <Cable />, "tunnels.edit", tunnels, (p) =>
