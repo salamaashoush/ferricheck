@@ -1,4 +1,4 @@
-//! A project's setup guide: the five things a new project needs, each done
+//! A project's setup guide: the six things a new project needs, each done
 //! because the thing exists, whoever made it (the web app, the CLI, an
 //! agent, a deploy from CI). Only a person's dismissal is stored.
 
@@ -35,6 +35,8 @@ pub enum SetupStep {
   /// A trust policy, a suite run, a check a deploy manages, or anything an
   /// API key, an agent or a CI token did in the project.
   ConnectCiOrAnAgent,
+  /// A browser session an agent drove, over CDP or MCP, that started.
+  GiveAnAgentABrowser,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -66,6 +68,10 @@ fn reachable(access: &ProjectAccess) -> Vec<SetupStep> {
     (SetupStep::InviteYourTeam, members),
     // A viewer's agent or pipeline could change nothing here.
     (SetupStep::ConnectCiOrAnAgent, edits_checks),
+    (
+      SetupStep::GiveAnAgentABrowser,
+      access.allow(ProjectAction::SessionsRun).is_ok(),
+    ),
   ]
   .into_iter()
   .filter_map(|(step, may)| may.then_some(step))
@@ -98,6 +104,8 @@ async fn setup(State(state): State<AppState>, access: ProjectAccess) -> ApiResul
            OR EXISTS (SELECT 1 FROM checks WHERE project_id = $1 AND key IS NOT NULL)
            OR EXISTS (SELECT 1 FROM audit_log WHERE org_id = $2 AND project_id = $1
                       AND auth_method IN ('api_key', 'mcp', 'oidc')) AS "connect_ci_or_an_agent!",
+         EXISTS (SELECT 1 FROM browser_sessions WHERE project_id = $1 AND kind IN ('cdp', 'mcp')
+                 AND started_at IS NOT NULL) AS "give_an_agent_a_browser!",
          (SELECT dismissed_at FROM setup_dismissals WHERE user_id = $3 AND project_id = $1) AS dismissed_at"#,
     access.project_id,
     access.org_id,
@@ -111,6 +119,7 @@ async fn setup(State(state): State<AppState>, access: ProjectAccess) -> ApiResul
     SetupStep::HearWhenItFails => row.hear_when_it_fails,
     SetupStep::InviteYourTeam => row.invite_your_team,
     SetupStep::ConnectCiOrAnAgent => row.connect_ci_or_an_agent,
+    SetupStep::GiveAnAgentABrowser => row.give_an_agent_a_browser,
   };
   Ok(Json(Setup {
     steps: reachable(&access)

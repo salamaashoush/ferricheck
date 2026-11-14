@@ -12913,7 +12913,7 @@ export interface components {
             password?: string;
         };
         /** @enum {string} */
-        SetupStep: "monitor" | "watchItRun" | "hearWhenItFails" | "inviteYourTeam" | "connectCiOrAnAgent";
+        SetupStep: "monitor" | "watchItRun" | "hearWhenItFails" | "inviteYourTeam" | "connectCiOrAnAgent" | "giveAnAgentABrowser";
         /**
          * @description How bad an incident is: a check's setting, carried by the incidents it
          *     opens and changeable on each.

@@ -48,7 +48,7 @@ export function stale(org: string, type: string, data: Payload): QueryKey[] {
     case "draft.updated":
       return [keys.drafts(org)];
     case "session.updated":
-      return [keys.sessions(org), keys.drafts(org)];
+      return [keys.sessions(org), keys.drafts(org), [...keys.org(org), "setup"]];
     case "job.completed":
       return data.jobId ? [[...keys.org(org), "jobs", data.jobId]] : [];
     case "location.updated":

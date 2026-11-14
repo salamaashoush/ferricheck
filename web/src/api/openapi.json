@@ -41870,7 +41870,8 @@
           "watchItRun",
           "hearWhenItFails",
           "inviteYourTeam",
-          "connectCiOrAnAgent"
+          "connectCiOrAnAgent",
+          "giveAnAgentABrowser"
         ]
       },
       "Severity": {

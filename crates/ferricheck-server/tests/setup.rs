@@ -10,6 +10,9 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+/// The control plane's own location, which every database has.
+const PUBLIC_LOCATION: &str = "00000000-0000-0000-0000-000000000001";
+
 async fn steps(app: &TestApp, auth: &str, org: &str) -> Value {
   let setup = app
     .get(&format!("/api/v1/orgs/{org}/projects/{PROJECT}/setup"), auth)
@@ -46,6 +49,7 @@ async fn every_step_is_done_by_what_exists(pool: PgPool) {
       ("hearWhenItFails".to_owned(), false),
       ("inviteYourTeam".to_owned(), false),
       ("connectCiOrAnAgent".to_owned(), false),
+      ("giveAnAgentABrowser".to_owned(), false),
     ]
   );
   assert_eq!(fresh["dismissedAt"], Value::Null);
@@ -120,6 +124,40 @@ async fn every_step_is_done_by_what_exists(pool: PgPool) {
     )
     .await;
   assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.body);
+  let left: Vec<_> = done(&steps(&app, &cookie, &org).await)
+    .into_iter()
+    .filter(|(_, done)| !done)
+    .collect();
+  assert_eq!(left, [("giveAnAgentABrowser".to_owned(), false)]);
+
+  // A session someone watches is not an agent's, and an agent's that never
+  // got a browser was not opened.
+  let session = |kind: &'static str, started: bool| {
+    let pool = app.state.db.clone();
+    let org = org.clone();
+    async move {
+      sqlx::query(
+        "INSERT INTO browser_sessions (org_id, project_id, location_id, kind, max_seconds, idle_seconds, started_at)
+         SELECT p.org_id, p.id, $3, $4, 600, 300, CASE WHEN $5 THEN now() END FROM projects p
+         WHERE p.org_id = (SELECT id FROM organizations WHERE slug = $1) AND p.slug = $2",
+      )
+      .bind(&org)
+      .bind(PROJECT)
+      .bind(PUBLIC_LOCATION.parse::<Uuid>().unwrap())
+      .bind(kind)
+      .bind(started)
+      .execute(&pool)
+      .await
+      .unwrap();
+    }
+  };
+  session("ferridriver", true).await;
+  session("cdp", false).await;
+  assert!(
+    done(&steps(&app, &cookie, &org).await).contains(&("giveAnAgentABrowser".to_owned(), false)),
+    "neither is an agent's browser"
+  );
+  session("mcp", true).await;
   assert!(done(&steps(&app, &cookie, &org).await).iter().all(|(_, done)| *done));
 }
 
@@ -148,7 +186,7 @@ async fn the_guide_offers_only_what_the_caller_may_do_and_hides_for_them_alone(p
   );
   assert_eq!(
     names(&steps(&app, &member, &org).await),
-    ["monitor", "watchItRun", "connectCiOrAnAgent"],
+    ["monitor", "watchItRun", "connectCiOrAnAgent", "giveAnAgentABrowser"],
     "a member manages no members or channels"
   );
 
@@ -210,7 +248,7 @@ async fn an_agent_reads_what_is_left_to_set_up(pool: PgPool) {
   assert_eq!(setup["steps"][0]["done"], false, "{text}");
   assert_eq!(
     setup["steps"].as_array().unwrap().len(),
-    5,
+    6,
     "an admin key may act on every step: {text}"
   );
 }

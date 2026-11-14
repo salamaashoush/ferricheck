@@ -18,6 +18,30 @@ import type { Page } from "@ferridriver/test";
 
 const guide = (page: Page) => page.getByRole("heading", { level: 3, name: "Monitor something" });
 
+/** Opens a CDP session, the kind an agent drives, asking again while the runner's browser slots are taken. */
+async function openAgentSession(page: Page, org: string): Promise<string> {
+  const locations = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as {
+    id: string;
+    slug: string;
+  }[];
+  const local = locations.find((location) => location.slug === "local")!;
+  let session = "";
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions`, {
+          headers: origin(page),
+          data: { locationId: local.id, kind: "cdp" },
+        });
+        if (response.status() === 201) session = ((await response.json()) as { id: string }).id;
+        return response.status();
+      },
+      { timeout: 90_000, intervals: [3000] },
+    )
+    .toBe(201);
+  return session;
+}
+
 test("sign-up makes an account and onboarding the organization and its first project on one screen", async ({
   page,
 }) => {
@@ -47,7 +71,7 @@ test("sign-up makes an account and onboarding the organization and its first pro
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page).toHaveURL(new RegExp(`/onboarding-${id}/shop$`));
   await expect(guide(page)).toBeVisible();
-  await expect(page.getByText("5 steps left")).toBeVisible();
+  await expect(page.getByText("6 steps left")).toBeVisible();
   await page.request.delete(`/api/v1/orgs/onboarding-${id}`, { headers: origin(page) });
 });
 
@@ -64,7 +88,7 @@ test("the first run arrives on the guide over the event stream, and a failure ke
   // ...and, with no reload, the run turns the page into the dashboard with the steps left.
   await expect(page.getByText("All 1 check passing")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("heading", { level: 2, name: `Set up ${FIRST_PROJECT.name}` })).toBeVisible();
-  await expect(page.getByText("3 steps left")).toBeVisible();
+  await expect(page.getByText("4 steps left")).toBeVisible();
   await expect(page.getByRole("heading", { level: 3, name: "Watch it run" })).toHaveCount(0);
 
   // A second project whose first check cannot connect.
@@ -97,7 +121,7 @@ test("a check made with an API key completes the first step on an open overview"
   expect(check.status()).toBe(201);
   // No reload: the event stream brings the check. Being an API key's work,
   // it completes the first step and the last, and the second waits on it.
-  await expect(page.getByText("3 steps left")).toBeVisible();
+  await expect(page.getByText("4 steps left")).toBeVisible();
   await expect(page.getByRole("heading", { level: 3, name: "Monitor something (done)" })).toBeVisible();
   await expect(page.getByRole("heading", { level: 3, name: "Connect CI or an agent (done)" })).toBeVisible();
   const watch = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Watch it run" }) });
@@ -205,12 +229,14 @@ test("with every step done there is no guide and no Find entry", async ({ page }
     },
   });
   expect(policy.status()).toBe(201);
+  const session = await openAgentSession(page, org);
   await open(page, `/${org}/${FIRST_PROJECT.slug}`);
   await expect(page.getByText(/^All 1 check passing/)).toBeVisible();
   await expect(page.getByRole("heading", { name: `Set up ${FIRST_PROJECT.name}` })).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+k");
   await page.getByRole("combobox").fill("Set up");
   await expect(page.getByRole("option", { name: `Set up ${FIRST_PROJECT.name}` })).toHaveCount(0);
+  await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions/${session}/end`, { headers });
 });
 
 test("the code and agent ways in carry this install's address, the organization and the project", async ({ page }) => {
@@ -272,7 +298,7 @@ test("the guide follows the uptime check quick start made first, not its hourly 
   await expect(watch.getByRole("link", { name: `${apiHost} speed` })).toHaveCount(0);
 });
 
-test("onboarding offers agents a browser: on the sign-in page and as a step with its setup and prompt", async ({
+test("onboarding offers agents a browser: on the sign-in page and as a step of its own, done once one opens", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -282,13 +308,25 @@ test("onboarding offers agents a browser: on the sign-in page and as a step with
   const org = await signUp(page, "Agent browser");
   const step = page
     .getByRole("listitem")
-    .filter({ has: page.getByRole("heading", { level: 3, name: "Connect CI or an agent" }) });
-  await expect(step.getByRole("heading", { level: 4, name: "Give an agent a browser" })).toBeVisible();
+    .filter({ has: page.getByRole("heading", { level: 3, name: "Give an agent a browser" }) });
   await expect(step.getByText(/^claude mcp add --transport http ferricheck /)).toBeVisible();
   await expect(
     step.getByText(new RegExp(`open a browser session in project web of ${org} with create_session`)),
   ).toBeVisible();
-  await expect(step.getByRole("link", { name: "Set up CI" })).toBeVisible();
+  const ci = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("heading", { level: 3, name: "Connect CI or an agent" }) });
+  await expect(ci.getByRole("link", { name: "Set up CI" })).toBeVisible();
+  await expect(ci.getByText(/create_session/)).toHaveCount(0);
+
+  // A CDP session, the kind an agent drives, ticks the step once its browser
+  // is up, with no reload.
+  const session = await openAgentSession(page, org);
+  await expect(page.getByRole("heading", { level: 3, name: "Give an agent a browser (done)" })).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(page.getByText("5 steps left")).toBeVisible();
+  await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions/${session}/end`, { headers: origin(page) });
 });
 
 test("on a phone the guide does not overflow", async ({ page }) => {

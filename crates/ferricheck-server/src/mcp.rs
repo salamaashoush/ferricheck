@@ -3827,7 +3827,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "What a project still needs set up, of the steps the credentials may act on: a check, a run that passed, somewhere for alerts to go, a teammate, and CI or an agent. Each step is done because the thing exists, whoever made it; tell the user what is left.",
+    description = "What a project still needs set up, of the steps the credentials may act on: a check, a run that passed, somewhere for alerts to go, a teammate, CI or an agent, and a browser session an agent opened. Each step is done because the thing exists, whoever made it; tell the user what is left.",
     output_schema = output("Setup"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]

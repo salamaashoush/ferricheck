@@ -14519,7 +14519,7 @@
     "scope": "checks:read"
   },
   {
-    "description": "What a project still needs set up, of the steps the credentials may act on: a check, a run that passed, somewhere for alerts to go, a teammate, and CI or an agent. Each step is done because the thing exists, whoever made it; tell the user what is left.",
+    "description": "What a project still needs set up, of the steps the credentials may act on: a check, a run that passed, somewhere for alerts to go, a teammate, CI or an agent, and a browser session an agent opened. Each step is done because the thing exists, whoever made it; tell the user what is left.",
     "destructive": false,
     "idempotent": false,
     "inputSchema": {
@@ -14566,7 +14566,8 @@
             "watchItRun",
             "hearWhenItFails",
             "inviteYourTeam",
-            "connectCiOrAnAgent"
+            "connectCiOrAnAgent",
+            "giveAnAgentABrowser"
           ],
           "type": "string"
         }
