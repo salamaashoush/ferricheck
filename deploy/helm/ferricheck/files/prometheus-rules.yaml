@@ -68,6 +68,19 @@ groups:
         annotations:
           summary: "An email has waited {{ $value | humanizeDuration }} to be sent."
           description: Sign-up, invitation and password reset emails are queued and retried until their links expire. Check FERRICHECK_SMTP_URL and the SMTP server; the control plane's log names the error.
+      - alert: FerricheckUsageReportsWaiting
+        expr: max(ferricheck_billing_reports_oldest_seconds) > 1800
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "An hour's usage has waited {{ $value | humanizeDuration }} to be reported to Stripe."
+          description: Usage reported after an invoice is finalized is not billed. Check that the control plane reaches Stripe and that STRIPE_SECRET_KEY is valid; the control plane's log names the error.
+      - alert: FerricheckUsageReportsRefused
+        expr: max(ferricheck_billing_reports{state="rejected"}) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Stripe refused {{ $value }} usage reports."
+          description: That browser time is on no invoice. The control plane's log and billing_usage_reports.last_error name what Stripe refused; fix it, then POST /api/v1/admin/billing/reports/retry.
       - alert: FerricheckResealStuck
         expr: max(ferricheck_reseal_pending) > 0 and max(ferricheck_reseal_pending) >= max(ferricheck_reseal_pending offset 10m)
         for: 5m

@@ -73,6 +73,7 @@ export const DOCS = [
       { slug: "audit-log", title: "Audit log" },
       { slug: "data-controls", title: "Data controls" },
       { slug: "usage", title: "Usage and metering" },
+      { slug: "billing", title: "Plans and billing" },
       { slug: "rate-limits", title: "API rate limits" },
       { slug: "tracing", title: "Trace export" },
     ],
@@ -93,6 +94,7 @@ export const DOCS = [
     pages: [
       { slug: "overview", title: "Overview" },
       { slug: "configuration", title: "Configuration" },
+      { slug: "billing", title: "Billing with Stripe" },
       { slug: "deploying", title: "Deploying" },
       { slug: "hetzner", title: "Deploy on Hetzner" },
       { slug: "regions", title: "Add a region" },

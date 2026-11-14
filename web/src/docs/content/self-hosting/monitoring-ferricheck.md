@@ -29,6 +29,11 @@ its deduplication key):
   operator key and none has moved for ten minutes.
 - **The database near its connection limit**: 80% of `max_connections` in
   use, for five minutes (critical).
+- **Usage reports not reaching Stripe**, on a server that bills: an hour's
+  browser minutes have waited 30 minutes to be sent, for five minutes, or
+  Stripe refused a report outright (critical). Usage sent after an invoice
+  is finalized is not billed
+  ([Billing with Stripe](/docs/self-hosting/billing)).
 - **Replicas disagreeing**: live replicas run different releases, seal under
   different operator keys (critical), have clocks more than two seconds
   off the database's, or one of several has no `FERRICHECK_INTERNAL_URL`,
@@ -43,6 +48,8 @@ it stops (`replicas`), which is how replicas that disagree show.
 `ferricheck_deliveries_recent{outcome}`, `ferricheck_mail_pending`,
 `ferricheck_mail_oldest_seconds`, `ferricheck_reseal_pending`,
 `ferricheck_database_connections{state}`,
+`ferricheck_billing_reports{state}`,
+`ferricheck_billing_reports_oldest_seconds`,
 `ferricheck_replicas{version,operator_key}`,
 `ferricheck_replica_clock_skew_seconds` and
 `ferricheck_platform_condition{condition}` (1 while a condition has alerted

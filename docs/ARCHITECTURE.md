@@ -743,9 +743,79 @@ time-weighted slot time (`usage_pool_hourly`, from the jobs that held a
 slot in it, finished or running) and the organization's peak of open
 sessions, runs and test results (`usage_org_hourly`), replacing what an
 earlier close wrote. `GET /api/v1/orgs/{org}/usage/metered` sums them over
-whole days for the usage page: billed worker time on public pools,
-concurrency on the organization's own, sessions against the plan's
-`max_sessions`. Usage is kept 400 days and outlives the pool it ran on.
+whole days for the usage page: worker time on public pools, concurrency
+on the organization's own, sessions against the plan's `max_sessions`.
+Usage is kept 400 days and outlives the pool it ran on. Runs a day and the
+admin page's counts read `usage_hourly` too; recording a run writes no
+counter of its own.
+
+### Plans and billing
+
+The plan catalogue is `plans.rs`: Free, Pro, Team and Enterprise, each with
+its limits, in code. An organization's plan is a generated column: the plan
+an operator assigned (`assigned_plan`), else the one its Stripe
+subscription pays for (`billing_plan`), else Free, so no path can write a
+plan neither stands behind. What Pro and Team cost is not in code:
+`billing::catalogue` reads each plan's two Stripe prices, a flat base and a
+metered price whose first graduated tier is the included browser minutes
+and whose second is a minute's price, and the meter behind them, every ten
+minutes. `GET /api/v1/public/plans` serves the catalogue to the pricing
+page, the billing page and anyone else, so a price is written in Stripe
+only. A server without the Stripe key, the webhook secret and a plan's
+prices has no billing: plans are assigned and nothing below applies.
+
+**The subscription decides the plan** (`billing::subscription`). Checkout
+makes it, with a trial for an organization's first. Every webhook about a
+subscription, its checkout or an invoice is verified by signature and then
+only names a subscription: the server reads it from Stripe (one pinned API
+version) and stores its status, plan (by base price), period, trial end and
+cancellation, so late, repeated and reordered events end at the same
+state, and an event about a subscription another replaced changes nothing.
+`trialing`, `active` and `past_due` hold the plan; anything else is Free.
+Changing plan, cancelling at the period's end, resuming and ending a trial
+are calls to Stripe whose answer is stored the same way. Each is audited.
+
+**The billable meter is browser time on public pools**, in seconds, read
+from `usage_hourly` (`public` and a browser): no second counter. Closing an
+hour hands billing every such second no close handed over before
+(`usage_hourly.reported_ms` marks how far each row got, so time a long job
+adds to an hour already closed goes out with the next), as one
+`billing_usage_reports` row per organization and hour, and only for hours
+wholly inside a subscription: nothing accrued before one, on Free, on an
+assigned plan or on a private pool is ever reported. For a subscribed
+organization the meter the billing page shows is those rows for the period
+plus what waits for its hour to close, which is what the invoice will
+carry; an hour belongs to the period it ends in.
+
+**Reporting** (`billing::report`) is a loop in every replica. It claims one
+due row with `FOR UPDATE SKIP LOCKED` and an advisory lock on its
+organization, since Stripe allows one meter-event call at a time for a
+customer, and sends a meter event whose identifier is the organization and
+the hour and whose timestamp is the hour's last second. Stripe holds
+identifiers unique, so a send whose answer was lost is retried without
+counting twice; it also keeps what it answered for an idempotency key, a
+500 included, so a retry that is answered from that record moves to a new
+key and relies on the identifier. Failures back off from 30 seconds to an
+hour and never drop a row; a row Stripe refuses outright stays, marked,
+with its message. Stripe publishes limits but no header for what is left
+of them, only `429` with `Stripe-Rate-Limited-Reason` and sometimes
+`Retry-After`, so the pace is one row (`billing_pacing`) every replica
+takes its turn from: a 429 halves the rate for all of them and holds the
+next send until Stripe said, and successes win it back slowly. Reports
+waiting 30 minutes, or refused, are a platform condition and two gauges.
+
+**Refusing work** (`billing::meter`). Free has a hard monthly allowance, a
+trial its plan's included minutes, a paid plan the spend limit its owners
+set, if any. Whenever the job meter adds browser time to an organization,
+and whenever its subscription or limit changes, its standing is judged
+again and stored as `browser_blocked_until`, the end of the period that
+ran out, with the reason. The paths that queue work read that one column:
+the API refuses a browser job or session on a public pool with `402` and
+how to continue, and the scheduler skips a browser check's turn there,
+while every other check and all work on private pools goes on. The next
+period lifts it with nothing running. Owners are emailed once a period at
+80% and 100% of the included minutes and when a refusal starts. Browsers
+on public pools also wait for an owner with a confirmed address.
 
 ### Sandboxes
 

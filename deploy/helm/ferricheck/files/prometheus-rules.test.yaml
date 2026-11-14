@@ -77,7 +77,31 @@ tests:
         values: "1x30"
       - series: ferricheck_mail_oldest_seconds{instance="a"}
         values: "900+60x30"
+      - series: ferricheck_billing_reports_oldest_seconds{instance="a"}
+        values: "1500+60x30"
+      - series: ferricheck_billing_reports{instance="a",state="rejected"}
+        values: "0x10 2x20"
     alert_rule_test:
+      - eval_time: 4m
+        alertname: FerricheckUsageReportsWaiting
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: FerricheckUsageReportsWaiting
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "An hour's usage has waited 40m 0s to be reported to Stripe."
+              description: Usage reported after an invoice is finalized is not billed. Check that the control plane reaches Stripe and that STRIPE_SECRET_KEY is valid; the control plane's log names the error.
+      - eval_time: 5m
+        alertname: FerricheckUsageReportsRefused
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: FerricheckUsageReportsRefused
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Stripe refused 2 usage reports."
+              description: That browser time is on no invoice. The control plane's log and billing_usage_reports.last_error name what Stripe refused; fix it, then POST /api/v1/admin/billing/reports/retry.
       - eval_time: 3m
         alertname: FerricheckMailStuck
         exp_alerts: []

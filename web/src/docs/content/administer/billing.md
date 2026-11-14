@@ -1,0 +1,105 @@
+---
+summary: Plans, browser minutes, the trial, the spend limit and what a change of plan does.
+---
+
+Settings, Billing shows the organization's plan, the current period, the
+browser minutes used against those the plan includes, what the period's
+invoice would be so far, and every plan side by side. Owners buy, change
+and cancel there; everyone else reads it. The same summary is
+`GET /api/v1/orgs/{org}/billing`, and the plans with their limits and
+prices are `GET /api/v1/public/plans`, which needs no credentials.
+
+On a server that takes no payments, the page shows the plan its operator
+assigned and the plan's limits, and nothing on this page about minutes
+applies: browser time is not metered there.
+
+## Plans
+
+- **Free** is where every organization starts. It has no price and no card.
+- **Pro** and **Team** are bought with a card through Stripe Checkout. Each
+  has a monthly price that includes a number of browser minutes, and a
+  price for each minute after them.
+- **Enterprise** is arranged with the operator, who assigns it.
+
+The pricing page and the comparison on the billing page are generated from
+the catalogue the server enforces, with prices read from Stripe.
+
+## Browser minutes
+
+A browser minute is a minute a browser runs for you on one of ferricheck's
+locations. It is counted to the second from when a runner starts a job to
+when the job ends, for the work that holds a browser:
+
+- browser, performance and accessibility checks;
+- the units of a test suite;
+- browser sessions, for as long as they are open.
+
+HTTP, multistep, TCP, DNS, SSL and heartbeat checks are part of every plan
+and never metered. Work on a [private location](/docs/monitor/private-locations)
+is never metered either, browsers included. When a runner is lost and a
+job is handed out again, only the delivery that ran it counts, and work
+the platform lost or could not run counts for nothing.
+
+The meter on the billing page and under Usage is what the invoice will
+carry: each hour's browser time is reported to Stripe once, after the hour
+closes, and the page shows what was reported for the period plus what is
+waiting for its hour to close. An hour belongs to the billing period it
+ends in.
+
+## When the minutes run out
+
+- **Free** has a fixed number of browser minutes each calendar month (UTC).
+  Once they are used, starting a browser check, suite or session on
+  ferricheck's locations answers `402` with the code
+  `browser_allowance_reached`, and scheduled browser checks there skip
+  their turns, until the next month. Every other check keeps running and
+  alerting. Upgrading lifts it at once.
+- **A trial** has the plan's included minutes and bills nothing. Once they
+  are used, the same work waits until the trial ends; End trial now on the
+  billing page starts the subscription, after which further minutes are
+  billed.
+- **Pro and Team** keep running: minutes beyond the included ones are
+  billed at the plan's per-minute price on the period's invoice.
+
+Browsers on ferricheck's locations also wait until one of the
+organization's owners has confirmed their email address.
+
+## Spend limit
+
+An owner can set the most that minutes beyond the included ones may cost in
+one billing period (Settings, Billing, Spend limit; none by default). When
+usage reaches it, browser work on ferricheck's locations is refused with
+the code `spend_limit_reached` until the period ends or the limit is
+raised or removed. A limit of 0 stops at the included minutes.
+
+## Emails
+
+The organization's owners with a confirmed address are emailed once a
+period when usage passes 80% and 100% of the included minutes, when a
+refusal starts, when a payment fails, and before a trial ends.
+
+## The trial
+
+An organization's first subscription starts with a trial (14 days unless
+the operator set otherwise). Checkout takes a card to start it; the first
+invoice is drawn up when the trial ends. Cancelling before then charges
+nothing.
+
+## Changing and cancelling
+
+- **Between Pro and Team**, the change takes effect at once. Stripe
+  prorates the monthly price for the rest of the period, and minutes
+  already used are billed at the plan they were used on.
+- **Cancelling** keeps the plan until the current period ends; the
+  organization then moves to Free. Keep subscription undoes it before then.
+- **A failed payment** leaves the plan as it is while Stripe retries the
+  charge. If every retry fails and Stripe ends the subscription, the
+  organization moves to Free.
+
+A plan's limits are checked when a check is created or edited. After a move
+to a smaller plan, checks, members and sessions above its limits keep
+running until they are next edited.
+
+Invoices, receipts and the payment method are in Stripe's billing portal
+(Invoices and payment method on the billing page). Every billing action is
+in the [audit log](/docs/administer/audit-log) as `billing.*`.
