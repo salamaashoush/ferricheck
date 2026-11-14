@@ -1,7 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { tunnelsQuery } from "#/api/queries";
-import { TunnelsSection, tunnelsSearch } from "#/components/app/sections/tunnels";
+import { TunnelsSection } from "#/components/app/sections/tunnels";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { tunnelsSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/tunnels/")({
   validateSearch: tunnelsSearch,

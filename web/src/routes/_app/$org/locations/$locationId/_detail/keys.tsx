@@ -9,7 +9,7 @@ import { DataTable } from "#/components/app/data-table";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { ConfirmDialog, DialogField, FormDialog, KEEP_OPEN } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
-import { managesLocations, keyExpired, keySuffix, plural } from "#/components/app/locations";
+import { keyExpired, keySuffix, plural } from "#/components/app/locations";
 import { SecretReveal } from "#/components/app/secret-reveal";
 import { StatusBadge } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
@@ -26,6 +26,7 @@ import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { day } from "#/lib/format";
+import { managesLocations } from "#/lib/locations";
 
 export const Route = createFileRoute("/_app/$org/locations/$locationId/_detail/keys")({
   loader: async ({ context, params }) => {

@@ -7,9 +7,9 @@ import { DataTable, rowLink } from "#/components/app/data-table";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
 import { FLAKY_PERCENT, StatusBadge, TEXT } from "#/components/app/status";
-import { testTitle } from "#/components/app/suites";
 import { Button } from "#/components/ui/button";
 import { count, ms, percent } from "#/lib/format";
+import { testTitle } from "#/lib/suites";
 
 export const Route = createFileRoute("/_app/$org/$project/checks/$checkId/_detail/tests")({
   loader: async ({ context, params }) => {

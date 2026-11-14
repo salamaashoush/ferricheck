@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
-import { SuitesPanel, suitesSearch } from "#/components/app/sections/suites";
+import { SuitesPanel } from "#/components/app/sections/suites";
+import { suitesSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/$project/suites/_section/")({
   validateSearch: suitesSearch,

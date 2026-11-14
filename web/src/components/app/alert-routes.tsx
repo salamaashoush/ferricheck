@@ -3,7 +3,6 @@ import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-quer
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { BellRing, MoreHorizontal, Pencil, Plus, Route as RouteIcon, Siren, Trash2 } from "lucide-react";
-import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import {
@@ -24,14 +23,7 @@ import { EmptyState } from "#/components/app/empty-state";
 import { retireServerError, useAppForm } from "#/components/app/form";
 import { DeployBadge, ManagedByDeploy } from "#/components/app/managed-by-deploy";
 import { Section } from "#/components/app/page";
-import {
-  ProjectFilter,
-  facetOf,
-  projectColumn,
-  projectFacet,
-  useProjectNames,
-  useProjectsWhere,
-} from "#/components/app/scope";
+import { ProjectFilter, projectColumn, useProjectNames, useProjectsWhere } from "#/components/app/scope";
 import { statusLabel } from "#/components/app/status";
 import { useAction } from "#/hooks/use-action";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
@@ -47,6 +39,8 @@ import {
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+import { facetOf } from "#/lib/search";
+import type { RoutesSearch } from "#/lib/search";
 
 type Route = Schemas["Route"];
 
@@ -367,9 +361,6 @@ export function RouteDialog({
     </FormDialog>
   );
 }
-
-export const routesSearch = z.object({ create: z.boolean().optional(), project: projectFacet });
-export type RoutesSearch = z.infer<typeof routesSearch>;
 
 /** Where a route sends, by name. */
 const targetOf = (route: Route) => (route.policyId ? `Escalation: ${route.targetName}` : route.targetName);

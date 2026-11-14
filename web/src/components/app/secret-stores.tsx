@@ -1,11 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { DatabaseZap, FlaskConical, Pencil, Plus, Trash2 } from "lucide-react";
-import { z } from "zod";
-import { api, load, unwrap } from "#/api/client";
+import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys } from "#/api/queries";
+import { keys, secretStoresQuery } from "#/api/queries";
 import { CopyButton } from "#/components/app/code-block";
 import { DataTable, Truncate, rowLink } from "#/components/app/data-table";
 import { PanelToolbar } from "#/components/app/detail-tabs";
@@ -20,6 +19,7 @@ import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
+import type { StoresSearch } from "#/lib/search";
 
 type Store = Schemas["SecretStore"];
 type Provider = Store["config"]["provider"];
@@ -40,15 +40,6 @@ const EXAMPLE: Record<Provider, string> = {
   azure: "db-password",
   onepassword: "Production/Stripe#password",
 };
-
-export const storesSearch = z.object({ store: z.string().optional() });
-export type StoresSearch = z.infer<typeof storesSearch>;
-
-export const secretStoresQuery = (org: string) =>
-  queryOptions({
-    queryKey: [...keys.org(org), "variables", "stores"],
-    queryFn: () => load(api.GET("/api/v1/orgs/{org}/secret-stores", { params: { path: { org } } })),
-  });
 
 /** Where a store is, in a few words. */
 function where(store: Store) {

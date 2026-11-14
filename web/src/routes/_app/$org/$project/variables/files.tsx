@@ -1,7 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { browserFilesQuery } from "#/api/queries";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
-import { FilesPanel, projectListSearch } from "#/components/app/sections/variables";
+import { FilesPanel } from "#/components/app/sections/variables";
+import { projectListSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/$project/variables/files")({
   validateSearch: projectListSearch,

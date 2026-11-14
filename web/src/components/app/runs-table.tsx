@@ -3,9 +3,10 @@ import type { ReactNode } from "react";
 import type { RunSummary } from "#/api/queries";
 import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
-import { FlakyMark, StatusBadge, runStatus } from "#/components/app/status";
+import { FlakyMark, StatusBadge } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { ms } from "#/lib/format";
+import { runStatus } from "#/lib/runs";
 
 function trigger(run: RunSummary) {
   const parts = [run.trigger.charAt(0).toUpperCase() + run.trigger.slice(1)];

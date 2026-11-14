@@ -1,9 +1,9 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { runQuery } from "#/api/queries";
-import { artifactKind } from "#/components/app/run/common";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { TraceSection } from "./-evidence";
 import { useRunPage } from "./-shared";
+import { artifactKind } from "#/lib/runs";
 
 export const Route = createFileRoute("/_app/$org/$project/runs/$runId/trace")({
   // Kept traces expire; an expired one is listed under Artifacts, not opened.

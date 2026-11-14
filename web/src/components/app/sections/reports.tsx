@@ -2,9 +2,8 @@ import { Link } from "@tanstack/react-router";
 import { keepPreviousData, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Download, ListChecks, Plus } from "lucide-react";
 import { useMemo } from "react";
-import { z } from "zod";
 import { projectsQuery, slaReportQuery } from "#/api/queries";
-import type { SlaParams, SlaReport } from "#/api/queries";
+import type { SlaReport } from "#/api/queries";
 import { DataTable, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
@@ -16,48 +15,13 @@ import { KindIcon, StatusBadge } from "#/components/app/status";
 import type { CheckKind } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
 import { count, month, ms, percent } from "#/lib/format";
-import { fromZonedInput, timeZones } from "#/lib/time-zone";
+import { timeZones } from "#/lib/time-zone";
+import { reportQuery } from "#/lib/search";
+import type { ReportsSearch } from "#/lib/search";
 
-const TARGETS = [99, 99.5, 99.9, 99.95, 99.99];
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-
-export const reportsSearch = z.object({
-  month: z
-    .string()
-    .regex(/^\d{4}-\d{2}$/)
-    .optional(),
-  from: z.string().regex(DATE).optional(),
-  to: z.string().regex(DATE).optional(),
-  target: z.number().min(0).max(100).optional(),
-  tz: z.string().optional(),
-  project: z.array(z.string()).optional().catch(undefined),
-});
-
-export type ReportsSearch = z.infer<typeof reportsSearch>;
 type Search = ReportsSearch;
 
-const dayAfter = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
-
-/** What the API is asked: a custom range runs from the first day's midnight to the end of the last, in the zone. */
-export function reportQuery(search: Search): SlaParams {
-  const timezone = search.tz ?? "UTC";
-  const target = search.target ?? 99.9;
-  const project = search.project?.length ? search.project : undefined;
-  if (search.from && search.to && search.from <= search.to) {
-    return {
-      from: fromZonedInput(`${search.from}T00:00`, timezone),
-      to: fromZonedInput(`${dayAfter(search.to)}T00:00`, timezone),
-      target,
-      timezone,
-      project,
-    };
-  }
-  return { month: search.month ?? currentMonth(), target, timezone, project };
-}
-
-function currentMonth(now = new Date()): string {
-  return now.toISOString().slice(0, 7);
-}
+const TARGETS = [99, 99.5, 99.9, 99.95, 99.99];
 
 /** This month and the eleven before it, newest first. */
 function recentMonths(now = new Date()): { value: string; label: string }[] {

@@ -13,7 +13,7 @@ import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { KeyValue } from "#/components/app/key-value";
-import { READ_ONLY, managesLocations, load, plural, useLocationPatch } from "#/components/app/locations";
+import { READ_ONLY, load, plural, useLocationPatch } from "#/components/app/locations";
 import { TimeZonePicker } from "#/components/app/maintenance-form";
 import { SettingsCard } from "#/components/app/settings";
 import { MultiSegmentedControl } from "#/components/app/toolbar";
@@ -26,6 +26,7 @@ import {
 } from "#/components/ui/dropdown-menu";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
+import { managesLocations } from "#/lib/locations";
 
 export const Route = createFileRoute("/_app/$org/locations/$locationId/_detail/scaling")({
   loader: async ({ context, params }) => {

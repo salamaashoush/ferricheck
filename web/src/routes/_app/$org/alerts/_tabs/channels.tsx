@@ -1,7 +1,8 @@
 import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
 import { channelsQuery, orgQuery } from "#/api/queries";
-import { ChannelsPanel, channelsSearch } from "#/components/app/alert-channels";
+import { ChannelsPanel } from "#/components/app/alert-channels";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
+import { channelsSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/alerts/_tabs/channels")({
   validateSearch: channelsSearch,

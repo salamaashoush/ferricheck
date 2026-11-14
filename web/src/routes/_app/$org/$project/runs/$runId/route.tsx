@@ -13,7 +13,7 @@ import { TlsDetails } from "#/components/app/run/http";
 import { attemptsLine, streakLine } from "#/components/app/run/story";
 import type { Run, RunContext } from "#/components/app/run/types";
 import { PageSkeleton } from "#/components/app/skeletons";
-import { StatusBadge, StatusDot, TEXT, outcomeStatus, runStatus, statusLabel, toneOf } from "#/components/app/status";
+import { StatusBadge, StatusDot, TEXT, outcomeStatus, statusLabel, toneOf } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
@@ -29,9 +29,10 @@ import { Spinner } from "#/components/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { clock, ms } from "#/lib/format";
-import { PART_LABEL, runParts } from "./-parts";
 import { useRunPage } from "./-shared";
 import { inProject } from "#/lib/moved";
+import { PART_LABEL, runParts } from "./-tabs";
+import { runStatus } from "#/lib/runs";
 
 export const Route = createFileRoute("/_app/$org/$project/runs/$runId")({
   validateSearch: z.object({

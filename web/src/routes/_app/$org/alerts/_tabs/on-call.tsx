@@ -1,7 +1,8 @@
 import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
 import { orgQuery, schedulesQuery } from "#/api/queries";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
-import { SchedulesPanel, schedulesSearch } from "#/components/app/schedules";
+import { SchedulesPanel } from "#/components/app/schedules";
+import { schedulesSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/alerts/_tabs/on-call")({
   validateSearch: schedulesSearch,

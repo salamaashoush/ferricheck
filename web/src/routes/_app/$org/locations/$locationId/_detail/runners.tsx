@@ -6,19 +6,12 @@ import { locationQuery, orgQuery, runnersQuery } from "#/api/queries";
 import type { Runner } from "#/api/queries";
 import { DataTable, TableNote, aboveRowLink, rowLink } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
-import {
-  managesLocations,
-  ONLINE_RULE,
-  RunnerMenu,
-  RunnerStatus,
-  VersionBadge,
-  load,
-  plural,
-} from "#/components/app/locations";
+import { ONLINE_RULE, RunnerMenu, RunnerStatus, VersionBadge, load, plural } from "#/components/app/locations";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { Panel } from "#/components/app/page";
 import { Timestamp } from "#/components/app/time";
 import { Button } from "#/components/ui/button";
+import { managesLocations } from "#/lib/locations";
 
 export const Route = createFileRoute("/_app/$org/locations/$locationId/_detail/runners")({
   head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Runners") }] }),

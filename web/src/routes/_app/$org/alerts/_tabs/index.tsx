@@ -1,7 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { checksQuery, routesQuery } from "#/api/queries";
-import { RoutesPanel, routesSearch } from "#/components/app/alert-routes";
+import { RoutesPanel } from "#/components/app/alert-routes";
 import { PanelSkeleton } from "#/components/app/detail-tabs";
+import { routesSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/alerts/_tabs/")({
   validateSearch: routesSearch,

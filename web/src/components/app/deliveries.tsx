@@ -1,19 +1,17 @@
 import { Link } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { RotateCw, Send } from "lucide-react";
-import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { channelsQuery, deliveriesQuery, deliveryQuery, keys } from "#/api/queries";
-import type { DeliveryFilters } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { DataTable, LoadMore, Truncate, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { DetailSheet, SheetField, SheetFields } from "#/components/app/detail-sheet";
 import { PanelToolbar } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
-import { DateRangeFilter, FacetFilter, FilterBar, parseDay } from "#/components/app/filter-bar";
-import { ProjectFilter, facetOf, projectColumn, projectFacet, useProjectNames } from "#/components/app/scope";
+import { DateRangeFilter, FacetFilter, FilterBar } from "#/components/app/filter-bar";
+import { ProjectFilter, projectColumn, useProjectNames } from "#/components/app/scope";
 import { StatusBadge, statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { SegmentedControl } from "#/components/app/toolbar";
@@ -21,49 +19,18 @@ import { useAction } from "#/hooks/use-action";
 import { useRights } from "#/hooks/use-rights";
 import { exact } from "#/lib/format";
 import { Button } from "#/components/ui/button";
+import { ALERT_DELIVERIES, deliveryFilters } from "#/lib/search";
+import type { DeliveriesSearch, DeliveryKind } from "#/lib/search";
 
 type Delivery = Schemas["Delivery"];
 
-const STATUS = ["all", "failed", "retrying", "delivered"] as const;
-const KINDS = [
+const KINDS: { value: DeliveryKind; label: string }[] = [
   { value: "incident", label: "Incidents" },
   { value: "infrastructure", label: "Locations and tunnels" },
   { value: "suite", label: "Suites" },
   { value: "event", label: "Webhook events" },
   { value: "test", label: "Tests" },
-] as const;
-type Kind = (typeof KINDS)[number]["value"];
-/** What the log shows until someone asks for more: what was sent to people. */
-const ALERTS: Kind[] = ["incident", "infrastructure", "suite"];
-
-export const deliveriesSearch = z.object({
-  status: z.enum(STATUS).optional().catch(undefined),
-  kind: z
-    .array(z.enum(["incident", "infrastructure", "suite", "event", "test"]))
-    .optional()
-    .catch(undefined),
-  channel: z.string().optional(),
-  project: projectFacet,
-  from: z.string().optional(),
-  to: z.string().optional(),
-  delivery: z.string().optional(),
-});
-export type DeliveriesSearch = z.infer<typeof deliveriesSearch>;
-
-/** The API's filters for a search, with `channel` fixed on a channel's own page. */
-export function deliveryFilters(search: DeliveriesSearch, project: string | null, channel?: string): DeliveryFilters {
-  const from = parseDay(search.from);
-  const to = parseDay(search.to);
-  if (to) to.setDate(to.getDate() + 1);
-  return {
-    status: !search.status || search.status === "all" ? undefined : [search.status],
-    kind: search.kind ?? (channel ? undefined : ALERTS),
-    channel: channel ?? search.channel,
-    project: facetOf(project, search.project),
-    since: from?.toISOString(),
-    until: to?.toISOString(),
-  };
-}
+];
 
 /** A delivery's status as the log says it; queued is its own word here. */
 export function DeliveryStatus({ status }: { status: string }) {
@@ -212,7 +179,7 @@ export function DeliveriesPanel({
         <FacetFilter
           title="Kind"
           options={KINDS.map((k) => ({ value: k.value, label: k.label }))}
-          value={search.kind ?? (channel ? [] : ALERTS)}
+          value={search.kind ?? (channel ? [] : ALERT_DELIVERIES)}
           onChange={(kind) => onSearch({ kind: kind.length > 0 ? kind : undefined })}
         />
         {!channel && (channels.data?.length ?? 0) > 1 && (

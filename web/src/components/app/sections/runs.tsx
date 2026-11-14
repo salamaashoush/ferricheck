@@ -1,20 +1,14 @@
 import { useInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Activity } from "lucide-react";
-import { z } from "zod";
 import { locationNamesQuery, projectRunsQuery } from "#/api/queries";
 import { EmptyState } from "#/components/app/empty-state";
 import { FilterBar } from "#/components/app/filter-bar";
 import { Page, PageHeader } from "#/components/app/page";
 import { RunsTable } from "#/components/app/runs-table";
-import { ProjectFilter, facetOf, projectColumn, projectFacet, useProjectNames } from "#/components/app/scope";
+import { ProjectFilter, projectColumn, useProjectNames } from "#/components/app/scope";
 import { SegmentedControl } from "#/components/app/toolbar";
-
-export const runsSearch = z.object({
-  status: z.enum(["all", "failures", "flaky"]).default("failures"),
-  project: projectFacet,
-});
-
-export type RunsSearch = z.infer<typeof runsSearch>;
+import { facetOf } from "#/lib/search";
+import type { RunsSearch } from "#/lib/search";
 
 const EMPTY = {
   failures: {

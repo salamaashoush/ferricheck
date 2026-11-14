@@ -14,9 +14,10 @@ import { Page, PageHeader } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, StatusDot } from "#/components/app/status";
-import { suiteRunName, suiteStatus } from "#/components/app/suites";
+import { suiteStatus } from "#/components/app/suites";
 import { Button } from "#/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
+import { suiteRunName } from "#/lib/suites";
 
 export const Route = createFileRoute("/_app/$org/$project/suites/setup")({
   loader: ({ context, params }) =>

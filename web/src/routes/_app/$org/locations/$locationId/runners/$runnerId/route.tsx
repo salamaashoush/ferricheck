@@ -15,7 +15,6 @@ import {
   VersionBadge,
   canDrain,
   load,
-  managesLocations,
   useRunnerActions,
 } from "#/components/app/locations";
 import { Page, PageHeader } from "#/components/app/page";
@@ -32,6 +31,7 @@ import {
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
 import { ago, percent, when } from "#/lib/format";
+import { managesLocations } from "#/lib/locations";
 
 export const Route = createFileRoute("/_app/$org/locations/$locationId/runners/$runnerId")({
   loader: async ({ context, params }) => {

@@ -1,7 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { scheduleQuery, shiftsQuery } from "#/api/queries";
 import { PanelSkeleton } from "#/components/app/detail-tabs";
-import { ShiftTimeline, shiftSpan, shiftsSearch } from "#/components/app/schedule-page";
+import { ShiftTimeline } from "#/components/app/schedule-page";
+import { shiftSpan, shiftsSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/alerts/on-call/$scheduleId/_detail/")({
   validateSearch: shiftsSearch,

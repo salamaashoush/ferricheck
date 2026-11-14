@@ -2,7 +2,6 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { CalendarDays, MoreHorizontal, Pencil, Plus, Trash2, UserRoundCheck } from "lucide-react";
-import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import {
@@ -39,14 +38,10 @@ import {
 } from "#/components/ui/dropdown-menu";
 import { Field, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+import type { SchedulesSearch } from "#/lib/search";
 
 type Schedule = Schemas["Schedule"];
 type Detail = Schemas["ScheduleDetail"];
-
-export const schedulesSearch = z.object({
-  show: z.enum(["all", "gaps", "deleted"]).optional().catch(undefined),
-});
-export type SchedulesSearch = z.infer<typeof schedulesSearch>;
 
 /** Deleting: what is kept, and what stops the delete. */
 export const DELETE_SCHEDULE =

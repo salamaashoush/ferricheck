@@ -1,7 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { locationNamesQuery } from "#/api/queries";
-import { RunsSection, runsSearch } from "#/components/app/sections/runs";
+import { RunsSection } from "#/components/app/sections/runs";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { runsSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/$project/runs/")({
   validateSearch: runsSearch,

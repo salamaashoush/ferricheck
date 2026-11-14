@@ -2,7 +2,6 @@ import { useQuery } from "@tanstack/react-query";
 import { Images, Keyboard } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { z } from "zod";
 import { api, errorMessage, unwrap } from "#/api/client";
 import { keys, visualComparisonsQuery } from "#/api/queries";
 import type { VisualComparison, VisualComparisons, VisualScope } from "#/api/queries";
@@ -13,29 +12,19 @@ import { Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { StatStrip } from "#/components/app/stat";
 import { StatusBadge, StatusDot } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
-import { testTitle } from "#/components/app/suites";
 import { Timestamp } from "#/components/app/time";
 import { FilterBar } from "#/components/app/filter-bar";
 import { SegmentedControl } from "#/components/app/toolbar";
-import { DiffViewer, MODES, useNaturalSize, useView } from "#/components/app/visual/diff-viewer";
-import type { Mode } from "#/components/app/visual/diff-viewer";
+import { DiffViewer, useNaturalSize, useView } from "#/components/app/visual/diff-viewer";
 import { SnapshotList, stateOf } from "#/components/app/visual/snapshot-list";
 import { Button } from "#/components/ui/button";
 import { Kbd } from "#/components/ui/kbd";
 import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover";
 import { useAction } from "#/hooks/use-action";
 import { count, share } from "#/lib/format";
-
-export const FILTERS = ["review", "changed", "new", "approved", "rejected", "all"] as const;
-export type Filter = (typeof FILTERS)[number];
-
-/** The review's place in the URL: which screenshots, which one, which view. */
-export const reviewSearch = z.object({
-  filter: z.enum(FILTERS).optional(),
-  snapshot: z.string().optional(),
-  mode: z.enum(MODES).optional(),
-});
-export type ReviewSearch = z.infer<typeof reviewSearch>;
+import { REVIEW_FILTERS } from "#/lib/search";
+import type { DiffMode, ReviewFilter, ReviewSearch } from "#/lib/search";
+import { testTitle } from "#/lib/suites";
 
 function needsReview(item: VisualComparison): boolean {
   return item.review === "unreviewed" || item.status === "missing";
@@ -45,7 +34,7 @@ function decidable(item: VisualComparison): boolean {
   return Boolean(item.images.actual) && (item.status === "changed" || item.status === "new");
 }
 
-function shown(items: VisualComparison[], filter: Filter): VisualComparison[] {
+function shown(items: VisualComparison[], filter: ReviewFilter): VisualComparison[] {
   switch (filter) {
     case "review":
       return items.filter(needsReview);
@@ -62,7 +51,7 @@ function shown(items: VisualComparison[], filter: Filter): VisualComparison[] {
   }
 }
 
-const FILTER_LABEL: Record<Filter, string> = {
+const FILTER_LABEL: Record<ReviewFilter, string> = {
   review: "Needs review",
   changed: "Changed",
   new: "New",
@@ -233,10 +222,10 @@ export function VisualReview({
   const data = query.data;
   const items = data?.items ?? [];
   const managed = items.some((item) => item.managed);
-  const filter: Filter = search.filter ?? (items.some(needsReview) ? "review" : "all");
+  const filter: ReviewFilter = search.filter ?? (items.some(needsReview) ? "review" : "all");
   const list = shown(items, filter);
   const current = list.find((item) => item.id === search.snapshot) ?? list[0];
-  const mode: Mode = search.mode ?? "side";
+  const mode: DiffMode = search.mode ?? "side";
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [shortcuts, setShortcuts] = useState(false);
   const imageUrl = (kind: "actual" | "expected" | "diff") =>
@@ -431,7 +420,7 @@ export function VisualReview({
                 label="Screenshots"
                 value={filter}
                 onChange={(next) => onSearch({ filter: next, snapshot: undefined })}
-                items={FILTERS.map((value) => ({
+                items={REVIEW_FILTERS.map((value) => ({
                   value,
                   label: FILTER_LABEL[value],
                   count: shown(items, value).length,

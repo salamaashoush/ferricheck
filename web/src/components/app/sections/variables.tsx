@@ -2,7 +2,6 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Braces, FileJson, Layers, Lock, Pencil, Plus, Trash2, Upload } from "lucide-react";
-import { z } from "zod";
 import { cn } from "cn";
 import { api, sentence, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
@@ -15,6 +14,7 @@ import {
   orgQuery,
   orgVariablesQuery,
   projectVariablesQuery,
+  secretStoresQuery,
   variableImpactQuery,
   variableQuery,
 } from "#/api/queries";
@@ -28,16 +28,8 @@ import { EmptyState } from "#/components/app/empty-state";
 import { FacetFilter } from "#/components/app/filter-bar";
 import { plural } from "#/components/app/locations";
 import { size } from "#/components/app/run/common";
-import {
-  NewInProject,
-  ProjectFilter,
-  facetOf,
-  projectColumn,
-  projectFacet,
-  useProjectNames,
-} from "#/components/app/scope";
+import { NewInProject, ProjectFilter, projectColumn, useProjectNames } from "#/components/app/scope";
 import { Timestamp } from "#/components/app/time";
-import { secretStoresQuery } from "#/components/app/secret-stores";
 import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { useAction } from "#/hooks/use-action";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
@@ -51,6 +43,8 @@ import { Switch } from "#/components/ui/switch";
 import { Textarea } from "#/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { count } from "#/lib/format";
+import { facetOf } from "#/lib/search";
+import type { ProjectListSearch, VariablesSearch } from "#/lib/search";
 
 type Variable = Schemas["Variable"];
 type Kind = Schemas["VariableKind"];
@@ -81,20 +75,6 @@ const reads = (
     <code className="font-mono type-meta">process.env.NAME</code>
   </>
 );
-
-export const variablesSearch = z.object({
-  create: z.boolean().optional(),
-  kind: z.enum(["plain", "secret"]).optional(),
-  environment: z.string().optional(),
-  project: projectFacet,
-  q: z.string().optional(),
-  /** The variable whose sheet is open. */
-  value: z.string().optional(),
-});
-export type VariablesSearch = z.infer<typeof variablesSearch>;
-
-export const projectListSearch = z.object({ create: z.boolean().optional(), project: projectFacet });
-export type ProjectListSearch = z.infer<typeof projectListSearch>;
 
 /** A password field drops line breaks, which PEM keys and certificates need, so those get a text area. */
 function ValueInput({

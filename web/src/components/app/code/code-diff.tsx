@@ -5,8 +5,9 @@ import { EditorView, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef } from "react";
 import { cn } from "cn";
 import { editorTheme } from "#/components/app/code/code-editor";
-import { codeHighlighter, languageSupport } from "#/components/app/code/languages";
-import type { CodeLanguage } from "#/components/app/code/languages";
+import { languageSupport } from "#/components/app/code/languages";
+import { codeHighlighter } from "#/components/app/code/syntax";
+import type { CodeLanguage } from "#/components/app/code/syntax";
 
 const diffTheme = EditorView.theme({
   "&.cm-merge-a .cm-changedLine, .cm-deletedChunk": { backgroundColor: "var(--bad-subtle)" },

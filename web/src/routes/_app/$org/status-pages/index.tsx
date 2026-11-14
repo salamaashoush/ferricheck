@@ -1,7 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { statusPagesQuery } from "#/api/queries";
-import { StatusPagesSection, statusPagesSearch } from "#/components/app/sections/status-pages";
+import { StatusPagesSection } from "#/components/app/sections/status-pages";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { statusPagesSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/status-pages/")({
   validateSearch: statusPagesSearch,

@@ -2,9 +2,9 @@ import { createFileRoute, notFound } from "@tanstack/react-router";
 import { runContextQuery, runQuery } from "#/api/queries";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { Differences } from "#/components/app/run/common";
-import { runStatus } from "#/components/app/status";
 import { when } from "#/lib/format";
 import { useRunPage } from "./-shared";
+import { runStatus } from "#/lib/runs";
 
 export const Route = createFileRoute("/_app/$org/$project/runs/$runId/changes")({
   // Only a failure has a last pass to compare with.

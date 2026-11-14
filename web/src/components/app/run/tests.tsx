@@ -5,10 +5,11 @@ import { DataTable, Truncate, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { PanelToolbar } from "#/components/app/detail-tabs";
 import { StatusBadge, StatusDot, TEXT, toneOf } from "#/components/app/status";
-import { Attempts, testTitle } from "#/components/app/suites";
+import { Attempts } from "#/components/app/suites";
 import { Button } from "#/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "#/components/ui/sheet";
 import { count, ms } from "#/lib/format";
+import { testTitle } from "#/lib/suites";
 
 /**
  * A browser check run's tests, each with its attempts across the run's

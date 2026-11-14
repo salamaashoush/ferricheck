@@ -203,11 +203,6 @@ export function needs(row: QueueDepth): string {
 
 export const READ_ONLY = "Only owners and admins can change this.";
 
-/** Whether the caller may change locations and their runners, as the API says. */
-export function managesLocations(organization: { can: string[] }): boolean {
-  return organization.can.includes("locations.manage");
-}
-
 export function useLocationPatch(org: string, location: Location, success: string) {
   return useAction(
     (body: Schemas["LocationPatch"]) =>

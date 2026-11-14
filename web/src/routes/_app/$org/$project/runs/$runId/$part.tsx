@@ -1,9 +1,10 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { runContextQuery, runQuery } from "#/api/queries";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
-import { PART_LABEL, PartPanel, runParts } from "./-parts";
-import type { Part } from "./-parts";
+import { PartPanel } from "./-parts";
 import { useRunPage } from "./-shared";
+import { PART_LABEL, runParts } from "./-tabs";
+import type { Part } from "./-tabs";
 
 /** Every part of a run's evidence after its first, which the Result tab holds. */
 export const Route = createFileRoute("/_app/$org/$project/runs/$runId/$part")({

@@ -19,8 +19,9 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "cn";
 import { highlight } from "#/components/app/code/highlight";
-import { codeHighlighter, languageSupport } from "#/components/app/code/languages";
-import type { CodeLanguage } from "#/components/app/code/languages";
+import { languageSupport } from "#/components/app/code/languages";
+import { codeHighlighter } from "#/components/app/code/syntax";
+import type { CodeLanguage } from "#/components/app/code/syntax";
 
 export const editorTheme = EditorView.theme({
   "&": {

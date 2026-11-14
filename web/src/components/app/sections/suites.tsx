@@ -1,23 +1,17 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { FlaskConical, Workflow } from "lucide-react";
 import { useRef, useState } from "react";
-import { z } from "zod";
 import { suiteRunsQuery, suitesQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { PanelToolbar } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
 import { FilterBar } from "#/components/app/filter-bar";
-import {
-  NewInProject,
-  ProjectFilter,
-  facetOf,
-  projectColumn,
-  projectFacet,
-  useProjectNames,
-} from "#/components/app/scope";
+import { NewInProject, ProjectFilter, projectColumn, useProjectNames } from "#/components/app/scope";
 import { SuiteRunsTable, SuitesTable } from "#/components/app/suites";
 import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
+import { facetOf } from "#/lib/search";
+import type { SuiteRunsSearch, SuitesSearch } from "#/lib/search";
 
 /** A text search that asks the server once typing settles, not per key. */
 function useSettled(initial: string | undefined, set: (value: string | undefined) => void) {
@@ -30,16 +24,6 @@ function useSettled(initial: string | undefined, set: (value: string | undefined
   };
   return [text, onChange] as const;
 }
-
-const SUITE_STATUSES = ["all", "failed", "passed", "none"] as const;
-
-export const suitesSearch = z.object({
-  status: z.enum(SUITE_STATUSES).default("all"),
-  q: z.string().optional(),
-  project: projectFacet,
-});
-
-export type SuitesSearch = z.infer<typeof suitesSearch>;
 
 /** Set up CI: the project's page, or at organization level a choice of project. */
 export function SetUpCi({ org, project }: { org: string; project: string | null }) {
@@ -150,16 +134,6 @@ export function SuitesPanel({
     </>
   );
 }
-
-const RUN_STATUSES = ["all", "running", "failed", "passed", "not_judged", "cancelled"] as const;
-
-export const suiteRunsSearch = z.object({
-  status: z.enum(RUN_STATUSES).default("all"),
-  branch: z.string().optional(),
-  project: projectFacet,
-});
-
-export type SuiteRunsSearch = z.infer<typeof suiteRunsSearch>;
 
 /**
  * Suite runs, newest first: a suite's when `suite` is given, else a

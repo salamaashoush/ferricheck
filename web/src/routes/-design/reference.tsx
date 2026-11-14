@@ -41,12 +41,12 @@ import { DateRangeFilter, FacetFilter, FilterBar } from "#/components/app/filter
 import type { DayRange } from "#/components/app/filter-bar";
 import { DetailSheet, SheetField, SheetFields } from "#/components/app/detail-sheet";
 import { KindPicker } from "#/components/app/check-form/kind-picker";
-import { Trail } from "#/components/app/top-bar";
 import { Button } from "#/components/ui/button";
 import { HOPS, NETWORK, SCRIPT, STEPS } from "./run-fixtures";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Switch } from "#/components/ui/switch";
+import { Trail } from "#/components/app/trail";
 
 function rng(seed: number) {
   let s = seed >>> 0;

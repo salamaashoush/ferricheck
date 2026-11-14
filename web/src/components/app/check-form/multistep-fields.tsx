@@ -1,7 +1,6 @@
 import { KeyedRows } from "#/components/app/keyed-rows";
 import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2 } from "lucide-react";
 import { CodeEditor } from "#/components/app/code/code-editor";
-import { languageOf } from "#/components/app/code/languages";
 import { withForm } from "#/components/app/form";
 import { TlsFields } from "#/components/app/tls-fields";
 import { AssertionRows } from "#/components/app/check-form/http-fields";
@@ -16,6 +15,7 @@ import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { useRowKeys } from "#/hooks/use-row-keys";
+import { languageOf } from "#/components/app/code/syntax";
 
 type Extract = StepValues["extract"][number];
 

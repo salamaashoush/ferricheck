@@ -1,7 +1,8 @@
 import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
 import { deliveriesQuery, orgQuery } from "#/api/queries";
-import { DeliveriesPanel, deliveriesSearch, deliveryFilters } from "#/components/app/deliveries";
+import { DeliveriesPanel } from "#/components/app/deliveries";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
+import { deliveriesSearch, deliveryFilters } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/alerts/_tabs/deliveries")({
   validateSearch: deliveriesSearch,

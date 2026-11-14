@@ -5,7 +5,7 @@ import { api, unwrap } from "#/api/client";
 import { keys, locationChecksQuery, locationQuery, orgQuery, orgVariablesQuery, projectsQuery } from "#/api/queries";
 import type { Location } from "#/api/queries";
 import { CopyButton } from "#/components/app/code-block";
-import { READ_ONLY, managesLocations, plural, useLocationPatch } from "#/components/app/locations";
+import { READ_ONLY, plural, useLocationPatch } from "#/components/app/locations";
 import { RadioCards } from "#/components/app/radio-cards";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { SettingsCard, useDraft } from "#/components/app/settings";
@@ -17,6 +17,7 @@ import { Checkbox } from "#/components/ui/checkbox";
 import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Switch } from "#/components/ui/switch";
+import { managesLocations } from "#/lib/locations";
 
 export const Route = createFileRoute("/_app/$org/locations/$locationId/_detail/settings")({
   loader: ({ context, params }) => context.queryClient.ensureInfiniteQueryData(organizationSecrets(params.org)),

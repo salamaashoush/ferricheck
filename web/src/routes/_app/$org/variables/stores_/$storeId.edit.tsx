@@ -1,9 +1,9 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { projectsQuery, tunnelsQuery } from "#/api/queries";
+import { projectsQuery, secretStoresQuery, tunnelsQuery } from "#/api/queries";
 import { FormPage } from "#/components/app/form-page";
 import { StoreForm } from "#/components/app/secret-store-form";
-import { PROVIDER, secretStoresQuery } from "#/components/app/secret-stores";
+import { PROVIDER } from "#/components/app/secret-stores";
 import { PageSkeleton } from "#/components/app/skeletons";
 
 export const Route = createFileRoute("/_app/$org/variables/stores_/$storeId/edit")({

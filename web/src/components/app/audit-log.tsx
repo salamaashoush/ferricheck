@@ -2,7 +2,6 @@ import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Bot, Download, ScrollText, X } from "lucide-react";
-import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { apiKeysQuery, auditQuery, channelsQuery, keys, membersQuery, projectsQuery } from "#/api/queries";
@@ -14,7 +13,7 @@ import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/componen
 import type { Column } from "#/components/app/data-table";
 import { DetailSheet, SheetField, SheetFields } from "#/components/app/detail-sheet";
 import { EmptyState } from "#/components/app/empty-state";
-import { DateRangeFilter, FacetFilter, FilterBar, parseDay } from "#/components/app/filter-bar";
+import { DateRangeFilter, FacetFilter, FilterBar } from "#/components/app/filter-bar";
 import { PageHeader } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
 import { initials } from "#/components/app/nav";
@@ -22,18 +21,8 @@ import { useAction } from "#/hooks/use-action";
 import { exact, stamp } from "#/lib/format";
 import { Button } from "#/components/ui/button";
 import { Switch } from "#/components/ui/switch";
-
-export const auditSearch = z.object({
-  actor: z.string().optional(),
-  action: z.string().optional(),
-  target: z.string().optional(),
-  from: z.string().optional(),
-  to: z.string().optional(),
-  entry: z.string().optional(),
-  project: z.array(z.string()).optional().catch(undefined),
-});
-
-export type AuditSearch = z.infer<typeof auditSearch>;
+import { parseDay } from "#/lib/search";
+import type { AuditSearch } from "#/lib/search";
 
 /** The first moment of a day in the viewer's zone, or of the day after it. */
 function dayBound(day: string | undefined, after = false): string | undefined {

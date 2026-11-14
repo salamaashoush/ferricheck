@@ -1,6 +1,7 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { AuditLog, auditSearch } from "#/components/app/audit-log";
+import { AuditLog } from "#/components/app/audit-log";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { auditSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/settings/audit")({
   validateSearch: auditSearch,

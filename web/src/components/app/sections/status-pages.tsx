@@ -2,7 +2,6 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ExternalLink, Megaphone, Plus } from "lucide-react";
-import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys, projectsQuery, statusPagesQuery } from "#/api/queries";
@@ -20,14 +19,7 @@ import { useGateRights, useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
 import { Field, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
-
-export const statusPagesSearch = z.object({
-  create: z.boolean().optional(),
-  q: z.string().optional(),
-  project: z.array(z.string()).optional().catch(undefined),
-});
-
-export type StatusPagesSearch = z.infer<typeof statusPagesSearch>;
+import type { StatusPagesSearch } from "#/lib/search";
 
 function columns(org: string, projectName: Map<string, string> | null): Column<Schemas["StatusPage"]>[] {
   return [

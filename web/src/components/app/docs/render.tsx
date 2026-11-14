@@ -6,9 +6,9 @@ import type { RenderableTreeNode } from "@markdoc/markdoc";
 import { appHref, isTag } from "#/docs/shared";
 import { cn } from "cn";
 import { CodeBlock } from "#/components/app/code-block";
-import type { CodeLanguage } from "#/components/app/code/languages";
 import { useDocsValues } from "#/components/app/docs/values";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
+import type { CodeLanguage } from "#/components/app/code/syntax";
 
 /** A reader's value in running text. */
 function Var({ name }: { name: string }) {

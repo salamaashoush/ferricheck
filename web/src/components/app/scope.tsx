@@ -2,7 +2,6 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
 import type { ReactNode } from "react";
-import { z } from "zod";
 import type { Schemas } from "#/api/client";
 import { projectsQuery } from "#/api/queries";
 import { Truncate, aboveRowLink } from "#/components/app/data-table";
@@ -19,17 +18,6 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
-
-/**
- * The Project facet of an organization-level section, in the URL as
- * `?project=web&project=payments`.
- */
-export const projectFacet = z.array(z.string()).optional().catch(undefined);
-
-/** The facet a section filters by: none inside a project, whose path already names it. */
-export function facetOf(project: string | null, value: readonly string[] | undefined): string[] {
-  return project ? [] : [...(value ?? [])];
-}
 
 /** Each project's name by slug, for the Project column of organization-level lists. */
 export function useProjectNames(org: string) {

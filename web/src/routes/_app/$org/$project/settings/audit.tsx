@@ -2,11 +2,12 @@ import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { ScrollText } from "lucide-react";
 import { projectsQuery } from "#/api/queries";
-import { AuditLog, auditSearch } from "#/components/app/audit-log";
+import { AuditLog } from "#/components/app/audit-log";
 import { EmptyState } from "#/components/app/empty-state";
 import { PageHeader } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { auditSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/$project/settings/audit")({
   validateSearch: auditSearch,

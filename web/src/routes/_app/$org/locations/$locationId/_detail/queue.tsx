@@ -4,9 +4,10 @@ import { locationQuery, locationQueueQuery, orgQuery } from "#/api/queries";
 import { DataTable, TableNote } from "#/components/app/data-table";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
-import { managesLocations, needs, plural } from "#/components/app/locations";
+import { needs, plural } from "#/components/app/locations";
 import { StatusBadge } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
+import { managesLocations } from "#/lib/locations";
 
 export const Route = createFileRoute("/_app/$org/locations/$locationId/_detail/queue")({
   loader: async ({ context, params }) => {

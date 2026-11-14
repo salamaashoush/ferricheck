@@ -11,14 +11,7 @@ import { EmptyState } from "#/components/app/empty-state";
 import { FormDialog } from "#/components/app/dialog";
 import { useAppForm } from "#/components/app/form";
 import { Page, PageHeader } from "#/components/app/page";
-import {
-  NewInProject,
-  ProjectFilter,
-  facetOf,
-  projectColumn,
-  projectFacet,
-  useProjectNames,
-} from "#/components/app/scope";
+import { NewInProject, ProjectFilter, projectColumn, useProjectNames } from "#/components/app/scope";
 import { FilterBar } from "#/components/app/filter-bar";
 import { StatusBadge } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
@@ -27,10 +20,8 @@ import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
-
-export const draftsSearch = z.object({ create: z.boolean().optional(), project: projectFacet });
-
-export type DraftsSearch = z.infer<typeof draftsSearch>;
+import { facetOf } from "#/lib/search";
+import type { DraftsSearch } from "#/lib/search";
 
 /** AI drafts: a project's, or with `project` null every project's the caller reaches, with a Project facet. */
 export function DraftsSection({

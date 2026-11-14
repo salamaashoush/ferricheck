@@ -2,7 +2,6 @@ import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { BellRing, MoreHorizontal, Pencil, Plus, Power, RotateCw, Send, Trash2 } from "lucide-react";
-import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { channelQuery, channelsQuery, escalationPoliciesQuery, keys, orgQuery, routesQuery } from "#/api/queries";
@@ -34,6 +33,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Skeleton } from "#/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
+import type { ChannelsSearch } from "#/lib/search";
 
 type ChannelConfig = Schemas["ChannelConfig"];
 type ChannelPatch = Schemas["ChannelPatch"];
@@ -731,12 +731,6 @@ function RotateSecret({ org, channel, rotatingUntil }: { org: string; channel: s
     </Field>
   );
 }
-
-export const channelsSearch = z.object({
-  create: z.boolean().optional(),
-  show: z.enum(["all", "failing", "off", "deleted"]).optional().catch(undefined),
-});
-export type ChannelsSearch = z.infer<typeof channelsSearch>;
 
 type Channel = Schemas["Channel"];
 

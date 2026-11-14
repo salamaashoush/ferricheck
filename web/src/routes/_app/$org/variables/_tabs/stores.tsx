@@ -1,6 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
-import { StoresPanel, secretStoresQuery, storesSearch } from "#/components/app/secret-stores";
+import { StoresPanel } from "#/components/app/secret-stores";
+import { storesSearch } from "#/lib/search";
+import { secretStoresQuery } from "#/api/queries";
 
 export const Route = createFileRoute("/_app/$org/variables/_tabs/stores")({
   validateSearch: storesSearch,

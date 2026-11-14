@@ -3,6 +3,7 @@ import { CircleDot, Sparkles } from "lucide-react";
 import { KindIcon, kindLabel } from "#/components/app/status";
 import type { CheckKind } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
+import { KIND_GROUPS } from "#/lib/check-kinds";
 
 const SUMMARY: Record<CheckKind, string> = {
   http: "Request a URL and check the response.",
@@ -15,13 +16,6 @@ const SUMMARY: Record<CheckKind, string> = {
   dns: "Resolve a name and check its records.",
   ssl: "Check a certificate's expiry and issuer.",
 };
-
-/** Three families of three, so the grid is always full. */
-export const KIND_GROUPS: { label: string; kinds: CheckKind[] }[] = [
-  { label: "APIs and jobs", kinds: ["http", "multistep", "heartbeat"] },
-  { label: "Browser", kinds: ["browser", "performance", "accessibility"] },
-  { label: "Network", kinds: ["tcp", "dns", "ssl"] },
-];
 
 /**
  * The first step of a new check: what kind it is, which decides every

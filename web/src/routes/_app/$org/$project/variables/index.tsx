@@ -1,7 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { environmentsQuery, projectVariablesQuery } from "#/api/queries";
 import { PanelSkeleton } from "#/components/app/detail-tabs";
-import { VariablesPanel, variablesSearch } from "#/components/app/sections/variables";
+import { VariablesPanel } from "#/components/app/sections/variables";
+import { variablesSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/$project/variables/")({
   validateSearch: variablesSearch,

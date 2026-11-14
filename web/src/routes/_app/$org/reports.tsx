@@ -1,7 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { slaReportQuery } from "#/api/queries";
-import { ReportsSection, reportQuery, reportsSearch } from "#/components/app/sections/reports";
+import { ReportsSection } from "#/components/app/sections/reports";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { reportQuery, reportsSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/reports")({
   validateSearch: reportsSearch,

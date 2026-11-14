@@ -3,9 +3,9 @@ import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { cn } from "cn";
 import type { VisualComparison } from "#/api/queries";
 import { StatusDot, TEXT, statusLabel, toneOf } from "#/components/app/status";
-import { testTitle } from "#/components/app/suites";
 import { Checkbox } from "#/components/ui/checkbox";
 import { share } from "#/lib/format";
+import { testTitle } from "#/lib/suites";
 
 /** What a comparison reads as in a list: its review once someone decided,
  * else what it found. */

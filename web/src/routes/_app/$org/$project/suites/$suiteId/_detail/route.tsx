@@ -9,9 +9,10 @@ import { Page, PageHeader, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
 import { StatusBadge, StatusDot } from "#/components/app/status";
-import { suiteRunName, suiteStatus, suiteStatusLabel } from "#/components/app/suites";
+import { suiteStatus, suiteStatusLabel } from "#/components/app/suites";
 import { Timestamp } from "#/components/app/time";
 import { count, ms, percent } from "#/lib/format";
+import { suiteRunName } from "#/lib/suites";
 
 export const Route = createFileRoute("/_app/$org/$project/suites/$suiteId/_detail")({
   pendingComponent: () => <PageSkeleton template="detail" />,

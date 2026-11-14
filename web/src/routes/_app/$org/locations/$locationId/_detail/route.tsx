@@ -8,7 +8,7 @@ import type { Location, QueueDepth } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { LocationHeader, UpgradeModal, managesLocations, load, needs, plural } from "#/components/app/locations";
+import { LocationHeader, UpgradeModal, load, needs, plural } from "#/components/app/locations";
 import { Page, Panel } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
@@ -16,6 +16,7 @@ import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { ago } from "#/lib/format";
+import { managesLocations } from "#/lib/locations";
 
 export const Route = createFileRoute("/_app/$org/locations/$locationId/_detail")({
   pendingComponent: () => <PageSkeleton template="detail" />,

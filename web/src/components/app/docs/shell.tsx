@@ -8,7 +8,6 @@ import { DocsSearchProvider, SearchButton } from "#/components/app/docs/search";
 import { DocsValuesProvider } from "#/components/app/docs/values";
 import { THEMES } from "#/components/app/theme";
 import type { ThemeChoice } from "#/components/app/theme";
-import { Trail } from "#/components/app/top-bar";
 import type { Crumb } from "#/lib/trail";
 import { Button } from "#/components/ui/button";
 import {
@@ -35,6 +34,7 @@ import {
 } from "#/components/ui/sidebar";
 import { DOCS } from "#/docs/nav";
 import type { DocsGroup } from "#/docs/nav";
+import { Trail } from "#/components/app/trail";
 
 const THEME_ICON = { system: Monitor, light: Sun, dark: Moon } as const;
 

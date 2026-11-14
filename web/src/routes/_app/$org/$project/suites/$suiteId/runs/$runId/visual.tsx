@@ -4,12 +4,13 @@ import { api, unwrap } from "#/api/client";
 import { keys, projectsQuery, suiteRunQuery, visualComparisonsQuery, visualSettingsQuery } from "#/api/queries";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { PageSkeleton } from "#/components/app/skeletons";
-import { suiteRunName } from "#/components/app/suites";
 import { Timestamp } from "#/components/app/time";
-import { VisualReview, reviewSearch } from "#/components/app/visual/review";
+import { VisualReview } from "#/components/app/visual/review";
 import { Button } from "#/components/ui/button";
 import { useAction } from "#/hooks/use-action";
 import { count } from "#/lib/format";
+import { reviewSearch } from "#/lib/search";
+import { suiteRunName } from "#/lib/suites";
 
 export const Route = createFileRoute("/_app/$org/$project/suites/$suiteId/runs/$runId/visual")({
   validateSearch: reviewSearch,

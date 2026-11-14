@@ -2,7 +2,6 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { BellOff, CircleCheck, CornerDownRight, Link2, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
-import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { checksQuery, incidentsQuery, keys, projectAccessQuery, projectsQuery } from "#/api/queries";
@@ -24,19 +23,7 @@ import { ACTIVE, incidentRef, incidentState } from "#/lib/incidents";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
-
-export const incidentsSearch = z.object({
-  status: z.enum(["active", "resolved", "all"]).default("active"),
-  q: z.string().optional(),
-  severity: z
-    .array(z.enum(["critical", "major", "minor"]))
-    .optional()
-    .catch(undefined),
-  project: z.array(z.string()).optional().catch(undefined),
-  create: z.boolean().optional(),
-});
-
-export type IncidentsSearch = z.infer<typeof incidentsSearch>;
+import type { IncidentsSearch } from "#/lib/search";
 
 type Incident = Schemas["Incident"];
 

@@ -9,11 +9,12 @@ import type { Column } from "#/components/app/data-table";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
 import { StatusBadge, StatusDot, TEXT, toneOf } from "#/components/app/status";
-import { Attempts, testTitle } from "#/components/app/suites";
+import { Attempts } from "#/components/app/suites";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "#/components/ui/sheet";
 import { count, ms } from "#/lib/format";
+import { testTitle } from "#/lib/suites";
 
 const FILTERS = ["failed", "flaky", "slow", "all"] as const;
 type Filter = (typeof FILTERS)[number];

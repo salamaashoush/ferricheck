@@ -1,9 +1,9 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { runQuery } from "#/api/queries";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
-import { artifactKind } from "#/components/app/run/common";
 import { VideoPlayer } from "#/components/app/run/video-player";
 import { useRunPage } from "./-shared";
+import { artifactKind } from "#/lib/runs";
 
 export const Route = createFileRoute("/_app/$org/$project/runs/$runId/recording")({
   loader: async ({ context, params }) => {

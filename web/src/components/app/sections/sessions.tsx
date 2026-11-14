@@ -3,7 +3,6 @@ import { useInfiniteQuery, useQuery, useSuspenseQuery } from "@tanstack/react-qu
 import { Bot, MonitorPlay, Plug, Plus, Square, User } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useState } from "react";
-import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import { browserSessionsQuery, keys, locationNamesQuery, projectLocationsQuery } from "#/api/queries";
 import { useEachAction } from "#/components/app/bulk";
@@ -16,14 +15,7 @@ import { FacetFilter, FilterBar } from "#/components/app/filter-bar";
 import { Page, PageHeader } from "#/components/app/page";
 import { NewSessionDialog } from "#/components/app/session/new-session";
 import type { Preset } from "#/components/app/session/new-session";
-import {
-  NewInProject,
-  ProjectFilter,
-  facetOf,
-  projectColumn,
-  projectFacet,
-  useProjectNames,
-} from "#/components/app/scope";
+import { NewInProject, ProjectFilter, projectColumn, useProjectNames } from "#/components/app/scope";
 import { StatusBadge } from "#/components/app/status";
 import { Elapsed, Timestamp } from "#/components/app/time";
 import { SegmentedControl } from "#/components/app/toolbar";
@@ -34,21 +26,10 @@ import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { useRights } from "#/hooks/use-rights";
 import { endedWhy, isOpen, kindLabel, may, sessionTitle, startedBy } from "#/lib/browser-sessions";
 import type { BrowserSession } from "#/lib/browser-sessions";
+import { facetOf, SESSION_KINDS } from "#/lib/search";
+import type { SessionsSearch } from "#/lib/search";
 
-const KINDS = ["live", "recording", "cdp", "mcp"] as const;
-type Kind = (typeof KINDS)[number];
-
-export const sessionsSearch = z.object({
-  status: z.enum(["live", "ended", "failed"]).optional().catch(undefined),
-  kind: z.enum(KINDS).optional().catch(undefined),
-  location: z.array(z.string()).optional().catch(undefined),
-  mine: z.boolean().optional().catch(undefined),
-  label: z.array(z.string()).optional().catch(undefined),
-  create: z.boolean().optional(),
-  preset: z.enum(["ferridriver", "cdp", "mcp", "recording"]).optional().catch(undefined),
-  project: projectFacet,
-});
-export type SessionsSearch = z.infer<typeof sessionsSearch>;
+type Kind = (typeof SESSION_KINDS)[number];
 type Search = SessionsSearch;
 
 const OPEN_COMMAND = "ferricheck session open --kind cdp --location <slug> --label ci_run=$CI_RUN";

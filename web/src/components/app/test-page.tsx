@@ -14,11 +14,11 @@ import { MuteDialog } from "#/components/app/mute-dialog";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { StatStrip } from "#/components/app/stat";
 import { StatusBadge, StatusDot } from "#/components/app/status";
-import { testTitle } from "#/components/app/suites";
 import { Timestamp } from "#/components/app/time";
 import { Button } from "#/components/ui/button";
 import { useAction } from "#/hooks/use-action";
 import { count, ms, shortDay } from "#/lib/format";
+import { testTitle } from "#/lib/suites";
 
 type HistoryRun = TestDetail["history"][number];
 

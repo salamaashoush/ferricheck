@@ -1,6 +1,5 @@
 import { Plus, Trash2 } from "lucide-react";
 import { CodeEditor } from "#/components/app/code/code-editor";
-import { languageOf } from "#/components/app/code/languages";
 import { withForm } from "#/components/app/form";
 import { Errors, HeaderRows } from "#/components/app/check-form/shared";
 import { TlsFields } from "#/components/app/tls-fields";
@@ -13,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#
 import { Switch } from "#/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { useRowKeys } from "#/hooks/use-row-keys";
+import { languageOf } from "#/components/app/code/syntax";
 
 type Comparison = Assertion["comparison"];
 

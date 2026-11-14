@@ -15,7 +15,7 @@ import {
   tunnelQuery,
 } from "#/api/queries";
 import { sessionTitle } from "#/lib/browser-sessions";
-import { suiteRunName } from "#/components/app/suites";
+import { suiteRunName } from "#/lib/suites";
 
 export type AuditEntry = Schemas["AuditEntry"];
 

@@ -1640,6 +1640,13 @@ export const checkValuesQuery = (org: string, project: string, id: string) =>
       ),
   });
 
+/** The organization's external secret stores. */
+export const secretStoresQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "variables", "stores"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/secret-stores", { params: { path: { org } } })),
+  });
+
 /** The organization's data key, and a rotation still moving values. */
 export const encryptionQuery = (org: string) =>
   queryOptions({

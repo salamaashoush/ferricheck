@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { FollowUpList, followUpsSearch } from "#/components/app/follow-ups";
+import { FollowUpList } from "#/components/app/follow-ups";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
+import { followUpsSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/incidents/_list/follow-ups")({
   validateSearch: followUpsSearch,

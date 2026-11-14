@@ -1,7 +1,7 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { suiteRunQuery } from "#/api/queries";
-import { suiteRunName } from "#/components/app/suites";
 import { inProject } from "#/lib/moved";
+import { suiteRunName } from "#/lib/suites";
 
 export const Route = createFileRoute("/_app/$org/$project/suites/$suiteId/runs/$runId")({
   loader: async ({ context, params, location }) => {

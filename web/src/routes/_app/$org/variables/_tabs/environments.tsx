@@ -1,7 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { orgEnvironmentsQuery } from "#/api/queries";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
-import { EnvironmentsPanel, projectListSearch } from "#/components/app/sections/variables";
+import { EnvironmentsPanel } from "#/components/app/sections/variables";
+import { projectListSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/variables/_tabs/environments")({
   validateSearch: projectListSearch,

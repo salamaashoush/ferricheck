@@ -5,11 +5,11 @@ import { DataTable } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { KeyValue } from "#/components/app/key-value";
 import { highlightLines } from "#/components/app/code/highlight";
-import { languageOf, prettyJson } from "#/components/app/code/languages";
 import { Panel } from "#/components/app/page";
 import { Redacted, size } from "#/components/app/run/common";
 import type { Assertion, Detail, HttpExchange, HttpHop } from "#/components/app/run/types";
 import { ms, when } from "#/lib/format";
+import { languageOf, prettyJson } from "#/components/app/code/syntax";
 
 const SOURCE: Record<string, string> = {
   status_code: "Status code",

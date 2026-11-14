@@ -2,7 +2,6 @@ import { calendarDay } from "#/lib/format";
 import { Link } from "@tanstack/react-router";
 import { useInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { ListTodo } from "lucide-react";
-import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { followUpsQuery, keys, projectsQuery } from "#/api/queries";
@@ -15,13 +14,7 @@ import { InlineSelect } from "#/components/app/inline-select";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { useAction } from "#/hooks/use-action";
 import { useRights } from "#/hooks/use-rights";
-
-export const followUpsSearch = z.object({
-  state: z.enum(["open", "done", "wont_do", "all"]).default("open"),
-  project: z.array(z.string()).optional().catch(undefined),
-});
-
-export type FollowUpsSearch = z.infer<typeof followUpsSearch>;
+import type { FollowUpsSearch } from "#/lib/search";
 
 type FollowUp = Schemas["FollowUp"];
 

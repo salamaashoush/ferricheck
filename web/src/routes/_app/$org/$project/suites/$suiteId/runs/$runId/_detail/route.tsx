@@ -13,7 +13,7 @@ import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section 
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
 import { StatusBadge, StatusDot } from "#/components/app/status";
-import { SuiteDuration, SuiteProgress, stoppedBy, suiteRunName, suiteRunStatus } from "#/components/app/suites";
+import { SuiteDuration, SuiteProgress, stoppedBy, suiteRunStatus } from "#/components/app/suites";
 import { Timestamp } from "#/components/app/time";
 import { Button } from "#/components/ui/button";
 import {
@@ -24,6 +24,7 @@ import {
 } from "#/components/ui/dropdown-menu";
 import { useAction } from "#/hooks/use-action";
 import { count } from "#/lib/format";
+import { suiteRunName } from "#/lib/suites";
 
 export const Route = createFileRoute("/_app/$org/$project/suites/$suiteId/runs/$runId/_detail")({
   pendingComponent: () => <PageSkeleton template="detail" />,

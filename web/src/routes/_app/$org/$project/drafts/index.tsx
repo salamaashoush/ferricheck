@@ -1,7 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { projectLocationsQuery } from "#/api/queries";
-import { DraftsSection, draftsSearch } from "#/components/app/sections/drafts";
+import { DraftsSection } from "#/components/app/sections/drafts";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { draftsSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/$project/drafts/")({
   validateSearch: draftsSearch,

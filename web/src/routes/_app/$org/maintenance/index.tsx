@@ -2,8 +2,8 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
 import { maintenanceQuery } from "#/api/queries";
 import { MaintenanceList } from "#/components/app/maintenance-list";
-import { projectFacet } from "#/components/app/scope";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { projectFacet } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/maintenance/")({
   validateSearch: z.object({ project: projectFacet }),

@@ -1,44 +1,22 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ListChecks, Plus } from "lucide-react";
-import { z } from "zod";
 import { checksQuery, environmentsQuery } from "#/api/queries";
 import { CheckBulkBar } from "#/components/app/check-bulk";
 import { checkColumns, sortChecks } from "#/components/app/check-columns";
-import { KIND_GROUPS } from "#/components/app/check-form/kind-picker";
 import { DataTable } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FacetFilter, FilterBar } from "#/components/app/filter-bar";
 import { Page, PageHeader } from "#/components/app/page";
-import {
-  NewInProject,
-  ProjectFilter,
-  facetOf,
-  projectColumn,
-  projectFacet,
-  useProjectNames,
-} from "#/components/app/scope";
+import { NewInProject, ProjectFilter, projectColumn, useProjectNames } from "#/components/app/scope";
 import { KindIcon, kindLabel } from "#/components/app/status";
 import type { CheckKind } from "#/components/app/status";
 import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { useRights } from "#/hooks/use-rights";
+import { CHECK_KINDS } from "#/lib/check-kinds";
 import { Button } from "#/components/ui/button";
-
-const STATUSES = ["all", "failing", "degraded", "passing", "paused", "pending"] as const;
-const KINDS = KIND_GROUPS.flatMap((group) => group.kinds) as [CheckKind, ...CheckKind[]];
-const list = z.array(z.string()).optional().catch(undefined);
-
-export const checksSearch = z.object({
-  q: z.string().optional(),
-  status: z.enum(STATUSES).default("all"),
-  kind: z.array(z.enum(KINDS)).optional().catch(undefined),
-  tag: list,
-  project: projectFacet,
-  sort: z.enum(["name", "uptime", "last"]).optional(),
-  desc: z.boolean().optional(),
-});
-
-export type ChecksSearch = z.infer<typeof checksSearch>;
+import { facetOf } from "#/lib/search";
+import type { ChecksSearch } from "#/lib/search";
 
 /** Checks: a project's, or with `project` null every project's the caller reaches, with a Project facet. */
 export function ChecksSection({
@@ -153,7 +131,7 @@ export function ChecksSection({
           {!project && <ProjectFilter org={org} value={facet} onChange={(value) => set({ project: value })} />}
           <FacetFilter
             title="Kind"
-            options={KINDS.filter((kind) => counts[`kind:${kind}`]).map((kind) => ({
+            options={CHECK_KINDS.filter((kind) => counts[`kind:${kind}`]).map((kind) => ({
               value: kind,
               label: kindLabel(kind),
               count: counts[`kind:${kind}`],

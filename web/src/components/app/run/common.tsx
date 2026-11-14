@@ -13,13 +13,13 @@ import {
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { cn } from "cn";
-import type { Schemas } from "#/api/client";
 import { highlightLines } from "#/components/app/code/highlight";
 import { Panel } from "#/components/app/page";
-import { DOT, StatusDot, TEXT, runStatus, statusLabel, toneOf } from "#/components/app/status";
+import { DOT, StatusDot, TEXT, statusLabel, toneOf } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { ms, when } from "#/lib/format";
+import { runStatus } from "#/lib/runs";
 
 const VERDICT_ICON: Record<Tone, typeof CircleAlert> = {
   bad: CircleAlert,
@@ -284,13 +284,4 @@ export function SourceFrame({ source, line, context = 3 }: { source: string; lin
       })}
     </pre>
   );
-}
-
-/** What an artifact holds, from its kind or, on older runs, its content type. */
-export function artifactKind(artifact: Schemas["Artifact"]): string {
-  if (artifact.kind) return artifact.kind;
-  if (artifact.contentType === "application/zip") return "trace";
-  if (artifact.contentType.startsWith("video/")) return "video";
-  if (artifact.contentType.startsWith("image/")) return "screenshot";
-  return "log";
 }

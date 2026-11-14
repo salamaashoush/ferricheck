@@ -1,7 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { checksQuery } from "#/api/queries";
-import { ChecksSection, checksSearch } from "#/components/app/sections/checks";
+import { ChecksSection } from "#/components/app/sections/checks";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { checksSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/$project/checks/")({
   validateSearch: checksSearch,

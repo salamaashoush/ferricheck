@@ -3,7 +3,6 @@ import { Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ChevronLeft, ChevronRight, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
-import { z } from "zod";
 import { cn } from "cn";
 import type { Schemas } from "#/api/client";
 import { meQuery, scheduleQuery, shiftsQuery } from "#/api/queries";
@@ -16,7 +15,7 @@ import { Page, PageHeader, Section } from "#/components/app/page";
 import { DELETE_SCHEDULE, OverrideButton, useScheduleActions } from "#/components/app/schedules";
 import { DAYS } from "#/components/app/schedule-form";
 import { Timestamp } from "#/components/app/time";
-import { fromZonedInput, toZonedInput } from "#/lib/time-zone";
+import { toZonedInput } from "#/lib/time-zone";
 import { Button } from "#/components/ui/button";
 import {
   DropdownMenu,
@@ -24,37 +23,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
+import { SHIFT_SPAN_DAYS, shiftDay, shiftSpan } from "#/lib/search";
+import type { ShiftsSearch } from "#/lib/search";
 
 type Detail = Schemas["ScheduleDetail"];
 type Shift = Schemas["Shift"];
-
-const SPAN_DAYS = 14;
-const DAY_MS = 86_400_000;
-
-export const shiftsSearch = z.object({
-  /** The first day shown, `YYYY-MM-DD` in the schedule's zone; today when absent. */
-  from: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional()
-    .catch(undefined),
-});
-export type ShiftsSearch = z.infer<typeof shiftsSearch>;
-
-/** The span a shifts view covers: midnight of its first day in the zone, for 14 days. */
-export function shiftSpan(zone: string, from?: string) {
-  const first = from ?? toZonedInput(new Date(), zone).slice(0, 10);
-  const start = fromZonedInput(`${first}T00:00`, zone);
-  const end = fromZonedInput(
-    `${new Date(Date.parse(`${first}T12:00:00Z`) + SPAN_DAYS * DAY_MS).toISOString().slice(0, 10)}T00:00`,
-    zone,
-  );
-  return { first, from: start, to: end };
-}
-
-function shiftDay(first: string, days: number): string {
-  return new Date(Date.parse(`${first}T12:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
-}
 
 const DOT = ["bg-chart-1", "bg-chart-2", "bg-chart-3", "bg-chart-4", "bg-chart-5"];
 
@@ -140,7 +113,7 @@ export function ShiftTimeline({
   const colorOf = (user: string) => PERSON[Math.max(0, people.indexOf(user)) % PERSON.length]!;
   const nameOf = (user: string) => data.people.find((p) => p.userId === user)?.name ?? "Someone who left";
   const today = toZonedInput(new Date(), schedule.timeZone).slice(0, 10);
-  const days = Array.from({ length: SPAN_DAYS }, (_, n) => shiftDay(span.first, n));
+  const days = Array.from({ length: SHIFT_SPAN_DAYS }, (_, n) => shiftDay(span.first, n));
   const rows = [
     ...data.layers.map((layer) => ({ key: layer.id, label: layer.name, shifts: layer.shifts, final: false })),
     ...(data.overrides.length > 0

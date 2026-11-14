@@ -12,7 +12,6 @@ import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-t
 import { EmptyState } from "#/components/app/empty-state";
 import { MuteDialog } from "#/components/app/mute-dialog";
 import { StatusBadge, TEXT } from "#/components/app/status";
-import { testTitle } from "#/components/app/suites";
 import { Timestamp } from "#/components/app/time";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
@@ -24,6 +23,7 @@ import {
 } from "#/components/ui/dropdown-menu";
 import { useAction } from "#/hooks/use-action";
 import { count, ms } from "#/lib/format";
+import { testTitle } from "#/lib/suites";
 
 const VIEWS = ["flaky", "failing", "slowest", "all"] as const;
 

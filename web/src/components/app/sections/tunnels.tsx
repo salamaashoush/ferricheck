@@ -1,7 +1,6 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Cable, Plus } from "lucide-react";
-import { z } from "zod";
 import { cn } from "cn";
 import { api, unwrap } from "#/api/client";
 import { keys, projectsQuery, tunnelsQuery } from "#/api/queries";
@@ -15,23 +14,17 @@ import { retireServerError, useAppForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { plural } from "#/components/app/locations";
 import { Page, PageHeader, Section } from "#/components/app/page";
-import {
-  NewInProject,
-  ProjectFilter,
-  facetOf,
-  projectColumn,
-  projectFacet,
-  useProjectNames,
-} from "#/components/app/scope";
+import { NewInProject, ProjectFilter, projectColumn, useProjectNames } from "#/components/app/scope";
 import { Timestamp } from "#/components/app/time";
 import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { TunnelStatus, allowlistOf, managesTunnels, rememberKey } from "#/components/app/tunnels";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
+import { facetOf, TUNNEL_STATUSES } from "#/lib/search";
+import type { TunnelsSearch } from "#/lib/search";
 
-const STATUSES = ["online", "degraded", "offline", "never_connected"] as const;
-type Status = (typeof STATUSES)[number];
+type Status = (typeof TUNNEL_STATUSES)[number];
 
 const STATUS_LABEL: Record<Status, string> = {
   online: "Online",
@@ -249,16 +242,6 @@ function Attention({ org, tunnels }: { org: string; tunnels: Tunnel[] }) {
   );
 }
 
-export const tunnelsSearch = z.object({
-  ended: z.boolean().optional(),
-  create: z.boolean().optional(),
-  q: z.string().optional(),
-  status: z.enum(STATUSES).optional(),
-  project: projectFacet,
-});
-
-export type TunnelsSearch = z.infer<typeof tunnelsSearch>;
-
 /** Tunnels: a project's, or with `project` null every project's the caller reaches, with a Project facet. */
 export function TunnelsSection({
   org,
@@ -337,7 +320,7 @@ export function TunnelsSection({
             onChange={(value) => setSearch({ status: value === "all" ? undefined : value })}
             items={[
               { value: "all" as const, label: "All", count: own.length },
-              ...STATUSES.map((status) => ({
+              ...TUNNEL_STATUSES.map((status) => ({
                 value: status,
                 label: STATUS_LABEL[status],
                 count: own.filter((t) => t.status === status).length,

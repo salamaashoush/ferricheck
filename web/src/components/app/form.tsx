@@ -1,12 +1,11 @@
 import { createFormHook, createFormHookContexts } from "@tanstack/react-form";
 import type { AnyFieldApi, AnyFormApi } from "@tanstack/react-form";
 import { Calendar as CalendarIcon, ChevronDown, Eye, EyeOff } from "lucide-react";
-import { useId, useState, type ComponentProps, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useId, useState, type ComponentProps, type ReactNode } from "react";
 import { cn } from "cn";
 import { ApiError, errorMessage } from "#/api/client";
 import { calendarDay } from "#/lib/format";
 import { Button } from "#/components/ui/button";
-import { Calendar } from "#/components/ui/calendar";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
 import { Field, FieldDescription, FieldError, FieldLabel, FieldTitle } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
@@ -173,6 +172,12 @@ function SwitchField({ label, description }: { label: string; description?: Reac
   );
 }
 
+// The calendar brings react-day-picker and date-fns, which sign-in and every
+// form without a date would otherwise load; a date field fetches it when it
+// mounts, before anyone can open it.
+const loadCalendar = () => import("#/components/ui/calendar");
+const Calendar = lazy(() => loadCalendar().then((module) => ({ default: module.Calendar })));
+
 /**
  * A wall-clock date and time held as `YYYY-MM-DDTHH:MM`, the shape a
  * `datetime-local` input uses: a calendar in a popover for the day and a
@@ -189,6 +194,7 @@ function DateTimeField({ label, description }: { label: string; description?: Re
   const day = date ? new Date(`${date}T12:00:00Z`) : undefined;
   const local = day && new Date(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate());
   const set = (nextDate: string, nextTime: string) => field.handleChange(`${nextDate}T${nextTime || "00:00"}`);
+  useEffect(() => void loadCalendar(), []);
   return (
     <Field data-invalid={invalid || undefined}>
       <FieldTitle id={labelId}>{label}</FieldTitle>
@@ -207,19 +213,21 @@ function DateTimeField({ label, description }: { label: string; description?: Re
             </Button>
           </PopoverTrigger>
           <PopoverContent className="w-auto p-0" align="start">
-            <Calendar
-              mode="single"
-              selected={local}
-              defaultMonth={local}
-              onSelect={(picked) => {
-                if (!picked) return;
-                const pad = (n: number) => String(n).padStart(2, "0");
-                set(`${picked.getFullYear()}-${pad(picked.getMonth() + 1)}-${pad(picked.getDate())}`, time);
-                field.handleBlur();
-                setOpen(false);
-              }}
-              autoFocus
-            />
+            <Suspense>
+              <Calendar
+                mode="single"
+                selected={local}
+                defaultMonth={local}
+                onSelect={(picked) => {
+                  if (!picked) return;
+                  const pad = (n: number) => String(n).padStart(2, "0");
+                  set(`${picked.getFullYear()}-${pad(picked.getMonth() + 1)}-${pad(picked.getDate())}`, time);
+                  field.handleBlur();
+                  setOpen(false);
+                }}
+                autoFocus
+              />
+            </Suspense>
           </PopoverContent>
         </Popover>
         <Input

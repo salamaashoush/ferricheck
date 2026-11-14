@@ -2,7 +2,8 @@ import { createFileRoute, notFound } from "@tanstack/react-router";
 import { runNetworkQuery, runQuery } from "#/api/queries";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { NetworkSection } from "./-evidence";
-import { hasLog, useRunPage } from "./-shared";
+import { useRunPage } from "./-shared";
+import { hasLog } from "./-tabs";
 
 export const Route = createFileRoute("/_app/$org/$project/runs/$runId/network")({
   loader: async ({ context, params }) => {

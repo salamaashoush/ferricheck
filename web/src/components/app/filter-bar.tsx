@@ -16,6 +16,7 @@ import {
 } from "#/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover";
 import { Separator } from "#/components/ui/separator";
+import { parseDay } from "#/lib/search";
 
 /**
  * The row over a list: the views or search first, then a chip per filter,
@@ -149,12 +150,6 @@ export function FacetFilter<T extends string>({
 export function dayKey(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
-export function parseDay(day: string | undefined): Date | undefined {
-  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined;
-  const [y, m, d] = day.split("-").map(Number);
-  return new Date(y!, m! - 1, d!);
 }
 
 export type DayRange = { from?: string; to?: string };

@@ -9,16 +9,13 @@ import {
   runTestsQuery,
 } from "#/api/queries";
 import { valueDifferences } from "#/components/app/run-values";
-import { artifactKind } from "#/components/app/run/common";
 import { differences } from "#/components/app/run/story";
-import type { Frame, Run } from "#/components/app/run/types";
-import { runStatus } from "#/components/app/status";
+import type { Frame } from "#/components/app/run/types";
+import { hasLog } from "./-tabs";
+import { artifactKind, runStatus } from "#/lib/runs";
 
 /** Where heartbeat results are recorded: the control plane, not a runner. */
 const CONTROL_PLANE = "00000000-0000-0000-0000-000000000001";
-
-/** Whether a run kept the log the network, console and frames come from. */
-export const hasLog = (run: Run) => run.artifacts.some((a) => a.name === "detail.json.gz");
 
 /**
  * Everything the run's header and each of its tabs read. Every query is the

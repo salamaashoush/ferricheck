@@ -10,13 +10,14 @@ import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FilterBar } from "#/components/app/filter-bar";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { LocationStatus, NewLocationDialog, grantSummary, managesLocations, plural } from "#/components/app/locations";
+import { LocationStatus, NewLocationDialog, grantSummary, plural } from "#/components/app/locations";
 import { Page, PageHeader, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
+import { managesLocations } from "#/lib/locations";
 
 const STATUSES = ["online", "offline", "never_connected", "paused"] as const;
 type Status = (typeof STATUSES)[number];

@@ -9,11 +9,10 @@ import { Button } from "#/components/ui/button";
 import { Skeleton } from "#/components/ui/skeleton";
 import { Slider } from "#/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
+import { DIFF_MODES } from "#/lib/search";
+import type { DiffMode } from "#/lib/search";
 
-export const MODES = ["side", "overlay", "slider", "diff"] as const;
-export type Mode = (typeof MODES)[number];
-
-export const MODE_LABEL: Record<Mode, string> = {
+export const MODE_LABEL: Record<DiffMode, string> = {
   side: "Side by side",
   overlay: "Overlay",
   slider: "Slider",
@@ -311,8 +310,8 @@ export function DiffViewer({
 }: {
   comparison: VisualComparison;
   imageUrl: (kind: "actual" | "expected" | "diff") => string;
-  mode: Mode;
-  onMode: (mode: Mode) => void;
+  mode: DiffMode;
+  onMode: (mode: DiffMode) => void;
   controls: ViewControls;
   defaultBranch: string;
 }) {
@@ -323,7 +322,7 @@ export function DiffViewer({
   const expected = images.expected ? imageUrl("expected") : undefined;
   const diff = images.diff ? imageUrl("diff") : undefined;
   const compared = Boolean(actual && expected);
-  const shown: Mode = compared ? (mode === "diff" && !diff ? "side" : mode) : "side";
+  const shown: DiffMode = compared ? (mode === "diff" && !diff ? "side" : mode) : "side";
   const view = controls.view;
 
   if (!actual && !expected) {
@@ -339,7 +338,7 @@ export function DiffViewer({
     );
   }
 
-  const modes = MODES.filter((item) => item !== "diff" || diff).map((item) => ({
+  const modes = DIFF_MODES.filter((item) => item !== "diff" || diff).map((item) => ({
     value: item,
     label: MODE_LABEL[item],
   }));

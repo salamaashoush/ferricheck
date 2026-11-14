@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { testQuery } from "#/api/queries";
 import { PageSkeleton } from "#/components/app/skeletons";
-import { testTitle } from "#/components/app/suites";
 import { TestPage } from "#/components/app/test-page";
 import { inProject } from "#/lib/moved";
+import { testTitle } from "#/lib/suites";
 
 export const Route = createFileRoute("/_app/$org/$project/suites/$suiteId/tests/$testId")({
   loader: async ({ context, params, location }) => {

@@ -2,8 +2,8 @@ import { Check, Copy } from "lucide-react";
 import { useMemo, useState } from "react";
 import { cn } from "cn";
 import { highlight } from "#/components/app/code/highlight";
-import type { CodeLanguage } from "#/components/app/code/languages";
 import { Button } from "#/components/ui/button";
+import type { CodeLanguage } from "#/components/app/code/syntax";
 
 /** Copies `value` and says so for a moment; the one copy control, in a code block or beside an inline value. */
 export function CopyButton({

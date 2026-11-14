@@ -5,8 +5,9 @@ import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
 import { Panel } from "#/components/app/page";
 import { BrowserEvidence } from "./-evidence";
-import { PartPanel, runParts } from "./-parts";
+import { PartPanel } from "./-parts";
 import { useRunPage } from "./-shared";
+import { runParts } from "./-tabs";
 
 export const Route = createFileRoute("/_app/$org/$project/runs/$runId/")({
   validateSearch: z.object({ test: z.string().optional() }),

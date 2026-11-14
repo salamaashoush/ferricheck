@@ -8,7 +8,7 @@ import { Disclosure } from "#/components/app/disclosure";
 import { Panel } from "#/components/app/page";
 import { FailureText, Insights, Tests, Timings, VitalsStrip } from "#/components/app/run-result";
 import { ConsoleList, FramePlayer, NetworkWaterfall, Recorded, StepList, stepAt } from "#/components/app/run/browser";
-import { Verdict, artifactKind } from "#/components/app/run/common";
+import { Verdict } from "#/components/app/run/common";
 import { AssertionTable, Body, Exchange, Headers, TlsDetails, contentTypeOf } from "#/components/app/run/http";
 import { AccessibilityEvidence } from "#/components/app/run/accessibility";
 import { ApiSteps, DnsRecords, TcpConversation } from "#/components/app/run/kinds";
@@ -17,6 +17,7 @@ import type { Frame, Step } from "#/components/app/run/types";
 import type { CheckKind } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
 import { ms } from "#/lib/format";
+import { artifactKind } from "#/lib/runs";
 
 type Report = NonNullable<Job["result"]>;
 /** A report with the parts the API may omit when empty filled in. */

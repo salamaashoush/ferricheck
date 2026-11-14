@@ -2,7 +2,8 @@ import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { checkQuery, projectsQuery, visualComparisonsQuery, visualSettingsQuery } from "#/api/queries";
 import { PageSkeleton } from "#/components/app/skeletons";
-import { VisualReview, reviewSearch } from "#/components/app/visual/review";
+import { VisualReview } from "#/components/app/visual/review";
+import { reviewSearch } from "#/lib/search";
 
 export const Route = createFileRoute("/_app/$org/$project/checks/$checkId/visual")({
   validateSearch: reviewSearch,
