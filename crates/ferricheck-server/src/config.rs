@@ -75,6 +75,11 @@ pub struct ServerConfig {
   )]
   pub mail_from: String,
 
+  /// How long an invitation's link works, in seconds: 7 days unless set.
+  #[arg(long, env = "FERRICHECK_INVITATION_SECONDS", default_value_t = 604_800,
+        value_parser = clap::value_parser!(u32).range(1..))]
+  pub invitation_seconds: u32,
+
   #[arg(long, env = "ANTHROPIC_API_KEY", hide_env_values = true)]
   pub anthropic_api_key: Option<String>,
 

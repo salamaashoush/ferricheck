@@ -111,8 +111,8 @@ impl Mailer {
 pub enum Kind {
   /// Its link works for 48 hours.
   Verify,
-  /// Its link works for 7 days.
-  Invitation,
+  /// Its link works for as long as the invitation does.
+  Invitation(Duration),
   /// Its link works for an hour.
   Reset,
   /// Last week's numbers, stale after a day.
@@ -123,7 +123,7 @@ impl Kind {
   const fn as_str(self) -> &'static str {
     match self {
       Self::Verify => "verify",
-      Self::Invitation => "invitation",
+      Self::Invitation(_) => "invitation",
       Self::Reset => "reset",
       Self::Digest => "digest",
     }
@@ -132,7 +132,7 @@ impl Kind {
   const fn lifetime(self) -> Duration {
     match self {
       Self::Verify => Duration::from_hours(48),
-      Self::Invitation => Duration::from_hours(7 * 24),
+      Self::Invitation(lifetime) => lifetime,
       Self::Reset => Duration::from_hours(1),
       Self::Digest => Duration::from_hours(24),
     }

@@ -830,13 +830,14 @@ async fn invite(
   let projects = crate::api::projects::valid_grants(&mut tx, access.org_id, &body.projects).await?;
   let row = sqlx::query!(
     r#"INSERT INTO invitations (org_id, email, role, token_hash, invited_by, expires_at)
-       VALUES ($1, $2, $3, $4, $5, now() + interval '7 days')
+       VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))
        RETURNING id, email::text AS "email!", expires_at, created_at"#,
     access.org_id,
     email,
     body.role.as_str(),
     hash_token(&token),
     access.actor.user_id(),
+    f64::from(state.config.invitation_seconds),
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -886,7 +887,9 @@ async fn invite(
   crate::mail::queue(
     &mut *tx,
     &state.crypto,
-    crate::mail::Kind::Invitation,
+    crate::mail::Kind::Invitation(std::time::Duration::from_secs(u64::from(
+      state.config.invitation_seconds,
+    ))),
     &Mail {
       to: email,
       subject: format!("You are invited to {} on ferricheck", names.organization),
@@ -896,6 +899,7 @@ async fn invite(
         body.role,
         &names.projects,
         &link,
+        state.config.invitation_seconds,
       ),
       html: None,
     },
@@ -908,7 +912,14 @@ async fn invite(
 
 /// The invitation email: who invited whom to what, with which role and
 /// projects, and the link.
-fn invitation_text(inviter: Option<&str>, organization: &str, role: Role, projects: &[String], link: &str) -> String {
+fn invitation_text(
+  inviter: Option<&str>,
+  organization: &str,
+  role: Role,
+  projects: &[String],
+  link: &str,
+  lifetime_seconds: u32,
+) -> String {
   let who = inviter.unwrap_or("Someone");
   let role = role.as_str();
   let article = if role.starts_with(['a', 'e', 'i', 'o', 'u']) {
@@ -921,9 +932,20 @@ fn invitation_text(inviter: Option<&str>, organization: &str, role: Role, projec
     [one] => format!(", with access to the {one} project"),
     [rest @ .., last] => format!(", with access to the {} and {last} projects", rest.join(", ")),
   };
+  let lifetime = lifetime_words(lifetime_seconds);
   format!(
-    "{who} invited you to join {organization} on ferricheck as {article} {role}{reach}.\n\nAccept: {link}\n\nThe invitation expires in 7 days."
+    "{who} invited you to join {organization} on ferricheck as {article} {role}{reach}.\n\nAccept: {link}\n\nThe invitation expires in {lifetime}."
   )
+}
+
+/// A lifetime in the largest unit that holds it whole: "7 days", "1 hour",
+/// "90 seconds".
+fn lifetime_words(seconds: u32) -> String {
+  let (count, unit) = [(86_400, "day"), (3_600, "hour"), (60, "minute")]
+    .into_iter()
+    .find(|(size, _)| seconds.is_multiple_of(*size))
+    .map_or((seconds, "second"), |(size, unit)| (seconds / size, unit));
+  format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
 }
 
 /// Revoke an invitation.
@@ -1032,6 +1054,7 @@ mod tests {
       ferricheck_core::Role::Admin,
       &["Payments".to_owned(), "Storefront".to_owned()],
       "https://example.com/invite?token=t",
+      604_800,
     );
     assert!(
       text.starts_with(
@@ -1040,13 +1063,16 @@ mod tests {
       ),
       "{text}"
     );
-    let plain = super::invitation_text(None, "Acme", ferricheck_core::Role::Member, &[], "l");
+    let plain = super::invitation_text(None, "Acme", ferricheck_core::Role::Member, &[], "l", 3_600);
     assert!(
       plain.starts_with("Someone invited you to join Acme on ferricheck as a member.\n"),
       "{plain}"
     );
-    let one = super::invitation_text(None, "Acme", ferricheck_core::Role::Guest, &["Web".to_owned()], "l");
+    let one = super::invitation_text(None, "Acme", ferricheck_core::Role::Guest, &["Web".to_owned()], "l", 45);
     assert!(one.contains("as a guest, with access to the Web project."), "{one}");
+    assert!(text.ends_with("The invitation expires in 7 days."), "{text}");
+    assert!(plain.ends_with("The invitation expires in 1 hour."), "{plain}");
+    assert!(one.ends_with("The invitation expires in 45 seconds."), "{one}");
   }
 
   #[test]

@@ -182,6 +182,19 @@
           "values": []
         },
         {
+          "default": "604800",
+          "env": "FERRICHECK_INVITATION_SECONDS",
+          "help": "How long an invitation's link works, in seconds: 7 days unless set.",
+          "long": "invitation-seconds",
+          "name": "--invitation-seconds",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "INVITATION_SECONDS",
+          "values": []
+        },
+        {
           "default": null,
           "env": "ANTHROPIC_API_KEY",
           "help": null,

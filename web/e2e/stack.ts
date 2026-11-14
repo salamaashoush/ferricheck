@@ -32,3 +32,6 @@ export const siteUrl = `http://localhost:${sitePort}`;
  * are told to.
  */
 export const databaseUrl = process.env.FERRICHECK_E2E_DATABASE_URL || undefined;
+
+/** How long the stack's control plane keeps an invitation open. */
+export const INVITATION_SECONDS = 60;

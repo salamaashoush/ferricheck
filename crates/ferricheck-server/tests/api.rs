@@ -3196,6 +3196,57 @@ async fn refusals_name_the_field_at_fault(pool: PgPool) {
 
 /// An invitation link says what it is before anyone signs in, and nothing
 /// a token for no invitation could learn from.
+/// An invitation, its email and the email's place in the outbox all last
+/// as long as the operator sets, and an expired one says so.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_invitation_lasts_as_long_as_the_operator_sets(pool: PgPool) {
+  let app = TestApp::with(pool, |config| config.invitation_seconds = 2);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let invite = app
+    .post(
+      &format!("/api/v1/orgs/{org}/invitations"),
+      &owner,
+      json!({ "email": "brief@example.com", "role": "member" }),
+    )
+    .await;
+  assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
+  let (lifetime, mail_lifetime): (f64, f64) = sqlx::query_as(
+    "SELECT extract(epoch FROM i.expires_at - i.created_at)::float8,
+            extract(epoch FROM m.expires_at - m.created_at)::float8
+     FROM invitations i, mail_outbox m
+     WHERE i.email = 'brief@example.com' AND m.kind = 'invitation' AND m.recipient = 'brief@example.com'",
+  )
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap();
+  assert!((lifetime - 2.0).abs() < 0.5, "{lifetime}");
+  assert!((mail_lifetime - 2.0).abs() < 0.5, "{mail_lifetime}");
+
+  sqlx::query("UPDATE invitations SET token_hash = $1 WHERE email = 'brief@example.com'")
+    .bind(ferricheck_server::crypto::hash_token("fci_brief"))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let path = "/api/v1/invitations/lookup?token=fci_brief";
+  assert_eq!(
+    app.request(Method::GET, path, None, None).await.body["state"],
+    "pending"
+  );
+  let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+  loop {
+    let state = app.request(Method::GET, path, None, None).await.body["state"].clone();
+    if state == "expired" {
+      break;
+    }
+    assert_eq!(state, "pending");
+    assert!(
+      tokio::time::Instant::now() < deadline,
+      "still pending long after it expired"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+  }
+}
+
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn an_invitation_is_looked_up_by_its_token(pool: PgPool) {
   let app = TestApp::new(pool);
@@ -3518,7 +3569,9 @@ async fn an_organization_named_after_a_site_page_moves_aside(pool: PgPool) {
   assert!(slugs.iter().all(|(_, name)| name == "Acme"), "{slugs:?}");
   assert_eq!(slugs[0].0, "acme", "an unreserved slug stays");
   for ((slug, _), page) in slugs[1..].iter().zip(["pricing", "product", "self-hosting", "site"]) {
-    let suffix = slug.strip_prefix(&format!("{page}-")).unwrap_or_else(|| panic!("{slug}"));
+    let suffix = slug
+      .strip_prefix(&format!("{page}-"))
+      .unwrap_or_else(|| panic!("{slug}"));
     assert_eq!(suffix.len(), 8, "{slug}");
   }
 

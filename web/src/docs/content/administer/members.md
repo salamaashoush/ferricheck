@@ -6,7 +6,7 @@ People join an organization by invitation, by signing in through its single sign
 
 ## Inviting
 
-Owners and admins invite people under **Settings**, then **Members**: an address, a role, and optionally projects the person joins as a member, viewer or admin. The invitation email works for 7 days and only for the address it was sent to; the sign-up it leads to already knows the address. A guest reaches only the projects their invitation or a project's admins give them.
+Owners and admins invite people under **Settings**, then **Members**: an address, a role, and optionally projects the person joins as a member, viewer or admin. The invitation email works for 7 days (`FERRICHECK_INVITATION_SECONDS` on a self-hosted install) and only for the address it was sent to; the sign-up it leads to already knows the address. A guest reaches only the projects their invitation or a project's admins give them.
 
 ## Roles
 

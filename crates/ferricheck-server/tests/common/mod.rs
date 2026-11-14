@@ -70,6 +70,7 @@ pub fn config(database_url: String) -> ServerConfig {
     smtp_url: None,
     email: Email::Off,
     mail_from: "ferricheck <alerts@example.com>".to_owned(),
+    invitation_seconds: 604_800,
     anthropic_api_key: None,
     ai_model: "test".to_owned(),
     ai_url: "https://api.anthropic.com".parse().unwrap(),

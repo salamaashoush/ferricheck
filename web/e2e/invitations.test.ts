@@ -1,4 +1,4 @@
-import { mailUrl } from "./stack";
+import { INVITATION_SECONDS, mailUrl } from "./stack";
 import { expect, open, ready, signUp, test, unique } from "./support";
 
 test("an invitation link says whether it is valid, expired or no invitation at all", async ({
@@ -6,6 +6,7 @@ test("an invitation link says whether it is valid, expired or no invitation at a
   browser,
   baseURL,
 }) => {
+  test.setTimeout((INVITATION_SECONDS + 90) * 1000);
   const org = await signUp(page, "Invites");
   const email = `jordan-${unique()}@example.com`;
   const invited = await page.request.post(`/api/v1/orgs/${org}/invitations`, {
@@ -41,27 +42,33 @@ test("an invitation link says whether it is valid, expired or no invitation at a
   await expect(invitee.getByText("Ask whoever invited you to send a new one")).toBeVisible();
   await expect(invitee.getByText(/Invites \d+/)).toHaveCount(0);
 
-  // An invitation lives seven days, so its expired answer is the real one
-  // for this link with the clock moved on; the server's side of expiry is
-  // pinned in the API tests.
-  await invitee.route("**/api/v1/invitations/lookup?*", async (route) => {
-    const answer = await route.fetch();
-    const body = (await answer.json()) as Record<string, unknown>;
-    await route.fulfill({
-      response: answer,
-      json: { ...body, state: "expired", expiresAt: "2026-10-01T09:00:00Z" },
-    });
-  });
+  await open(page, `/${org}/settings/members`);
+  await expect(page.getByRole("table", { name: "Pending invitations" }).getByText(email)).toBeVisible();
+
+  // The stack keeps an invitation open for INVITATION_SECONDS, so this one
+  // really runs out.
+  const token = link.split("token=")[1]!;
+  await expect
+    .poll(
+      async () => {
+        const lookup = await invitee.request.get(`/api/v1/invitations/lookup?token=${token}`);
+        return ((await lookup.json()) as { state: string }).state;
+      },
+      { timeout: (INVITATION_SECONDS + 30) * 1000, intervals: [2000] },
+    )
+    .toBe("expired");
   await invitee.goto(link);
   await ready(invitee);
   await expect(invitee.getByRole("heading", { level: 1, name: "This invitation has expired" })).toBeVisible();
   await expect(
-    invitee.getByText(/^Salama invited you to join Invites \d+ as a member\. The invitation ran out on Oct 1, 2026\.$/),
+    invitee.getByText(
+      /^Salama invited you to join Invites \d+ as a member\. The invitation ran out on \w{3} \d{1,2}, \d{4}\.$/,
+    ),
   ).toBeVisible();
   await expect(invitee.getByText("Ask Salama to send a new one")).toBeVisible();
   await expect(invitee.getByRole("link", { name: "Create an account" })).toHaveCount(0);
   await guest.close();
 
   await open(page, `/${org}/settings/members`);
-  await expect(page.getByRole("table", { name: "Pending invitations" }).getByText(email)).toBeVisible();
+  await expect(page.getByRole("table", { name: "Pending invitations" }).getByText(email)).toHaveCount(0);
 });

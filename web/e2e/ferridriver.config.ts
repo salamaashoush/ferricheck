@@ -10,6 +10,7 @@ import {
   siteUrl,
   webPort,
   webUrl,
+  INVITATION_SECONDS,
 } from "./stack";
 
 // Servers already answering are reused; otherwise both are started here.
@@ -70,6 +71,9 @@ export default {
           FERRICHECK_ALLOW_PRIVATE_EGRESS: "true",
           // Every spec signs up from the same address.
           FERRICHECK_AUTH_ATTEMPTS: "100000",
+          // Long enough for every spec to accept the invitations it sends,
+          // short enough for invitations.test.ts to see one really expire.
+          FERRICHECK_INVITATION_SECONDS: String(INVITATION_SECONDS),
           ANTHROPIC_API_KEY: "e2e",
           FERRICHECK_AI_URL: modelUrl,
         },

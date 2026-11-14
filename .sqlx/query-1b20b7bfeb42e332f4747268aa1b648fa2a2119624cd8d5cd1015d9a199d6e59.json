@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO invitations (org_id, email, role, token_hash, invited_by, expires_at)\n       VALUES ($1, $2, $3, $4, $5, now() + interval '7 days')\n       RETURNING id, email::text AS \"email!\", expires_at, created_at",
+  "query": "INSERT INTO invitations (org_id, email, role, token_hash, invited_by, expires_at)\n       VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))\n       RETURNING id, email::text AS \"email!\", expires_at, created_at",
   "describe": {
     "columns": [
       {
@@ -54,7 +54,8 @@
         },
         "Text",
         "Bytea",
-        "Uuid"
+        "Uuid",
+        "Float8"
       ]
     },
     "nullable": [
@@ -64,5 +65,5 @@
       false
     ]
   },
-  "hash": "efdbd197c0d15fafdc2b3f2fcb625a0af6c5b35d71b584f421480769603be3de"
+  "hash": "1b20b7bfeb42e332f4747268aa1b648fa2a2119624cd8d5cd1015d9a199d6e59"
 }
