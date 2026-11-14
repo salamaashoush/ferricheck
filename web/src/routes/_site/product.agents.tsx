@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { SITE_META } from "#/components/site/meta";
 import { sitePages } from "#/components/site/content";
 import { ProductPage } from "#/components/site/product-page";
 import { seo } from "#/lib/site";
@@ -8,7 +9,7 @@ const PATH = "/product/agents";
 export const Route = createFileRoute("/_site/product/agents")({
   loader: ({ context }) => context.site,
   head: ({ loaderData }) => {
-    const page = sitePages(loaderData?.origin ?? "")[PATH]!;
+    const page = SITE_META[PATH]!;
     return seo(loaderData, { title: page.metaTitle, description: page.description, path: PATH });
   },
   component: Page,

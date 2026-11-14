@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { gzipSync } from "node:zlib";
+import { sitePages } from "../src/components/site/content";
 import { freePort, listening, output, start } from "./built-server";
 
 // Weighs the scripts each public page makes a browser fetch before it runs:
@@ -16,11 +17,13 @@ import { freePort, listening, output, start } from "./built-server";
 
 // About a tenth above what each page loads now, so a new dependency of the
 // root or a layout fails here rather than on every visitor's first load.
-const BUDGETS: { path: string; chunks: number; gzipKb: number }[] = [
-  { path: "/", chunks: 55, gzipKb: 335 },
-  { path: "/login", chunks: 66, gzipKb: 355 },
-  { path: "/docs", chunks: 70, gzipKb: 430 },
+// A page outside the site's product pages loads none of their copy.
+const BUDGETS: { path: string; chunks: number; gzipKb: number; siteCopy: boolean }[] = [
+  { path: "/", chunks: 54, gzipKb: 320, siteCopy: true },
+  { path: "/login", chunks: 64, gzipKb: 340, siteCopy: false },
+  { path: "/docs", chunks: 68, gzipKb: 415, siteCopy: false },
 ];
+const SITE_TITLES = Object.values(sitePages("")).map((page) => page.title);
 
 const table = process.argv.includes("--table");
 
@@ -63,8 +66,14 @@ try {
     const weights = scripts.map((url) => {
       if (!url.startsWith("/")) throw new Error(`${budget.path} loads ${url} from elsewhere`);
       const code = readFileSync(`${output}public${url}`);
-      return { url, raw: code.length, gzip: gzipSync(code).length };
+      const copy = SITE_TITLES.some((title) => code.includes(title));
+      return { url, raw: code.length, gzip: gzipSync(code).length, copy };
     });
+    const copied = weights.filter(({ copy }) => copy).map(({ url }) => url);
+    if (!budget.siteCopy && copied.length > 0) {
+      failures++;
+      console.log(`FAIL ${budget.path} loads the site's product copy in ${copied.join(", ")}`);
+    }
     const gzipKb = weights.reduce((sum, { gzip }) => sum + gzip, 0) / 1024;
     const rawKb = weights.reduce((sum, { raw }) => sum + raw, 0) / 1024;
     const over = scripts.length > budget.chunks || gzipKb > budget.gzipKb;

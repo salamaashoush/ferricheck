@@ -1,5 +1,6 @@
 import { C } from "#/components/site/parts";
 import type { SitePage } from "#/components/site/product-page";
+import { SITE_META } from "#/components/site/meta";
 
 const BROWSER_SCRIPT = `await page.goto("https://shop.example.com/");
 await page.getByRole("link", { name: "Sign in" }).click();
@@ -103,9 +104,7 @@ ferricheck tunnel --name office`;
   const pages: SitePage[] = [
     {
       path: "/product/monitoring",
-      metaTitle: "Synthetic monitoring in real browsers · ferricheck",
-      description:
-        "Nine kinds of check, from HTTP and heartbeats to scripted journeys in Chromium, Firefox and WebKit, run from shared locations or from runners inside your network.",
+      ...SITE_META["/product/monitoring"]!,
       eyebrow: "Monitoring",
       title: "Checks for the API, the page and the journey that pays for both.",
       lede: "Nine kinds of check on a schedule, from our locations or from inside your network. Browser checks are scripts in a Playwright-shaped API, run in Chromium, Firefox and WebKit.",
@@ -224,9 +223,7 @@ ferricheck tunnel --name office`;
     },
     {
       path: "/product/incidents",
-      metaTitle: "Incidents, on-call and status pages · ferricheck",
-      description:
-        "Alert routes, escalation policies, on-call schedules, incidents with postmortems and public status pages, in the same product as the checks that open them.",
+      ...SITE_META["/product/incidents"]!,
       eyebrow: "Incidents and on-call",
       title: "From a failing check to a customer who knows, in one product.",
       lede: "A check that keeps failing opens an incident, pages by your escalation policy and can say so on a status page. The on-call tool is not a second subscription.",
@@ -352,9 +349,7 @@ ferricheck tunnel --name office`;
     },
     {
       path: "/product/test-suites",
-      metaTitle: "Run your Playwright-style suite on hosted workers · ferricheck",
-      description:
-        "ferricheck run ships a suite of specs or Cucumber features to a location's workers, tracks flaky tests across runs, reruns only what failed and posts the verdict to the pull request.",
+      ...SITE_META["/product/test-suites"]!,
       eyebrow: "Test suites",
       title: "The suite you already have, on workers you do not have to run.",
       lede: (
@@ -467,9 +462,7 @@ ferricheck tunnel --name office`;
     },
     {
       path: "/product/browser-sessions",
-      metaTitle: "Hosted browser sessions for agents and CI · ferricheck",
-      description:
-        "Chromium on a runner, driven over CDP or MCP, with a live view, human takeover, a replay of every session and a way into private networks. For your own apps, QA agents and CI.",
+      ...SITE_META["/product/browser-sessions"]!,
       eyebrow: "Browser sessions",
       title: "A browser for your agent, that your team can watch.",
       lede: "A session is a Chromium browser on a runner, handed to a client over CDP or MCP. People see it live, take over when the agent asks, and replay it afterwards. It is built for your own and internal apps, QA agents and CI.",
@@ -583,9 +576,7 @@ ferricheck tunnel --name office`;
     },
     {
       path: "/product/agents",
-      metaTitle: "Monitoring operated by your coding agent · ferricheck",
-      description:
-        "The whole product is an MCP server and a CLI: Claude Code, Cursor or any MCP client writes checks, runs suites and works incidents, inside the scopes you grant.",
+      ...SITE_META["/product/agents"]!,
       eyebrow: "Operated by your coding agent",
       title: "Every button in the product is also a tool call.",
       lede: "ferricheck serves an MCP server, a CLI and a REST API over the same roles and scopes. Anything one can do, the others can too, so the agent in your editor operates monitoring instead of reading a dashboard.",
@@ -724,9 +715,7 @@ ferricheck tunnel --name office`;
     },
     {
       path: "/self-hosting",
-      metaTitle: "Self-host ferricheck with Compose or Helm · ferricheck",
-      description:
-        "Run the control plane, the web app and the runners yourself with Docker Compose or the Helm chart, or keep the hosted control plane and put only runners and tunnels inside your network.",
+      ...SITE_META["/self-hosting"]!,
       eyebrow: "Self-hosting",
       title: "Run all of it yourself, or only the part that touches your network.",
       lede: "Three images, a Compose file and a Helm chart. Or keep the hosted control plane and start only runners and tunnel agents inside your network: they call out, and nothing is opened inbound.",
