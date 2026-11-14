@@ -50,11 +50,7 @@ pub async fn declare(pool: &PgPool, declared: &[PublicLocation]) -> anyhow::Resu
       },
     };
     let hash = hash_token(&location.key);
-    let last_four: String = location
-      .key
-      .chars()
-      .skip(location.key.chars().count().saturating_sub(4))
-      .collect();
+    let last_four = ferricheck_core::text::suffix(&location.key, 4);
     let added = sqlx::query_scalar!(
       "INSERT INTO location_keys (location_id, name, token_hash, last_four) VALUES ($1, 'Declared', $2, $3)
        ON CONFLICT (token_hash) DO NOTHING

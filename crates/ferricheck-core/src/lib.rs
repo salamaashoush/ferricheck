@@ -19,6 +19,7 @@ pub mod sandbox;
 pub mod session;
 pub mod stats;
 pub mod suite;
+pub mod text;
 pub mod tls;
 pub mod trace;
 pub mod tunnel;

@@ -1239,7 +1239,7 @@ async fn insert_key(
   expires_at: Option<DateTime<Utc>>,
 ) -> ApiResult<(Uuid, String)> {
   let token = new_token(TUNNEL_KEY_PREFIX);
-  let last_four: String = token.chars().skip(token.chars().count().saturating_sub(4)).collect();
+  let last_four = ferricheck_core::text::suffix(&token, 4);
   let id = sqlx::query_scalar!(
     "INSERT INTO tunnel_keys (tunnel_id, name, token_hash, last_four, created_by, expires_at)
      VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",

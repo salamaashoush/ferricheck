@@ -2138,7 +2138,7 @@ async fn create_key(
     return Err(ApiError::invalid("expiresAt", "the expiry is in the past"));
   }
   let token = new_token(LOCATION_KEY_PREFIX);
-  let last_four: String = token.chars().skip(token.chars().count().saturating_sub(4)).collect();
+  let last_four = ferricheck_core::text::suffix(&token, 4);
   let mut tx = state.db.begin().await?;
   let id = sqlx::query_scalar!(
     "INSERT INTO location_keys (location_id, name, token_hash, last_four, labels, created_by, expires_at)

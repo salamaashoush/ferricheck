@@ -292,7 +292,7 @@ impl ChannelConfig {
         .and_then(|u| u.host_str().map(str::to_owned))
         .unwrap_or_default()
     };
-    let tail = |secret: &str| secret[secret.len().saturating_sub(4)..].to_owned();
+    let tail = |secret: &str| ferricheck_core::text::suffix(secret, 4).to_owned();
     match self {
       Self::Email { to } => to.join(", "),
       Self::Slack { webhook_url } | Self::Discord { webhook_url } | Self::Teams { webhook_url } => {
@@ -915,6 +915,16 @@ mod tests {
   use serde_json::json;
 
   use super::*;
+
+  #[test]
+  fn a_summary_shows_the_last_four_characters_of_any_key() {
+    let jsm = ChannelConfig::Jsm {
+      api_key: "clé-東京".into(),
+      inbound_secret: None,
+    };
+    assert!(jsm.validate().is_ok());
+    assert_eq!(jsm.summary(), "API integration …é-東京");
+  }
 
   #[test]
   fn validates_channels() {
