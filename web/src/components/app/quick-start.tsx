@@ -1,5 +1,7 @@
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import type { ReactNode } from "react";
+import { Link } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage, unwrap } from "#/api/client";
@@ -19,7 +21,7 @@ export function QuickStart({ org, project }: { org: string; project: string }) {
   const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
   const [url, setUrl] = useState("");
   const [vitals, setVitals] = useState(true);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<ReactNode>();
   const [busy, setBusy] = useState(false);
   const location = locations.find((l) => l.status === "online") ?? locations[0];
 
@@ -33,7 +35,15 @@ export function QuickStart({ org, project }: { org: string; project: string }) {
       return;
     }
     if (!location) {
-      setError("No location can run this project's checks yet; add a private location under Locations.");
+      setError(
+        <>
+          No location can run this project&rsquo;s checks yet; add a private location under{" "}
+          <Link to="/$org/$project/locations" params={{ org, project }} className="text-link hover:underline">
+            Locations
+          </Link>
+          .
+        </>,
+      );
       return;
     }
     setBusy(true);

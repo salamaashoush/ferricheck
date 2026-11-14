@@ -119,24 +119,29 @@ function MonitorSomething({ org, project }: { org: string; project: string }) {
   );
 }
 
-/** The newest check's first run, as it arrives over the event stream. */
+/**
+ * A first run as it arrives over the event stream: of the oldest check that
+ * has not passed yet. Quick start makes the uptime check before its hourly
+ * Web Vitals companion, so the fast one is followed first.
+ */
 function WatchItRun({ org, project }: { org: string; project: string }) {
   const { data: checks } = useSuspenseQuery(checksQuery(org, project));
   const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
-  const newest = [...checks].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-  const state = newest?.states[0];
+  const oldest = [...checks].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const followed = oldest.find((check) => check.states[0]?.status !== "passed") ?? oldest[0];
+  const state = followed?.states[0];
   const run = useQuery({ ...runQuery(org, project, state?.lastRunId ?? ""), enabled: Boolean(state) });
-  if (!newest) return <p className="type-prose text-faint">Waiting for step 1.</p>;
+  if (!followed) return <p className="type-prose text-faint">Waiting for step 1.</p>;
   const check = (
     <Link
       to="/$org/$project/checks/$checkId"
-      params={{ org, project, checkId: newest.id }}
+      params={{ org, project, checkId: followed.id }}
       className="text-link hover:underline"
     >
-      {newest.name}
+      {followed.name}
     </Link>
   );
-  const locationId = state?.locationId ?? newest.locations[0];
+  const locationId = state?.locationId ?? followed.locations[0];
   const location = locations.find((l) => l.id === locationId);
   const where = location ? ` from ${location.name}` : "";
   const open = state && (
@@ -169,14 +174,14 @@ function WatchItRun({ org, project }: { org: string; project: string }) {
       );
     return (
       <InlineAlert tone="info" title={`Waiting for the first run${where}`}>
-        {check}, <Elapsed from={newest.createdAt} /> so far.
+        {check}, <Elapsed from={followed.createdAt} /> so far.
       </InlineAlert>
     );
   }
   if (state.status === "passed")
     return (
       <InlineAlert tone="ok" title={`Passed in ${ms(state.lastDurationMs)}${where}`} action={open}>
-        {check} runs again every {Math.round(newest.intervalSeconds / 60)} minutes.
+        {check} runs again every {Math.round(followed.intervalSeconds / 60)} minutes.
       </InlineAlert>
     );
   return (
@@ -188,7 +193,7 @@ function WatchItRun({ org, project }: { org: string; project: string }) {
           {open}
           <Link
             to="/$org/$project/checks/$checkId/edit"
-            params={{ org, project, checkId: newest.id }}
+            params={{ org, project, checkId: followed.id }}
             className="font-medium text-link hover:underline"
           >
             Edit check

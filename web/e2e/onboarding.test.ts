@@ -257,6 +257,18 @@ for (const width of [1280, 2560]) {
   }
 }
 
+test("the guide follows the uptime check quick start made first, not its hourly Web Vitals companion", async ({
+  page,
+}) => {
+  await signUp(page, "Follow first");
+  await expect(page.getByLabel("Also track its Core Web Vitals every hour")).toBeChecked();
+  await page.getByLabel("Address to monitor").fill(`${apiUrl}/healthz`);
+  await page.getByRole("button", { name: "Monitor" }).click();
+  const watch = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Watch it run" }) });
+  await expect(watch.getByRole("link", { name: apiHost, exact: true })).toBeVisible();
+  await expect(watch.getByRole("link", { name: `${apiHost} speed` })).toHaveCount(0);
+});
+
 test("on a phone the guide does not overflow", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signUp(page, "Guide phone");
