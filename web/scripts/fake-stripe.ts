@@ -13,6 +13,7 @@ import type { ServerResponse } from "node:http";
 //   POST /control/subscription {"org": "<organization id>", "status": "past_due"}
 // changes the organization's subscription and tells the control plane.
 //   GET /control/events lists the meter events received.
+//   GET /control/cancelled lists the subscriptions cancelled outright.
 
 const [port] = process.argv.slice(2).map(Number);
 if (!port) throw new Error("usage: bun scripts/fake-stripe.ts <port>");
@@ -44,6 +45,7 @@ const sessions = new Map<string, Session>();
 const subscriptions = new Map<string, Subscription>();
 const events: Record<string, string>[] = [];
 const identifiers = new Set<string>();
+const cancelled: string[] = [];
 let next = 1;
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -176,6 +178,7 @@ createServer((request, response) => {
     if (path === "/health") return response.end("ok");
 
     if (path === "/control/events") return json(response, 200, events);
+    if (path === "/control/cancelled") return json(response, 200, cancelled);
     if (path === "/control/subscription" && request.method === "POST") {
       const { org, ...patch } = JSON.parse(body) as { org: string } & Partial<Subscription>;
       const subscription = [...subscriptions.values()].reverse().find((held) => held.metadata.org_id === org);
@@ -222,6 +225,22 @@ createServer((request, response) => {
         value_settings: { event_payload_key: "value" },
       });
     }
+    if (path === "/v1/billing/meters/mtr_browser/event_summaries") {
+      const from = Number(url.searchParams.get("start_time"));
+      const to = Number(url.searchParams.get("end_time"));
+      const total = events
+        .filter(
+          (event) =>
+            event["payload[stripe_customer_id]"] === url.searchParams.get("customer") &&
+            Number(event.timestamp) >= from &&
+            Number(event.timestamp) < to,
+        )
+        .reduce((sum, event) => sum + Number(event["payload[value]"]), 0);
+      return json(response, 200, {
+        object: "list",
+        data: total > 0 ? [{ aggregated_value: total, start_time: from, end_time: to }] : [],
+      });
+    }
     if (path === "/v1/checkout/sessions" && request.method === "POST") {
       const id = `cs_e2e_${next++}`;
       sessions.set(id, { id, form });
@@ -235,12 +254,17 @@ createServer((request, response) => {
       const subscription = subscriptions.get(held[1]!);
       if (!subscription) return refuse(response, 404, "resource_missing", "No such subscription");
       if (request.method === "POST") update(subscription, form);
+      if (request.method === "DELETE") {
+        subscription.status = "canceled";
+        cancelled.push(subscription.id);
+      }
       return json(response, 200, subscription);
     }
     if (path === "/v1/billing/meter_events" && request.method === "POST") {
       const identifier = form.get("identifier") ?? "";
-      if (identifiers.has(identifier))
-        return refuse(response, 400, "resource_already_exists", "A meter event with this identifier already exists");
+      // What Stripe answers to an identifier it holds is not documented;
+      // the control plane must not depend on it.
+      if (identifiers.has(identifier)) return refuse(response, 400, "invalid_request", "Invalid request");
       identifiers.add(identifier);
       events.push(Object.fromEntries(form));
       return json(response, 200, { object: "billing.meter_event", identifier });

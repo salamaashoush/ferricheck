@@ -1,9 +1,9 @@
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys, meQuery, orgQuery } from "#/api/queries";
+import { billingQuery, keys, meQuery, orgQuery } from "#/api/queries";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { PageHeader } from "#/components/app/page";
 import { SettingsCard, useDraft } from "#/components/app/settings";
@@ -202,6 +202,7 @@ function MembersCreateProjects({
 function DeleteOrganization({ org, organization }: { org: string; organization: Organization }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const billing = useQuery(billingQuery(org));
   const deleteOrg = useAction(() => unwrap(api.DELETE("/api/v1/orgs/{org}", { params: { path: { org } } })), {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: meQuery.queryKey });
@@ -218,7 +219,11 @@ function DeleteOrganization({ org, organization }: { org: string; organization: 
       actions={
         <ConfirmDialog
           title={`Delete ${organization.name}?`}
-          description="This removes everything in the organization for good: checks, history, status pages and members. It cannot be undone."
+          description={`This removes everything in the organization for good: checks, history, status pages and members. It cannot be undone.${
+            billing.data?.source === "subscription"
+              ? ` Its ${billing.data.plan.charAt(0).toUpperCase()}${billing.data.plan.slice(1)} subscription is cancelled at once: Stripe draws up a final invoice for browser minutes used up to the last full hour, and charges nothing after it.`
+              : ""
+          }`}
           action="Delete organization"
           confirmText={organization.slug}
           onConfirm={() => deleteOrg.mutateAsync(undefined)}

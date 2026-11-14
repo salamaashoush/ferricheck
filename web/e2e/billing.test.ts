@@ -120,8 +120,14 @@ test("a paid plan shows what it has used beyond its minutes, and a spend limit h
 }) => {
   const org = await signUp(page, "Billing paid");
   await startTrial(page, org, "Pro");
-  await page.getByRole("button", { name: "End trial now" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Start subscription" }).click();
+  // The trial ended two hours ago: usage is billed from the first hour
+  // that begins after a trial, and a spec cannot wait for one.
+  const { id } = (await (await page.request.get(`/api/v1/orgs/${org}`)).json()) as { id: string };
+  const ended = await page.request.post(`${stripeUrl}/control/subscription`, {
+    data: { org: id, status: "active", trial_end: Math.floor(Date.now() / 1000) - 7200 },
+  });
+  expect(ended.status(), await ended.text()).toBe(200);
+  await page.reload();
   await expect(page.getByText("Active", { exact: true })).toBeVisible();
 
   // 1,600 minutes on a plan that includes 1,500.
@@ -183,4 +189,28 @@ test("the Free plan's minutes run out, and upgrading starts browsers again", asy
   await startTrial(page, org, "Team");
   await expect(refusal).toHaveCount(0);
   await expect(meter(page)).toHaveAttribute("aria-valuemax", "6000");
+});
+
+test("deleting a subscribed organization says what happens to the subscription, and cancels it", async ({ page }) => {
+  const org = await signUp(page, "Billing delete");
+  await open(page, `/${org}/settings`);
+  await page.getByRole("button", { name: "Delete organization" }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toBeVisible();
+  await expect(confirm).not.toContainText("subscription");
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+
+  await startTrial(page, org, "Pro");
+  const before = ((await (await page.request.get(`${stripeUrl}/control/cancelled`)).json()) as string[]).length;
+  await open(page, `/${org}/settings`);
+  await page.getByRole("button", { name: "Delete organization" }).click();
+  await expect(confirm).toContainText("Its Pro subscription is cancelled at once");
+  await confirm.getByRole("textbox").fill(org);
+  await confirm.getByRole("button", { name: "Delete organization" }).click();
+  await expect(page).not.toHaveURL(new RegExp(`/${org}/`));
+  await expect
+    .poll(async () => ((await (await page.request.get(`${stripeUrl}/control/cancelled`)).json()) as string[]).length, {
+      timeout: 30000,
+    })
+    .toBeGreaterThan(before);
 });
