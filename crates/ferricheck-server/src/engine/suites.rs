@@ -521,16 +521,19 @@ async fn insert_results(conn: &mut PgConnection, job: UnitJob, ran: &Ran, result
   results::insert(conn, &place, results, &numbers, visual.as_ref()).await
 }
 
-/// Stops the run once `limit` tests have failed for good.
-async fn fail_fast(conn: &mut PgConnection, run: Uuid, limit: i32) -> sqlx::Result<bool> {
+/// Stops the run once `limit` tests not muted have failed for good, adding
+/// those that just did to the ones the run holds.
+async fn fail_fast(conn: &mut PgConnection, run: Uuid, limit: i32, failed: &[Uuid]) -> sqlx::Result<bool> {
   let failures = sqlx::query_scalar!(
-    r#"SELECT count(DISTINCT t.test_id) AS "n!" FROM test_results t JOIN suite_runs r ON r.id = t.suite_run_id
-       WHERE t.suite_run_id = $1 AND t.final AND t.status IN ('failed', 'timed_out') AND t.test_id <> ALL(r.muted)"#,
+    r#"UPDATE suite_runs SET failed_tests = ARRAY(SELECT DISTINCT unnest(failed_tests || $2::uuid[]))
+       WHERE id = $1
+       RETURNING cardinality(ARRAY(SELECT unnest(failed_tests) EXCEPT SELECT unnest(muted))) AS "n!""#,
     run,
+    failed,
   )
   .fetch_one(&mut *conn)
   .await?;
-  if failures < i64::from(limit) {
+  if failures < limit {
     return Ok(false);
   }
   let reason = format!(
@@ -598,7 +601,8 @@ pub async fn ingest(state: &AppState, job: UnitJob, mut batch: EventBatch) -> Ap
   let mut stopped = unit.run_status != "running";
   if !recorded.results.is_empty() && !stopped {
     if let Some(limit) = unit.max_failures {
-      stopped = fail_fast(&mut tx, job.run, limit).await?;
+      let failed: Vec<Uuid> = recorded.results.iter().filter_map(NewResult::failed_for_good).collect();
+      stopped = fail_fast(&mut tx, job.run, limit, &failed).await?;
     }
     publish(
       &mut *tx,

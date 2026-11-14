@@ -95,6 +95,12 @@ impl NewResult {
     self.artifacts.as_array_mut().into_iter().flatten()
   }
 
+  /// The test, when this attempt failed it for good.
+  #[must_use]
+  pub fn failed_for_good(&self) -> Option<Uuid> {
+    (self.is_final && matches!(self.status, "failed" | "timed_out")).then_some(self.test)
+  }
+
   /// The screenshots the attempt compared, as its worker forwarded them.
   #[must_use]
   pub fn with_visual(mut self, visual: &[VisualRecord]) -> Self {

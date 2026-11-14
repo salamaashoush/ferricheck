@@ -1033,6 +1033,50 @@ async fn failing_fast_stops_the_other_units(pool: PgPool) {
   assert_eq!(lease(&place).await.len(), 0);
 }
 
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_failure_limit_counts_tests_across_batches(pool: PgPool) {
+  let place = place(pool).await;
+  let (manifest, listed) = ship(&place, &[("a", None), ("b", None), ("c", None)]).await;
+  let started = start(&place, run_body(&manifest, &listed, &json!({ "maxFailures": 2 }))).await;
+  let id: Uuid = started.body["id"].as_str().unwrap().parse().unwrap();
+  let jobs = lease(&place).await;
+  let fail = |at: usize| {
+    let (job, token) = &jobs[at];
+    let title = titles(job)[0].clone();
+    events(
+      &place,
+      job,
+      token,
+      vec![finished(1, &title, 1, "failed"), finished(2, &title, 2, "failed")],
+    )
+  };
+  let first = fail(0).await;
+  assert_eq!(first.body["stopped"], false, "one failing test of two allowed");
+  let again = {
+    let (job, token) = &jobs[0];
+    let title = titles(job)[0].clone();
+    events(
+      &place,
+      job,
+      token,
+      vec![finished(1, &title, 1, "failed"), finished(2, &title, 2, "failed")],
+    )
+    .await
+  };
+  assert_eq!(again.body["stopped"], false, "a batch sent again changes nothing");
+  let second = fail(1).await;
+  assert_eq!(
+    second.body["stopped"], true,
+    "the second failing test reaches the limit"
+  );
+  let held: i32 = sqlx::query_scalar("SELECT cardinality(failed_tests) FROM suite_runs WHERE id = $1")
+    .bind(id)
+    .fetch_one(&place.app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(held, 2, "the run holds its failing tests, not a recount");
+}
+
 /// Runs every unit on offer to its end, each test's attempts as `attempts`
 /// says: `["passed"]`, `["failed", "failed"]` (its retry spent) or
 /// `["failed", "passed"]` (flaky).
