@@ -3494,6 +3494,40 @@ async fn organizations_cannot_take_a_page_of_the_web_app(pool: PgPool) {
   );
 }
 
+/// The public site's paths were reserved after organizations could already
+/// hold them: one that does keeps its name under a slug moved aside, and the
+/// schema refuses the paths from then on.
+#[sqlx::test(migrations = false)]
+async fn an_organization_named_after_a_site_page_moves_aside(pool: PgPool) {
+  ferricheck_server::MIGRATOR.run_to(118, &pool).await.unwrap();
+  for slug in ["pricing", "product", "self-hosting", "site", "acme"] {
+    sqlx::query("INSERT INTO organizations (slug, name) VALUES ($1, 'Acme')")
+      .bind(slug)
+      .execute(&pool)
+      .await
+      .unwrap();
+  }
+
+  ferricheck_server::MIGRATOR.run(&pool).await.unwrap();
+
+  let slugs: Vec<(String, String)> = sqlx::query_as("SELECT slug, name FROM organizations ORDER BY slug")
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+  assert_eq!(slugs.len(), 5);
+  assert!(slugs.iter().all(|(_, name)| name == "Acme"), "{slugs:?}");
+  assert_eq!(slugs[0].0, "acme", "an unreserved slug stays");
+  for ((slug, _), page) in slugs[1..].iter().zip(["pricing", "product", "self-hosting", "site"]) {
+    let suffix = slug.strip_prefix(&format!("{page}-")).unwrap_or_else(|| panic!("{slug}"));
+    assert_eq!(suffix.len(), 8, "{slug}");
+  }
+
+  let written = sqlx::query("UPDATE organizations SET slug = 'pricing' WHERE slug = 'acme'")
+    .execute(&pool)
+    .await;
+  assert!(written.is_err(), "the schema refuses a site path");
+}
+
 /// Signing up makes an account and nothing else; onboarding then makes the
 /// organization and its first project in one request, and a refused
 /// project leaves no organization behind.

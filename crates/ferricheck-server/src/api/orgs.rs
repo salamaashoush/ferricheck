@@ -60,9 +60,13 @@ pub const RESERVED_ORG_SLUGS: &[&str] = &[
   "mcp",
   "onboarding",
   "ping",
+  "pricing",
+  "product",
   "reset-password",
   "respond",
+  "self-hosting",
   "signup",
+  "site",
   "sockets",
   "status",
   "trace",
@@ -975,8 +979,9 @@ mod tests {
   }
 
   /// Every top-level page of the web app, every path its server proxies to
-  /// the control plane and every file it serves at the root is reserved,
-  /// so adding one without reserving it fails here.
+  /// the control plane, every file it serves at the root and every path
+  /// the site tells crawlers about is reserved, so adding one without
+  /// reserving it fails here.
   #[test]
   fn every_top_level_path_of_the_web_app_is_reserved() {
     let routes = web("src/routeTree.gen.ts");
@@ -984,6 +989,11 @@ mod tests {
       .split("fullPath: '/")
       .skip(1)
       .filter_map(|rest| rest.split(['\'', '/']).next());
+    let robots = web("src/routes/robots[.]txt.ts");
+    let crawled = robots
+      .split("Allow: /")
+      .skip(1)
+      .filter_map(|rest| rest.split(['"', '/', '$']).next());
     let config = web("vite.config.ts");
     let proxied = config
       .split('"')
@@ -995,6 +1005,7 @@ mod tests {
       .collect::<Vec<_>>();
     let mut checked = 0;
     for segment in pages
+      .chain(crawled)
       .chain(proxied)
       .chain(public.iter().map(String::as_str))
       .chain(["assets"])
@@ -1040,10 +1051,17 @@ mod tests {
 
   #[test]
   fn the_schema_holds_the_same_list() {
-    let migration = std::fs::read_to_string(
-      Path::new(env!("CARGO_MANIFEST_DIR")).join("../../migrations/0111_organizations_slug_reserved.sql"),
-    )
-    .unwrap();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
+    let mut files = std::fs::read_dir(&dir)
+      .unwrap()
+      .map(|entry| entry.unwrap().path())
+      .collect::<Vec<_>>();
+    files.sort();
+    let migration = files
+      .iter()
+      .map(|path| std::fs::read_to_string(path).unwrap())
+      .rfind(|sql| sql.contains("ADD CONSTRAINT organizations_slug_reserved"))
+      .expect("a migration adds organizations_slug_reserved");
     for slug in RESERVED_ORG_SLUGS {
       assert!(
         migration.contains(&format!("'{slug}'")),
