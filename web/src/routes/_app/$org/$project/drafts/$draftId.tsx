@@ -39,9 +39,16 @@ const STEP: Record<string, { icon: typeof Compass; text: string; tone?: Tone }> 
   passed: { icon: CircleCheck, text: "The script passed", tone: "ok" },
 };
 
+/** Why a draft stopped short of a passing script: the alert's title and the step's. */
+const STOPPED: Record<string, string> = {
+  attempts: "Out of attempts",
+  impossible: "The goal cannot be checked on this site",
+  repeated: "The model found no fix",
+};
+
 const SETTLED = new Set(["ready", "failed"]);
 
-type Step = { step: string; at: string; error?: string; durationMs?: number };
+type Step = { step: string; at: string; error?: string; durationMs?: number; summary?: string; reason?: string };
 
 /**
  * A failure as a sentence. The runner passes its own errors through as
@@ -72,6 +79,16 @@ function DraftDetail() {
   });
   const steps = (draft.transcript as Step[]) ?? [];
   const working = !SETTLED.has(draft.status);
+  const last = steps.at(-1);
+  const stopped = last?.step === "stopped" ? last.reason : undefined;
+  const failedTitle =
+    stopped === "attempts"
+      ? `No passing script after ${draft.attempts} attempts`
+      : stopped && STOPPED[stopped]
+        ? STOPPED[stopped]
+        : draft.attempts > 0
+          ? "The draft stopped"
+          : "The draft could not start";
   const retry = useAction(
     () =>
       unwrap(
@@ -113,13 +130,7 @@ function DraftDetail() {
         }
       />
       {draft.status === "failed" && (
-        <InlineAlert
-          tone="bad"
-          title={
-            draft.attempts > 0 ? `No passing script after ${draft.attempts} attempts` : "The draft could not start"
-          }
-          className="mb-8"
-        >
+        <InlineAlert tone="bad" title={failedTitle} className="mb-8">
           {draft.error && <span className="break-words">{readable(draft.error)}</span>}
           <p className="mt-1 text-muted-foreground">
             Try again to explore the page afresh and write a new script, with three more attempts.
@@ -150,7 +161,9 @@ function DraftDetail() {
               const known =
                 step.step === "explore" && index > 0
                   ? { icon: RotateCcw, text: "Started again", tone: undefined }
-                  : (STEP[step.step] ?? { icon: Play, text: step.step });
+                  : step.step === "stopped"
+                    ? { icon: CircleX, text: STOPPED[step.reason ?? ""] ?? "Stopped", tone: "bad" as Tone }
+                    : (STEP[step.step] ?? { icon: Play, text: step.step });
               return {
                 id: String(index),
                 icon: known.icon,
@@ -164,14 +177,19 @@ function DraftDetail() {
                     )}
                   </>
                 ),
-                body: step.error ? (
-                  <div className="flex flex-col gap-1.5">
-                    <p className="type-prose break-words">{readable(step.error)}</p>
-                    <Disclosure label="Raw error">
-                      <CodeBlock code={step.error} wrap label="Copy error" />
-                    </Disclosure>
-                  </div>
-                ) : undefined,
+                body:
+                  step.step === "stopped" && step.error ? (
+                    <p className="type-prose break-words">{step.error}</p>
+                  ) : step.error ? (
+                    <div className="flex flex-col gap-1.5">
+                      <p className="type-prose break-words">{readable(step.error)}</p>
+                      <Disclosure label="Raw error">
+                        <CodeBlock code={step.error} wrap label="Copy error" />
+                      </Disclosure>
+                    </div>
+                  ) : step.summary ? (
+                    <p className="type-prose break-words text-muted-foreground">{step.summary}</p>
+                  ) : undefined,
               };
             })}
           />
@@ -179,7 +197,9 @@ function DraftDetail() {
             <p className="mt-4 flex items-center gap-2 text-muted-foreground">
               <Spinner />
               {draft.status === "writing"
-                ? "Writing…"
+                ? draft.attempts > 0
+                  ? "Writing it again from how it failed…"
+                  : "Writing the script…"
                 : draft.status === "trying"
                   ? "Running the script…"
                   : "Exploring…"}

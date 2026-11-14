@@ -255,6 +255,13 @@ export function count(value: number): string {
   return number.format(value);
 }
 
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+/** "$1.25" from 125. */
+export function dollars(cents: number): string {
+  return usd.format(cents / 100);
+}
+
 /** "every 5 minutes". */
 export function interval(seconds: number): string {
   if (seconds % 86_400 === 0) return seconds === 86_400 ? "daily" : `every ${seconds / 86_400} days`;

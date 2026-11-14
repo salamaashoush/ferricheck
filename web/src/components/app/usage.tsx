@@ -10,7 +10,7 @@ import { EmptyState } from "#/components/app/empty-state";
 import { Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { StatStrip } from "#/components/app/stat";
 import { statusLabel } from "#/components/app/status";
-import { calendarDay, count } from "#/lib/format";
+import { calendarDay, count, dollars } from "#/lib/format";
 
 /** Time to the minute, as worker time and run time are counted. */
 export function workerTime(seconds: number) {
@@ -27,14 +27,24 @@ function share(part: number, whole: number) {
 }
 
 /** A filled bar for a used share of a limit, amber from 80% and red at the limit. */
-export function Meter({ label, used, limit }: { label: string; used: number; limit: number }) {
+export function Meter({
+  label,
+  used,
+  limit,
+  format = count,
+}: {
+  label: string;
+  used: number;
+  limit: number;
+  format?: (n: number) => string;
+}) {
   const ratio = Math.min(used / Math.max(limit, 1), 1);
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex justify-between gap-4">
         <span>{label}</span>
         <span className={cn("tabular-nums", ratio >= 1 ? "text-bad-foreground" : "text-muted-foreground")}>
-          {count(used)} of {count(limit)}
+          {format(used)} of {format(limit)}
         </span>
       </div>
       <div
@@ -203,6 +213,7 @@ export function OrganizationUsage({ org }: { org: string }) {
           </p>
         </Panel>
       </Section>
+      <AiSection ai={metered.ai} />
       {publicKinds.length > 0 && (
         <Section
           id="kinds"
@@ -261,6 +272,81 @@ export function OrganizationUsage({ org }: { org: string }) {
 
 function Count({ n }: { n: number }) {
   return <span className="tabular-nums">{count(n)}</span>;
+}
+
+const FEATURES: Record<string, string> = { draft: "AI drafts", diagnosis: "Failure diagnoses" };
+
+function AiSection({ ai }: { ai: Schemas["AiUsage"] }) {
+  return (
+    <Section
+      id="ai"
+      title="AI"
+      description="What the model's drafts and diagnoses cost this month at its list prices. Once the plan's allowance is spent, both wait for the next month."
+    >
+      <div className="flex flex-col gap-3">
+        <Panel className="flex flex-col gap-3 p-4">
+          {ai.allowanceCents > 0 ? (
+            <Meter label="Spent this month" used={ai.monthMicros / 10_000} limit={ai.allowanceCents} format={dollars} />
+          ) : (
+            <p>AI drafts and diagnoses are not part of this plan.</p>
+          )}
+          <p className="text-muted-foreground">At most {count(ai.callsPerHour)} model calls an hour.</p>
+        </Panel>
+        {ai.features.length > 0 && (
+          <DataTable
+            label="AI usage by feature"
+            rows={ai.features}
+            rowKey={(feature) => feature.feature}
+            columns={[
+              {
+                id: "feature",
+                header: "Feature",
+                grow: true,
+                cell: (feature) => FEATURES[feature.feature] ?? feature.feature,
+              },
+              { id: "calls", header: "Model calls", align: "end", cell: (feature) => <Count n={feature.calls} /> },
+              {
+                id: "read",
+                header: "Tokens read",
+                align: "end",
+                hideBelow: "md",
+                cell: (feature) => (
+                  <Count n={feature.inputTokens + feature.cacheReadTokens + feature.cacheWriteTokens} />
+                ),
+              },
+              {
+                id: "cached",
+                header: "From cache",
+                align: "end",
+                hideBelow: "lg",
+                cell: (feature) => (
+                  <span className="text-muted-foreground tabular-nums">
+                    {share(
+                      feature.cacheReadTokens,
+                      feature.inputTokens + feature.cacheReadTokens + feature.cacheWriteTokens,
+                    )}
+                  </span>
+                ),
+              },
+              {
+                id: "written",
+                header: "Tokens written",
+                align: "end",
+                hideBelow: "md",
+                cell: (feature) => <Count n={feature.outputTokens} />,
+              },
+              {
+                id: "cost",
+                header: "Cost",
+                align: "end",
+                cell: (feature) => <span className="tabular-nums">{dollars(feature.costMicros / 10_000)}</span>,
+              },
+            ]}
+          />
+        )}
+      </div>
+    </Section>
+  );
 }
 
 /** One project's usage this month, with its share of the organization's. */
