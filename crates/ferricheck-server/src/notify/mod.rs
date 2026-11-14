@@ -13,6 +13,7 @@ pub mod push;
 use std::time::Duration;
 
 use futures::StreamExt;
+use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use sqlx::Postgres;
 use uuid::Uuid;
@@ -24,26 +25,75 @@ use deliver::{Envelope, Failure, Outbound, Payload, Receipt};
 
 const BATCH: i64 = 50;
 const MAX_ATTEMPTS: i16 = 8;
+/// Deliveries the notifier holds at once.
+const CONCURRENCY: usize = 16;
+/// Deliveries one endpoint holds at once in a replica: a slow or hanging
+/// endpoint takes a quarter of the notifier, never all of it.
+const PER_ENDPOINT: i64 = 4;
 /// The operator's dead-man's switch, pinged for a passing run of the
 /// operator's organization (`engine::record`).
 pub const HEARTBEAT: &str = "operator.heartbeat";
 
+/// Keeps up to `CONCURRENCY` deliveries going, claiming more as they end
+/// rather than once a whole batch has, so a slow endpoint delays only its
+/// own messages.
 pub async fn run_notifier(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_secs(1));
   tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+  let mut sending = tokio::task::JoinSet::new();
+  let mut endpoints: FxHashMap<tokio::task::Id, Uuid> = FxHashMap::default();
+  let mut held: FxHashMap<Uuid, i64> = FxHashMap::default();
   loop {
-    tick.tick().await;
-    // A full batch means more are waiting, as when a busy organization's
-    // run spans queue up; take them without waiting for the next tick.
-    loop {
-      match deliver_due(&state).await {
-        Ok(count) if i64::try_from(count) == Ok(BATCH) => {},
-        Ok(_) => break,
-        Err(error) => {
-          tracing::error!(%error, "notifier failed");
-          break;
-        },
+    let ticked = tokio::select! {
+      _ = tick.tick() => true,
+      Some(done) = sending.join_next_with_id() => {
+        release(&mut endpoints, &mut held, &done);
+        false
+      },
+    };
+    while let Some(done) = sending.try_join_next_with_id() {
+      release(&mut endpoints, &mut held, &done);
+    }
+    let room = CONCURRENCY - sending.len();
+    // A freed slot alone waits for company, so a busy outbox claims in
+    // batches rather than once per delivery.
+    if room == 0 || (!ticked && room < CONCURRENCY / 4) {
+      continue;
+    }
+    let claimed = match claim(&state, i64::try_from(room).unwrap_or(BATCH), &held, PER_ENDPOINT).await {
+      Ok(claimed) => claimed,
+      Err(error) => {
+        tracing::error!(%error, "notifier failed");
+        continue;
+      },
+    };
+    for row in claimed {
+      let endpoint = row.endpoint;
+      let state = state.clone();
+      let task = sending.spawn(async move { deliver(&state, &row).await });
+      if let Some(endpoint) = endpoint {
+        *held.entry(endpoint).or_default() += 1;
+        endpoints.insert(task.id(), endpoint);
       }
+    }
+  }
+}
+
+fn release(
+  endpoints: &mut FxHashMap<tokio::task::Id, Uuid>,
+  held: &mut FxHashMap<Uuid, i64>,
+  done: &Result<(tokio::task::Id, ()), tokio::task::JoinError>,
+) {
+  let id = match done {
+    Ok((id, ())) => *id,
+    Err(error) => error.id(),
+  };
+  if let Some(endpoint) = endpoints.remove(&id)
+    && let Some(count) = held.get_mut(&endpoint)
+  {
+    *count -= 1;
+    if *count <= 0 {
+      held.remove(&endpoint);
     }
   }
 }
@@ -83,41 +133,103 @@ struct Claimed {
   attempts: i16,
   message_id: Uuid,
   created_at: chrono::DateTime<chrono::Utc>,
+  /// Where it goes that a slow answer could hold up: its channel, or the
+  /// organization's collector for a span. None for mail and push, which go
+  /// through the platform's own senders.
+  endpoint: Option<Uuid>,
 }
 
+/// Delivers every notification due now, `BATCH` at a time, and says how
+/// many it took.
 pub async fn deliver_due(state: &AppState) -> anyhow::Result<usize> {
-  // Claiming pushes next_attempt_at out, which is the lease: a replica that
-  // dies mid-delivery leaves the row to be retried after it. An incident's
-  // events go to a channel one at a time and in order, so a resolve never
-  // overtakes the open it closes (JSM, for one, queues both and would
-  // otherwise leave an alert open).
-  let claimed = sqlx::query_as!(
-    Claimed,
-    r#"UPDATE notifications SET next_attempt_at = now() + interval '2 minutes', attempts = attempts + 1
-       WHERE id IN (
-         SELECT n.id FROM notifications n
-         WHERE n.status = 'pending' AND n.next_attempt_at <= now()
-           AND NOT EXISTS (SELECT 1 FROM notifications e
-                           WHERE e.channel_id = n.channel_id AND e.incident_id = n.incident_id
-                             AND e.status = 'pending' AND e.id < n.id)
-         ORDER BY n.next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED
-       )
-       RETURNING id, org_id, channel_id, incident_id, user_id, method, event, payload, attempts,
-                 coalesce(replay_of, id) AS "message_id!", created_at"#,
-    BATCH,
-  )
-  .fetch_all(&state.db)
-  .await?;
+  let claimed = claim(state, BATCH, &FxHashMap::default(), BATCH).await?;
   let count = claimed.len();
   futures::stream::iter(claimed)
-    .for_each_concurrent(16, |row| async move {
-      let (request, result) = send_one(state, &row).await;
-      if let Err(error) = settle(state, &row, request, result).await {
-        tracing::error!(%error, "recording a delivery failed");
-      }
-    })
+    .for_each_concurrent(CONCURRENCY, |row| async move { deliver(state, &row).await })
     .await;
   Ok(count)
+}
+
+async fn deliver(state: &AppState, row: &Claimed) {
+  let (request, result) = send_one(state, row).await;
+  if let Err(error) = settle(state, row, request, result).await {
+    tracing::error!(%error, "recording a delivery failed");
+  }
+}
+
+/// Claims up to `room` due notifications, fairly between organizations:
+/// each organization's most urgent first (`notification_urgency`: a page
+/// before an acknowledgement, a recovery notice or a webhook event), then
+/// the organizations taking turns, so one organization's backlog never
+/// stands between another's page and its channel. An endpoint already
+/// holding `per_endpoint` deliveries here (`held`) is given no more.
+///
+/// Claiming pushes `next_attempt_at` out, which is the lease: a replica that
+/// dies mid-delivery leaves the row to be retried after it. An incident's
+/// events go to a channel one at a time and in order, so a resolve never
+/// overtakes the open it closes (JSM, for one, queues both and would
+/// otherwise leave an alert open).
+async fn claim(
+  state: &AppState,
+  room: i64,
+  held: &FxHashMap<Uuid, i64>,
+  per_endpoint: i64,
+) -> sqlx::Result<Vec<Claimed>> {
+  let (endpoints, holding): (Vec<Uuid>, Vec<i64>) = held.iter().map(|(endpoint, n)| (*endpoint, *n)).unzip();
+  let full: Vec<Uuid> = held
+    .iter()
+    .filter(|(_, n)| **n >= per_endpoint)
+    .map(|(endpoint, _)| *endpoint)
+    .collect();
+  sqlx::query_as!(
+    Claimed,
+    r#"WITH RECURSIVE orgs AS (
+         (SELECT org_id FROM notifications WHERE status = 'pending' ORDER BY org_id LIMIT 1)
+         UNION ALL
+         SELECT (SELECT n.org_id FROM notifications n
+                 WHERE n.status = 'pending' AND n.org_id > o.org_id ORDER BY n.org_id LIMIT 1)
+         FROM orgs o WHERE o.org_id IS NOT NULL
+       ),
+       due AS (
+         SELECT c.*, row_number() OVER (PARTITION BY c.org_id ORDER BY c.urgency, c.next_attempt_at, c.id) AS turn,
+                row_number() OVER (PARTITION BY c.endpoint ORDER BY c.urgency, c.next_attempt_at, c.id) AS nth
+         FROM orgs o CROSS JOIN LATERAL (
+           SELECT n.id, n.org_id, notification_urgency(n.event) AS urgency, n.next_attempt_at,
+                  coalesce(n.channel_id, CASE WHEN n.event = 'otlp.span' THEN n.org_id END) AS endpoint
+           FROM notifications n
+           WHERE n.org_id = o.org_id AND n.status = 'pending' AND n.next_attempt_at <= now()
+             AND NOT coalesce(coalesce(n.channel_id, CASE WHEN n.event = 'otlp.span' THEN n.org_id END) = ANY($4), false)
+             AND NOT EXISTS (SELECT 1 FROM notifications e
+                             WHERE e.channel_id = n.channel_id AND e.incident_id = n.incident_id
+                               AND e.status = 'pending' AND e.id < n.id)
+           ORDER BY notification_urgency(n.event), n.next_attempt_at, n.id LIMIT $1
+         ) c
+         WHERE o.org_id IS NOT NULL
+       ),
+       ranked AS (
+         SELECT d.id, row_number() OVER (ORDER BY d.urgency, d.turn, d.next_attempt_at, d.id) AS place
+         FROM due d LEFT JOIN unnest($2::uuid[], $3::int8[]) AS h(endpoint, held) ON h.endpoint = d.endpoint
+         WHERE d.endpoint IS NULL OR d.nth <= $5 - coalesce(h.held, 0)
+       ),
+       picked AS (
+         SELECT n.id FROM ranked r JOIN notifications n ON n.id = r.id
+         WHERE n.status = 'pending'
+         ORDER BY r.place LIMIT $1
+         FOR UPDATE OF n SKIP LOCKED
+       )
+       UPDATE notifications SET next_attempt_at = now() + interval '2 minutes', attempts = attempts + 1
+       WHERE id IN (SELECT id FROM picked)
+       RETURNING id, org_id, channel_id, incident_id, user_id, method, event, payload, attempts,
+                 coalesce(replay_of, id) AS "message_id!", created_at,
+                 coalesce(channel_id, CASE WHEN event = 'otlp.span' THEN org_id END) AS endpoint"#,
+    room,
+    &endpoints,
+    &holding,
+    &full,
+    per_endpoint,
+  )
+  .fetch_all(&state.db)
+  .await
 }
 
 async fn settle(

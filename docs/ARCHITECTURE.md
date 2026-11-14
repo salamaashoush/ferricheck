@@ -1864,6 +1864,17 @@ never overtakes the open it closes. Each delivery records the status code,
 latency and the start of the body; an endpoint answering `410 Gone` is
 switched off with the reason.
 
+The notifier keeps 16 deliveries going in each replica and claims more
+as they end, not once a whole batch has. A claim takes each
+organization's most urgent due messages first (`notification_urgency`:
+pages, then acknowledgements, then recovery notices, then webhook
+events, the audit stream and run spans) and lets the organizations take
+turns, so a backlog of 400 run failures at one organization delays
+another's page by 44 ms rather than the 16 seconds it took to drain. A
+channel, or an organization's span collector, holds at most four
+deliveries in a replica at once, so a hanging endpoint slows its own
+messages and no one else's.
+
 The outbox is the delivery log too: `notification_attempts` keeps every
 attempt and what it got back, the row keeps the message as sent without
 credentials, and a generated `kind` (incident, infrastructure, test,
